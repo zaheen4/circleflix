@@ -50,7 +50,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.config import PROJECT_ROOT, Settings
 from app.db import open_session
@@ -62,7 +62,7 @@ from app.models import (
     EpisodeStatus,
     Title,
 )
-from app.schemas import DownloadJobOut
+from app.schemas import DownloadJobOut, download_job_to_out
 
 logger = logging.getLogger(__name__)
 
@@ -494,10 +494,14 @@ class DownloadWorker:
         try:
             jobs = (
                 session.query(DownloadJob)
+                .options(
+                    joinedload(DownloadJob.title),
+                    joinedload(DownloadJob.episode),
+                )
                 .order_by(DownloadJob.id)
                 .all()
             )
-            return [DownloadJobOut.model_validate(j).model_dump(mode="json") for j in jobs]
+            return [download_job_to_out(j).model_dump(mode="json") for j in jobs]
         finally:
             session.close()
 
@@ -575,7 +579,7 @@ class DownloadWorker:
             job = session.get(DownloadJob, job_id)
             if job is None:
                 raise JobNotFound(f"Download job {job_id} not found")
-            return DownloadJobOut.model_validate(job)
+            return download_job_to_out(job)
         finally:
             session.close()
 
@@ -625,7 +629,7 @@ class DownloadWorker:
                 job.download_speed_bps = 0
                 session.commit()
                 session.refresh(job)
-            out = DownloadJobOut.model_validate(job)
+            out = download_job_to_out(job)
         finally:
             session.close()
         self._deferred.discard(job_id)
@@ -643,7 +647,7 @@ class DownloadWorker:
                 raise InvalidJobState(f"cannot resume a job in status {status}")
             gid = job.aria2_gid
             episode_id = job.episode_id
-            out = DownloadJobOut.model_validate(job)
+            out = download_job_to_out(job)
         finally:
             session.close()
         if status == "active":
@@ -703,7 +707,7 @@ class DownloadWorker:
                                 episode.status = EpisodeStatus.DOWNLOADING
                         session.commit()
                         session.refresh(job)
-                    out = DownloadJobOut.model_validate(job)
+                    out = download_job_to_out(job)
                 finally:
                     session.close()
                 if _status_value(out.status) == "active":
@@ -762,7 +766,7 @@ class DownloadWorker:
                         episode.status = EpisodeStatus.AVAILABLE
                 session.commit()
                 session.refresh(job)
-            out = DownloadJobOut.model_validate(job)
+            out = download_job_to_out(job)
         finally:
             session.close()
         self._deferred.discard(job_id)

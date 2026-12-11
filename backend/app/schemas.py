@@ -156,12 +156,83 @@ class EpisodeOut(BaseModel):
     thumb_relpath: str | None = None
 
 
+def episode_code_from(season_number, number) -> str | None:
+    """``S01E02``-style code; season/number each optional, never fabricated."""
+    if season_number is not None and number is not None:
+        return f"S{season_number:02d}E{number:02d}"
+    if season_number is not None:
+        return f"S{season_number:02d}"
+    if number is not None:
+        return f"E{number:02d}"
+    return None
+
+
+def _relation_value(obj, attr):
+    """Attribute/key lookup on an ORM relation or plain dict; missing or
+    detached relations read as ``None`` instead of raising."""
+    if obj is None:
+        return None
+    if isinstance(obj, dict):
+        return obj.get(attr)
+    try:
+        return getattr(obj, attr, None)
+    except Exception:  # noqa: BLE001 - detached/expired ORM object
+        return None
+
+
+_DOWNLOAD_JOB_OUT_FIELDS = (
+    "id",
+    "episode_id",
+    "title_id",
+    "status",
+    "dest_path",
+    "bytes_downloaded",
+    "total_bytes",
+    "download_speed_bps",
+    "error",
+    "created_at",
+    "updated_at",
+)
+
+
+def _download_job_label_values(title, episode) -> dict:
+    kind = _kind_value(_relation_value(title, "kind"))
+    # Movies are seeded with season=1/number=1 (imports/downloads), so a
+    # code would render a fabricated "S01E01"; a missing title gives no
+    # kind to trust either, so both yield no code.
+    if title is None or not kind or kind == "movie" or kind.endswith(".movie"):
+        episode_code = None
+    else:
+        episode_code = episode_code_from(
+            _relation_value(episode, "season_number"),
+            _relation_value(episode, "number"),
+        )
+    return {
+        "title_name": _relation_value(title, "name"),
+        "episode_code": episode_code,
+        "episode_name": _relation_value(episode, "name"),
+        "thumb_relpath": (
+            _relation_value(episode, "thumb_relpath")
+            or _relation_value(title, "poster_relpath")
+        ),
+    }
+
+
 class DownloadJobOut(BaseModel):
     """Frontend contract for a download job (Task 5/6).
 
     aria2 internals never cross this boundary: aria2 ``tellStatus`` fields
     are translated to ``bytes_downloaded`` / ``total_bytes`` /
     ``download_speed_bps`` / ``status``, and the aria2 gid is not exposed.
+
+    ``title_name`` / ``episode_code`` / ``episode_name`` are server-resolved
+    display labels (downloads-v2), derived from the job's Title/Episode
+    relations by the before-validator below; missing relations (e.g. an
+    orphan job whose episode was deleted, ``episode_id`` NULL) yield
+    ``None`` labels, never an error. ``episode_code`` is always ``None``
+    for movie titles (and when the title is missing). ``thumb_relpath``
+    is likewise server-resolved: the episode thumbnail when set, else
+    the title poster, else ``None``.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -177,6 +248,66 @@ class DownloadJobOut(BaseModel):
     error: str | None = None
     created_at: datetime
     updated_at: datetime
+    title_name: str | None = None
+    episode_code: str | None = None
+    episode_name: str | None = None
+    thumb_relpath: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_label_fields(cls, data):
+        if isinstance(data, dict):
+            label_keys = (
+                "title_name",
+                "episode_code",
+                "episode_name",
+                "thumb_relpath",
+            )
+            if all(key in data for key in label_keys):
+                return data
+            filled = dict(data)
+            labels = _download_job_label_values(
+                filled.get("title"), filled.get("episode")
+            )
+            for key in label_keys:
+                filled.setdefault(key, labels[key])
+            return filled
+        if isinstance(data, BaseModel):
+            # Already validated (e.g. a DownloadJobOut returned by a worker
+            # control method): keep it verbatim.
+            return data
+        values = {field: getattr(data, field, None) for field in _DOWNLOAD_JOB_OUT_FIELDS}
+        try:
+            title = getattr(data, "title", None)
+        except Exception:  # noqa: BLE001 - detached/expired ORM object
+            title = None
+        try:
+            episode = getattr(data, "episode", None)
+        except Exception:  # noqa: BLE001 - detached/expired ORM object
+            episode = None
+        values.update(_download_job_label_values(title, episode))
+        return values
+
+
+def download_job_to_out(job) -> DownloadJobOut:
+    """The single DownloadJob serializer: REST create/list, worker job
+    controls, and the SSE snapshot all build ``DownloadJobOut`` through
+    here so every path emits the same shape (including label fields)."""
+    return DownloadJobOut.model_validate(job)
+
+
+class ClearFinishedRequest(BaseModel):
+    """POST /api/downloads/clear-finished body. ``statuses`` omitted/None
+    defaults to complete+error; queued/active/paused values validate but
+    are never deleted (see the endpoint). Unknown strings -> 422."""
+
+    statuses: list[
+        Literal["complete", "error", "queued", "active", "paused"]
+    ] | None = None
+
+
+class ClearFinishedOut(BaseModel):
+    deleted: int
 
 
 class DownloadLimitsOut(BaseModel):

@@ -3,10 +3,10 @@ import {
   Check,
   Eye,
   Film,
-  FolderOpen,
   Gauge,
   ImageDown,
-  Loader2,
+  Pause,
+  Play,
   Search,
   Trash2,
   X,
@@ -25,14 +25,17 @@ import {
 import {
   titleQueryKey,
   useDeleteTitle,
-  useDownloads,
   useEnrichTitle,
+  usePauseJob,
   usePosterFallback,
+  useResumeJob,
   useSetSeasonWatched,
   useTitle,
   useTitles,
 } from "../api/hooks";
+import { useLiveJobs } from "../api/liveJobs";
 import { useToast } from "../components/Toast";
+import { Button } from "../components/Button";
 import { DownloadButton } from "../components/DownloadButton";
 import { EmptyState } from "../components/EmptyState";
 import { EpisodeRow } from "../components/EpisodeRow";
@@ -134,7 +137,7 @@ function UnmatchedRemapRow({
           value={season}
           onChange={(event) => setSeason(event.target.value)}
           aria-label={`Season for ${episodeDisplayName(episode)}`}
-          className="mt-1 w-20 rounded-md border border-border bg-surface2 px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent"
+          className="mt-1 min-h-11 w-20 rounded-md border border-border bg-surface2 px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent"
         />
       </label>
       <label className="text-xs text-muted">
@@ -145,17 +148,18 @@ function UnmatchedRemapRow({
           value={number}
           onChange={(event) => setNumber(event.target.value)}
           aria-label={`Episode number for ${episodeDisplayName(episode)}`}
-          className="mt-1 w-20 rounded-md border border-border bg-surface2 px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent"
+          className="mt-1 min-h-11 w-20 rounded-md border border-border bg-surface2 px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent"
         />
       </label>
-      <button
-        type="button"
-        disabled={!valid || patch.isPending}
+      <Button
+        variant="secondary"
+        size="sm"
+        loading={patch.isPending}
+        disabled={!valid}
         onClick={() => patch.mutate()}
-        className="rounded-md border border-border bg-surface2 px-3 py-2 text-sm font-medium text-text transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
       >
         {patch.isPending ? "Saving..." : "Save"}
-      </button>
+      </Button>
     </li>
   );
 }
@@ -220,22 +224,17 @@ function MatchMetadataSection({ title }: { title: TitleDetailOut }) {
           </p>
         </div>
         <div className="flex gap-2">
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            loading={findCandidates.isPending}
             onClick={() => findCandidates.mutate()}
-            disabled={findCandidates.isPending}
-            className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
+            icon={<Search aria-hidden="true" className="size-4" />}
           >
-            <Search aria-hidden="true" className="size-4" />
             {findCandidates.isPending ? "Searching..." : "Find matches"}
-          </button>
-          <button
-            type="button"
-            onClick={() => setDismissed(true)}
-            className="rounded-md border border-border bg-surface2 px-3 py-2 text-sm font-medium text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-          >
+          </Button>
+          <Button variant="secondary" onClick={() => setDismissed(true)}>
             Skip metadata
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -282,15 +281,16 @@ function MatchMetadataSection({ title }: { title: TitleDetailOut }) {
                     {candidate.overview}
                   </p>
                 ) : null}
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="sm"
                   disabled={applyMatch.isPending}
                   onClick={() => applyMatch.mutate(candidate)}
-                  className="mt-1 inline-flex items-center gap-2 rounded-md border border-border bg-surface px-3 py-1.5 text-sm font-medium text-text transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
+                  icon={<Check aria-hidden="true" className="size-4" />}
+                  className="mt-1"
                 >
-                  <Check aria-hidden="true" className="size-4" />
                   Use this match
-                </button>
+                </Button>
               </div>
             </li>
           ))}
@@ -304,12 +304,12 @@ function RemoveTitleButton({ title }: { title: TitleDetailOut }) {
   const navigate = useNavigate();
   const toast = useToast();
   const deleteTitle = useDeleteTitle();
-  const downloadsQuery = useDownloads();
+  const { jobs: liveJobs } = useLiveJobs();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [deleteFiles, setDeleteFiles] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const completeJobs = (downloadsQuery.data ?? []).filter(
+  const completeJobs = liveJobs.filter(
     (job) => job.title_id === title.id && job.status === "complete",
   );
   const completeBytes = completeJobs.reduce(
@@ -340,19 +340,19 @@ function RemoveTitleButton({ title }: { title: TitleDetailOut }) {
 
   return (
     <>
-      <button
-        type="button"
+      <Button
+        variant="danger"
         aria-label={`Remove ${title.name} from library`}
         title="Remove from library"
         onClick={() => {
           setDeleteError(null);
           setConfirmOpen(true);
         }}
-        className="order-last inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-md border border-danger/60 px-3 py-2 text-sm font-medium text-danger transition duration-200 ease-out hover:bg-danger/10 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 sm:order-none sm:ml-auto sm:w-auto sm:justify-start"
+        icon={<Trash2 aria-hidden="true" className="size-4" />}
+        className="order-last w-full shrink-0 sm:order-none sm:ml-auto sm:w-auto sm:justify-start"
       >
-        <Trash2 aria-hidden="true" className="size-4" />
         Remove
-      </button>
+      </Button>
 
       {confirmOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80 px-4">
@@ -366,14 +366,15 @@ function RemoveTitleButton({ title }: { title: TitleDetailOut }) {
               <h3 className="text-base font-semibold text-text">
                 Remove {title.name}?
               </h3>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={() => setConfirmOpen(false)}
                 aria-label="Close"
-                className="rounded p-1 text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+                className="min-w-11 px-2"
               >
                 <X aria-hidden="true" className="size-4" />
-              </button>
+              </Button>
             </div>
             <p className="text-sm text-muted">
               This removes the title, its episodes and download history from
@@ -394,22 +395,20 @@ function RemoveTitleButton({ title }: { title: TitleDetailOut }) {
             ) : null}
             {deleteError ? <InlineAlert message={deleteError} /> : null}
             <div className="flex flex-wrap justify-end gap-2">
-              <button
-                type="button"
+              <Button
+                variant="secondary"
                 onClick={() => setConfirmOpen(false)}
-                className="rounded-md border border-border bg-surface2 px-3 py-2 text-sm font-medium text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="danger"
+                loading={deleteTitle.isPending}
                 onClick={handleDelete}
-                disabled={deleteTitle.isPending}
-                className="inline-flex items-center gap-2 rounded-md bg-danger px-3 py-2 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+                icon={<Trash2 aria-hidden="true" className="size-4" />}
               >
-                <Trash2 aria-hidden="true" className="size-4" />
                 {deleteTitle.isPending ? "Removing..." : "Remove"}
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -440,6 +439,9 @@ function UpNextCard({
   onDownloadSuccess,
 }: UpNextCardProps) {
   const toast = useToast();
+  const { byEpisodeId } = useLiveJobs();
+  const pauseJob = usePauseJob();
+  const resumeJob = useResumeJob();
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
   const [thumbError, setThumbError] = useState(false);
@@ -452,6 +454,38 @@ function UpNextCard({
     artworkUrl(episode.thumb_relpath) ?? posterUrl(title);
   const isDownloaded = episode.status === "downloaded";
   const isAvailable = episode.status === "available";
+  const episodeAriaLabel = code ? `${code} ${name}` : name;
+  const job = byEpisodeId.get(episode.id) ?? null;
+  const dlJob =
+    job &&
+    (job.status === "active" || job.status === "queued" || job.status === "paused")
+      ? job
+      : null;
+
+  const handleJobControlError = (error: Error) => {
+    const detail =
+      error instanceof ApiError
+        ? error.detail
+        : error.message || "Download action failed.";
+    onActionError(detail);
+    toast.error(detail);
+  };
+
+  const handlePause = () => {
+    if (!dlJob) return;
+    pauseJob.mutate(dlJob.id, {
+      onSuccess: () => toast.success(`Paused download of ${episodeAriaLabel}`),
+      onError: handleJobControlError,
+    });
+  };
+
+  const handleResume = () => {
+    if (!dlJob) return;
+    resumeJob.mutate(dlJob.id, {
+      onSuccess: () => toast.success(`Resumed download of ${episodeAriaLabel}`),
+      onError: handleJobControlError,
+    });
+  };
 
   const handleOpen = async () => {
     setOpening(true);
@@ -464,16 +498,16 @@ function UpNextCard({
       try {
         await navigator.clipboard.writeText(result.path);
       } catch {
-        // Clipboard may be unavailable; opening on the host still succeeded.
+        // Clipboard may be unavailable; playback on the host still succeeded.
       }
-      toast.success(`Opened ${title.name} on this machine`);
+      toast.success(`Playing ${title.name} in your player`);
     } catch (error) {
       const message =
         error instanceof ApiError
           ? error.detail
           : error instanceof Error
             ? error.message
-            : "Could not open this episode.";
+            : "Could not play this episode.";
       setOpenError(message);
       toast.error(message);
     } finally {
@@ -517,21 +551,42 @@ function UpNextCard({
           </p>
         ) : null}
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
-        {isDownloaded ? (
-          <button
-            type="button"
-            onClick={() => void handleOpen()}
-            disabled={opening}
-            className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-medium whitespace-nowrap text-bg transition duration-200 ease-out hover:opacity-90 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+      <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+        {dlJob?.status === "paused" ? (
+          <Button
+            variant="secondary"
+            loading={resumeJob.isPending}
+            onClick={handleResume}
+            aria-label={`Resume download of ${episodeAriaLabel}`}
+            icon={<Play aria-hidden="true" className="size-4 shrink-0" />}
+            className="shrink-0 whitespace-nowrap"
           >
-            {opening ? (
-              <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin" />
-            ) : (
-              <FolderOpen aria-hidden="true" className="size-4 shrink-0" />
-            )}
-            {opening ? "Opening…" : "Open"}
-          </button>
+            Resume
+          </Button>
+        ) : dlJob ? (
+          <Button
+            variant="secondary"
+            loading={pauseJob.isPending}
+            onClick={handlePause}
+            aria-label={`Pause download of ${episodeAriaLabel}`}
+            icon={<Pause aria-hidden="true" className="size-4 shrink-0" />}
+            className="shrink-0 whitespace-nowrap"
+          >
+            Pause
+          </Button>
+        ) : isDownloaded ? (
+          <Button
+            variant="primary"
+            loading={opening}
+            onClick={() => void handleOpen()}
+            icon={
+              <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
+            }
+            aria-label={`Play ${episodeAriaLabel} in your player`}
+            className="shrink-0 whitespace-nowrap"
+          >
+            {opening ? "Starting…" : "Play"}
+          </Button>
         ) : isAvailable ? (
           <DownloadButton
             label="Download"
@@ -539,16 +594,17 @@ function UpNextCard({
             variant="primary"
             onError={onActionError}
             onSuccess={onDownloadSuccess}
+            className="shrink-0"
           />
         ) : null}
-        <button
-          type="button"
+        <Button
+          variant="secondary"
           onClick={onView}
-          className="inline-flex items-center gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm font-medium text-text transition duration-200 ease-out hover:bg-surface active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0"
+          icon={<Eye aria-hidden="true" className="size-4 shrink-0" />}
+          className="shrink-0 whitespace-nowrap"
         >
-          <Eye aria-hidden="true" className="size-4 shrink-0" />
           View
-        </button>
+        </Button>
       </div>
     </section>
   );
@@ -911,15 +967,14 @@ export function TitlePage() {
             }}
             onSuccess={handleDownloadSuccess}
           />
-          <button
-            type="button"
-            disabled={
-              seasonEpisodes.length === 0 || setSeasonWatched.isPending
-            }
+          <Button
+            variant="secondary"
+            loading={setSeasonWatched.isPending}
+            disabled={seasonEpisodes.length === 0}
             onClick={() => markSeasonWatched()}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm font-medium text-text transition duration-200 ease-out hover:bg-surface active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+            icon={<Check aria-hidden="true" className="size-4 shrink-0" />}
+            className="w-full sm:w-auto"
           >
-            <Check aria-hidden="true" className="size-4 shrink-0" />
             {setSeasonWatched.isPending
               ? "Updating watched..."
               : data.kind === "movie"
@@ -929,26 +984,19 @@ export function TitlePage() {
                 : allSeasonWatched
                   ? `Mark season ${activeSeason} unwatched`
                   : `Mark season ${activeSeason} watched`}
-          </button>
+          </Button>
           {!data.poster_relpath ? (
-            <button
-              type="button"
-              disabled={posterFallback.isPending}
+            <Button
+              variant="secondary"
+              loading={posterFallback.isPending}
               onClick={handleFetchPoster}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm font-medium text-text transition duration-200 ease-out hover:bg-surface active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+              icon={<ImageDown aria-hidden="true" className="size-4 shrink-0" />}
+              className="w-full sm:w-auto"
             >
-              {posterFallback.isPending ? (
-                <Loader2
-                  aria-hidden="true"
-                  className="size-4 shrink-0 animate-spin"
-                />
-              ) : (
-                <ImageDown aria-hidden="true" className="size-4 shrink-0" />
-              )}
               {posterFallback.isPending
                 ? "Fetching poster…"
                 : "Fetch poster from CircleFTP"}
-            </button>
+            </Button>
           ) : null}
           <RemoveTitleButton title={data} />
         </div>

@@ -8,6 +8,9 @@
   are skipped by the guardrail (only their bytes) and make
   ``estimated_bytes`` null in the response.
 * ``GET /api/downloads?active_only=`` — list of DownloadJobOut.
+* ``POST /api/downloads/clear-finished`` — deletes DownloadJob ROWS in
+  ``complete``/``error`` status only (files on disk untouched; queued/
+  active/paused rows are never deleted even when listed in ``statuses``).
 * ``POST /api/downloads/{id}/pause|resume|cancel|retry`` — job controls;
   invalid state transitions are 409, unknown jobs 404. Cancel lands the
   job in ``error`` with ``cancelled by user`` (there is no cancelled
@@ -22,9 +25,9 @@
 import asyncio
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.db import get_session
 from app.downloads.aria2_client import Aria2Unavailable
@@ -44,11 +47,14 @@ from app.models import (
     EpisodeStatus,
 )
 from app.schemas import (
+    ClearFinishedOut,
+    ClearFinishedRequest,
     DownloadCreateOut,
     DownloadJobOut,
     DownloadLimitsOut,
     DownloadLimitsUpdate,
     DownloadRequest,
+    download_job_to_out,
 )
 
 router = APIRouter(prefix="/api/downloads", tags=["downloads"])
@@ -154,7 +160,7 @@ async def create_downloads(
     session.commit()
     for job in jobs:
         session.refresh(job)
-    out_jobs = [DownloadJobOut.model_validate(j) for j in jobs]
+    out_jobs = [download_job_to_out(j) for j in jobs]
 
     await worker.enqueue([j.id for j in jobs])
     return DownloadCreateOut(jobs=out_jobs, estimated_bytes=estimated, free_bytes=free)
@@ -164,15 +170,19 @@ async def create_downloads(
 def list_downloads(
     active_only: bool = False,
     session: Session = Depends(get_session),
-) -> list[DownloadJob]:
-    query = session.query(DownloadJob)
+) -> list[DownloadJobOut]:
+    query = session.query(DownloadJob).options(
+        joinedload(DownloadJob.title),
+        joinedload(DownloadJob.episode),
+    )
     if active_only:
         query = query.filter(
             DownloadJob.status.in_(
                 [DownloadJobStatus.QUEUED, DownloadJobStatus.ACTIVE, DownloadJobStatus.PAUSED]
             )
         )
-    return query.order_by(DownloadJob.id).all()
+    jobs = query.order_by(DownloadJob.id).all()
+    return [download_job_to_out(j) for j in jobs]
 
 
 @router.get("/stream")
@@ -212,6 +222,38 @@ async def stream_downloads(request: Request):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/clear-finished", response_model=ClearFinishedOut)
+def clear_finished(
+    request: Request,
+    payload: ClearFinishedRequest | None = Body(default=None),
+    session: Session = Depends(get_session),
+) -> ClearFinishedOut:
+    """Delete finished (complete/error) job rows only; never touches files
+    on disk, and never deletes queued/active/paused rows even when those
+    statuses are listed in the request. Omitted ``statuses`` defaults to
+    both complete and error; an explicit empty list deletes nothing."""
+    requested = (
+        payload.statuses
+        if payload is not None and payload.statuses is not None
+        else ["complete", "error"]
+    )
+    deletable = [
+        DownloadJobStatus(status)
+        for status in requested
+        if status in ("complete", "error")
+    ]
+    if not deletable:
+        return ClearFinishedOut(deleted=0)
+    deleted = (
+        session.query(DownloadJob)
+        .filter(DownloadJob.status.in_(deletable))
+        .delete(synchronize_session=False)
+    )
+    session.commit()
+    _worker(request).broadcast()  # subscribers learn rows are gone
+    return ClearFinishedOut(deleted=int(deleted))
 
 
 async def _control(request: Request, job_id: int, action: str) -> DownloadJobOut:

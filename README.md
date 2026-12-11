@@ -306,6 +306,30 @@ top links; the top bar keeps the wordmark and search. At 768px and up
 the desktop top nav is unchanged. Content gets bottom padding so
 nothing hides behind the bar.
 
+## Downloads page
+
+The Downloads page groups jobs into **Downloading** (active and
+paused), **Queued**, and **Finished** (complete and error, newest
+first). Each card shows artwork, the server-resolved
+`Title — S01E02 name` heading, a status pill, a progress bar, and
+speed/ETA/size/destination meta. Actions by state: Pause/Resume,
+Cancel (ghost — partials stay resumable), Retry (danger) on errors,
+and **Play** on completed jobs (launches your default player via the
+same endpoint as episode rows). **Clear finished** (top right, only
+when finished jobs exist) deletes finished job *rows* only —
+downloaded files are never touched; use it to tidy test-download
+history. The limits panel sits below Finished with speed presets
+(Unlimited / 2 / 5 / 10 MB/s) feeding the same field as the manual
+KB/s input. Download state is also visible in context: episode rows
+show live progress with Pause/Resume/Retry inline, poster cards get a
+thin bottom progress strip while downloading, and the Continue
+Watching billboard switches to download progress while its episode
+downloads — all from one shared SSE feed, no polling.
+
+Downloaded episodes launch with **Play** (filled triangle) buttons on
+episode rows, the Continue Watching billboard/banners, and Up Next —
+the old folder-style "Open" affordance is gone.
+
 ## Battery behavior
 
 - **Idle is near-zero** (measured numbers below): the download worker
@@ -381,6 +405,40 @@ SQLite WAL files are checkpointed into the main database file.
 - **No TMDB candidates:** almost always the key format — you need the
   long Read Access Token (Bearer), not a v3 API key. TVmaze results
   should still appear without any key.
+
+## Design system
+
+All interactive controls go through two primitives in
+`frontend/src/components/` — don't hand-roll button classes:
+
+- **`Button`** — variants `primary` (amber), `secondary`, `ghost`,
+  `danger`; sizes `md` (44px) and `sm` (44px on mobile, 36px desktop
+  dense rows); built-in `loading` spinner + `aria-busy`; `to` renders
+  a router link with identical styling. Press/focus/reduced-motion
+  behaviour is defined once, here.
+- **`SegmentedControl`** — the single segmented style (surface track,
+  amber active pill) used by kind filters, library filter chips,
+  season tabs and the Add-page tabs.
+
+Button category semantics: Pause/Resume are always `secondary`;
+Retry is always `danger` (danger-outlined); Cancel (download) is
+`ghost` by design (tertiary — the partial file is retained and
+resumable); `primary` is reserved for Open, View title (hero),
+Download season, Add and Save. The hero-vs-row View title split
+(`primary` on the Continue Watching billboard, `secondary` on banner
+rows) is the one documented surface exception.
+
+Rules that fall out of the primitives: every touch target is ≥44px on
+mobile (icon-only buttons included; episode-row actions are the one
+dense exception at row level), focus rings are the accent outline
+everywhere, and class overrides passed to `Button` win via
+`tailwind-merge`. Download progress is watched in context, not just
+on the Downloads page: episode rows show bar/%/speed with Pause,
+queued and error/Retry states inline; poster cards carry a thin
+bottom progress strip while downloading; the Continue Watching
+billboard switches to download progress while its episode downloads.
+All of it reads one app-wide SSE feed (`LiveJobsProvider`) — the
+Downloads page remains the management surface (limits, history).
 
 ## Development
 

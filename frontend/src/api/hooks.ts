@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
   type AddTitleRequest,
+  type ClearFinishedOut,
+  type ClearFinishedRequest,
   type DeleteTitleOut,
   type DownloadCreateOut,
   type DownloadJobOut,
@@ -271,6 +273,83 @@ export function useEnqueueDownloads() {
       void queryClient.invalidateQueries({ queryKey: downloadsQueryKey });
       void queryClient.invalidateQueries({ queryKey: ["title"] });
       void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+    },
+  });
+}
+
+function invalidateJobQueries(queryClient: ReturnType<typeof useQueryClient>) {
+  void queryClient.invalidateQueries({ queryKey: downloadsQueryKey });
+  void queryClient.invalidateQueries({ queryKey: ["title"] });
+  void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+}
+
+function useJobControl(action: "pause" | "resume" | "cancel" | "retry") {
+  const queryClient = useQueryClient();
+  return useMutation<DownloadJobOut, Error, number>({
+    mutationFn: (jobId) =>
+      api<DownloadJobOut>(`/api/downloads/${jobId}/${action}`, {
+        method: "POST",
+      }),
+    onSuccess: () => invalidateJobQueries(queryClient),
+  });
+}
+
+/** Pause a queued/active download job (shared by rows, billboard, Downloads). */
+export function usePauseJob() {
+  return useJobControl("pause");
+}
+
+/** Resume a paused download job (shared by rows, billboard, Downloads). */
+export function useResumeJob() {
+  return useJobControl("resume");
+}
+
+/** Cancel a queued/active/paused job (lands in error server-side). */
+export function useCancelJob() {
+  return useJobControl("cancel");
+}
+
+/** Retry an errored job (shared by rows and Downloads). */
+export function useRetryJob() {
+  return useJobControl("retry");
+}
+
+interface OpenEpisodeOut {
+  opened: boolean;
+  path: string;
+}
+
+/**
+ * Launch a downloaded episode in the external player
+ * (POST /api/episodes/{id}/open; endpoint name unchanged by the Play
+ * rename). Shared by the Downloads page complete-job Play action.
+ */
+export function useOpenEpisodeJob() {
+  return useMutation<OpenEpisodeOut, Error, number>({
+    mutationFn: (episodeId) =>
+      api<OpenEpisodeOut>(`/api/episodes/${episodeId}/open`, {
+        method: "POST",
+      }),
+  });
+}
+
+/**
+ * Clear finished (complete/error) job history rows only; files on disk
+ * are never touched by the server. Caller toasts `deleted`.
+ */
+export function useClearFinished() {
+  const queryClient = useQueryClient();
+  return useMutation<ClearFinishedOut, Error, ClearFinishedRequest | void>({
+    mutationFn: (variables) =>
+      api<ClearFinishedOut>("/api/downloads/clear-finished", {
+        method: "POST",
+        body: JSON.stringify(
+          variables ?? { statuses: ["complete", "error"] },
+        ),
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: downloadsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: libraryStatsQueryKey });
     },
   });
 }

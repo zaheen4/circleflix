@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from "react";
 
+import { Button } from "./Button";
+
 export type ToastType = "success" | "error";
 
 interface ToastItem {
@@ -84,14 +86,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               />
             )}
             <span className="min-w-0 flex-1 text-text">{toast.message}</span>
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => dismiss(toast.id)}
               aria-label="Dismiss notification"
-              className="shrink-0 rounded p-0.5 text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              <X aria-hidden="true" className="size-4" />
-            </button>
+              className="min-w-11 shrink-0"
+              icon={<X aria-hidden="true" className="size-4" />}
+            />
           </div>
         ))}
       </div>

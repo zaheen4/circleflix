@@ -1,8 +1,9 @@
-import { AlertCircle, Check, Loader2, Search, Upload } from "lucide-react";
+import { AlertCircle, Check, Search, Upload } from "lucide-react";
 import { useState } from "react";
 
 import { ApiError, type ImportScanItemOut } from "../api/client";
 import { useImportCommit, useScanImport } from "../api/hooks";
+import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { Skeleton } from "../components/Skeleton";
@@ -131,7 +132,7 @@ function ImportRow({ item }: ImportRowProps) {
     : null;
 
   const inputClass =
-    "mt-1 w-full rounded-md border border-border bg-surface2 px-2.5 py-2 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
+    "mt-1 min-h-11 w-full rounded-md border border-border bg-surface2 px-2.5 py-2 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
 
   return (
     <li className="space-y-3 rounded-lg border border-border bg-surface p-4">
@@ -222,19 +223,16 @@ function ImportRow({ item }: ImportRowProps) {
             </p>
           ) : null}
 
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={commit.isPending}
             onClick={handleImport}
             disabled={!canImport}
-            className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+            icon={<Upload aria-hidden="true" className="size-4" />}
           >
-            {commit.isPending ? (
-              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-            ) : (
-              <Upload aria-hidden="true" className="size-4" />
-            )}
             {commit.isPending ? "Importing…" : "Import"}
-          </button>
+          </Button>
         </div>
       ) : null}
     </li>
@@ -287,21 +285,18 @@ export function ImportPage() {
               value={pathInput}
               onChange={(event) => setPathInput(event.target.value)}
               placeholder="~/Downloads/Videos"
-              className="w-full rounded-md border border-border bg-surface px-3 py-2.5 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+              className="min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2.5 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
             />
           </label>
-          <button
+          <Button
             type="submit"
+            variant="primary"
+            loading={scan.isPending}
             disabled={scan.isPending}
-            className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+            icon={<Search aria-hidden="true" className="size-4" />}
           >
-            {scan.isPending ? (
-              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-            ) : (
-              <Search aria-hidden="true" className="size-4" />
-            )}
             {scan.isPending ? "Scanning…" : "Scan"}
-          </button>
+          </Button>
         </div>
         <p className="text-xs text-muted">
           {resolvedPath

@@ -1,41 +1,54 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Gauge, Pause, Play, RotateCcw, X } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  AlertCircle,
+  Check,
+  ChevronDown,
+  Copy,
+  Film,
+  Gauge,
+  Pause,
+  Play,
+  RotateCcw,
+  X,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
-import {
-  ApiError,
-  api,
-  subscribeDownloads,
-  type DownloadJobOut,
-} from "../api/client";
+import { ApiError, type DownloadJobOut, type TitleDetailOut } from "../api/client";
 import {
   titleQueryKey,
+  useCancelJob,
+  useClearFinished,
   useDownloadLimits,
-  useDownloads,
   useLibraryStats,
+  useOpenEpisodeJob,
+  usePauseJob,
+  useResumeJob,
+  useRetryJob,
   useTitles,
   useUpdateDownloadLimits,
 } from "../api/hooks";
+import { useLiveJobs } from "../api/liveJobs";
+import { Button } from "../components/Button";
 import { useToast } from "../components/Toast";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
-import { ProgressBar } from "../components/ProgressBar";
+import { SegmentedControl } from "../components/SegmentedControl";
 import { Skeleton } from "../components/Skeleton";
 import {
-  episodeCode,
+  artworkUrl,
   formatBytes,
   formatDuration,
   formatSpeed,
+  posterUrl,
 } from "../lib/format";
-import type { TitleDetailOut } from "../api/client";
 
-const STATUS_RANK: Record<DownloadJobOut["status"], number> = {
-  active: 0,
-  queued: 0,
-  paused: 0,
-  complete: 1,
-  error: 1,
+const STATUS_LABEL: Record<DownloadJobOut["status"], string> = {
+  active: "Downloading",
+  queued: "Queued",
+  paused: "Paused",
+  complete: "Complete",
+  error: "Error",
 };
 
 const STATUS_PILL: Record<DownloadJobOut["status"], string> = {
@@ -46,9 +59,34 @@ const STATUS_PILL: Record<DownloadJobOut["status"], string> = {
   error: "border-danger text-danger",
 };
 
-function basename(path: string): string {
+const STATUS_BAR: Record<DownloadJobOut["status"], string> = {
+  active: "bg-accent",
+  queued: "bg-muted",
+  paused: "bg-muted",
+  complete: "bg-success",
+  error: "bg-danger/40",
+};
+
+/** Speed-limit presets (KB/s). Derived active state: a preset is active
+ * only while the kbps field exactly equals its value, so manual edits
+ * clear the highlight with no separate state. */
+const SPEED_PRESETS = [
+  { value: "0", label: "Unlimited" },
+  { value: "2048", label: "2 MB/s" },
+  { value: "5120", label: "5 MB/s" },
+  { value: "10240", label: "10 MB/s" },
+] as const;
+
+function basename(path: string | null | undefined): string {
+  if (!path) return "";
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? path;
+}
+
+function folderBasename(path: string | null | undefined): string {
+  if (!path) return "";
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts.length > 1 ? parts[parts.length - 2] : "";
 }
 
 function jobPercent(job: DownloadJobOut): number | null {
@@ -63,12 +101,327 @@ function jobEta(job: DownloadJobOut): string | null {
   return `about ${formatDuration(remaining / job.download_speed_bps)} left`;
 }
 
+/** Server-resolved heading `{title_name} — {episode_code} {episode_name}`,
+ * trimmed sensibly; falls back to the filename basename when the payload
+ * carries no labels (pre-integration server / orphan jobs). */
+function serverHeading(job: DownloadJobOut): { heading: string; hasLabels: boolean } {
+  const titleName = job.title_name?.trim() ?? "";
+  const episodePart = [job.episode_code, job.episode_name]
+    .map((part) => part?.trim() ?? "")
+    .filter(Boolean)
+    .join(" ");
+  const heading = [titleName, episodePart].filter(Boolean).join(" — ");
+  if (heading) return { heading, hasLabels: true };
+  return { heading: basename(job.dest_path), hasLabels: false };
+}
+
+function finishedTime(job: DownloadJobOut): number {
+  const raw = job.updated_at || job.created_at;
+  const time = raw ? Date.parse(raw) : NaN;
+  return Number.isFinite(time) ? time : 0;
+}
+
+/** Filename stem (basename minus extension), trimmed + lowercased for
+ * redundancy compares. */
+function normalizedStem(name: string | null | undefined): string {
+  const base = basename(name ?? "");
+  const dot = base.lastIndexOf(".");
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  return stem.trim().toLowerCase();
+}
+
+/**
+ * Display-only Finished collapse (rows are untouched; Clear finished
+ * still deletes every finished row). Input must be sorted newest-first
+ * (finishedTime desc, then id desc): for an episode with any complete
+ * job, its error jobs are hidden; otherwise only the latest error job
+ * per episode shows. Complete jobs always show. Jobs with no episode
+ * show all (no collapse key to trust — dest_path/id grouping would
+ * invent identity the payload doesn't carry).
+ */
+function dedupeFinishedJobs(jobs: DownloadJobOut[]): DownloadJobOut[] {
+  const completeEpisodeIds = new Set<number>();
+  for (const job of jobs) {
+    if (job.status === "complete" && job.episode_id != null) {
+      completeEpisodeIds.add(job.episode_id);
+    }
+  }
+  const seenErrorEpisodes = new Set<number>();
+  return jobs.filter((job) => {
+    if (job.episode_id == null) return true;
+    if (job.status === "complete") return true;
+    // error job for a known episode
+    if (completeEpisodeIds.has(job.episode_id)) return false;
+    if (seenErrorEpisodes.has(job.episode_id)) return false;
+    seenErrorEpisodes.add(job.episode_id);
+    return true;
+  });
+}
+
+type PendingAction = "pause" | "resume" | "cancel" | "retry" | "play" | null;
+
+interface JobCardProps {
+  job: DownloadJobOut;
+  thumbSrc: string | null;
+  heading: string;
+  hasLabels: boolean;
+  busy: boolean;
+  pendingAction: PendingAction;
+  onPause: (job: DownloadJobOut) => void;
+  onResume: (job: DownloadJobOut) => void;
+  onCancel: (job: DownloadJobOut) => void;
+  onRetry: (job: DownloadJobOut) => void;
+  onPlay: (job: DownloadJobOut) => void;
+}
+
+function JobCard({
+  job,
+  thumbSrc,
+  heading,
+  hasLabels,
+  busy,
+  pendingAction,
+  onPause,
+  onResume,
+  onCancel,
+  onRetry,
+  onPlay,
+}: JobCardProps) {
+  const toast = useToast();
+  const [thumbError, setThumbError] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setThumbError(false);
+  }, [thumbSrc]);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const handleCopyPath = async () => {
+    if (!job.dest_path) return;
+    try {
+      await navigator.clipboard.writeText(job.dest_path);
+      setCopied(true);
+    } catch {
+      toast.error("Could not copy the file path.");
+    }
+  };
+
+  const percent = job.status === "complete" ? 100 : jobPercent(job);
+  const eta = job.status === "active" ? jobEta(job) : null;
+  const destBase = basename(job.dest_path);
+  const destFolder = folderBasename(job.dest_path);
+  // Suppress the muted filename line when it only repeats the heading:
+  // dest stem matches the episode name (lowercased, extension stripped),
+  // or the heading already ends with the dest stem.
+  const destStem = normalizedStem(destBase);
+  const episodeNameNorm = (job.episode_name ?? "").trim().toLowerCase();
+  const filenameRedundant =
+    destStem !== "" &&
+    (destStem === episodeNameNorm ||
+      destStem === normalizedStem(job.episode_name) ||
+      heading.trim().toLowerCase().endsWith(destStem));
+  const showFilename =
+    hasLabels && destBase !== "" && destBase !== heading && !filenameRedundant;
+  // "Season 01" folder meta is redundant with the S01.. episode code.
+  const showDestFolder =
+    destFolder !== "" && !/^Season \d+$/i.test(destFolder.trim());
+
+  const metaParts = [
+    job.status === "active" && job.download_speed_bps > 0
+      ? formatSpeed(job.download_speed_bps)
+      : null,
+    eta,
+    `${formatBytes(job.bytes_downloaded)}${
+      job.total_bytes != null ? ` of ${formatBytes(job.total_bytes)}` : ""
+    }`,
+    showDestFolder ? destFolder : null,
+  ].filter(Boolean);
+
+  return (
+    <li className="flex gap-3 rounded-lg border border-border bg-surface p-3 sm:gap-4 sm:p-4">
+      <div
+        aria-hidden="true"
+        className="aspect-video w-24 shrink-0 self-start overflow-hidden rounded-md bg-surface2 sm:w-28"
+      >
+        {thumbSrc && !thumbError ? (
+          <img
+            src={thumbSrc}
+            alt=""
+            loading="lazy"
+            onError={() => setThumbError(true)}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center">
+            <Film aria-hidden="true" className="size-6 text-muted" />
+          </div>
+        )}
+      </div>
+
+      <div className="min-w-0 flex-1 space-y-2">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <Link
+              to={`/title/${job.title_id}`}
+              className="block truncate text-sm font-medium text-text hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              title={heading}
+            >
+              {heading}
+            </Link>
+            {showFilename ? (
+              <p className="truncate text-xs text-muted" title={job.dest_path}>
+                {destBase}
+              </p>
+            ) : null}
+          </div>
+          <span
+            className={`shrink-0 rounded-full border bg-surface2 px-2.5 py-1 text-xs font-medium ${STATUS_PILL[job.status]}`}
+          >
+            {STATUS_LABEL[job.status]}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div
+            role="progressbar"
+            aria-label={`Download progress for ${heading}`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent == null ? undefined : Math.round(percent)}
+            aria-valuetext={
+              percent == null ? "Unknown progress" : `${Math.round(percent)}%`
+            }
+            className="h-2 flex-1 overflow-hidden rounded-full bg-surface2"
+          >
+            <div
+              className={`h-full rounded-full ${STATUS_BAR[job.status]} ${
+                percent == null
+                  ? "w-full animate-pulse opacity-60 motion-reduce:animate-none"
+                  : "transition-[width]"
+              }`}
+              style={percent == null ? undefined : { width: `${percent}%` }}
+            />
+          </div>
+          {percent != null ? (
+            <span className="w-10 shrink-0 text-right text-xs text-muted tabular-nums">
+              {Math.round(percent)}%
+            </span>
+          ) : null}
+        </div>
+
+        <p className="truncate text-xs text-muted" title={metaParts.join(" · ")}>
+          {metaParts.join(" · ")}
+        </p>
+
+        {job.error ? (
+          <p className="text-sm text-danger">{job.error}</p>
+        ) : null}
+
+        <div className="flex flex-wrap justify-end gap-2">
+          {job.status === "active" && (
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={pendingAction === "pause"}
+              disabled={busy}
+              onClick={() => onPause(job)}
+              icon={<Pause aria-hidden="true" className="size-3.5" />}
+            >
+              Pause
+            </Button>
+          )}
+          {job.status === "paused" && (
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={pendingAction === "resume"}
+              disabled={busy}
+              onClick={() => onResume(job)}
+              icon={<Play aria-hidden="true" className="size-3.5" />}
+            >
+              Resume
+            </Button>
+          )}
+          {(job.status === "queued" ||
+            job.status === "active" ||
+            job.status === "paused") && (
+            <Button
+              variant="ghost"
+              size="sm"
+              loading={pendingAction === "cancel"}
+              disabled={busy}
+              onClick={() => onCancel(job)}
+              icon={<X aria-hidden="true" className="size-3.5" />}
+            >
+              Cancel
+            </Button>
+          )}
+          {job.status === "error" && (
+            <Button
+              variant="danger"
+              size="sm"
+              loading={pendingAction === "retry"}
+              disabled={busy}
+              onClick={() => onRetry(job)}
+              icon={<RotateCcw aria-hidden="true" className="size-3.5" />}
+            >
+              Retry
+            </Button>
+          )}
+          {job.status === "complete" && job.episode_id != null && (
+            <Button
+              variant="primary"
+              size="sm"
+              loading={pendingAction === "play"}
+              disabled={busy}
+              onClick={() => onPlay(job)}
+              aria-label={`Play ${heading} in your player`}
+              icon={
+                <Play
+                  aria-hidden="true"
+                  className="size-4 shrink-0 fill-current"
+                />
+              }
+            >
+              {pendingAction === "play" ? "Starting…" : "Play"}
+            </Button>
+          )}
+          {(job.status === "complete" || job.status === "error") &&
+            job.dest_path && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => void handleCopyPath()}
+                aria-label={`Copy file path for ${heading}`}
+                title="Copy file path"
+                icon={
+                  copied ? (
+                    <Check aria-hidden="true" className="size-3.5 text-success" />
+                  ) : (
+                    <Copy aria-hidden="true" className="size-3.5" />
+                  )
+                }
+              />
+            )}
+        </div>
+      </div>
+    </li>
+  );
+}
+
 interface LimitsPanelProps {
   onError: (detail: string | null) => void;
 }
 
 function LimitsPanel({ onError }: LimitsPanelProps) {
   const limitsQuery = useDownloadLimits();
+  const statsQuery = useLibraryStats();
   const update = useUpdateDownloadLimits();
   const toast = useToast();
   const [kbps, setKbps] = useState("");
@@ -84,6 +437,11 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
       setConnections(String(limitsQuery.data.connections_per_file));
     }
   }, [limitsQuery.data]);
+
+  // Derived active preset: highlights only while the field exactly matches.
+  const activePreset = SPEED_PRESETS.some((preset) => preset.value === kbps)
+    ? kbps
+    : "";
 
   const handleSave = (event: React.FormEvent) => {
     event.preventDefault();
@@ -135,7 +493,9 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
   };
 
   const inputClass =
-    "mt-1 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
+    "mt-1 h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 sm:h-10";
+  const selectClass =
+    "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pr-10 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 sm:h-10";
   const labelClass = "block text-xs font-medium text-muted";
 
   return (
@@ -157,51 +517,77 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
           onRetry={() => void limitsQuery.refetch()}
         />
       ) : (
-        <div className="grid gap-4 sm:grid-cols-3">
-          <label className={labelClass}>
-            Overall speed limit (KB/s)
-            <input
-              type="number"
-              min={0}
-              step={1}
-              value={kbps}
-              onChange={(event) => setKbps(event.target.value)}
-              className={inputClass}
-            />
-            <span className="mt-1 block font-normal">
-              0 means Unlimited.
+        <>
+          <div className="space-y-2">
+            <span className="block text-xs font-medium text-muted">
+              Speed preset
             </span>
-          </label>
-          <label className={labelClass}>
-            Concurrent downloads
-            <select
-              value={concurrent}
-              onChange={(event) => setConcurrent(event.target.value)}
-              className={inputClass}
-            >
-              {[1, 2, 3, 4].map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className={labelClass}>
-            Connections per file
-            <select
-              value={connections}
-              onChange={(event) => setConnections(event.target.value)}
-              className={inputClass}
-            >
-              {Array.from({ length: 16 }, (_, i) => i + 1).map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-            <span className="mt-1 block font-normal">Range 1–16.</span>
-          </label>
-        </div>
+            <SegmentedControl
+              options={[...SPEED_PRESETS]}
+              value={activePreset}
+              onChange={(value) => setKbps(value)}
+              ariaLabel="Speed limit presets"
+              className="flex flex-wrap"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <label className={labelClass}>
+              Overall speed limit (KB/s)
+              <input
+                type="number"
+                min={0}
+                step={1}
+                value={kbps}
+                onChange={(event) => setKbps(event.target.value)}
+                className={inputClass}
+              />
+              <span className="mt-1 block font-normal">
+                0 means Unlimited.
+              </span>
+            </label>
+            <label className={labelClass}>
+              Concurrent downloads
+              <span className="relative mt-1 block">
+                <select
+                  value={concurrent}
+                  onChange={(event) => setConcurrent(event.target.value)}
+                  className={selectClass}
+                >
+                  {[1, 2, 3, 4].map((value) => (
+                    <option key={value} value={value}>
+                      {value}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted"
+                />
+              </span>
+            </label>
+            <label className={labelClass}>
+              Connections per file
+              <span className="relative mt-1 block">
+                <select
+                  value={connections}
+                  onChange={(event) => setConnections(event.target.value)}
+                  className={selectClass}
+                >
+                  {Array.from({ length: 16 }, (_, i) => i + 1).map((value) => (
+                    <option key={value} value={value}>
+                      {value}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted"
+                />
+              </span>
+              <span className="mt-1 block font-normal">Range 1–16.</span>
+            </label>
+          </div>
+        </>
       )}
 
       {validation ? (
@@ -215,111 +601,179 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
         </p>
       ) : null}
 
-      <button
-        type="submit"
-        disabled={update.isPending || limitsQuery.isPending}
-        className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        {update.isPending ? "Saving..." : "Save limits"}
-      </button>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          type="submit"
+          variant="primary"
+          loading={update.isPending}
+          disabled={update.isPending || limitsQuery.isPending}
+        >
+          {update.isPending ? "Saving..." : "Save limits"}
+        </Button>
+        {statsQuery.data ? (
+          <p className="text-xs text-muted">
+            Free space: {formatBytes(statsQuery.data.free_bytes)}
+          </p>
+        ) : null}
+      </div>
     </form>
+  );
+}
+
+function SectionHeading({ title, count }: { title: string; count: number }) {
+  return (
+    <h2 className="text-lg font-semibold text-text">
+      {title} <span className="font-normal text-muted">· {count}</span>
+    </h2>
   );
 }
 
 export function DownloadsPage() {
   const queryClient = useQueryClient();
-  const downloadsQuery = useDownloads();
+  const toast = useToast();
+  const { jobs: liveJobs, isPending, loadError } = useLiveJobs();
   const statsQuery = useLibraryStats();
   const titlesQuery = useTitles();
-  const [liveJobs, setLiveJobs] = useState<DownloadJobOut[] | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [busyJobId, setBusyJobId] = useState<number | null>(null);
+  const pauseJob = usePauseJob();
+  const resumeJob = useResumeJob();
+  const cancelJob = useCancelJob();
+  const retryJob = useRetryJob();
+  const openEpisode = useOpenEpisodeJob();
+  const clearFinished = useClearFinished();
 
-  useEffect(() => {
-    const unsubscribe = subscribeDownloads((jobs) => {
-      setLiveJobs(jobs);
-    });
-    return unsubscribe;
-  }, []);
+  const handleControlError = (error: Error) =>
+    setActionError(
+      error instanceof ApiError
+        ? error.detail
+        : error.message || "Download action failed.",
+    );
 
-  const controlMutation = useMutation({
-    mutationFn: ({ jobId, action }: { jobId: number; action: string }) =>
-      api<DownloadJobOut>(`/api/downloads/${jobId}/${action}`, {
-        method: "POST",
-      }),
-    onMutate: ({ jobId }) => setBusyJobId(jobId),
-    onSuccess: () => {
-      setLiveJobs(null);
-      void queryClient.invalidateQueries({ queryKey: ["downloads"] });
-      void queryClient.invalidateQueries({ queryKey: ["title"] });
-      void queryClient.invalidateQueries({ queryKey: ["home"] });
-    },
-    onError: (error) =>
-      setActionError(
-        error instanceof ApiError
-          ? error.detail
-          : error instanceof Error
-            ? error.message
-            : "Download action failed.",
-      ),
-    onSettled: () => setBusyJobId(null),
-  });
+  const pendingActionFor = (job: DownloadJobOut): PendingAction => {
+    if (pauseJob.isPending && pauseJob.variables === job.id) return "pause";
+    if (resumeJob.isPending && resumeJob.variables === job.id) return "resume";
+    if (cancelJob.isPending && cancelJob.variables === job.id) return "cancel";
+    if (retryJob.isPending && retryJob.variables === job.id) return "retry";
+    if (
+      openEpisode.isPending &&
+      job.episode_id != null &&
+      openEpisode.variables === job.episode_id
+    ) {
+      return "play";
+    }
+    return null;
+  };
 
-  const jobs = useMemo(() => {
-    const source = liveJobs ?? downloadsQuery.data ?? [];
-    return [...source].sort((a, b) => {
-      const rank = STATUS_RANK[a.status] - STATUS_RANK[b.status];
-      if (rank !== 0) return rank;
-      if (STATUS_RANK[a.status] === 0) return a.id - b.id;
-      return b.id - a.id;
-    });
-  }, [liveJobs, downloadsQuery.data]);
+  const downloadingJobs = useMemo(
+    () =>
+      liveJobs
+        .filter((job) => job.status === "active" || job.status === "paused")
+        .sort((a, b) => a.id - b.id),
+    [liveJobs],
+  );
+  const queuedJobs = useMemo(
+    () =>
+      liveJobs
+        .filter((job) => job.status === "queued")
+        .sort((a, b) => a.id - b.id),
+    [liveJobs],
+  );
+  const finishedJobs = useMemo(
+    () =>
+      liveJobs
+        .filter(
+          (job) => job.status === "complete" || job.status === "error",
+        )
+        .sort((a, b) => {
+          const diff = finishedTime(b) - finishedTime(a);
+          return diff !== 0 ? diff : b.id - a.id;
+        }),
+    [liveJobs],
+  );
+  // Display collapse only — raw finishedJobs still drives Clear finished.
+  const displayedFinishedJobs = useMemo(
+    () => dedupeFinishedJobs(finishedJobs),
+    [finishedJobs],
+  );
 
-  const titleNames = useMemo(() => {
-    const map = new Map<number, string>();
-    for (const title of titlesQuery.data ?? []) map.set(title.id, title.name);
+  const titlePosterById = useMemo(() => {
+    const map = new Map<number, string | null>();
+    for (const title of titlesQuery.data ?? []) {
+      map.set(title.id, posterUrl(title));
+    }
     return map;
   }, [titlesQuery.data]);
 
-  const cachedEpisodeFor = (job: DownloadJobOut) => {
-    if (job.episode_id == null) return null;
-    const cached = queryClient.getQueryData<TitleDetailOut>(
-      titleQueryKey(job.title_id),
+  const thumbSrcFor = (job: DownloadJobOut): string | null => {
+    // Server-resolved thumb (episode thumb ?? title poster ?? null) wins
+    // whenever the field is present — including explicit null. The cache
+    // lookup below is only a transition fallback for payloads that
+    // predate the field (absent/undefined).
+    if (job.thumb_relpath !== undefined) {
+      return artworkUrl(job.thumb_relpath);
+    }
+    if (job.episode_id != null) {
+      const cached = queryClient.getQueryData<TitleDetailOut>(
+        titleQueryKey(job.title_id),
+      );
+      const episode = cached?.episodes.find((e) => e.id === job.episode_id);
+      const thumb = artworkUrl(episode?.thumb_relpath);
+      if (thumb) return thumb;
+    }
+    return titlePosterById.get(job.title_id) ?? null;
+  };
+
+  const handlePlay = (job: DownloadJobOut) => {
+    if (job.episode_id == null) return;
+    openEpisode.mutate(job.episode_id, {
+      onError: (error) =>
+        toast.error(
+          error instanceof ApiError
+            ? error.detail
+            : error.message || "Could not play this episode.",
+        ),
+    });
+  };
+
+  const handleClearFinished = () => {
+    setActionError(null);
+    clearFinished.mutate(undefined, {
+      onSuccess: (result) => {
+        const deleted = result.deleted ?? 0;
+        toast.success(
+          `Cleared ${deleted} finished job${deleted === 1 ? "" : "s"}`,
+        );
+      },
+      onError: handleControlError,
+    });
+  };
+
+  const renderJob = (job: DownloadJobOut) => {
+    const { heading, hasLabels } = serverHeading(job);
+    const pendingAction = pendingActionFor(job);
+    return (
+      <JobCard
+        key={job.id}
+        job={job}
+        thumbSrc={thumbSrcFor(job)}
+        heading={heading}
+        hasLabels={hasLabels}
+        busy={pendingAction !== null}
+        pendingAction={pendingAction}
+        onPause={(j) => pauseJob.mutate(j.id, { onError: handleControlError })}
+        onResume={(j) =>
+          resumeJob.mutate(j.id, { onError: handleControlError })
+        }
+        onCancel={(j) =>
+          cancelJob.mutate(j.id, { onError: handleControlError })
+        }
+        onRetry={(j) => retryJob.mutate(j.id, { onError: handleControlError })}
+        onPlay={handlePlay}
+      />
     );
-    return cached?.episodes.find((e) => e.id === job.episode_id) ?? null;
   };
 
-  const episodeLabelFor = (job: DownloadJobOut): string => {
-    const episode = cachedEpisodeFor(job);
-    if (episode) {
-      const code = episodeCode(episode);
-      const name = episode.name || episode.filename || "";
-      return [code, name].filter(Boolean).join(" · ");
-    }
-    return basename(job.dest_path);
-  };
-
-  const friendlyLabelFor = (job: DownloadJobOut, titleName: string): string => {
-    const episode = cachedEpisodeFor(job);
-    if (episode) {
-      const code = episodeCode(episode);
-      const name = episode.name || "";
-      const suffix = [code, name].filter(Boolean).join(" ");
-      return suffix ? `${titleName} — ${suffix}` : titleName;
-    }
-    return titleName;
-  };
-
-  const showDestFor = (job: DownloadJobOut, friendlyLabel: string): boolean => {
-    const dest = basename(job.dest_path);
-    if (!dest) return false;
-    const episode = cachedEpisodeFor(job);
-    if (episode?.filename && dest === episode.filename) return false;
-    if (friendlyLabel.includes(dest)) return false;
-    return true;
-  };
-
-  if (downloadsQuery.isPending && liveJobs == null) {
+  if (isPending) {
     return (
       <section aria-busy="true" aria-label="Loading downloads" className="space-y-4">
         <Skeleton className="h-7 w-40" />
@@ -331,29 +785,70 @@ export function DownloadsPage() {
     );
   }
 
-  if (downloadsQuery.isError && liveJobs == null) {
+  if (loadError) {
     return (
       <div className="space-y-6">
         <ErrorState
-          message={downloadsQuery.error.message || "Could not load downloads."}
-          onRetry={() => void downloadsQuery.refetch()}
+          message={loadError.message || "Could not load downloads."}
+          onRetry={() =>
+            void queryClient.invalidateQueries({ queryKey: ["downloads"] })
+          }
         />
         <LimitsPanel onError={setActionError} />
       </div>
     );
   }
 
+  const stats = statsQuery.data;
+  const usagePercent = stats
+    ? (() => {
+        const denom =
+          stats.total_bytes - stats.free_bytes + stats.library_bytes;
+        return denom > 0
+          ? Math.min(100, (stats.library_bytes / denom) * 100)
+          : 0;
+      })()
+    : 0;
+  const isEmpty =
+    downloadingJobs.length === 0 &&
+    queuedJobs.length === 0 &&
+    finishedJobs.length === 0;
+
   return (
     <section className="space-y-6">
-      <h1 className="text-xl font-semibold text-text">Downloads</h1>
-
-      <LimitsPanel onError={setActionError} />
-
-      {statsQuery.data ? (
-        <p className="text-xs text-muted">
-          Free space: {formatBytes(statsQuery.data.free_bytes)}
-        </p>
-      ) : null}
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-lg font-semibold text-text">Downloads</h1>
+          {finishedJobs.length > 0 ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              loading={clearFinished.isPending}
+              disabled={clearFinished.isPending}
+              onClick={handleClearFinished}
+            >
+              Clear finished
+            </Button>
+          ) : null}
+        </div>
+        {stats ? (
+          <>
+            <p className="text-xs text-muted">
+              {formatBytes(stats.library_bytes)} in library ·{" "}
+              {formatBytes(stats.free_bytes)} free
+            </p>
+            <div
+              aria-hidden="true"
+              className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-surface2"
+            >
+              <div
+                className="h-full rounded-full bg-accent"
+                style={{ width: `${usagePercent}%` }}
+              />
+            </div>
+          </>
+        ) : null}
+      </div>
 
       {actionError ? (
         <div
@@ -365,139 +860,47 @@ export function DownloadsPage() {
         </div>
       ) : null}
 
-      {jobs.length === 0 ? (
-        <EmptyState
-          title="No downloads yet"
-          message="Downloads you start will appear here."
-        />
+      {isEmpty ? (
+        <>
+          <EmptyState
+            title="No downloads yet"
+            message="Downloads you start will appear here."
+          />
+          <LimitsPanel onError={setActionError} />
+        </>
       ) : (
-        <ul className="space-y-3">
-          {jobs.map((job) => {
-            const percent = jobPercent(job);
-            const eta = jobEta(job);
-            const titleName = titleNames.get(job.title_id) ?? `Title #${job.title_id}`;
-            const friendlyLabel = friendlyLabelFor(job, titleName);
-            const destBase = basename(job.dest_path);
-            const showDest = showDestFor(job, friendlyLabel);
-            const metaLine = [
-              `${formatBytes(job.bytes_downloaded)} downloaded${
-                job.total_bytes != null
-                  ? ` of ${formatBytes(job.total_bytes)}`
-                  : " · total size unknown"
-              }`,
-              percent != null && job.status !== "complete"
-                ? `${Math.round(percent)}%`
-                : null,
-              job.download_speed_bps > 0
-                ? formatSpeed(job.download_speed_bps)
-                : null,
-              eta,
-            ]
-              .filter(Boolean)
-              .join(" · ");
-            const busy = busyJobId === job.id;
-            const buttonClass =
-              "inline-flex items-center gap-1.5 rounded-md border border-border bg-surface2 px-2.5 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
-            return (
-              <li
-                key={job.id}
-                className="space-y-3 rounded-lg border border-border bg-surface p-4"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <Link
-                      to={`/title/${job.title_id}`}
-                      className="block truncate text-sm font-medium text-text hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                      title={friendlyLabel}
-                    >
-                      {friendlyLabel}
-                    </Link>
-                    {showDest ? (
-                      <p className="truncate text-xs text-muted" title={job.dest_path}>
-                        {destBase}
-                      </p>
-                    ) : null}
-                  </div>
-                  <span
-                    className={`rounded-full border bg-surface2 px-2.5 py-1 text-xs font-medium capitalize ${STATUS_PILL[job.status]}`}
-                  >
-                    {job.status}
-                  </span>
-                </div>
+        <>
+          {downloadingJobs.length > 0 ? (
+            <section aria-label="Downloading" className="space-y-3">
+              <SectionHeading
+                title="Downloading"
+                count={downloadingJobs.length}
+              />
+              <ul className="space-y-3">{downloadingJobs.map(renderJob)}</ul>
+            </section>
+          ) : null}
 
-                <ProgressBar
-                  percent={job.status === "complete" ? 100 : percent}
-                  label={`Download progress for ${episodeLabelFor(job)}`}
-                />
+          {queuedJobs.length > 0 ? (
+            <section aria-label="Queued" className="space-y-3">
+              <SectionHeading title="Queued" count={queuedJobs.length} />
+              <ul className="space-y-3">{queuedJobs.map(renderJob)}</ul>
+            </section>
+          ) : null}
 
-                <p className="truncate text-xs text-muted" title={metaLine}>
-                  {metaLine}
-                </p>
+          {displayedFinishedJobs.length > 0 ? (
+            <section aria-label="Finished" className="space-y-3">
+              <SectionHeading
+                title="Finished"
+                count={displayedFinishedJobs.length}
+              />
+              <ul className="space-y-3">
+                {displayedFinishedJobs.map(renderJob)}
+              </ul>
+            </section>
+          ) : null}
 
-                {job.error ? (
-                  <p className="text-sm text-danger">{job.error}</p>
-                ) : null}
-
-                <div className="flex flex-wrap gap-2">
-                  {(job.status === "active" || job.status === "queued") && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        controlMutation.mutate({ jobId: job.id, action: "pause" })
-                      }
-                      className={buttonClass}
-                    >
-                      <Pause aria-hidden="true" className="size-3.5" />
-                      Pause
-                    </button>
-                  )}
-                  {job.status === "paused" && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        controlMutation.mutate({ jobId: job.id, action: "resume" })
-                      }
-                      className={buttonClass}
-                    >
-                      <Play aria-hidden="true" className="size-3.5" />
-                      Resume
-                    </button>
-                  )}
-                  {(job.status === "queued" ||
-                    job.status === "active" ||
-                    job.status === "paused") && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        controlMutation.mutate({ jobId: job.id, action: "cancel" })
-                      }
-                      className={buttonClass}
-                    >
-                      <X aria-hidden="true" className="size-3.5" />
-                      Cancel
-                    </button>
-                  )}
-                  {job.status === "error" && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        controlMutation.mutate({ jobId: job.id, action: "retry" })
-                      }
-                      className={buttonClass}
-                    >
-                      <RotateCcw aria-hidden="true" className="size-3.5" />
-                      Retry
-                    </button>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+          <LimitsPanel onError={setActionError} />
+        </>
       )}
     </section>
   );

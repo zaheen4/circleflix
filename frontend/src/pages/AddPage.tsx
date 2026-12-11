@@ -20,7 +20,9 @@ import {
   type ResolveOut,
 } from "../api/client";
 import { useAddTitle, usePostSearch, useResolveSource } from "../api/hooks";
+import { Button } from "../components/Button";
 import { ErrorState } from "../components/ErrorState";
+import { SegmentedControl } from "../components/SegmentedControl";
 import { useToast } from "../components/Toast";
 import { Skeleton } from "../components/Skeleton";
 import { formatBytes } from "../lib/format";
@@ -77,10 +79,12 @@ function SearchResultRow({
 }) {
   return (
     <li>
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="sm"
         onClick={() => onPick(post)}
-        className="flex w-full items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-left transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
+        className="w-full justify-start gap-3 border border-border bg-surface py-2 text-left hover:bg-surface2"
       >
         <ThumbImage post={post} />
         <span className="min-w-0 flex-1">
@@ -97,7 +101,7 @@ function SearchResultRow({
             </span>
           ) : null}
         </span>
-      </button>
+      </Button>
     </li>
   );
 }
@@ -350,33 +354,15 @@ export function AddPage() {
         </p>
       </div>
 
-      <div
-        role="tablist"
-        aria-label="Add source"
-        className="inline-flex rounded-md border border-border bg-surface p-1"
-      >
-        {(
-          [
-            ["search", "Search CircleFTP"],
-            ["url", "Paste URL"],
-          ] as const
-        ).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            role="tab"
-            aria-selected={tab === value}
-            onClick={() => setTab(value)}
-            className={
-              tab === value
-                ? "rounded-md bg-surface2 px-3 py-1.5 text-sm font-medium text-text focus-visible:outline-2 focus-visible:outline-accent"
-                : "rounded-md px-3 py-1.5 text-sm font-medium text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
-            }
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        ariaLabel="Add source"
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: "search", label: "Search CircleFTP" },
+          { value: "url", label: "Paste URL" },
+        ]}
+      />
 
       {tab === "search" ? (
         <div className="space-y-3">
@@ -434,24 +420,24 @@ export function AddPage() {
                 ))}
               </ul>
               {allResults.length > 12 ? (
-                <button
+                <Button
                   type="button"
+                  variant="secondary"
+                  size="sm"
                   onClick={() => setShowAllResults((value) => !value)}
                   aria-expanded={showAllResults}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-2 text-sm font-medium text-text transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                >
-                  {showAllResults ? (
-                    <>
+                  icon={
+                    showAllResults ? (
                       <ChevronUp aria-hidden="true" className="size-4" />
-                      Show fewer results
-                    </>
-                  ) : (
-                    <>
+                    ) : (
                       <ChevronDown aria-hidden="true" className="size-4" />
-                      Show all {allResults.length} results
-                    </>
-                  )}
-                </button>
+                    )
+                  }
+                >
+                  {showAllResults
+                    ? "Show fewer results"
+                    : `Show all ${allResults.length} results`}
+                </Button>
               ) : null}
             </>
           ) : null}
@@ -471,18 +457,15 @@ export function AddPage() {
             className="w-full rounded-md border border-border bg-surface px-3 py-2.5 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
           />
         </label>
-        <button
+        <Button
           type="submit"
-          disabled={resolveSource.isPending || url.trim() === ""}
-          className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+          variant="primary"
+          loading={resolveSource.isPending}
+          disabled={url.trim() === ""}
+          icon={<Search aria-hidden="true" className="size-4" />}
         >
-          {resolveSource.isPending ? (
-            <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-          ) : (
-            <Search aria-hidden="true" className="size-4" />
-          )}
           {resolveSource.isPending ? "Resolving…" : "Resolve"}
-        </button>
+        </Button>
       </form>
       ) : null}
 
@@ -667,35 +650,28 @@ export function AddPage() {
           ) : null}
 
           <div className="flex flex-wrap items-center gap-3">
-            <button
+            <Button
               type="button"
+              variant="primary"
+              loading={addTitle.isPending}
+              disabled={preview.episode_count === 0 || qualityIndex < -1}
               onClick={handleAdd}
-              disabled={
-                addTitle.isPending ||
-                preview.episode_count === 0 ||
-                qualityIndex < -1
-              }
-              className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+              icon={<Plus aria-hidden="true" className="size-4" />}
             >
-              {addTitle.isPending ? (
-                <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-              ) : (
-                <Plus aria-hidden="true" className="size-4" />
-              )}
               {addTitle.isPending ? "Adding…" : "Add to library"}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="secondary"
               onClick={() => {
                 setPreview(null);
                 setSelectedPost(null);
                 setAddError(null);
                 setQualityIndex(-1);
               }}
-              className="rounded-md border border-border bg-surface2 px-4 py-2.5 text-sm font-medium text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               Start over
-            </button>
+            </Button>
           </div>
         </div>
         ) : null}
@@ -733,14 +709,15 @@ export function AddPage() {
                   </p>
                 ) : null}
               </div>
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 onClick={handleCloseModal}
                 aria-label="Close preview"
-                className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface2 hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                <X aria-hidden="true" className="size-5" />
-              </button>
+                className="min-w-11 shrink-0"
+                icon={<X aria-hidden="true" className="size-5" />}
+              />
             </div>
 
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
@@ -775,14 +752,14 @@ export function AddPage() {
                     <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
                     <span>{resolveError}</span>
                   </div>
-                  <button
+                  <Button
                     type="button"
+                    variant="secondary"
                     onClick={handleRetryResolve}
                     disabled={resolveSource.isPending}
-                    className="min-h-11 rounded-md border border-border bg-surface2 px-4 py-2 text-sm font-medium text-text transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Retry
-                  </button>
+                  </Button>
                 </div>
               ) : preview ? (
                 <div className="space-y-4">
@@ -955,31 +932,25 @@ export function AddPage() {
             </div>
 
             <div className="flex shrink-0 items-center justify-end gap-3 border-t border-border bg-surface px-5 py-3">
-              <button
+              <Button
                 type="button"
+                variant="secondary"
                 onClick={handleCloseModal}
-                className="min-h-11 rounded-md border border-border bg-surface2 px-4 py-2 text-sm font-medium text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="primary"
+                loading={addTitle.isPending}
                 onClick={handleAdd}
                 disabled={
-                  !preview ||
-                  addTitle.isPending ||
-                  modalResolving ||
-                  preview.episode_count === 0
+                  !preview || modalResolving || preview.episode_count === 0
                 }
-                className="inline-flex min-h-11 items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+                icon={<Check aria-hidden="true" className="size-4" />}
               >
-                {addTitle.isPending ? (
-                  <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-                ) : (
-                  <Check aria-hidden="true" className="size-4" />
-                )}
                 {addTitle.isPending ? "Adding…" : "Add to library"}
-              </button>
+              </Button>
             </div>
           </div>
         ) : null}

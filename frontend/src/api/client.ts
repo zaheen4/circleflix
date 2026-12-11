@@ -101,6 +101,23 @@ export interface DownloadJobOut {
   error: string | null;
   created_at: string;
   updated_at: string;
+  // Downloads-v2 server-resolved display labels (backend Task 2); optional
+  // so the UI tolerates the pre-integration server, which omits them.
+  title_name?: string | null;
+  episode_code?: string | null;
+  episode_name?: string | null;
+  // Server-resolved artwork (episode thumb ?? title poster ?? null);
+  // absent only on a pre-integration server payload (transition fallback).
+  thumb_relpath?: string | null;
+}
+
+/** POST /api/downloads/clear-finished outcome (Downloads v2). */
+export interface ClearFinishedOut {
+  deleted: number;
+}
+
+export interface ClearFinishedRequest {
+  statuses?: DownloadJobStatus[];
 }
 
 export interface DownloadLimitsOut {

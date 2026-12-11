@@ -1,9 +1,22 @@
-import { ChevronRight, Film, Folder, FolderOpen, Plus } from "lucide-react";
+import {
+  AppWindow,
+  ChevronRight,
+  Film,
+  Folder,
+  FolderOpen,
+  Gamepad2,
+  Music,
+  Plus,
+  Sparkles,
+  Tv,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { ApiError, type IndexRootOut } from "../api/client";
 import { useIndexRoots, useListFolder } from "../api/hooks";
+import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { Skeleton } from "../components/Skeleton";
@@ -35,6 +48,17 @@ const VIDEO_EXTENSION_RE =
 
 function isSeasonLikeFolder(name: string): boolean {
   return /season\s*\d+/i.test(name) || /^S\d{1,2}([ ._-]|$)/i.test(name);
+}
+
+function groupIcon(group: string): LucideIcon {
+  const keyword = group.toLowerCase();
+  if (keyword.includes("anime")) return Sparkles;
+  if (keyword.includes("movie")) return Film;
+  if (keyword.includes("tv")) return Tv;
+  if (keyword.includes("game")) return Gamepad2;
+  if (keyword.includes("software")) return AppWindow;
+  if (keyword.includes("music") || keyword.includes("audio")) return Music;
+  return Folder;
 }
 
 interface Crumb {
@@ -176,7 +200,7 @@ export function BrowsePage() {
                     ) : (
                       <Link
                         to={browseHref(crumb.url)}
-                        className="max-w-48 truncate text-muted hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:max-w-none"
+                        className="inline-flex min-h-11 max-w-48 items-center truncate text-muted hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-0 sm:max-w-none"
                       >
                         {crumb.label}
                       </Link>
@@ -190,13 +214,14 @@ export function BrowsePage() {
             </p>
           </div>
           {canAddFolder ? (
-            <Link
+            <Button
+              variant="primary"
               to={`/add?url=${encodeURIComponent(currentUrl)}`}
-              className="inline-flex shrink-0 items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="shrink-0"
+              icon={<Plus aria-hidden="true" className="size-4" />}
             >
-              <Plus aria-hidden="true" className="size-4" />
               Add this folder
-            </Link>
+            </Button>
           ) : !folderQuery.isPending && !folderQuery.isError ? (
             <p className="shrink-0 text-sm text-muted">
               Open a title folder to add it to your library.
@@ -231,7 +256,7 @@ export function BrowsePage() {
                 <li key={entry.url}>
                   <Link
                     to={browseHref(entry.url)}
-                    className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
+                    className="flex min-h-11 items-center gap-3 px-3 py-2.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent sm:min-h-0"
                   >
                     <Folder aria-hidden="true" className="size-4 shrink-0 text-accent" />
                     <span className="min-w-0 flex-1 truncate text-sm text-text" title={entry.name}>
@@ -240,7 +265,7 @@ export function BrowsePage() {
                   </Link>
                 </li>
               ) : (
-                <li key={entry.url} className="flex items-center gap-3 px-3 py-2.5">
+                <li key={entry.url} className="flex min-h-11 items-center gap-3 px-3 py-2.5 sm:min-h-0">
                   <Film aria-hidden="true" className="size-4 shrink-0 text-muted" />
                   <span className="min-w-0 flex-1 truncate text-sm text-text" title={entry.name}>
                     {entry.name}
@@ -298,20 +323,25 @@ export function BrowsePage() {
               {group}
             </h2>
             <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
-              {roots.map((root) => (
-                <li key={root.url}>
-                  <Link
-                    to={browseHref(root.url)}
-                    className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
-                  >
-                    <FolderOpen aria-hidden="true" className="size-4 shrink-0 text-accent" />
-                    <span className="min-w-0 flex-1 truncate text-sm text-text" title={root.name}>
-                      {root.name}
-                    </span>
-                    <span className="shrink-0 text-xs text-muted">{hostOf(root.url)}</span>
-                  </Link>
-                </li>
-              ))}
+              {roots.map((root) => {
+                const GroupIcon = groupIcon(group);
+                return (
+                  <li key={root.url}>
+                    <Link
+                      to={browseHref(root.url)}
+                      className="flex min-h-11 items-center gap-3 px-3 py-2.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent sm:min-h-0"
+                    >
+                      <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-surface2 text-accent">
+                        <GroupIcon aria-hidden="true" className="size-4" />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-sm text-text" title={root.name}>
+                        {root.name}
+                      </span>
+                      <span className="shrink-0 text-xs text-muted">{hostOf(root.url)}</span>
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
           </div>
         ))

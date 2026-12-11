@@ -2,6 +2,7 @@ import { Download } from "lucide-react";
 
 import { ApiError } from "../api/client";
 import { useEnqueueDownloads } from "../api/hooks";
+import { Button } from "./Button";
 import { useToast } from "./Toast";
 
 interface DownloadButtonProps {
@@ -13,7 +14,7 @@ interface DownloadButtonProps {
   /** Called after a successful enqueue with the created job count. */
   onSuccess?: (jobCount: number) => void;
   variant?: "primary" | "secondary";
-  /** Smaller padding/text/gap so the label fits the fixed episode-row action slot. */
+  /** Smaller padding/text/gap for dense rows. */
   compact?: boolean;
   className?: string;
 }
@@ -53,26 +54,19 @@ export function DownloadButton({
   };
 
   return (
-    <button
-      type="button"
+    <Button
+      variant={variant}
+      size={compact ? "sm" : "md"}
+      loading={enqueue.isPending}
       onClick={handleClick}
       disabled={isDisabled}
       title={label}
-      className={`inline-flex max-w-full items-center rounded-md font-medium transition duration-200 ease-out active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50 ${
-        compact ? "gap-1.5 px-2 py-2 text-xs" : "gap-2 px-3 py-2 text-sm"
-      } ${
-        variant === "primary"
-          ? "bg-accent text-bg hover:opacity-90"
-          : "border border-border bg-surface2 text-text hover:bg-surface"
-      } ${className}`}
+      icon={<Download aria-hidden="true" className="size-4 shrink-0" />}
+      className={`max-w-full ${className}`}
     >
-      <Download
-        aria-hidden="true"
-        className={`size-4 shrink-0 ${enqueue.isPending ? "animate-pulse" : ""}`}
-      />
-      <span className="min-w-0 truncate">
+      <span className="min-w-0 text-center">
         {enqueue.isPending ? "Starting..." : label}
       </span>
-    </button>
+    </Button>
   );
 }

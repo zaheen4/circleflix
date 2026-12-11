@@ -1,18 +1,29 @@
-import { FolderOpen, Loader2, Plus, Search } from "lucide-react";
+import { Pause, Play, Plus, Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { ApiError, api, type ContinueWatchingOut, type TitleKind } from "../api/client";
+import {
+  ApiError,
+  api,
+  type ContinueWatchingOut,
+  type DownloadJobOut,
+  type TitleKind,
+} from "../api/client";
 import {
   useHome,
   useLibraryStats,
+  usePauseJob,
+  useResumeJob,
   useTitles,
   type TitleFilter,
   type TitleSort,
 } from "../api/hooks";
+import { useLiveJobs } from "../api/liveJobs";
+import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { PosterArtwork, PosterCard } from "../components/PosterCard";
+import { SegmentedControl } from "../components/SegmentedControl";
 import { Skeleton } from "../components/Skeleton";
 import { useToast } from "../components/Toast";
 import {
@@ -21,6 +32,7 @@ import {
   episodeDisplayName,
   formatBytes,
   formatResumeAt,
+  formatSpeed,
 } from "../lib/format";
 
 type KindFilter = "all" | TitleKind;
@@ -80,16 +92,16 @@ function useOpenEpisode(entry: ContinueWatchingOut) {
       try {
         await navigator.clipboard.writeText(result.path);
       } catch {
-        // Clipboard may be unavailable; opening on the host still succeeded.
+        // Clipboard may be unavailable; playback on the host still succeeded.
       }
-      toast.success(`Opened ${entry.title.name} on this machine`);
+      toast.success(`Playing ${entry.title.name} in your player`);
     } catch (error) {
       const message =
         error instanceof ApiError
           ? error.detail
           : error instanceof Error
             ? error.message
-            : "Could not open this episode.";
+            : "Could not play this episode.";
       setOpenError(message);
       toast.error(message);
     } finally {
@@ -98,6 +110,65 @@ function useOpenEpisode(entry: ContinueWatchingOut) {
   };
 
   return { opening, openError, handleOpen };
+}
+
+/** Latest queued/active/paused job for an entry's episode (live-jobs SSE),
+ * plus pause/resume handlers with toasts for billboard + banner rows. */
+function useEpisodeDownloadJob(entry: ContinueWatchingOut) {
+  const { byEpisodeId } = useLiveJobs();
+  const pauseJob = usePauseJob();
+  const resumeJob = useResumeJob();
+  const toast = useToast();
+  const job = byEpisodeId.get(entry.episode.id) ?? null;
+  const dlJob =
+    job &&
+    (job.status === "active" || job.status === "queued" || job.status === "paused")
+      ? job
+      : null;
+
+  const handleControlError = (error: Error) =>
+    toast.error(
+      error instanceof ApiError
+        ? error.detail
+        : error.message || "Download action failed.",
+    );
+
+  const handlePause = () => {
+    if (!dlJob) return;
+    pauseJob.mutate(dlJob.id, {
+      onSuccess: () => toast.success(`Paused download of ${entry.title.name}`),
+      onError: handleControlError,
+    });
+  };
+
+  const handleResume = () => {
+    if (!dlJob) return;
+    resumeJob.mutate(dlJob.id, {
+      onSuccess: () => toast.success(`Resumed download of ${entry.title.name}`),
+      onError: handleControlError,
+    });
+  };
+
+  return { dlJob, pauseJob, resumeJob, handlePause, handleResume };
+}
+
+function downloadPercent(job: DownloadJobOut): number | null {
+  if (job.total_bytes == null || job.total_bytes <= 0) return null;
+  return Math.min(100, Math.round((job.bytes_downloaded / job.total_bytes) * 100));
+}
+
+/** Status line for a queued/active/paused job on billboard + banner rows. */
+function downloadStatusLine(job: DownloadJobOut): string {
+  if (job.status === "queued") return "Queued for download";
+  const pct = downloadPercent(job);
+  if (job.status === "paused") {
+    return pct != null ? `Paused · ${pct}%` : "Paused";
+  }
+  const parts = [
+    pct != null ? `Downloading · ${pct}%` : "Downloading",
+    job.download_speed_bps > 0 ? formatSpeed(job.download_speed_bps) : null,
+  ].filter(Boolean);
+  return parts.join(" · ");
 }
 
 function billboardHref(entry: ContinueWatchingOut): string {
@@ -131,6 +202,10 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
       : null;
 
   const { opening, openError, handleOpen } = useOpenEpisode(entry);
+  const { dlJob, pauseJob, resumeJob, handlePause, handleResume } =
+    useEpisodeDownloadJob(entry);
+  const dlPct = dlJob ? downloadPercent(dlJob) : null;
+  const dlStatus = dlJob ? downloadStatusLine(dlJob) : null;
 
   return (
     <div className="group relative overflow-hidden rounded-xl border border-border bg-surface">
@@ -162,7 +237,35 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
           <p className="truncate text-sm text-text/90" title={episodeLine}>
             {episodeLine}
           </p>
-          {clampedFraction != null ? (
+          {dlJob ? (
+            <p className="truncate text-xs text-text/80">{dlStatus}</p>
+          ) : clampedFraction == null ? (
+            <p className="truncate text-xs text-text/80">{statusLine}</p>
+          ) : null}
+          {dlJob ? (
+            <div
+              role="progressbar"
+              aria-label={`Download progress for ${entry.title.name}`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={dlPct ?? undefined}
+              aria-valuetext={
+                dlPct != null ? `${dlPct}% downloaded` : "Download in progress"
+              }
+              className="h-1.5 w-full max-w-md overflow-hidden rounded-full bg-surface2"
+            >
+              <div
+                className={
+                  dlPct != null
+                    ? "h-full rounded-full bg-accent"
+                    : dlJob.status === "paused"
+                      ? "h-full w-full rounded-full bg-accent/40"
+                      : "h-full w-full animate-pulse rounded-full bg-accent opacity-60 motion-reduce:animate-none"
+                }
+                style={dlPct != null ? { width: `${dlPct}%` } : undefined}
+              />
+            </div>
+          ) : clampedFraction != null ? (
             <div
               role="progressbar"
               aria-label={`Watched progress for ${entry.title.name}`}
@@ -177,36 +280,65 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
                 style={{ width: `${clampedFraction * 100}%` }}
               />
             </div>
-          ) : (
-            <p className="truncate text-xs text-text/80">{statusLine}</p>
-          )}
+          ) : null}
           {openError ? (
             <p role="alert" className="truncate text-xs text-danger" title={openError}>
               {openError}
             </p>
           ) : null}
-          <div className="pointer-events-auto pt-1">
-            {isDownloaded ? (
-              <button
-                type="button"
+          <div className="pointer-events-auto flex flex-wrap gap-2 pt-1">
+            {dlJob?.status === "paused" ? (
+              <>
+                <Button variant="primary" to={href} className="shrink-0 whitespace-nowrap">
+                  View title
+                </Button>
+                <Button
+                  variant="secondary"
+                  loading={resumeJob.isPending}
+                  icon={<Play aria-hidden="true" className="size-4 shrink-0" />}
+                  onClick={handleResume}
+                  aria-label={`Resume download of ${entry.title.name}`}
+                  className="shrink-0 whitespace-nowrap"
+                >
+                  Resume
+                </Button>
+              </>
+            ) : dlJob ? (
+              <>
+                <Button variant="primary" to={href} className="shrink-0 whitespace-nowrap">
+                  View title
+                </Button>
+                <Button
+                  variant="secondary"
+                  loading={pauseJob.isPending}
+                  icon={<Pause aria-hidden="true" className="size-4 shrink-0" />}
+                  onClick={handlePause}
+                  aria-label={`Pause download of ${entry.title.name}`}
+                  className="shrink-0 whitespace-nowrap"
+                >
+                  Pause
+                </Button>
+              </>
+            ) : isDownloaded ? (
+              <Button
+                variant="primary"
+                loading={opening}
+                icon={
+                  <Play
+                    aria-hidden="true"
+                    className="size-4 shrink-0 fill-current"
+                  />
+                }
                 onClick={() => void handleOpen()}
-                disabled={opening}
-                className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium whitespace-nowrap text-bg transition duration-200 ease-out hover:opacity-90 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+                aria-label={`Play ${episodeLine} in your player`}
+                className="shrink-0 whitespace-nowrap"
               >
-                {opening ? (
-                  <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-                ) : (
-                  <FolderOpen aria-hidden="true" className="size-4" />
-                )}
-                {opening ? "Opening…" : "Open"}
-              </button>
+                {opening ? "Starting…" : "Play"}
+              </Button>
             ) : (
-              <Link
-                to={href}
-                className="inline-flex items-center rounded-md bg-accent px-4 py-2 text-sm font-medium whitespace-nowrap text-bg transition duration-200 ease-out hover:opacity-90 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0"
-              >
+              <Button variant="primary" to={href} className="shrink-0 whitespace-nowrap">
                 View title
-              </Link>
+              </Button>
             )}
           </div>
         </div>
@@ -234,6 +366,10 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
     : episodeDisplayName(ep);
 
   const { opening, openError, handleOpen } = useOpenEpisode(entry);
+  const { dlJob, pauseJob, resumeJob, handlePause, handleResume } =
+    useEpisodeDownloadJob(entry);
+  const dlPct = dlJob ? downloadPercent(dlJob) : null;
+  const dlStatus = dlJob ? downloadStatusLine(dlJob) : null;
 
   return (
     <li className="group flex items-center gap-4 rounded-lg border border-border bg-surface p-3 transition-[border-color,background-color,transform] duration-200 ease-out hover:-translate-y-0.5 hover:border-accent/60 hover:bg-surface2 motion-reduce:transition-none motion-reduce:hover:translate-y-0">
@@ -261,35 +397,80 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
         <p className="truncate text-xs text-muted" title={episodeLine}>
           {episodeLine}
         </p>
-        <p className="truncate text-xs text-muted">{statusLine}</p>
+        <p className="truncate text-xs text-muted">{dlJob ? dlStatus : statusLine}</p>
+        {dlJob ? (
+          <div
+            role="progressbar"
+            aria-label={`Download progress for ${entry.title.name}`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={dlPct ?? undefined}
+            aria-valuetext={
+              dlPct != null ? `${dlPct}% downloaded` : "Download in progress"
+            }
+            className="h-1 w-full overflow-hidden rounded-full bg-surface2"
+          >
+            <div
+              className={
+                dlPct != null
+                  ? "h-full rounded-full bg-accent"
+                  : dlJob.status === "paused"
+                    ? "h-full w-full rounded-full bg-accent/40"
+                    : "h-full w-full animate-pulse rounded-full bg-accent opacity-60 motion-reduce:animate-none"
+              }
+              style={dlPct != null ? { width: `${dlPct}%` } : undefined}
+            />
+          </div>
+        ) : null}
         {openError ? (
           <p role="alert" className="truncate text-xs text-danger" title={openError}>
             {openError}
           </p>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center">
+      <div className="flex shrink-0 items-center gap-2">
+        {dlJob?.status === "paused" ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={resumeJob.isPending}
+            icon={<Play aria-hidden="true" className="size-4 shrink-0" />}
+            onClick={handleResume}
+            aria-label={`Resume download of ${entry.title.name}`}
+            className="shrink-0 whitespace-nowrap"
+          >
+            Resume
+          </Button>
+        ) : dlJob ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={pauseJob.isPending}
+            icon={<Pause aria-hidden="true" className="size-4 shrink-0" />}
+            onClick={handlePause}
+            aria-label={`Pause download of ${entry.title.name}`}
+            className="shrink-0 whitespace-nowrap"
+          >
+            Pause
+          </Button>
+        ) : null}
         {isDownloaded ? (
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            loading={opening}
+            icon={
+              <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
+            }
             onClick={() => void handleOpen()}
-            disabled={opening}
-            className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-medium whitespace-nowrap text-bg transition duration-200 ease-out hover:opacity-90 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label={`Play ${episodeLine} in your player`}
+            className="shrink-0 whitespace-nowrap"
           >
-            {opening ? (
-              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-            ) : (
-              <FolderOpen aria-hidden="true" className="size-4" />
-            )}
-            {opening ? "Opening…" : "Open"}
-          </button>
+            {opening ? "Starting…" : "Play"}
+          </Button>
         ) : (
-          <Link
-            to={href}
-            className="inline-flex items-center rounded-md bg-accent px-3 py-2 text-sm font-medium whitespace-nowrap text-bg transition duration-200 ease-out hover:opacity-90 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0"
-          >
+          <Button variant="secondary" to={href} className="shrink-0 whitespace-nowrap">
             View title
-          </Link>
+          </Button>
         )}
       </div>
     </li>
@@ -418,34 +599,17 @@ export function HomePage() {
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search titles..."
               aria-label="Search titles"
-              className="w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+              className="min-h-11 w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
             />
           </div>
 
-          <div
-            role="group"
-            aria-label="Filter library"
-            className="inline-flex shrink-0 rounded-md border border-border bg-surface p-1"
-          >
-            {LIBRARY_FILTER_OPTIONS.map((option) => {
-              const active = libraryFilter === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setLibraryFilter(option.value)}
-                  className={`rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition duration-200 ease-out active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 ${
-                    active
-                      ? "bg-accent text-bg"
-                      : "text-muted hover:bg-surface2 hover:text-text"
-                  }`}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentedControl
+            options={LIBRARY_FILTER_OPTIONS}
+            value={libraryFilter}
+            onChange={(value) => setLibraryFilter(value)}
+            ariaLabel="Filter library"
+            className="shrink-0"
+          />
 
           <label className="inline-flex shrink-0 items-center gap-2 text-xs text-muted">
             Sort
@@ -453,7 +617,7 @@ export function HomePage() {
               value={sort}
               onChange={(event) => setSort(event.target.value as TitleSort)}
               aria-label="Sort library"
-              className="rounded-md border border-border bg-surface px-2 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent"
+              className="min-h-11 rounded-md border border-border bg-surface px-2 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent"
             >
               {SORT_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -463,30 +627,13 @@ export function HomePage() {
             </select>
           </label>
 
-          <div
-            role="group"
-            aria-label="Filter by kind"
-            className="ml-auto inline-flex shrink-0 rounded-md border border-border bg-surface p-1"
-          >
-            {KIND_OPTIONS.map((option) => {
-              const active = kindFilter === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setKindFilter(option.value)}
-                  className={`rounded-md px-3 py-1.5 text-sm font-medium transition duration-200 ease-out active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 ${
-                    active
-                      ? "bg-accent text-bg"
-                      : "text-muted hover:bg-surface2 hover:text-text"
-                  }`}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentedControl
+            options={KIND_OPTIONS}
+            value={kindFilter}
+            onChange={(value) => setKindFilter(value)}
+            ariaLabel="Filter by kind"
+            className="ml-auto shrink-0"
+          />
         </div>
 
         {titles.isPending ? (
@@ -501,13 +648,13 @@ export function HomePage() {
             title="No titles yet"
             message="Add a title by URL to start building your library."
             action={
-              <Link
+              <Button
+                variant="primary"
                 to="/add"
-                className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-bg transition duration-200 ease-out hover:opacity-90 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0"
+                icon={<Plus aria-hidden="true" className="size-4 shrink-0" />}
               >
-                <Plus aria-hidden="true" className="size-4" />
                 Add a title
-              </Link>
+              </Button>
             }
           />
         ) : libraryEmpty ? (

@@ -191,25 +191,28 @@ class ProcessRecorder:
 
 def _seed(settings, *, kind="tv", name="Mr. Robot", year=2015, filename="ep.mkv",
           size=1000, status=EpisodeStatus.AVAILABLE, season=1,
-          file_url="http://ftp6.example/ep.mkv"):
+          file_url="http://ftp6.example/ep.mkv", number=1,
+          episode_name="Episode 1", poster_relpath=None, thumb_relpath=None):
     session = open_session(settings)
     try:
         title = Title(
             kind=TitleKind.TV if kind == "tv" else TitleKind.MOVIE,
             name=name,
             year=year,
+            poster_relpath=poster_relpath,
         )
         session.add(title)
         session.flush()
         episode = Episode(
             title_id=title.id,
             season_number=season,
-            number=1,
-            name="Episode 1",
+            number=number,
+            name=episode_name,
             filename=filename,
             file_url=file_url,
             size_bytes=size,
             status=status,
+            thumb_relpath=thumb_relpath,
         )
         session.add(episode)
         session.commit()
@@ -700,6 +703,7 @@ def test_api_create_dedupes_skips_downloaded_and_completes(tmp_path):
             "id", "episode_id", "title_id", "status", "dest_path",
             "bytes_downloaded", "total_bytes", "download_speed_bps",
             "error", "created_at", "updated_at",
+            "title_name", "episode_code", "episode_name", "thumb_relpath",
         }
         assert job["dest_path"].endswith(
             "library/TV/Mr. Robot (2015)/Season 01/ep.mkv"
@@ -868,6 +872,9 @@ def test_sse_stream_emits_initial_snapshot(tmp_path):
             payload = json.loads(first[len("data: "):])
             assert isinstance(payload, list)
             assert payload and payload[0]["episode_id"] == episode_id
+            assert payload[0]["title_name"] == "Mr. Robot"
+            assert payload[0]["episode_code"] == "S01E01"
+            assert payload[0]["episode_name"] == "Episode 1"
 
 
 def test_worker_subscriber_queue_receives_broadcast(tmp_path):
@@ -1360,3 +1367,257 @@ def test_battery_park_stops_aria2_when_no_active_and_resumes_on_ac(tmp_path):
         asyncio.run(run())
     finally:
         reset_engine()
+
+
+# ------------------------------------- downloads-v2: labels + clear-finished
+
+
+def test_episode_code_from_variants():
+    from app.schemas import episode_code_from
+
+    assert episode_code_from(1, 2) == "S01E02"
+    assert episode_code_from(1, None) == "S01"
+    assert episode_code_from(None, 2) == "E02"
+    assert episode_code_from(None, None) is None
+    assert episode_code_from(12, 105) == "S12E105"
+
+
+def test_download_job_labels_in_create_list_and_snapshot(tmp_path):
+    with _harness(tmp_path) as h:
+        _tv_title, tv_ep = _seed(
+            h.settings, name="Mr. Robot", season=1, number=2,
+            episode_name="m4ster-s1ave.aes",
+        )
+        _movie_title, movie_ep = _seed(
+            h.settings, kind="movie", name="Some Movie", season=None,
+            number=None, episode_name=None, filename="movie.mkv",
+        )
+        r = h.client.post(
+            "/api/downloads", json={"episode_ids": [tv_ep, movie_ep]}
+        )
+        assert r.status_code == 201, r.text
+        created = {j["episode_id"]: j for j in r.json()["jobs"]}
+        assert created[tv_ep]["title_name"] == "Mr. Robot"
+        assert created[tv_ep]["episode_code"] == "S01E02"
+        assert created[tv_ep]["episode_name"] == "m4ster-s1ave.aes"
+        assert created[movie_ep]["title_name"] == "Some Movie"
+        assert created[movie_ep]["episode_code"] is None
+        assert created[movie_ep]["episode_name"] is None
+
+        listed = {j["episode_id"]: j for j in h.client.get("/api/downloads").json()}
+        assert listed[tv_ep]["title_name"] == "Mr. Robot"
+        assert listed[tv_ep]["episode_code"] == "S01E02"
+        assert listed[tv_ep]["episode_name"] == "m4ster-s1ave.aes"
+        assert listed[movie_ep]["title_name"] == "Some Movie"
+        assert listed[movie_ep]["episode_code"] is None
+        assert listed[movie_ep]["episode_name"] is None
+
+        snap = {j["episode_id"]: j for j in h.worker.snapshot()}
+        assert snap[tv_ep]["title_name"] == "Mr. Robot"
+        assert snap[tv_ep]["episode_code"] == "S01E02"
+        assert snap[tv_ep]["episode_name"] == "m4ster-s1ave.aes"
+        assert snap[movie_ep]["title_name"] == "Some Movie"
+        assert snap[movie_ep]["episode_code"] is None
+        assert snap[movie_ep]["episode_name"] is None
+
+
+def test_download_job_labels_partial_codes_and_orphan_episode(tmp_path):
+    with _harness(tmp_path) as h:
+        t1, e1 = _seed(
+            h.settings, filename="season-only.mkv", season=3, number=None,
+            episode_name="Season Only",
+        )
+        t2, e2 = _seed(
+            h.settings, filename="number-only.mkv", season=None, number=7,
+            episode_name="Number Only",
+        )
+        job1 = _seed_job(
+            h.settings, e1, t1, dest_path="/tmp/season-only.mkv",
+            status=DownloadJobStatus.COMPLETE,
+        )
+        job2 = _seed_job(
+            h.settings, e2, t2, dest_path="/tmp/number-only.mkv",
+            status=DownloadJobStatus.COMPLETE,
+        )
+        # Orphan-ish job: episode_id NULL (model allows it; FK is SET NULL
+        # when an episode is deleted) -> labels null, never a 500.
+        orphan_title, _orphan_ep = _seed(h.settings, name="Orphan Show")
+        orphan_id = _seed_job(
+            h.settings, None, orphan_title, dest_path="/tmp/orphan.mkv",
+            status=DownloadJobStatus.ERROR,
+        )
+
+        r = h.client.get("/api/downloads")
+        assert r.status_code == 200, r.text
+        by_id = {j["id"]: j for j in r.json()}
+        assert by_id[job1]["episode_code"] == "S03"
+        assert by_id[job1]["episode_name"] == "Season Only"
+        assert by_id[job2]["episode_code"] == "E07"
+        assert by_id[job2]["episode_name"] == "Number Only"
+        orphan = by_id[orphan_id]
+        assert orphan["episode_id"] is None
+        assert orphan["title_name"] == "Orphan Show"
+        assert orphan["episode_code"] is None
+        assert orphan["episode_name"] is None
+
+        snap = {j["id"]: j for j in h.worker.snapshot()}
+        assert snap[job1]["episode_code"] == "S03"
+        assert snap[job2]["episode_code"] == "E07"
+        assert snap[orphan_id]["title_name"] == "Orphan Show"
+        assert snap[orphan_id]["episode_code"] is None
+        assert snap[orphan_id]["episode_name"] is None
+
+
+def test_imported_movie_job_has_no_episode_code_but_keeps_stem_name(tmp_path):
+    with _harness(tmp_path) as h:
+        tv_title, tv_ep = _seed(
+            h.settings, name="Some Show", season=1, number=1,
+            episode_name="Pilot",
+        )
+        movie_title, movie_ep = _seed(
+            h.settings, kind="movie", name="Minority Report", year=2002,
+            season=1, number=1, episode_name="Minority.Report.2002",
+            filename="Minority.Report.2002.mkv",
+        )
+        tv_job = _seed_job(
+            h.settings, tv_ep, tv_title, dest_path="/tmp/pilot.mkv",
+            status=DownloadJobStatus.COMPLETE,
+        )
+        movie_job = _seed_job(
+            h.settings, movie_ep, movie_title,
+            dest_path="/tmp/Minority.Report.2002.mkv",
+            status=DownloadJobStatus.COMPLETE,
+        )
+
+        r = h.client.get("/api/downloads")
+        assert r.status_code == 200, r.text
+        by_id = {j["id"]: j for j in r.json()}
+        # Imported movies are seeded season=1/number=1; that must never
+        # render as a fabricated S01E01, while the filename-stem episode
+        # name is preserved verbatim.
+        assert by_id[movie_job]["episode_code"] is None
+        assert by_id[movie_job]["episode_name"] == "Minority.Report.2002"
+        assert by_id[movie_job]["title_name"] == "Minority Report"
+        assert by_id[tv_job]["episode_code"] == "S01E01"
+        assert by_id[tv_job]["episode_name"] == "Pilot"
+
+        snap = {j["id"]: j for j in h.worker.snapshot()}
+        assert snap[movie_job]["episode_code"] is None
+        assert snap[movie_job]["episode_name"] == "Minority.Report.2002"
+        assert snap[tv_job]["episode_code"] == "S01E01"
+
+
+def test_download_job_thumb_relpath_resolution(tmp_path):
+    with _harness(tmp_path) as h:
+        t_thumb, e_thumb = _seed(
+            h.settings, name="Thumb Show",
+            thumb_relpath="data/posters/ep-501.jpg",
+            poster_relpath="data/posters/tvmaze-501.jpg",
+        )
+        t_poster, e_poster = _seed(
+            h.settings, name="Poster Show",
+            poster_relpath="data/posters/tvmaze-502.jpg",
+        )
+        t_none, e_none = _seed(h.settings, name="Plain Show")
+        job_thumb = _seed_job(
+            h.settings, e_thumb, t_thumb, dest_path="/tmp/thumb.mkv",
+            status=DownloadJobStatus.COMPLETE,
+        )
+        job_poster = _seed_job(
+            h.settings, e_poster, t_poster, dest_path="/tmp/poster.mkv",
+            status=DownloadJobStatus.COMPLETE,
+        )
+        job_none = _seed_job(
+            h.settings, e_none, t_none, dest_path="/tmp/plain.mkv",
+            status=DownloadJobStatus.COMPLETE,
+        )
+
+        r = h.client.get("/api/downloads")
+        assert r.status_code == 200, r.text
+        by_id = {j["id"]: j for j in r.json()}
+        assert by_id[job_thumb]["thumb_relpath"] == "data/posters/ep-501.jpg"
+        assert by_id[job_poster]["thumb_relpath"] == "data/posters/tvmaze-502.jpg"
+        assert by_id[job_none]["thumb_relpath"] is None
+
+        snap = {j["id"]: j for j in h.worker.snapshot()}
+        assert snap[job_thumb]["thumb_relpath"] == "data/posters/ep-501.jpg"
+        assert snap[job_poster]["thumb_relpath"] == "data/posters/tvmaze-502.jpg"
+        assert snap[job_none]["thumb_relpath"] is None
+
+
+def test_clear_finished_deletes_only_complete_and_error_rows_not_files(tmp_path):
+    with _harness(tmp_path) as h:
+        title_id, ep = _seed(h.settings)
+        keep_file = (
+            tmp_path / "library" / "TV" / "Mr. Robot (2015)"
+            / "Season 01" / "ep.mkv"
+        )
+        keep_file.parent.mkdir(parents=True)
+        keep_file.write_bytes(b"payload")
+        ids = {}
+        for status in ("complete", "error", "queued", "active", "paused"):
+            ids[status] = _seed_job(
+                h.settings, ep, title_id, dest_path=str(keep_file),
+                status=DownloadJobStatus(status),
+            )
+
+        r = h.client.post(
+            "/api/downloads/clear-finished",
+            json={"statuses": ["complete", "error", "queued", "active", "paused"]},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json() == {"deleted": 2}
+
+        remaining = {j["id"] for j in h.client.get("/api/downloads").json()}
+        assert remaining == {ids["queued"], ids["active"], ids["paused"]}
+        assert {j["id"] for j in h.worker.snapshot()} == remaining
+        # Files on disk are never touched by clear-finished.
+        assert keep_file.exists()
+        assert keep_file.read_bytes() == b"payload"
+
+
+def test_clear_finished_defaults_subset_and_invalid_status(tmp_path):
+    with _harness(tmp_path) as h:
+        title_id, ep = _seed(h.settings)
+        ids = {}
+        for status in ("complete", "error", "queued", "paused"):
+            ids[status] = _seed_job(
+                h.settings, ep, title_id,
+                dest_path=f"/tmp/clear-{status}.mkv",
+                status=DownloadJobStatus(status),
+            )
+
+        # Unknown status strings fail schema validation with 422.
+        for payload in (
+            {"statuses": ["bogus"]},
+            {"statuses": ["complete", "nope"]},
+        ):
+            r = h.client.post("/api/downloads/clear-finished", json=payload)
+            assert r.status_code == 422, (payload, r.text)
+
+        # An explicit empty list deletes nothing.
+        r = h.client.post("/api/downloads/clear-finished", json={"statuses": []})
+        assert r.status_code == 200, r.text
+        assert r.json() == {"deleted": 0}
+        assert len(h.client.get("/api/downloads").json()) == 4
+
+        # Subset: only error goes.
+        r = h.client.post(
+            "/api/downloads/clear-finished", json={"statuses": ["error"]}
+        )
+        assert r.status_code == 200, r.text
+        assert r.json() == {"deleted": 1}
+        remaining = {j["id"] for j in h.client.get("/api/downloads").json()}
+        assert remaining == {ids["complete"], ids["queued"], ids["paused"]}
+
+        # Default (empty object): complete+error both go; queued/paused stay.
+        r = h.client.post("/api/downloads/clear-finished", json={})
+        assert r.status_code == 200, r.text
+        assert r.json() == {"deleted": 1}
+        remaining = {j["id"] for j in h.client.get("/api/downloads").json()}
+        assert remaining == {ids["queued"], ids["paused"]}
+
+        # No body at all also defaults (nothing left to delete -> 0).
+        r = h.client.post("/api/downloads/clear-finished")
+        assert r.status_code == 200, r.text
+        assert r.json() == {"deleted": 0}

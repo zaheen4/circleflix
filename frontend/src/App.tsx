@@ -9,8 +9,7 @@ import {
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
-import { subscribeDownloads, type DownloadJobOut } from "./api/client";
-import { useDownloads } from "./api/hooks";
+import { LiveJobsProvider, useLiveJobs } from "./api/liveJobs";
 import { GlobalSearch } from "./components/GlobalSearch";
 import { ToastProvider } from "./components/Toast";
 
@@ -37,28 +36,9 @@ const BOTTOM_ITEMS: NavItem[] = [
   { to: "/import", label: "Import", icon: Upload },
 ];
 
-/** Active queued/active count for the Downloads badge: existing downloads
- * query, refreshed live over SSE exactly like DownloadsPage (no polling). */
-function useActiveDownloadsCount(): number {
-  const downloadsQuery = useDownloads();
-  const [liveJobs, setLiveJobs] = useState<DownloadJobOut[] | null>(null);
-
-  useEffect(() => {
-    const unsubscribe = subscribeDownloads((jobs) => {
-      setLiveJobs(jobs);
-    });
-    return unsubscribe;
-  }, []);
-
-  const jobs = liveJobs ?? downloadsQuery.data ?? [];
-  return jobs.filter(
-    (job) => job.status === "queued" || job.status === "active",
-  ).length;
-}
-
 function MobileBottomNav() {
   const location = useLocation();
-  const activeCount = useActiveDownloadsCount();
+  const { activeCount } = useLiveJobs();
   const badgeLabel = activeCount > 9 ? "9+" : String(activeCount);
 
   return (
@@ -146,8 +126,8 @@ function MobileBottomNav() {
 }
 
 export function App() {
-  // Mount the bottom bar (and its SSE subscription) only below the md
-  // breakpoint, so desktop never holds an extra downloads stream open.
+  // Mount the bottom bar only below the md breakpoint. The single shared
+  // downloads SSE subscription lives in LiveJobsProvider above.
   const [isMobileNav, setIsMobileNav] = useState<boolean>(() =>
     typeof window !== "undefined"
       ? window.matchMedia("(max-width: 767px)").matches
@@ -164,6 +144,7 @@ export function App() {
 
   return (
     <ToastProvider>
+      <LiveJobsProvider>
       <div className="min-h-screen bg-bg text-text">
         <header className="border-b border-border bg-surface">
           <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
@@ -220,6 +201,7 @@ export function App() {
         </main>
         {isMobileNav ? <MobileBottomNav /> : null}
       </div>
+      </LiveJobsProvider>
     </ToastProvider>
   );
 }

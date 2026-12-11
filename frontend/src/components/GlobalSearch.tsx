@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 
 import type { PostSummaryOut, TitleOut } from "../api/client";
 import { useGlobalSearch } from "../api/hooks";
+import { Button } from "./Button";
 import { errorDetail, posterUrl } from "../lib/format";
 
 function kindLabel(kind: TitleOut["kind"]): string {
@@ -269,7 +270,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
           placeholder="Search titles…  ( / )"
           aria-label="Search your library and CircleFTP"
           aria-expanded={desktopOpen}
-          className="w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+          className="min-h-11 w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
         />
         {desktopOpen ? (
           <div aria-label="Search results" className="absolute top-full right-0 z-50 mt-2 w-[min(26rem,calc(100vw-2rem))]">
@@ -278,15 +279,15 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
         ) : null}
       </div>
 
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        size="sm"
         aria-label="Search your library and CircleFTP"
         aria-expanded={mobileOpen}
         onClick={() => setMobileOpen((value) => !value)}
-        className="inline-flex size-10 items-center justify-center rounded-md text-muted transition duration-200 ease-out hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:hidden"
-      >
-        <Search aria-hidden="true" className="size-5" />
-      </button>
+        className="min-w-11 px-2 md:hidden"
+        icon={<Search aria-hidden="true" className="size-5" />}
+      />
 
       {mobileOpen ? (
         <div className="fixed inset-x-4 top-16 z-50 md:hidden">
@@ -312,16 +313,16 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
                 }}
                 placeholder="Search titles and CircleFTP…"
                 aria-label="Search your library and CircleFTP"
-                className="w-full rounded-md border border-border bg-surface2 py-2.5 pr-10 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+                className="min-h-11 w-full rounded-md border border-border bg-surface2 py-2.5 pr-12 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
               />
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="sm"
                 aria-label="Close search"
                 onClick={() => setMobileOpen(false)}
-                className="absolute top-1/2 right-1 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-md text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                <X aria-hidden="true" className="size-4" />
-              </button>
+                className="absolute top-1/2 right-1 min-w-11 -translate-y-1/2 px-2"
+                icon={<X aria-hidden="true" className="size-4" />}
+              />
             </div>
             {results}
           </div>

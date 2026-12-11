@@ -1,8 +1,23 @@
-import { Check, Copy, Download, Film, FolderOpen, Loader2 } from "lucide-react";
+import {
+  Check,
+  Clock,
+  Copy,
+  Download,
+  Film,
+  Pause,
+  Play,
+  RotateCcw,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { ApiError, api, type EpisodeOut, type TitleKind } from "../api/client";
-import { useSetWatched } from "../api/hooks";
+import {
+  usePauseJob,
+  useResumeJob,
+  useRetryJob,
+  useSetWatched,
+} from "../api/hooks";
+import { useLiveJobs } from "../api/liveJobs";
 import {
   artworkUrl,
   episodeCode,
@@ -10,8 +25,11 @@ import {
   formatBytes,
   formatDuration,
   formatRuntime,
+  formatSpeed,
 } from "../lib/format";
+import { Button } from "./Button";
 import { DownloadButton } from "./DownloadButton";
+import { useToast } from "./Toast";
 
 interface OpenResponse {
   opened: boolean;
@@ -42,6 +60,11 @@ export function EpisodeRow({
   onActionError,
 }: EpisodeRowProps) {
   const setWatched = useSetWatched();
+  const { byEpisodeId } = useLiveJobs();
+  const pauseJob = usePauseJob();
+  const resumeJob = useResumeJob();
+  const retryJob = useRetryJob();
+  const toast = useToast();
   const [openState, setOpenState] = useState<"idle" | "opening" | "opened">("idle");
   const [openPath, setOpenPath] = useState<string | null>(null);
 
@@ -69,6 +92,74 @@ export function EpisodeRow({
       : null,
   ].filter((part): part is string => Boolean(part));
   const metaLine = metaParts.join(" · ");
+
+  // In-context download state from the shared live-jobs provider: the latest
+  // job for this episode drives Pause/Resume/Retry + progress, while
+  // downloaded/watched/available rendering stays exactly as before.
+  const job = byEpisodeId.get(episode.id) ?? null;
+  const episodeAriaLabel = code ? `${code} ${label}` : label;
+  const jobPct =
+    job && job.total_bytes != null && job.total_bytes > 0
+      ? Math.min(100, Math.round((job.bytes_downloaded / job.total_bytes) * 100))
+      : null;
+  const isActiveJob = job?.status === "active";
+  const isQueuedJob = job?.status === "queued";
+  const isPausedJob = job?.status === "paused";
+  const hasLiveJob = isActiveJob || isQueuedJob || isPausedJob;
+  const showRetryJob =
+    job?.status === "error" && episode.status === "available";
+
+  let jobMeta: string | null = null;
+  let jobMetaDanger = false;
+  if (isActiveJob && job) {
+    const parts = [
+      jobPct != null ? `${jobPct}%` : null,
+      job.download_speed_bps > 0 ? formatSpeed(job.download_speed_bps) : null,
+    ].filter((part): part is string => Boolean(part));
+    jobMeta = parts.length > 0 ? parts.join(" · ") : "Downloading";
+  } else if (isQueuedJob) {
+    jobMeta = "Queued";
+  } else if (isPausedJob) {
+    jobMeta = jobPct != null ? `Paused · ${jobPct}%` : "Paused";
+  } else if (showRetryJob && job) {
+    jobMeta = job.error || "Download failed";
+    jobMetaDanger = true;
+  }
+  const metaTitle = [metaLine, jobMeta].filter(Boolean).join(" · ");
+  const showJobBar = isActiveJob || isPausedJob;
+
+  const handleJobControlError = (error: Error) => {
+    const detail =
+      error instanceof ApiError
+        ? error.detail
+        : error.message || "Download action failed.";
+    onActionError?.(detail);
+    toast.error(detail);
+  };
+
+  const handlePause = () => {
+    if (!job) return;
+    pauseJob.mutate(job.id, {
+      onSuccess: () => toast.success(`Paused download of ${episodeAriaLabel}`),
+      onError: handleJobControlError,
+    });
+  };
+
+  const handleResume = () => {
+    if (!job) return;
+    resumeJob.mutate(job.id, {
+      onSuccess: () => toast.success(`Resumed download of ${episodeAriaLabel}`),
+      onError: handleJobControlError,
+    });
+  };
+
+  const handleRetry = () => {
+    if (!job) return;
+    retryJob.mutate(job.id, {
+      onSuccess: () => toast.success(`Retrying download of ${episodeAriaLabel}`),
+      onError: handleJobControlError,
+    });
+  };
 
   const handleWatched = (next: boolean) => {
     setWatched.mutate(
@@ -104,7 +195,7 @@ export function EpisodeRow({
           ? error.detail
           : error instanceof Error
             ? error.message
-            : "Could not open this episode.",
+            : "Could not play this episode.",
       );
     }
   };
@@ -122,7 +213,7 @@ export function EpisodeRow({
     <li
       id={`episode-${episode.id}`}
       data-episode-id={episode.id}
-      className={`grid grid-cols-[auto_minmax(0,1fr)_7rem] items-center gap-3 rounded-md border px-3 py-3 sm:grid-cols-[auto_auto_minmax(0,1fr)_7rem] ${
+      className={`grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-md border px-3 py-3 sm:grid-cols-[auto_auto_minmax(0,1fr)_auto] ${
         highlighted
           ? "border-accent bg-surface2"
           : "border-border bg-surface"
@@ -149,24 +240,33 @@ export function EpisodeRow({
         )}
       </div>
 
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        size="sm"
         role="switch"
         aria-checked={watched}
-        aria-label={watched ? "Mark unwatched" : "Mark watched"}
+        aria-label={
+          watched
+            ? `Mark ${episodeAriaLabel} unwatched`
+            : `Mark ${episodeAriaLabel} watched`
+        }
         disabled={setWatched.isPending}
         onClick={() => handleWatched(!watched)}
-        className={`col-3 row-1 inline-flex size-6 shrink-0 items-center justify-center justify-self-end self-center rounded-full border transition duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 sm:col-2 sm:row-1 sm:justify-self-center ${
-          watched
-            ? "border-accent bg-accent text-bg"
-            : "border-muted bg-transparent text-muted hover:border-text"
-        }`}
+        className="group col-3 row-1 min-h-11 min-w-11 shrink-0 justify-self-end self-center p-0 sm:col-2 sm:min-h-9 sm:min-w-9 sm:justify-self-center"
       >
-        <Check
-          aria-hidden="true"
-          className={`size-3.5 ${watched ? "opacity-100" : "opacity-0"}`}
-        />
-      </button>
+        <span
+          className={`inline-flex size-6 items-center justify-center rounded-full border transition duration-200 ease-out ${
+            watched
+              ? "border-accent bg-accent text-bg"
+              : "border-muted bg-transparent text-muted group-hover:border-text"
+          }`}
+        >
+          <Check
+            aria-hidden="true"
+            className={`size-3.5 ${watched ? "opacity-100" : "opacity-0"}`}
+          />
+        </span>
+      </Button>
 
       <div className="col-2 row-1 min-w-0 sm:col-3">
         <p
@@ -181,62 +281,163 @@ export function EpisodeRow({
             <span className="font-normal text-muted">{packedSuffix}</span>
           ) : null}
         </p>
-        <p className="truncate text-xs text-muted" title={metaLine || undefined}>
-          {metaLine}
+        <p className="truncate text-xs text-muted" title={metaTitle || undefined}>
+          {hasLiveJob && jobMeta ? (
+            <span className="sm:hidden">{jobMeta}</span>
+          ) : null}
+          {metaParts.map((part, index) => (
+            <span
+              key={index}
+              className={hasLiveJob ? "hidden sm:inline" : undefined}
+            >
+              {index > 0 ? " · " : null}
+              {part}
+            </span>
+          ))}
+          {jobMeta ? (
+            <span
+              className={
+                hasLiveJob
+                  ? `hidden sm:inline${jobMetaDanger ? " text-danger" : ""}`
+                  : jobMetaDanger
+                    ? "text-danger"
+                    : undefined
+              }
+            >
+              {metaLine ? " · " : null}
+              {jobMeta}
+            </span>
+          ) : null}
         </p>
+        {showJobBar ? (
+          <div
+            role="progressbar"
+            aria-label={`Download progress for ${episodeAriaLabel}`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={jobPct ?? undefined}
+            aria-valuetext={
+              jobPct != null ? `${jobPct}% downloaded` : "Download in progress"
+            }
+            className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-surface2"
+          >
+            <div
+              className={
+                jobPct != null
+                  ? "h-full rounded-full bg-accent"
+                  : isPausedJob
+                    ? "h-full w-full rounded-full bg-accent/40"
+                    : "h-full w-full animate-pulse rounded-full bg-accent opacity-60 motion-reduce:animate-none"
+              }
+              style={jobPct != null ? { width: `${jobPct}%` } : undefined}
+            />
+          </div>
+        ) : null}
       </div>
 
-      <div className="col-3 row-2 flex w-28 items-center justify-end gap-2 justify-self-end sm:col-4 sm:row-1 sm:justify-self-auto">
-        {isDownloaded ? (
+      <div className="col-3 row-2 flex w-auto min-w-24 shrink-0 items-center justify-end gap-2 justify-self-end sm:col-4 sm:row-1 sm:justify-self-auto">
+        {isActiveJob && job ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={pauseJob.isPending}
+            disabled={pauseJob.isPending}
+            onClick={handlePause}
+            aria-label={`Pause download of ${episodeAriaLabel}`}
+            icon={<Pause aria-hidden="true" className="size-4 shrink-0" />}
+            className="shrink-0 whitespace-nowrap"
+          >
+            Pause
+          </Button>
+        ) : isQueuedJob ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled
+            icon={<Clock aria-hidden="true" className="size-4 shrink-0" />}
+            className="shrink-0 whitespace-nowrap"
+          >
+            Queued
+          </Button>
+        ) : isPausedJob && job ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={resumeJob.isPending}
+            disabled={resumeJob.isPending}
+            onClick={handleResume}
+            aria-label={`Resume download of ${episodeAriaLabel}`}
+            icon={<Play aria-hidden="true" className="size-4 shrink-0" />}
+            className="shrink-0 whitespace-nowrap"
+          >
+            Resume
+          </Button>
+        ) : showRetryJob && job ? (
+          <Button
+            variant="danger"
+            size="sm"
+            loading={retryJob.isPending}
+            disabled={retryJob.isPending}
+            onClick={handleRetry}
+            aria-label={`Retry download of ${episodeAriaLabel}`}
+            icon={<RotateCcw aria-hidden="true" className="size-4 shrink-0" />}
+            className="shrink-0 whitespace-nowrap"
+          >
+            Retry
+          </Button>
+        ) : isDownloaded ? (
           <>
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="sm"
+              loading={openState === "opening"}
+              icon={
+                <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
+              }
               onClick={() => void handleOpen()}
-              disabled={openState === "opening"}
-              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-2.5 py-2 text-sm font-medium whitespace-nowrap text-bg transition duration-200 ease-out hover:opacity-90 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+              aria-label={`Play ${episodeAriaLabel} in your player`}
+              className="shrink-0 whitespace-nowrap"
             >
-              {openState === "opening" ? (
-                <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin" />
-              ) : (
-                <FolderOpen aria-hidden="true" className="size-4 shrink-0" />
-              )}
-              {openState === "opening" ? "Opening…" : "Open"}
-            </button>
+              {openState === "opening" ? "Starting…" : "Play"}
+            </Button>
             {openPath ? (
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Copy aria-hidden="true" className="size-4" />}
                 onClick={() => void handleCopyPath()}
-                aria-label="Copy file path"
+                aria-label={`Copy file path for ${episodeAriaLabel}`}
                 title={openPath}
-                className="inline-flex shrink-0 items-center justify-center rounded-md border border-border bg-surface2 p-2 text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              >
-                <Copy aria-hidden="true" className="size-4" />
-              </button>
+                className="min-w-11 shrink-0"
+              />
             ) : null}
           </>
         ) : inProgress ? (
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="sm"
             disabled
-            className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-md border border-border bg-surface2 px-2 py-2 text-xs font-medium whitespace-nowrap text-muted opacity-70"
+            icon={
+              <Download aria-hidden="true" className="size-4 shrink-0 animate-pulse" />
+            }
+            className="shrink-0 whitespace-nowrap"
           >
-            <Download aria-hidden="true" className="size-4 shrink-0 animate-pulse" />
             {episode.status === "downloading" ? "Downloading" : "Queued"}
-          </button>
+          </Button>
         ) : episode.status === "available" ? (
           <DownloadButton
             label="Download"
             episodeIds={[episode.id]}
             onError={onActionError}
             compact
-            className="w-full justify-center"
+            className="w-full shrink-0 justify-center"
           />
         ) : null}
       </div>
 
       {openState === "opened" && openPath ? (
         <p className="col-span-full truncate text-xs text-muted" title={openPath}>
-          Opened on the host machine · path copied when clipboard is available
+          Playing on the host machine · path copied when clipboard is available
         </p>
       ) : null}
     </li>
