@@ -7,6 +7,8 @@ clients can return them without circular imports (``find_candidates``
 imports the clients lazily).
 """
 
+from __future__ import annotations
+
 import html
 import inspect
 import logging
@@ -16,12 +18,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import httpx
 from sqlalchemy.orm import Session
 
 from app.config import PROJECT_ROOT
 
+# httpx imported lazily at first real use (idle server stays lean, Task 8).
 if TYPE_CHECKING:
+    import httpx
+
     from app.models import Title
 
 logger = logging.getLogger(__name__)
@@ -201,6 +205,8 @@ async def _download_image(
     """Download ``url`` to ``dest``; return dest or None on any failure."""
     try:
         if client is None:
+            import httpx  # lazy: see TYPE_CHECKING note above
+
             async with httpx.AsyncClient(
                 timeout=10.0, follow_redirects=True
             ) as http:

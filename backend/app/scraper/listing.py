@@ -19,7 +19,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import unquote, urljoin, urlsplit
 
-from bs4 import BeautifulSoup
+# bs4 is imported lazily in parse_listing: directory parsing only happens
+# on add-by-URL, and keeping bs4 out of the import graph keeps the idle
+# server ~2 MB lighter (measured Task 8).
 
 _SIZE_RE = re.compile(
     r"^\s*(\d+(?:\.\d+)?)\s*([KMGTPE]B?)?\s*$", re.IGNORECASE
@@ -104,6 +106,8 @@ def parse_listing(html: str | bytes, base_url: str) -> list[DirEntry]:
     """Parse a directory listing page into entries, preserving listing order."""
     if isinstance(html, bytes):
         html = html.decode("utf-8", errors="ignore")
+    from bs4 import BeautifulSoup  # lazy: see module comment
+
     soup = BeautifulSoup(html, "html.parser")
     base_host = (urlsplit(base_url).hostname or "").lower()
 

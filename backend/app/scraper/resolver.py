@@ -38,13 +38,18 @@ message telling the user to paste a direct CircleFTP folder URL instead.
 All tests run offline against captured fixtures / ``httpx.MockTransport``.
 """
 
+from __future__ import annotations
+
 import re
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit, urlunsplit
 
-import httpx
+# httpx imported lazily at first real use (idle server stays lean, Task 8).
+if TYPE_CHECKING:
+    import httpx
 
 from app.scraper.listing import DirEntry, parse_listing
 from app.scraper.naming import (
@@ -156,6 +161,8 @@ async def _client_or_new(client: httpx.AsyncClient | None):
     if client is not None:
         yield client
     else:
+        import httpx  # lazy: see TYPE_CHECKING note above
+
         async with httpx.AsyncClient(
             timeout=30, follow_redirects=True
         ) as new_client:
@@ -322,6 +329,8 @@ async def _fetch_listing(url: str, client: httpx.AsyncClient) -> list[DirEntry]:
 
 
 async def _resolve_content(content_id: str, client: httpx.AsyncClient) -> list[SourceFolder]:
+    import httpx  # lazy: for the HTTPError clause below
+
     posts_url = f"{API_BASE}/posts/{content_id}"
     try:
         response = await client.get(posts_url, follow_redirects=True)
@@ -354,6 +363,8 @@ async def _resolve_content(content_id: str, client: httpx.AsyncClient) -> list[S
 async def _resolve_source_url(
     url: str, client: httpx.AsyncClient
 ) -> list[SourceFolder]:
+    import httpx  # lazy: for the HTTPError clauses below
+
     split = urlsplit(url)
     host = (split.hostname or "").lower()
 

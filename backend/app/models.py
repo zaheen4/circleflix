@@ -153,6 +153,11 @@ class DownloadJob(Base):
         BigInteger, default=0, nullable=False
     )
     total_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # aria2 downloadSpeed, translated at the worker boundary (never
+    # persisted under the aria2 name, never exposed to the frontend as-is).
+    download_speed_bps: Mapped[int] = mapped_column(
+        BigInteger, default=0, nullable=False
+    )
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

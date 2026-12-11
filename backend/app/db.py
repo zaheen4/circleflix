@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Iterator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -63,11 +63,44 @@ def get_session_factory(settings: Settings | None = None) -> sessionmaker[Sessio
     return _session_factory
 
 
+def _ensure_download_speed_column(engine: Engine) -> None:
+    """Additive migration: create_all never alters existing tables."""
+    inspector = inspect(engine)
+    if "download_jobs" not in inspector.get_table_names():
+        return
+    columns = {c["name"] for c in inspector.get_columns("download_jobs")}
+    if "download_speed_bps" not in columns:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "ALTER TABLE download_jobs "
+                "ADD COLUMN download_speed_bps INTEGER NOT NULL DEFAULT 0"
+            )
+
+
+def _normalize_legacy_watched_status(engine: Engine) -> None:
+    """Pre-fix rows may carry status='watched'; watched-ness now lives only
+    in watched_at. Normalize every such row to 'available' (watched_at is
+    preserved; rows with watched_at NULL were not watched either way).
+    Idempotent: a second run matches no rows."""
+    inspector = inspect(engine)
+    if "episodes" not in inspector.get_table_names():
+        return
+    columns = {c["name"] for c in inspector.get_columns("episodes")}
+    if "status" not in columns:
+        return
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE episodes SET status='available' WHERE status='watched'"
+        )
+
+
 def init_db(settings: Settings | None = None) -> Engine:
     import app.models  # noqa: F401 - registers models on Base.metadata
 
     engine = get_engine(settings)
     Base.metadata.create_all(engine)
+    _ensure_download_speed_column(engine)
+    _normalize_legacy_watched_status(engine)
     return engine
 
 

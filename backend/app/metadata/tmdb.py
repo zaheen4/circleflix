@@ -8,10 +8,15 @@ Bearer auth. HTTP/network failures also degrade to ``[]`` so TMDB can
 never break the TVmaze-primary flow.
 """
 
+from __future__ import annotations
+
 import logging
 from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
 
-import httpx
+# httpx imported lazily at first real use (idle server stays lean, Task 8).
+if TYPE_CHECKING:
+    import httpx
 
 from app.config import Settings
 from app.metadata.matcher import MetadataCandidate, normalize_kind, parse_year
@@ -28,6 +33,8 @@ async def _client_or_new(client: httpx.AsyncClient | None):
     if client is not None:
         yield client
     else:
+        import httpx  # lazy: see TYPE_CHECKING note above
+
         async with httpx.AsyncClient(
             timeout=10.0, follow_redirects=True
         ) as new_client:
@@ -113,6 +120,8 @@ async def tmdb_search(
     key = _resolve_api_key(settings=settings, api_key=api_key)
     if not key:
         return []
+
+    import httpx  # lazy: for the HTTPError clause below (after the no-key return)
 
     normalized = normalize_kind(kind)
     url = f"{BASE_URL}/search/{normalized}"

@@ -8,11 +8,16 @@ backoff (honouring Retry-After when present) and a second 429 raises
 :class:`MetadataUnavailable`.
 """
 
+from __future__ import annotations
+
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
 
-import httpx
+# httpx imported lazily at first real use (idle server stays lean, Task 8).
+if TYPE_CHECKING:
+    import httpx
 
 from app.metadata.matcher import (
     EpisodeMeta,
@@ -43,6 +48,8 @@ async def _client_or_new(client: httpx.AsyncClient | None):
     if client is not None:
         yield client
     else:
+        import httpx  # lazy: see TYPE_CHECKING note above
+
         async with httpx.AsyncClient(
             timeout=10.0, follow_redirects=True
         ) as new_client:
@@ -65,6 +72,8 @@ async def _get_with_retry(
     params: dict | None = None,
     retry_delay: float = _DEFAULT_RETRY_DELAY,
 ) -> httpx.Response:
+    import httpx  # lazy: for the HTTPError clause below
+
     for attempt in (0, 1):
         try:
             response = await client.get(

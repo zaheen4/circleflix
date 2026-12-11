@@ -1,0 +1,301 @@
+// Typed API client. Interfaces mirror backend/app/schemas.py exactly
+// (snake_case JSON fields preserved); enums mirror backend/app/models.py.
+
+export type TitleKind = "tv" | "movie";
+
+export type EpisodeStatus =
+  | "available"
+  | "queued"
+  | "downloading"
+  | "downloaded"
+  | "watched"
+  | "unmatched";
+
+export type DownloadJobStatus =
+  | "queued"
+  | "active"
+  | "paused"
+  | "complete"
+  | "error";
+
+export interface HealthResponse {
+  status: string;
+  port: number;
+}
+
+export interface TitleOut {
+  id: number;
+  kind: TitleKind;
+  name: string;
+  year: number | null;
+  synopsis: string | null;
+  poster_relpath: string | null;
+  backdrop_relpath: string | null;
+  tvmaze_id: number | null;
+  tmdb_id: number | null;
+  source_url: string | null;
+  created_at: string;
+}
+
+export interface SeasonOut {
+  id: number;
+  title_id: number;
+  number: number;
+}
+
+export interface EpisodeOut {
+  id: number;
+  title_id: number;
+  season_number: number | null;
+  number: number | null;
+  name: string | null;
+  airdate: string | null;
+  filename: string | null;
+  file_url: string | null;
+  size_bytes: number | null;
+  quality: string | null;
+  host: string | null;
+  status: EpisodeStatus;
+  watched_at: string | null;
+  progress_seconds: number;
+}
+
+export interface DownloadJobOut {
+  id: number;
+  episode_id: number | null;
+  title_id: number;
+  status: DownloadJobStatus;
+  dest_path: string;
+  bytes_downloaded: number;
+  total_bytes: number | null;
+  download_speed_bps: number;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DownloadLimitsOut {
+  max_overall_download_limit_kbps: number;
+  max_concurrent_downloads: number;
+  connections_per_file: number;
+}
+
+export interface DownloadLimitsUpdate {
+  max_overall_download_limit_kbps?: number | null;
+  max_concurrent_downloads?: number | null;
+  connections_per_file?: number | null;
+}
+
+export interface DownloadRequest {
+  episode_ids: number[];
+}
+
+export interface DownloadCreateOut {
+  jobs: DownloadJobOut[];
+  estimated_bytes: number | null;
+  free_bytes: number;
+}
+
+export interface SourceOut {
+  id: number;
+  title_id: number;
+  base_url: string;
+  host: string | null;
+  quality: string | null;
+  is_preferred: boolean;
+}
+
+export interface MetadataCandidateOut {
+  external_source: "tvmaze" | "tmdb";
+  external_id: number;
+  name: string;
+  year: number | null;
+  poster_url: string | null;
+  overview: string | null;
+  backdrop_url: string | null;
+}
+
+export interface TitleDetailOut extends TitleOut {
+  seasons: SeasonOut[];
+  episodes: EpisodeOut[];
+  sources: SourceOut[];
+}
+
+export interface ResolveRequest {
+  url: string;
+}
+
+export interface PreviewEpisodeOut {
+  filename: string;
+  file_url: string;
+  size_bytes: number | null;
+  quality: string | null;
+  season_number: number | null;
+  number: number | null;
+  matched: boolean;
+}
+
+export interface PreviewFolderOut {
+  base_url: string;
+  host: string;
+  kind_guess: string;
+  season_number: number | null;
+  episodes: PreviewEpisodeOut[];
+  subfolders: string[];
+  unmatched_filenames: string[];
+  total_bytes: number | null;
+}
+
+export interface QualityTotalOut {
+  quality: string | null;
+  episode_count: number;
+  total_bytes: number | null;
+}
+
+export interface ResolveOut {
+  url: string;
+  kind_guess: string;
+  episode_count: number;
+  total_bytes: number | null;
+  folders: PreviewFolderOut[];
+  qualities: QualityTotalOut[];
+  unmatched_filenames: string[];
+}
+
+export interface AddTitleRequest {
+  source_url: string;
+  quality?: string | null;
+  metadata_candidate?: MetadataCandidateOut | null;
+}
+
+export interface MatchRequest {
+  candidate: MetadataCandidateOut;
+}
+
+export interface WatchedRequest {
+  watched: boolean;
+}
+
+export interface ProgressRequest {
+  progress_seconds: number;
+}
+
+export interface EpisodePatchRequest {
+  season_number?: number | null;
+  number?: number | null;
+}
+
+export interface ContinueWatchingOut {
+  title: TitleOut;
+  episode: EpisodeOut;
+}
+
+export interface HomeOut {
+  continue_watching: ContinueWatchingOut[];
+  recently_added: TitleOut[];
+}
+
+// Short aliases matching the brief's naming.
+export type Title = TitleOut;
+export type Season = SeasonOut;
+export type Episode = EpisodeOut;
+export type DownloadJob = DownloadJobOut;
+export type DownloadLimits = DownloadLimitsOut;
+export type Source = SourceOut;
+export type MetadataCandidate = MetadataCandidateOut;
+export type TitleDetail = TitleDetailOut;
+export type HomePayload = HomeOut;
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly detail: string;
+
+  constructor(status: number, detail: string) {
+    super(detail);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+function detailFromBody(body: unknown, fallback: string): string {
+  if (body !== null && typeof body === "object" && "detail" in body) {
+    const detail = (body as { detail: unknown }).detail;
+    if (typeof detail === "string" && detail) {
+      return detail;
+    }
+    if (Array.isArray(detail)) {
+      // FastAPI validation errors: detail is a list of error objects.
+      const messages = detail
+        .map((item) => {
+          if (item !== null && typeof item === "object" && "msg" in item) {
+            return String((item as { msg: unknown }).msg);
+          }
+          return String(item);
+        })
+        .filter(Boolean);
+      if (messages.length > 0) {
+        return messages.join("; ");
+      }
+    }
+    if (detail != null) {
+      return String(detail);
+    }
+  }
+  return fallback;
+}
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body != null && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const response = await fetch(path, { ...init, headers });
+
+  if (!response.ok) {
+    let detail = `Request failed with status ${response.status}`;
+    try {
+      const body: unknown = await response.json();
+      detail = detailFromBody(body, detail);
+    } catch {
+      // Non-JSON error body: keep the status-based fallback detail.
+    }
+    throw new ApiError(response.status, detail);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
+}
+
+/**
+ * Subscribe to download progress over SSE.
+ *
+ * Backend shape (GET /api/downloads/stream): each `data:` line is a JSON
+ * array of DownloadJobOut objects (worker.snapshot()), sent initially and
+ * then on every status/bytes change. No heartbeat messages.
+ *
+ * Returns an unsubscribe function that closes the EventSource.
+ */
+export function subscribeDownloads(
+  onSnapshot: (jobs: DownloadJobOut[]) => void,
+): () => void {
+  const source = new EventSource("/api/downloads/stream");
+
+  source.addEventListener("message", (event: MessageEvent<string>) => {
+    try {
+      const parsed: unknown = JSON.parse(event.data);
+      if (Array.isArray(parsed)) {
+        onSnapshot(parsed as DownloadJobOut[]);
+      }
+    } catch {
+      // Ignore malformed payloads; the next snapshot will resync.
+    }
+  });
+
+  return () => {
+    source.close();
+  };
+}

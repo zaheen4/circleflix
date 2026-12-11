@@ -38,11 +38,47 @@ class Settings(BaseSettings):
             "CIRCLEFLIX_DB_PATH", "CIRCLEFLIX_DATABASE_PATH", "CIRCLEFLIX_DB"
         ),
     )
+    pause_on_low_battery: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("CIRCLEFLIX_PAUSE_ON_LOW_BATTERY"),
+    )
+    # Explicit aria2c binary (path or name); None -> shutil.which("aria2c").
+    aria2c_path: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("CIRCLEFLIX_ARIA2C_PATH"),
+    )
+    # Initial download limits; data/download-limits.json (when present)
+    # overrides these at worker start and is the runtime source of truth.
+    max_download_kbps: int = Field(
+        default=0,
+        ge=0,
+        validation_alias=AliasChoices("CIRCLEFLIX_MAX_DOWNLOAD_KBPS"),
+    )
+    max_concurrent_downloads: int = Field(
+        default=1,
+        ge=1,
+        le=4,
+        validation_alias=AliasChoices("CIRCLEFLIX_MAX_CONCURRENT_DOWNLOADS"),
+    )
+    max_connections_per_file: int = Field(
+        default=8,
+        ge=1,
+        le=16,
+        validation_alias=AliasChoices("CIRCLEFLIX_DOWNLOAD_CONNECTIONS_PER_FILE"),
+    )
 
     @field_validator("library_path", "db_path", mode="after")
     @classmethod
     def expand_user_path(cls, value: Path) -> Path:
         return Path(value).expanduser()
+
+    @field_validator("aria2c_path", mode="after")
+    @classmethod
+    def expand_aria2c_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return str(Path(value).expanduser()) if value else None
 
     @property
     def host(self) -> str:

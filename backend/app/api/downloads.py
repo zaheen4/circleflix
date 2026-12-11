@@ -1,0 +1,232 @@
+"""Downloads API: enqueue, list, pause/resume/cancel/retry, limits, SSE.
+
+* ``POST /api/downloads`` — dedupes episode ids, skips episodes that are
+  already downloaded/downloading (or have a queued/active/paused job),
+  enforces the storage guardrail on the sum of KNOWN sizes (409 with both
+  numbers when that sum alone exceeds free space), and requires aria2c
+  (503 when the binary is missing; no rows created). Unknown episode sizes
+  are skipped by the guardrail (only their bytes) and make
+  ``estimated_bytes`` null in the response.
+* ``GET /api/downloads?active_only=`` — list of DownloadJobOut.
+* ``POST /api/downloads/{id}/pause|resume|cancel|retry`` — job controls;
+  invalid state transitions are 409, unknown jobs 404. Cancel lands the
+  job in ``error`` with ``cancelled by user`` (there is no cancelled
+  status); retry resets the same row to ``queued``.
+* ``GET/PUT /api/downloads/limits`` — runtime download limits, persisted
+  by the worker and applied live to aria2 when running.
+* ``GET /api/downloads/stream`` — SSE: an initial snapshot, then a fresh
+  snapshot (list of DownloadJobOut dicts) on every status/bytes change.
+  No heartbeat messages are sent.
+"""
+
+import asyncio
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
+
+from app.db import get_session
+from app.downloads.aria2_client import Aria2Unavailable
+from app.downloads.worker import (
+    DownloadWorker,
+    InsufficientSpaceError,
+    InvalidJobState,
+    JobNotFound,
+    dest_path_for,
+    estimate_size,
+    known_size_total,
+)
+from app.models import (
+    DownloadJob,
+    DownloadJobStatus,
+    Episode,
+    EpisodeStatus,
+)
+from app.schemas import (
+    DownloadCreateOut,
+    DownloadJobOut,
+    DownloadLimitsOut,
+    DownloadLimitsUpdate,
+    DownloadRequest,
+)
+
+router = APIRouter(prefix="/api/downloads", tags=["downloads"])
+
+_ACTIVE_JOB_STATUSES = {"queued", "active", "paused"}
+_SKIP_EPISODE_STATUSES = {"downloaded", "queued", "downloading"}
+
+
+def _status_value(obj) -> str:
+    return str(getattr(obj, "value", obj))
+
+
+def _worker(request: Request) -> DownloadWorker:
+    return request.app.state.download_worker
+
+
+def _limits_out(limits) -> DownloadLimitsOut:
+    return DownloadLimitsOut(**limits.to_dict())
+
+
+@router.get("/limits", response_model=DownloadLimitsOut)
+async def get_limits(request: Request) -> DownloadLimitsOut:
+    return _limits_out(_worker(request).get_limits())
+
+
+@router.put("/limits", response_model=DownloadLimitsOut)
+async def put_limits(payload: DownloadLimitsUpdate, request: Request) -> DownloadLimitsOut:
+    try:
+        limits = await _worker(request).update_limits(
+            max_overall_download_limit_kbps=payload.max_overall_download_limit_kbps,
+            max_concurrent_downloads=payload.max_concurrent_downloads,
+            connections_per_file=payload.connections_per_file,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _limits_out(limits)
+
+
+@router.post("", response_model=DownloadCreateOut, status_code=201)
+async def create_downloads(
+    payload: DownloadRequest,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> DownloadCreateOut:
+    worker = _worker(request)
+    settings = request.app.state.settings
+
+    episode_ids = list(dict.fromkeys(payload.episode_ids))  # dedupe, keep order
+    episodes: list[Episode] = []
+    for episode_id in episode_ids:
+        episode = session.get(Episode, episode_id)
+        if episode is None:
+            raise HTTPException(status_code=404, detail=f"Episode {episode_id} not found")
+        episodes.append(episode)
+
+    eligible: list[Episode] = []
+    for episode in episodes:
+        if _status_value(episode.status) in _SKIP_EPISODE_STATUSES:
+            continue
+        if not episode.file_url and not episode.filename:
+            continue  # nothing downloadable known for this row
+        existing = (
+            session.query(DownloadJob)
+            .filter_by(episode_id=episode.id)
+            .all()
+        )
+        if any(_status_value(j.status) in _ACTIVE_JOB_STATUSES for j in existing):
+            continue
+        eligible.append(episode)
+
+    estimated = estimate_size(eligible)
+    # Guard on KNOWN bytes only: unknown sizes skip their own bytes, but
+    # must not mask known bytes that alone exceed free space.
+    needed = known_size_total(eligible)
+    try:
+        free = worker.check_fits(needed)
+    except InsufficientSpaceError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    if not eligible:
+        return DownloadCreateOut(jobs=[], estimated_bytes=estimated, free_bytes=free)
+
+    try:
+        await worker.ensure_client_started()
+    except Aria2Unavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    jobs: list[DownloadJob] = []
+    for episode in eligible:
+        title = episode.title
+        dest = dest_path_for(settings.library_path, title, episode)
+        job = DownloadJob(
+            episode_id=episode.id,
+            title_id=episode.title_id,
+            url=episode.file_url or "",
+            dest_path=str(dest),
+            status=DownloadJobStatus.QUEUED,
+            total_bytes=episode.size_bytes,
+        )
+        session.add(job)
+        episode.status = EpisodeStatus.QUEUED
+        jobs.append(job)
+    session.commit()
+    for job in jobs:
+        session.refresh(job)
+    out_jobs = [DownloadJobOut.model_validate(j) for j in jobs]
+
+    await worker.enqueue([j.id for j in jobs])
+    return DownloadCreateOut(jobs=out_jobs, estimated_bytes=estimated, free_bytes=free)
+
+
+@router.get("", response_model=list[DownloadJobOut])
+def list_downloads(
+    active_only: bool = False,
+    session: Session = Depends(get_session),
+) -> list[DownloadJob]:
+    query = session.query(DownloadJob)
+    if active_only:
+        query = query.filter(
+            DownloadJob.status.in_(
+                [DownloadJobStatus.QUEUED, DownloadJobStatus.ACTIVE, DownloadJobStatus.PAUSED]
+            )
+        )
+    return query.order_by(DownloadJob.id).all()
+
+
+@router.get("/stream")
+async def stream_downloads(request: Request):
+    worker = _worker(request)
+    queue = worker.subscribe()
+
+    async def generate():
+        try:
+            yield f"data: {json.dumps(worker.snapshot())}\n\n"
+            while True:
+                snapshot = await queue.get()
+                yield f"data: {json.dumps(snapshot)}\n\n"
+        finally:
+            worker.unsubscribe(queue)
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+async def _control(request: Request, job_id: int, action: str) -> DownloadJobOut:
+    worker = _worker(request)
+    try:
+        if action == "pause":
+            return await worker.pause_job(job_id)
+        if action == "resume":
+            return await worker.resume_job(job_id)
+        if action == "cancel":
+            return await worker.cancel_job(job_id)
+        return await worker.retry_job(job_id)
+    except JobNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except InvalidJobState as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/{job_id}/pause", response_model=DownloadJobOut)
+async def pause_download(job_id: int, request: Request) -> DownloadJobOut:
+    return await _control(request, job_id, "pause")
+
+
+@router.post("/{job_id}/resume", response_model=DownloadJobOut)
+async def resume_download(job_id: int, request: Request) -> DownloadJobOut:
+    return await _control(request, job_id, "resume")
+
+
+@router.post("/{job_id}/cancel", response_model=DownloadJobOut)
+async def cancel_download(job_id: int, request: Request) -> DownloadJobOut:
+    return await _control(request, job_id, "cancel")
+
+
+@router.post("/{job_id}/retry", response_model=DownloadJobOut)
+async def retry_download(job_id: int, request: Request) -> DownloadJobOut:
+    return await _control(request, job_id, "retry")

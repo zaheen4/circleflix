@@ -1,0 +1,112 @@
+import type { EpisodeOut, TitleOut } from "../api/client";
+
+/** `/posters/<basename>` for a stored artwork relpath, or null. */
+export function artworkUrl(relpath: string | null | undefined): string | null {
+  if (!relpath) return null;
+  const base = relpath.split(/[\\/]/).filter(Boolean).pop();
+  if (!base) return null;
+  return `/posters/${encodeURIComponent(base)}`;
+}
+
+export function posterUrl(title: Pick<TitleOut, "poster_relpath">): string | null {
+  return artworkUrl(title.poster_relpath);
+}
+
+export function backdropUrl(
+  title: Pick<TitleOut, "backdrop_relpath">,
+): string | null {
+  return artworkUrl(title.backdrop_relpath);
+}
+
+export function formatBytes(value: number | null | undefined): string {
+  if (value == null) return "size unknown";
+  if (value < 0) return "size unknown";
+  if (value < 1024) return `${value} B`;
+  const units = ["KiB", "MiB", "GiB", "TiB"];
+  let size = value / 1024;
+  let unit = units[0];
+  for (let i = 1; i < units.length && size >= 1024; i += 1) {
+    size /= 1024;
+    unit = units[i];
+  }
+  const decimals = size >= 100 ? 0 : size >= 10 ? 1 : 2;
+  return `${size.toFixed(decimals)} ${unit}`;
+}
+
+export function formatSpeed(bytesPerSecond: number): string {
+  if (!bytesPerSecond || bytesPerSecond <= 0) return "0 B/s";
+  return `${formatBytes(bytesPerSecond)}/s`;
+}
+
+export function formatDuration(totalSeconds: number): string {
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return "0s";
+  const seconds = Math.round(totalSeconds);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  const remSeconds = seconds % 60;
+  if (minutes < 60) {
+    return remSeconds > 0 ? `${minutes}m ${remSeconds}s` : `${minutes}m`;
+  }
+  const hours = Math.floor(minutes / 60);
+  const remMinutes = minutes % 60;
+  return remMinutes > 0 ? `${hours}h ${remMinutes}m` : `${hours}h`;
+}
+
+/** Clock-style resume position: `m:ss` under an hour, `h:mm:ss` above. */
+export function formatResumeAt(totalSeconds: number): string {
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return "0:00";
+  const seconds = Math.floor(totalSeconds);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const secs = seconds % 60;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}:${pad(secs)}`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}:${pad(minutes % 60)}:${pad(secs)}`;
+}
+
+/** Human size summary: known total plus an honest unknown-size note. */
+export function summarizeSizes(
+  sizes: Array<number | null>,
+): { knownBytes: number; knownCount: number; unknownCount: number; label: string } {
+  let knownBytes = 0;
+  let knownCount = 0;
+  let unknownCount = 0;
+  for (const size of sizes) {
+    if (size == null) unknownCount += 1;
+    else {
+      knownBytes += size;
+      knownCount += 1;
+    }
+  }
+  let label: string;
+  if (unknownCount === 0) {
+    label = formatBytes(knownBytes);
+  } else if (knownCount === 0) {
+    label = `size unknown for ${unknownCount} ${unknownCount === 1 ? "episode" : "episodes"}`;
+  } else {
+    label = `${formatBytes(knownBytes)} known · size unknown for ${unknownCount} ${
+      unknownCount === 1 ? "episode" : "episodes"
+    }`;
+  }
+  return { knownBytes, knownCount, unknownCount, label };
+}
+
+export function episodeCode(episode: Pick<EpisodeOut, "season_number" | "number">): string {
+  if (episode.season_number != null && episode.number != null) {
+    return `S${String(episode.season_number).padStart(2, "0")}E${String(
+      episode.number,
+    ).padStart(2, "0")}`;
+  }
+  if (episode.number != null) return `E${String(episode.number).padStart(2, "0")}`;
+  if (episode.season_number != null) return `Season ${episode.season_number}`;
+  return "";
+}
+
+export function episodeDisplayName(episode: EpisodeOut): string {
+  return episode.name || episode.filename || "Untitled episode";
+}
+
+export function errorDetail(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
