@@ -40,10 +40,12 @@ All tests run offline against captured fixtures / ``httpx.MockTransport``.
 
 from __future__ import annotations
 
+import asyncio
 import re
+import time
 from collections import OrderedDict
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
@@ -61,6 +63,7 @@ from app.scraper.naming import (
 
 __all__ = [
     "API_BASE",
+    "CIRCLEFLIX_UA",
     "INDEX_ROOTS",
     "IndexGroup",
     "IndexRoot",
@@ -82,6 +85,34 @@ __all__ = [
 
 API_BASE = "http://new.circleftp.net:5000/api"
 INDEX_LINKS_URL = f"{API_BASE}/index-links"
+
+# Descriptive User-Agent on every CircleFTP fetch we make (politeness pack):
+# identifies the tool instead of httpx's fingerprintable default.
+CIRCLEFLIX_UA = (
+    "CircleFlix/0.2 (personal local media organizer — sequential listing fetches)"
+)
+# httpx encodes header values as latin-1/ascii, so the em-dash above cannot
+# go on the wire verbatim; send the identical string with a hyphen instead.
+_HEADER_UA = CIRCLEFLIX_UA.replace("—", "-")
+
+# Retry-once backoff for the guarded GET helper (429 / 5xx per hop).
+# ``_sleep`` / ``_monotonic`` are module attributes so tests can inject
+# fakes without patching the stdlib globally.
+RETRY_DELAY_SECONDS = 2.0
+_sleep = asyncio.sleep
+_monotonic = time.monotonic
+
+# Live index-links payload cache (politeness pack): TTL 3600s, successful
+# live payloads ONLY — the embedded fallback is never cached, and a failed
+# live fetch never populates the cache.
+INDEX_CACHE_TTL_SECONDS = 3600.0
+_index_links_cache: tuple[float, object] | None = None
+
+
+def _clear_index_cache() -> None:
+    """Drop the cached index-links payload (used by tests)."""
+    global _index_links_cache
+    _index_links_cache = None
 
 _CONTENT_PATH_RE = re.compile(r"^/content/(\d+)/?$")
 
@@ -145,7 +176,11 @@ def validate_circleftp_url(url: str) -> None:
 
 
 async def get_with_guarded_redirects(
-    client: "httpx.AsyncClient", url: str, *, max_redirects: int = MAX_REDIRECTS
+    client: "httpx.AsyncClient",
+    url: str,
+    *,
+    max_redirects: int = MAX_REDIRECTS,
+    retry_delay: float = RETRY_DELAY_SECONDS,
 ) -> "httpx.Response":
     """GET ``url`` following at most ``max_redirects`` redirects manually.
 
@@ -154,12 +189,29 @@ async def get_with_guarded_redirects(
     *before* being requested, so a redirect to a disallowed host raises
     :class:`UnsafeRedirectError` without fetching it. Exceeding the hop
     bound raises :class:`TooManyRedirectsError`.
+
+    Politeness pack: every request (including injected clients) carries
+    :data:`CIRCLEFLIX_UA`, and a 429 / 5xx response is retried ONCE per
+    hop after ``retry_delay`` seconds (re-validating the URL first).
+    Redirect handling is otherwise unchanged.
     """
     current = url
     redirects = 0
     while True:
         validate_circleftp_url(current)
-        response = await client.get(current, follow_redirects=False)
+        response = await client.get(
+            current,
+            follow_redirects=False,
+            headers={"User-Agent": _HEADER_UA},
+        )
+        if response.status_code == 429 or response.status_code >= 500:
+            await _sleep(retry_delay)
+            validate_circleftp_url(current)
+            response = await client.get(
+                current,
+                follow_redirects=False,
+                headers={"User-Agent": _HEADER_UA},
+            )
         if response.status_code not in _REDIRECT_STATUSES:
             return response
         location = response.headers.get("location")
@@ -256,7 +308,9 @@ async def _client_or_new(client: httpx.AsyncClient | None):
         import httpx  # lazy: see TYPE_CHECKING note above
 
         async with httpx.AsyncClient(
-            timeout=30, follow_redirects=False
+            timeout=30,
+            follow_redirects=False,
+            headers={"User-Agent": _HEADER_UA},
         ) as new_client:
             yield new_client
 
@@ -285,17 +339,42 @@ def _flatten_index_links(payload) -> list[IndexRoot]:
     return roots
 
 
+async def _fetch_index_links_payload(
+    client: httpx.AsyncClient | None = None,
+):
+    """Live index-links payload, cached 3600s (successful payloads only).
+
+    Returns ``None`` when the live fetch fails (or yields no roots), so
+    callers degrade to the embedded fallback. Fallback payloads are never
+    cached: the next call retries the live fetch.
+    """
+    global _index_links_cache
+    if _index_links_cache is not None:
+        cached_at, payload = _index_links_cache
+        if _monotonic() - cached_at < INDEX_CACHE_TTL_SECONDS:
+            return payload
+        _index_links_cache = None
+    async with _client_or_new(client) as http:
+        response = await get_with_guarded_redirects(http, INDEX_LINKS_URL)
+        if response.status_code != 200:
+            return None
+        payload = response.json()
+        if not _flatten_index_links(payload):
+            return None
+        _index_links_cache = (_monotonic(), payload)
+        return payload
+
+
 async def fetch_index_roots(
     client: httpx.AsyncClient | None = None,
 ) -> list[IndexRoot]:
     """Fetch index roots live; degrade to the embedded INDEX_ROOTS offline."""
     try:
-        async with _client_or_new(client) as http:
-            response = await get_with_guarded_redirects(http, INDEX_LINKS_URL)
-            if response.status_code != 200:
-                return list(INDEX_ROOTS)
-            roots = _flatten_index_links(response.json())
-            return roots or list(INDEX_ROOTS)
+        payload = await _fetch_index_links_payload(client)
+        if payload is None:
+            return list(INDEX_ROOTS)
+        roots = _flatten_index_links(payload)
+        return roots or list(INDEX_ROOTS)
     except Exception:
         return list(INDEX_ROOTS)
 
@@ -381,14 +460,17 @@ def parse_index_tree(payload) -> list[IndexGroup]:
 async def fetch_index_tree(
     client: httpx.AsyncClient | None = None,
 ) -> list[IndexGroup]:
-    """Fetch the grouped index tree live; degrade to a grouped fallback."""
+    """Fetch the grouped index tree live; degrade to a grouped fallback.
+
+    Successful live payloads are cached for 3600s (see
+    :func:`_fetch_index_links_payload`); fallbacks are not cached.
+    """
     try:
-        async with _client_or_new(client) as http:
-            response = await get_with_guarded_redirects(http, INDEX_LINKS_URL)
-            if response.status_code != 200:
-                return _fallback_index_tree()
-            groups = parse_index_tree(response.json())
-            return groups or _fallback_index_tree()
+        payload = await _fetch_index_links_payload(client)
+        if payload is None:
+            return _fallback_index_tree()
+        groups = parse_index_tree(payload)
+        return groups or _fallback_index_tree()
     except Exception:
         return _fallback_index_tree()
 
@@ -464,9 +546,14 @@ def source_folders_from_post(payload) -> list[SourceFolder]:
         groups.setdefault(parent, []).append(entry)
 
     content = payload.get("content")
+    if isinstance(content, str):
+        # singleVideo posts: content is a direct file URL string.
+        add_link(content.strip())
     if isinstance(content, list):
         for item in content:
-            if isinstance(item, dict) and isinstance(item.get("episodes"), list):
+            if isinstance(item, str):
+                add_link(item.strip())
+            elif isinstance(item, dict) and isinstance(item.get("episodes"), list):
                 for episode in item["episodes"]:
                     if isinstance(episode, dict):
                         add_link(str(episode.get("link") or ""))
@@ -516,30 +603,53 @@ async def _fetch_listing(url: str, client: httpx.AsyncClient) -> list[DirEntry]:
     return parse_listing(response.text, url)
 
 
-async def _resolve_content(content_id: str, client: httpx.AsyncClient) -> list[SourceFolder]:
-    import httpx  # lazy: for the HTTPError clause below
+#: Cap for posts size enrichment: at most this many distinct parent
+#: folders are fetched (sequentially) to fill sizes; the rest stay None.
+MAX_ENRICH_FOLDERS = 12
 
-    posts_url = f"{API_BASE}/posts/{content_id}"
+
+async def _enrich_post_folder_sizes(
+    folders: list[SourceFolder], client: httpx.AsyncClient
+) -> list[SourceFolder]:
+    """Fill ``size_bytes`` for posts-resolved entries from folder listings.
+
+    The posts API carries no sizes, so for each distinct parent folder
+    (at most :data:`MAX_ENRICH_FOLDERS`, sequentially, guarded) the folder
+    listing is fetched ONCE and sizes are matched by exact URL-decoded
+    basename. A missing/failed folder leaves its entries at ``None`` —
+    sizes are never fabricated — and never fails the resolve.
+    """
+    for folder in folders[:MAX_ENRICH_FOLDERS]:
+        try:
+            listing = await _fetch_listing(folder.base_url, client)
+        except Exception:  # noqa: BLE001 - enrichment is best-effort only
+            continue
+        sizes = {
+            unquote(entry.name): entry.size_bytes
+            for entry in listing
+            if entry.size_bytes is not None
+        }
+        if not sizes:
+            continue
+        folder.entries = [
+            replace(entry, size_bytes=sizes[entry.name])
+            if entry.name in sizes
+            else entry
+            for entry in folder.entries
+        ]
+    return folders
+
+
+async def _resolve_content(content_id: str, client: httpx.AsyncClient) -> list[SourceFolder]:
+    # Deferred import: posts.py imports the guarded helpers from this
+    # module, so importing it at module load would be a cycle.
+    from app.scraper.posts import PostsApiError, fetch_post_detail
+
     try:
-        response = await get_with_guarded_redirects(client, posts_url)
-    except (UnsafeRedirectError, TooManyRedirectsError) as exc:
-        raise UnresolvableSourceError(f"{exc}. " + _FOLDER_GUIDANCE) from exc
-    except httpx.HTTPError as exc:
+        payload = await fetch_post_detail(content_id, client=client)
+    except PostsApiError as exc:
         raise UnresolvableSourceError(
-            f"Could not resolve this content link ({posts_url} failed: {exc}). "
-            + _FOLDER_GUIDANCE
-        ) from exc
-    if response.status_code != 200:
-        raise UnresolvableSourceError(
-            f"Could not resolve this content link (HTTP {response.status_code} "
-            f"from {posts_url}). " + _FOLDER_GUIDANCE
-        )
-    try:
-        payload = response.json()
-    except ValueError as exc:
-        raise UnresolvableSourceError(
-            "Could not resolve this content link (unexpected response). "
-            + _FOLDER_GUIDANCE
+            f"Could not resolve this content link ({exc}). " + _FOLDER_GUIDANCE
         ) from exc
     folders = source_folders_from_post(payload)
     if not folders:
@@ -547,7 +657,7 @@ async def _resolve_content(content_id: str, client: httpx.AsyncClient) -> list[S
             "This content link contains no downloadable folder links. "
             + _FOLDER_GUIDANCE
         )
-    return folders
+    return await _enrich_post_folder_sizes(folders, client)
 
 
 async def _resolve_source_url(

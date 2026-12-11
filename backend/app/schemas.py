@@ -1,9 +1,33 @@
+import json
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models import DownloadJobStatus, EpisodeStatus, TitleKind
+
+
+def _coerce_genres(value) -> list[str]:
+    """Genres contract: always ``list[str]`` (never null). Legacy/JSON-text
+    shapes (a stored ``'[]'`` string, ``None``) coerce to a list."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            return [text]
+        if isinstance(parsed, list):
+            return [str(item) for item in parsed if str(item).strip()]
+        if parsed is None:
+            return []
+        return [str(parsed)]
+    if isinstance(value, (list, tuple, set)):
+        return [str(item) for item in value if item is not None and str(item).strip()]
+    return [str(value)]
 
 
 class HealthResponse(BaseModel):
@@ -19,12 +43,19 @@ class TitleOut(BaseModel):
     name: str
     year: int | None = None
     synopsis: str | None = None
+    genres: list[str] = Field(default_factory=list)
+    rating: float | None = None
     poster_relpath: str | None = None
     backdrop_relpath: str | None = None
     tvmaze_id: int | None = None
     tmdb_id: int | None = None
     source_url: str | None = None
     created_at: datetime
+
+    @field_validator("genres", mode="before")
+    @classmethod
+    def _genres_never_null(cls, value) -> list[str]:
+        return _coerce_genres(value)
 
 
 class SeasonOut(BaseModel):
@@ -52,6 +83,8 @@ class EpisodeOut(BaseModel):
     status: EpisodeStatus
     watched_at: datetime | None = None
     progress_seconds: int = 0
+    runtime_seconds: int | None = None
+    thumb_relpath: str | None = None
 
 
 class DownloadJobOut(BaseModel):
@@ -142,6 +175,13 @@ class MetadataCandidateOut(BaseModel):
     poster_url: str | None = None
     overview: str | None = None
     backdrop_url: str | None = None
+    genres: list[str] = Field(default_factory=list)
+    rating: float | None = None
+
+    @field_validator("genres", mode="before")
+    @classmethod
+    def _genres_never_null(cls, value) -> list[str]:
+        return _coerce_genres(value)
 
 
 class TitleDetailOut(TitleOut):
@@ -185,6 +225,11 @@ class QualityTotalOut(BaseModel):
     total_bytes: int | None = None
 
 
+class PossibleDuplicateOut(BaseModel):
+    title_id: int
+    name: str
+
+
 class ResolveOut(BaseModel):
     url: str
     kind_guess: str
@@ -193,6 +238,33 @@ class ResolveOut(BaseModel):
     folders: list[PreviewFolderOut] = []
     qualities: list[QualityTotalOut] = []
     unmatched_filenames: list[str] = []
+    possible_duplicate: PossibleDuplicateOut | None = None
+
+
+class PostSummaryOut(BaseModel):
+    post_id: int
+    name: str
+    year: str | None = None
+    quality: str | None = None
+    type: str = ""
+    image_url: str | None = None
+    image_filename: str | None = None
+    categories: list[str] = []
+
+
+class PostSearchOut(BaseModel):
+    results: list[PostSummaryOut] = []
+
+
+class UnifiedSearchOut(BaseModel):
+    """GET /api/search payload: library hits grouped apart from remote
+    CircleFTP post hits. ``remote_error`` is set (and ``remote`` empty)
+    when the upstream posts search failed — a remote outage never fails
+    the whole search."""
+
+    library: list[TitleOut] = []
+    remote: list[PostSummaryOut] = []
+    remote_error: str | None = None
 
 
 class AddTitleRequest(BaseModel):
@@ -223,6 +295,11 @@ class EpisodePatchRequest(BaseModel):
 class ContinueWatchingOut(BaseModel):
     title: TitleOut
     episode: EpisodeOut
+    # Mirrors episode.runtime_seconds; progress_fraction is
+    # progress_seconds/runtime_seconds clamped to 0..1, null when the
+    # runtime is unknown/0.
+    runtime_seconds: int | None = None
+    progress_fraction: float | None = None
 
 
 class HomeOut(BaseModel):

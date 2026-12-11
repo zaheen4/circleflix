@@ -32,16 +32,18 @@ from pathlib import Path
 from pathlib import PurePosixPath
 from urllib.parse import unquote, urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import exists, func
 from sqlalchemy.orm import Session
 
-from app.api.sources import build_preview
+from app.api.sources import build_preview, derive_identity as _derive_identity
 from app.db import get_session
 from app.metadata.matcher import (
     MetadataCandidate,
     MetadataUnavailable,
     apply_metadata,
+    download_episode_thumb,
     find_candidates,
 )
 from app.metadata.tvmaze import tvmaze_episodes
@@ -56,7 +58,7 @@ from app.models import (
     Title,
     TitleKind,
 )
-from app.scraper.naming import parse_show_folder
+from app.scraper.posts import ensure_circleftp_poster
 from app.scraper.resolver import (
     SourceFolder,
     UnresolvableSourceError,
@@ -155,6 +157,8 @@ def _candidate_to_dataclass(payload: MetadataCandidateOut) -> MetadataCandidate:
         poster_url=payload.poster_url,
         overview=payload.overview,
         backdrop_url=payload.backdrop_url,
+        genres=list(getattr(payload, "genres", None) or []),
+        rating=getattr(payload, "rating", None),
     )
 
 
@@ -167,15 +171,36 @@ def _candidate_to_out(candidate: MetadataCandidate) -> MetadataCandidateOut:
         poster_url=candidate.poster_url,
         overview=candidate.overview,
         backdrop_url=candidate.backdrop_url,
+        genres=list(getattr(candidate, "genres", None) or []),
+        rating=getattr(candidate, "rating", None),
     )
 
 
-async def _enrich_episodes_with_tvmaze(session: Session, title: Title) -> None:
-    """Fill Episode name/airdate from TVmaze; any failure is non-fatal."""
+async def _enrich_episodes_with_tvmaze(
+    session: Session,
+    title: Title,
+    client=None,
+    posters_dir: Path | None = None,
+    project_root: Path | None = None,
+) -> None:
+    """Fill Episode name/airdate/runtime/still from TVmaze.
+
+    Any failure is non-fatal: a failed episode fetch returns early, and a
+    failed still download (see ``download_episode_thumb``: image
+    content-type, <=5MB, logged) leaves ``thumb_relpath`` unset while the
+    runtime/name/airdate enrichment still applies. ``client`` /
+    ``posters_dir`` / ``project_root`` are injectable for offline tests;
+    production calls pass none of them. Stills land at
+    ``data/posters/ep-<tvmaze-episode-id>.jpg`` and are not re-downloaded
+    when the episode already points at that file.
+    """
     if not title.tvmaze_id:
         return
     try:
-        metas = await tvmaze_episodes(title.tvmaze_id)
+        if client is not None:
+            metas = await tvmaze_episodes(title.tvmaze_id, client=client)
+        else:
+            metas = await tvmaze_episodes(title.tvmaze_id)
     except Exception as exc:  # noqa: BLE001 - enrichment must never fail the request
         logger.warning("TVmaze episode enrichment failed for title %s: %s", title.id, exc)
         return
@@ -197,88 +222,47 @@ async def _enrich_episodes_with_tvmaze(session: Session, title: Title) -> None:
         if meta.airdate:
             episode.airdate = meta.airdate
             changed = True
+        runtime_seconds = getattr(meta, "runtime_seconds", None)
+        if runtime_seconds is not None:
+            episode.runtime_seconds = runtime_seconds
+            changed = True
+        image_url = getattr(meta, "image_url", None)
+        external_id = getattr(meta, "external_id", None)
+        if image_url and external_id is not None:
+            expected_name = f"ep-{external_id}.jpg"
+            existing = getattr(episode, "thumb_relpath", None) or ""
+            if PurePosixPath(existing).name != expected_name:
+                thumb_relpath = await download_episode_thumb(
+                    image_url,
+                    external_id,
+                    client=client,
+                    posters_dir=posters_dir,
+                    project_root=project_root,
+                )
+                if thumb_relpath is not None:
+                    episode.thumb_relpath = thumb_relpath
+                    changed = True
     if changed:
         session.commit()
 
 
-# ------------------------------------------------------- title name derivation
-
-_QUALITY_TOKENS = {
-    "480p", "540p", "576p", "720p", "1080p", "1440p", "2160p", "4k", "uhd",
-    "bluray", "blu-ray", "webdl", "web-dl", "webrip", "web", "hdrip",
-    "dvdrip", "brrip", "bdrip", "x264", "x265", "h264", "h265", "hevc",
-    "xvid", "aac", "ac3", "dts", "hdr", "remux", "proper", "repack",
-    "internal", "limited",
-}
-_EPISODE_TAG_RE = re.compile(
-    r"(?<![a-z0-9])s\d{1,2}[.\-_ ]*e\d{1,3}(?!\d)"
-    r"|(?<![0-9a-z])\d{1,2}x\d{1,3}(?![0-9a-z])",
-    re.IGNORECASE,
-)
-_PAREN_YEAR_RE = re.compile(r"\(\s*((?:19|20)\d{2})\b[^)]*\)")
+# Title-name derivation lives in app.api.sources (derive_identity),
+# shared with the resolve preview's possible-duplicate check.
 
 
-def _humanize_filename(filename: str) -> tuple[str, int | None]:
-    """Best-effort (title, year) from a media filename.
-
-    Cuts at the episode tag / parenthesised year / quality tokens, drops a
-    bare year token, and title-cases an all-lowercase result.
-    """
-    stem = PurePosixPath(filename.rstrip("/")).stem
-    year: int | None = None
-    paren = _PAREN_YEAR_RE.search(stem)
-    if paren:
-        year = int(paren.group(1))
-        stem = stem[: paren.start()]
-    tag = _EPISODE_TAG_RE.search(stem)
-    if tag:
-        stem = stem[: tag.start()]
-    tokens_out: list[str] = []
-    for token in (t for t in re.split(r"[._\-]+", stem) if t):
-        low = token.lower().strip("()[]")
-        if re.fullmatch(r"(?:19|20)\d{2}", low):
-            year = year or int(low)
-            break
-        if low in _QUALITY_TOKENS or low == "season" or re.fullmatch(r"s\d{1,2}", low):
-            break
-        tokens_out.append(token.strip("()[]"))
-    name = " ".join(tokens_out).strip()
-    if name and name == name.lower():
-        name = name.title()
-    return name, year
-
-
-def _derive_identity(folders: list[SourceFolder], preview) -> tuple[str, int | None]:
-    """(name, year) for an unmatched title from folder/filename evidence."""
-    # Common ancestor segment with a parenthesised year, e.g. the series
-    # root "Mr. Robot (TV Series 2015-2019)" above the S01-S04 leaf folders.
-    segment_lists = [
-        [s for s in unquote(urlsplit(f.base_url).path).split("/") if s] for f in folders
-    ]
-    if segment_lists:
-        common: list[str] = []
-        for group in zip(*segment_lists):
-            if len(set(group)) == 1:
-                common.append(group[0])
-            else:
-                break
-        if common:
-            name, year = parse_show_folder(common[-1])
-            if year is not None:
-                return name, year
-    # First video filename.
-    for folder_preview in preview.folders:
-        for episode in folder_preview.episodes:
-            name, year = _humanize_filename(episode.filename)
-            if name:
-                return name, year
-    # Last resort: a folder's last path segment.
-    for folder in folders:
-        last = unquote(urlsplit(folder.base_url).path).rstrip("/").rsplit("/", 1)[-1]
-        name, year = _humanize_filename(last)
-        if name:
-            return name, year
-    return "Unknown title", None
+def _normalize_source_url(url: str | None) -> str:
+    """Comparison form: stripped, scheme+host lowercased, no trailing ``/``."""
+    cleaned = (url or "").strip()
+    if not cleaned:
+        return ""
+    split = urlsplit(cleaned)
+    if split.scheme and split.netloc:
+        path = split.path.rstrip("/")
+        normalized = f"{split.scheme.lower()}://{split.netloc.lower()}{path}"
+        if split.query:
+            normalized += f"?{split.query}"
+        return normalized
+    return cleaned.rstrip("/")
 
 
 def _find_existing(
@@ -286,7 +270,12 @@ def _find_existing(
     source_url: str,
     candidate: MetadataCandidate | None,
 ) -> Title | None:
-    """Duplicate guard: external id (when matched) or exact source_url."""
+    """Duplicate guard: external id (when matched) or source_url.
+
+    Source URL comparison is exact first, then normalized (trailing
+    ``/`` stripped, scheme+host lowercased) so a trailing-slash variant
+    of an existing URL returns the existing title.
+    """
     if candidate is not None:
         if candidate.external_source == "tvmaze":
             found = (
@@ -304,7 +293,16 @@ def _find_existing(
             found = None
         if found is not None:
             return found
-    return session.query(Title).filter_by(source_url=source_url).first()
+    exact = session.query(Title).filter_by(source_url=source_url).first()
+    if exact is not None:
+        return exact
+    normalized = _normalize_source_url(source_url)
+    if not normalized:
+        return None
+    for title in session.query(Title).all():
+        if _normalize_source_url(title.source_url) == normalized:
+            return title
+    return None
 
 
 def _size_sort_value(size_bytes: int | None) -> int:
@@ -498,27 +496,79 @@ async def add_title(
         if candidate.external_source == "tvmaze":
             await _enrich_episodes_with_tvmaze(session, title)
 
+    # CircleFTP poster fallback: no-op unless poster still missing and the
+    # source is a new.circleftp.net/content/<id> post (never fails add).
+    await ensure_circleftp_poster(session, title)
+    session.refresh(title)
+
     return _title_detail(session, title)
 
 
 # --------------------------------------------------------------------- reads
 
 
+_TITLE_FILTERS = ("all", "unwatched", "downloaded")
+_TITLE_SORTS = ("recent", "az", "year_desc", "year_asc")
+
+
 @router.get("/api/titles", response_model=list[TitleOut])
 def list_titles(
     kind: TitleKind | None = None,
     q: str | None = None,
+    filter_: str | None = Query(default=None, alias="filter"),
+    sort_: str | None = Query(default=None, alias="sort"),
     session: Session = Depends(get_session),
 ) -> list[Title]:
+    """List titles. ``filter``: all|unwatched|downloaded (default all;
+    unwatched = zero episodes with watched_at set, downloaded = >=1
+    episode with status downloaded). ``sort``: recent|az|year_desc|
+    year_asc (default recent = created_at desc, the pre-existing
+    ordering when the param is absent). Invalid values -> 400."""
+    title_filter = filter_ if filter_ is not None else "all"
+    if title_filter not in _TITLE_FILTERS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid filter '{title_filter}'; expected one of {_TITLE_FILTERS}",
+        )
+    title_sort = sort_ if sort_ is not None else "recent"
+    if title_sort not in _TITLE_SORTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid sort '{title_sort}'; expected one of {_TITLE_SORTS}",
+        )
     query = session.query(Title)
     if kind is not None:
         query = query.filter_by(kind=kind)
     if q:
         query = query.filter(Title.name.ilike(f"%{q}%"))
-    return (
-        query.order_by(Title.created_at.desc(), Title.id.desc())
-        .all()
-    )
+    if title_filter == "unwatched":
+        watched_exists = exists().where(
+            Episode.title_id == Title.id, Episode.watched_at.isnot(None)
+        )
+        query = query.filter(~watched_exists)
+    elif title_filter == "downloaded":
+        downloaded_exists = exists().where(
+            Episode.title_id == Title.id,
+            Episode.status == EpisodeStatus.DOWNLOADED,
+        )
+        query = query.filter(downloaded_exists)
+    if title_sort == "az":
+        ordering = (func.lower(Title.name).asc(), Title.id.asc())
+    elif title_sort == "year_desc":
+        ordering = (
+            Title.year.is_(None).asc(),
+            Title.year.desc(),
+            Title.id.desc(),
+        )
+    elif title_sort == "year_asc":
+        ordering = (
+            Title.year.is_(None).asc(),
+            Title.year.asc(),
+            Title.id.desc(),
+        )
+    else:  # recent — preserved default behaviour
+        ordering = (Title.created_at.desc(), Title.id.desc())
+    return query.order_by(*ordering).all()
 
 
 @router.get("/api/titles/{title_id}", response_model=TitleDetailOut)
@@ -731,10 +781,18 @@ def get_home(session: Session = Depends(get_session)) -> HomeOut:
         )
         if next_episode is None:
             continue
+        runtime_seconds = getattr(next_episode, "runtime_seconds", None)
+        if runtime_seconds:
+            fraction = (next_episode.progress_seconds or 0) / runtime_seconds
+            progress_fraction = max(0.0, min(1.0, float(fraction)))
+        else:
+            progress_fraction = None
         continue_watching.append(
             ContinueWatchingOut(
                 title=TitleOut.model_validate(title),
                 episode=EpisodeOut.model_validate(next_episode),
+                runtime_seconds=runtime_seconds,
+                progress_fraction=progress_fraction,
             )
         )
     return HomeOut(
@@ -784,6 +842,8 @@ async def match_title(
     session.refresh(title)
     if candidate.external_source == "tvmaze":
         await _enrich_episodes_with_tvmaze(session, title)
+    await ensure_circleftp_poster(session, title)
+    session.refresh(title)
     return _title_detail(session, title)
 
 

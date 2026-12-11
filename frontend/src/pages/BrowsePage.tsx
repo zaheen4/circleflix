@@ -29,6 +29,14 @@ function browseHref(url: string): string {
   return `/browse?url=${encodeURIComponent(url)}`;
 }
 
+// Mirrors backend VIDEO_EXTENSIONS (scraper/naming.py).
+const VIDEO_EXTENSION_RE =
+  /\.(mkv|mp4|avi|mov|wmv|flv|webm|m4v|mpg|mpeg|ts|m2ts|3gp)$/i;
+
+function isSeasonLikeFolder(name: string): boolean {
+  return /season\s*\d+/i.test(name) || /^S\d{1,2}([ ._-]|$)/i.test(name);
+}
+
 interface Crumb {
   label: string;
   url: string;
@@ -138,6 +146,15 @@ export function BrowsePage() {
     return entries;
   }, [folderQuery.data]);
 
+  // "Add this folder" only makes sense for a title folder: one holding
+  // video files directly, or season-like subfolders. Category roots (e.g.
+  // year folders) get a muted hint instead.
+  const canAddFolder = sortedEntries.some(
+    (entry) =>
+      (!entry.is_dir && VIDEO_EXTENSION_RE.test(entry.name)) ||
+      (entry.is_dir && isSeasonLikeFolder(entry.name)),
+  );
+
   if (currentUrl) {
     return (
       <section className="space-y-5">
@@ -172,13 +189,19 @@ export function BrowsePage() {
               {currentUrl}
             </p>
           </div>
-          <Link
-            to={`/add?url=${encodeURIComponent(currentUrl)}`}
-            className="inline-flex shrink-0 items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-          >
-            <Plus aria-hidden="true" className="size-4" />
-            Add this folder
-          </Link>
+          {canAddFolder ? (
+            <Link
+              to={`/add?url=${encodeURIComponent(currentUrl)}`}
+              className="inline-flex shrink-0 items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              <Plus aria-hidden="true" className="size-4" />
+              Add this folder
+            </Link>
+          ) : !folderQuery.isPending && !folderQuery.isError ? (
+            <p className="shrink-0 text-sm text-muted">
+              Open a title folder to add it to your library.
+            </p>
+          ) : null}
         </div>
 
         <Link
@@ -213,9 +236,6 @@ export function BrowsePage() {
                     <Folder aria-hidden="true" className="size-4 shrink-0 text-accent" />
                     <span className="min-w-0 flex-1 truncate text-sm text-text" title={entry.name}>
                       {entry.name}
-                    </span>
-                    <span className="shrink-0 text-xs text-muted">
-                      {entry.size_bytes != null ? formatBytes(entry.size_bytes) : ""}
                     </span>
                   </Link>
                 </li>

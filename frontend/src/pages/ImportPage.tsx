@@ -1,4 +1,4 @@
-import { AlertCircle, Check, Search, Upload } from "lucide-react";
+import { AlertCircle, Check, Loader2, Search, Upload } from "lucide-react";
 import { useState } from "react";
 
 import { ApiError, type ImportScanItemOut } from "../api/client";
@@ -228,8 +228,12 @@ function ImportRow({ item }: ImportRowProps) {
             disabled={!canImport}
             className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Upload aria-hidden="true" className="size-4" />
-            {commit.isPending ? "Importing..." : "Import"}
+            {commit.isPending ? (
+              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+            ) : (
+              <Upload aria-hidden="true" className="size-4" />
+            )}
+            {commit.isPending ? "Importing…" : "Import"}
           </button>
         </div>
       ) : null}
@@ -291,8 +295,12 @@ export function ImportPage() {
             disabled={scan.isPending}
             className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Search aria-hidden="true" className="size-4" />
-            {scan.isPending ? "Scanning..." : "Scan"}
+            {scan.isPending ? (
+              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+            ) : (
+              <Search aria-hidden="true" className="size-4" />
+            )}
+            {scan.isPending ? "Scanning…" : "Scan"}
           </button>
         </div>
         <p className="text-xs text-muted">

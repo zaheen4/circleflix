@@ -3,13 +3,15 @@
 Personal local web app for managing CircleFTP series/movie downloads on
 this machine (built for a battery-powered laptop, so idle cost matters).
 
-Add a title by pasting a CircleFTP URL (direct `ftp*`/`index*` folder
-links, or a `new.circleftp.net/content/<id>` page). CircleFlix resolves
+Add a title by searching CircleFTP posts in-app or pasting a CircleFTP
+URL (direct `ftp*`/`index*` folder links, or a
+`new.circleftp.net/content/<id>` page). CircleFlix resolves
 the folder listing into seasons/episodes, enriches it with metadata
 (TVmaze first, TMDB optional), downloads files with aria2 into a
 Jellyfin-compatible library layout, and tracks watched state /
-Continue Watching. There is no account system and no remote service:
-the backend, database, and library all live locally.
+Continue Watching. The nav search (or `/` key) searches your library
+and CircleFTP together. There is no account system and no remote
+service: the backend, database, and library all live locally.
 
 ## Prerequisites
 
@@ -83,7 +85,8 @@ one season ≈ **40–54 GB**, the full 44-episode series ≈ **185 GB**
 (172 GiB) — check free space before queueing a season. The storage guardrail exists for
 exactly this: enqueueing more known-bytes than the library filesystem
 has free is rejected with `409` showing both numbers
-(`insufficient space: needs N bytes, free M bytes`), and the worker
+(the API detail carries raw byte counts; the UI displays them
+humanized, e.g. "needs 167 GiB, free 82 GiB"), and the worker
 re-checks before every single start. Episodes with unknown sizes skip
 their own bytes in the guardrail (their download still records the
 real total once aria2 reports it).
@@ -129,6 +132,57 @@ safety the list endpoint only fetches `http`/`https` URLs on
 From any folder, **Add this folder** jumps to the Add page prefilled with
 that folder's URL and auto-resolves it.
 
+## CircleFTP bridge
+
+The Add page has two tabs (**Search CircleFTP** | **Paste URL**; Paste is
+the default when you arrive with `?url=` from Browse). Search queries the
+site's own posts API (`GET /api/posts?searchTerm=…` on
+`new.circleftp.net:5000`, via `GET /api/sources/search?q=…`) and lists
+results with poster thumbnails (served same-origin via
+`/api/sources/thumb`, so the politeness controls below apply), year, quality, type
+(Series/Movie/Other) and categories. Picking a result feeds
+`new.circleftp.net/content/<id>` into the normal resolve → preview →
+quality → Add flow, so no copy-pasting URLs from a browser is needed.
+
+Posts-API limits to know:
+
+- The posts payload carries **no file sizes**. For posts-resolved
+  folders CircleFlix best-effort fetches each distinct parent folder
+  listing once (sequentially, at most 12 folders) and fills sizes by
+  exact filename match; a folder that fails leaves sizes unknown —
+  never fabricated.
+- A post **may miss the newest season** (e.g. a post lists
+  Seasons 1–3 while the direct folder also has Season 4). Posts are the
+  discovery index; a direct folder URL remains the complete source.
+  `singleVideo` posts (content = one direct file link) resolve the same
+  way, enriched from that file's parent folder.
+
+Politeness (CircleFlix is a guest on someone else's server):
+
+- Every CircleFTP fetch declares
+  `User-Agent: CircleFlix/0.2 (personal local media organizer - sequential listing fetches)`
+  and remains **sequential** — no parallel scraping, ever.
+- All fetches (search, detail, enrichment, posters, listings) go through
+  the guarded-redirect helper: the circleftp allowlist is re-validated on
+  every redirect hop, and `429`/`5xx` responses retry **once** after 2s.
+- In-memory TTL caches: search results **5 minutes** (successful
+  responses only, including empty lists; errors are not cached) and the
+  index-links tree **1 hour** (successful live payloads only; the
+  embedded fallback is never cached). Folder listings are **not** cached.
+
+Poster fallback & duplicate awareness:
+
+- If a `content/<id>` post is added/matched and no poster came from
+  TMDB/TVmaze, the post's `/uploads` image is downloaded into
+  `data/posters/circleftp-<id>.jpg` (best-effort — failures never fail
+  the add/match).
+- The resolve preview warns *"May already be in your library as … —
+  adding will create a separate entry unless it's the same source"* when
+  its suggested name+year matches an existing title (the hard duplicate
+  guard itself is by external id / normalized `source_url` only, and
+  also treats trailing-slash / scheme-or-host-case variants of an
+  existing `source_url` as duplicates).
+
 ## Importing files you already have
 
 The **Import** page (`/import`) scans a local folder for video
@@ -150,13 +204,14 @@ files and moves them into the library:
 
 ## Removing a title
 
-Each title page ends with a **Danger zone**: removing a title deletes its
-Title/Season/Episode/DownloadJob/Source rows and unlinks its poster and
-backdrop artwork, but keeps downloaded files by default. Tick *Also
-delete downloaded files* in the confirmation dialog to also unlink
-completed-download files — only files inside the library folder are
-removed; anything resolving outside it is left alone. Active downloads
-for the title are cancelled first, best-effort.
+Each title page has a **Remove** button at the far right of the actions
+row under the hero. It opens a confirmation dialog: removing a title
+deletes its Title/Season/Episode/DownloadJob/Source rows and unlinks
+its poster and backdrop artwork, but keeps downloaded files by default.
+Tick *Also delete downloaded files* in the confirmation dialog to also
+unlink completed-download files — only files inside the library folder
+are removed; anything resolving outside it is left alone. Active
+downloads for the title are cancelled first, best-effort.
 
 ## Storage stats
 
@@ -165,6 +220,35 @@ complete-download files present inside the library), free/total disk
 space, and title/downloaded/watched counts. The Home page shows a slim
 stats line with a usage bar above the library grid, and the Downloads
 page shows free space under the Download limits panel.
+
+## Home, search and library views
+
+- **Billboard Continue Watching:** the first Continue Watching item
+  becomes a full-width hero (key art, episode, one primary action —
+  Open when that episode is downloaded, otherwise View title). The
+  progress bar is **per-episode**: `progress_seconds / runtime_seconds`
+  of the next unwatched episode (for a movie, that episode is the film
+  itself). Runtime comes from TVmaze metadata — frequently the show
+  average rather than the exact file runtime, so the fraction is
+  approximate; titles added before runtime capture show the fallback
+  "Resume at m:ss" text until re-matched on their title page.
+- **Global search:** the nav search box (or press `/`) searches your
+  library and CircleFTP in one grouped panel. Library hits navigate to
+  the title; CircleFTP hits open the Add-page preview modal for that
+  post. `GET /api/search?q=…` powers it (remote failures degrade to
+  library-only results with a muted note).
+- **Library filters:** All/Unwatched/Downloaded chips and a sort select
+  (Recently added, A–Z, Year) sit beside the kind filter;
+  `GET /api/titles?filter=…&sort=…` does the work server-side.
+- **Episodes:** rows show a still image and runtime (`48m`) when
+  metadata has them (re-match a title to backfill). **Up Next** picks
+  the first unwatched episode (downloaded preferred) with Open/Download
+  actions. **More Like This** appears only when at least two other
+  library titles share a genre.
+- **Mobile nav:** under 768px a bottom tab bar (Home · Browse ·
+  raised centre Add · Downloads with a live active-download badge ·
+  Import) replaces the top links; the top bar keeps the wordmark and
+  search. At 768px and up the desktop top nav is unchanged.
 
 ## Battery behavior
 
@@ -229,10 +313,11 @@ SQLite WAL files are checkpointed into the main database file.
   folder URL from a living `ftp*` host in Add — direct folder URLs are
   the most robust input.
 - **`content/<id>` links:** these resolve through the site's posts
-  API and work, but that payload carries **no file sizes** (so the
-  storage guardrail can't size those episodes and estimates show as
-  unknown) and **may miss the latest season** (some posts only list
-  earlier seasons). Prefer a direct folder URL when you can get one.
+  API and work; file sizes are enriched best-effort from the parent
+  folder listings (so the storage guardrail can still miss episodes
+  whose folder listing failed), and a post **may miss the latest
+  season** (some posts only list earlier seasons). Prefer a direct
+  folder URL when you can get one — see *CircleFTP bridge* above.
 - **Port busy:** intentional fail-fast with a clear bind error — see
   *Run* above.
 - **`503` on download:** aria2c is not installed/found — see

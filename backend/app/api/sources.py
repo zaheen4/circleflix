@@ -9,18 +9,29 @@ parsing are listed explicitly as unmatched (with the folder-derived
 season number when the folder name carries one).
 """
 
+import os
+import re
+import tempfile
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
+from sqlalchemy.orm import Session
 
+from app.config import PROJECT_ROOT
+from app.db import get_session
+from app.models import Title
 from app.scraper.listing import DirEntry, parse_listing
 from app.scraper.naming import (
     is_video_file,
     parse_episode_tag,
     parse_quality,
     parse_season_number,
+    parse_show_folder,
 )
+from app.scraper.posts import fetch_poster_bytes, search_posts, valid_image_filename
 from app.scraper.resolver import (
     SourceFolder,
     TooManyRedirectsError,
@@ -36,24 +47,35 @@ from app.schemas import (
     FolderEntryOut,
     FolderListOut,
     IndexRootOut,
+    PostSearchOut,
+    PostSummaryOut,
+    PossibleDuplicateOut,
     PreviewEpisodeOut,
     PreviewFolderOut,
     QualityTotalOut,
     ResolveOut,
     ResolveRequest,
     SourceRootsOut,
+    TitleOut,
+    UnifiedSearchOut,
 )
 
 if TYPE_CHECKING:
     import httpx
 
 router = APIRouter(prefix="/api/sources", tags=["sources"])
+# Unified search lives at /api/search (not under the /api/sources prefix);
+# it is wired alongside this router in app.main.
+search_router = APIRouter(tags=["search"])
 
 __all__ = [
     "aggregate_kind",
     "build_preview",
+    "derive_identity",
+    "find_possible_duplicate",
     "folder_season_number",
     "router",
+    "search_router",
     "total_or_none",
 ]
 
@@ -93,6 +115,120 @@ def total_or_none(sizes: list[int | None]) -> int | None:
     if not sizes or any(s is None for s in sizes):
         return None
     return sum(s for s in sizes if s is not None)
+
+
+# ------------------------------------------------------- title name derivation
+# (Moved here from api/library.py so the resolve preview can suggest the
+# same identity add-title will use; library imports it back from here.)
+
+_QUALITY_TOKENS = {
+    "480p", "540p", "576p", "720p", "1080p", "1440p", "2160p", "4k", "uhd",
+    "bluray", "blu-ray", "webdl", "web-dl", "webrip", "web", "hdrip",
+    "dvdrip", "brrip", "bdrip", "x264", "x265", "h264", "h265", "hevc",
+    "xvid", "aac", "ac3", "dts", "hdr", "remux", "proper", "repack",
+    "internal", "limited",
+}
+_EPISODE_TAG_RE = re.compile(
+    r"(?<![a-z0-9])s\d{1,2}[.\-_ ]*e\d{1,3}(?!\d)"
+    r"|(?<![0-9a-z])\d{1,2}x\d{1,3}(?![0-9a-z])",
+    re.IGNORECASE,
+)
+_PAREN_YEAR_RE = re.compile(r"\(\s*((?:19|20)\d{2})\b[^)]*\)")
+
+
+def _humanize_filename(filename: str) -> tuple[str, int | None]:
+    """Best-effort (title, year) from a media filename.
+
+    Cuts at the episode tag / parenthesised year / quality tokens, drops a
+    bare year token, and title-cases an all-lowercase result.
+    """
+    stem = PurePosixPath(filename.rstrip("/")).stem
+    year: int | None = None
+    paren = _PAREN_YEAR_RE.search(stem)
+    if paren:
+        year = int(paren.group(1))
+        stem = stem[: paren.start()]
+    tag = _EPISODE_TAG_RE.search(stem)
+    if tag:
+        stem = stem[: tag.start()]
+    tokens_out: list[str] = []
+    for token in (t for t in re.split(r"[._\-]+", stem) if t):
+        low = token.lower().strip("()[]")
+        if re.fullmatch(r"(?:19|20)\d{2}", low):
+            year = year or int(low)
+            break
+        if low in _QUALITY_TOKENS or low == "season" or re.fullmatch(r"s\d{1,2}", low):
+            break
+        tokens_out.append(token.strip("()[]"))
+    name = " ".join(tokens_out).strip()
+    if name and name == name.lower():
+        name = name.title()
+    return name, year
+
+
+def derive_identity(folders: list[SourceFolder], preview) -> tuple[str, int | None]:
+    """Suggested (name, year) for a resolved source (preview + add-title)."""
+    # Common ancestor segment with a parenthesised year, e.g. the series
+    # root "Mr. Robot (TV Series 2015-2019)" above the S01-S04 leaf folders.
+    segment_lists = [
+        [s for s in unquote(urlsplit(f.base_url).path).split("/") if s] for f in folders
+    ]
+    if segment_lists:
+        common: list[str] = []
+        for group in zip(*segment_lists):
+            if len(set(group)) == 1:
+                common.append(group[0])
+            else:
+                break
+        if common:
+            name, year = parse_show_folder(common[-1])
+            if year is not None:
+                return name, year
+    # First video filename.
+    for folder_preview in preview.folders:
+        for episode in folder_preview.episodes:
+            name, year = _humanize_filename(episode.filename)
+            if name:
+                return name, year
+    # Last resort: a folder's last path segment.
+    for folder in folders:
+        last = unquote(urlsplit(folder.base_url).path).rstrip("/").rsplit("/", 1)[-1]
+        name, year = _humanize_filename(last)
+        if name:
+            return name, year
+    return "Unknown title", None
+
+
+def _normalize_title_name(name: str | None) -> str:
+    text = re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).strip()
+    text = re.sub(r"\s+", " ", text)
+    if text.startswith("the "):
+        text = text[4:]
+    return text
+
+
+def find_possible_duplicate(
+    session: Session, folders: list[SourceFolder], preview: ResolveOut
+) -> PossibleDuplicateOut | None:
+    """Existing title matching the preview's suggested identity, if any.
+
+    Matches on normalized name (lowercased, punctuation-collapsed) plus
+    year (equal, or either side unknown — the metadata-matcher's rule).
+    """
+    suggested_name, suggested_year = derive_identity(folders, preview)
+    normalized = _normalize_title_name(suggested_name)
+    if not normalized:
+        return None
+    for title in session.query(Title).order_by(Title.id).all():
+        if _normalize_title_name(title.name) != normalized:
+            continue
+        if (
+            suggested_year is None
+            or title.year is None
+            or int(title.year) == int(suggested_year)
+        ):
+            return PossibleDuplicateOut(title_id=int(title.id), name=title.name)
+    return None
 
 
 def _quality_sort_key(quality: str | None) -> tuple[int, int]:
@@ -180,13 +316,177 @@ def build_preview(folders: list[SourceFolder], url: str) -> ResolveOut:
 
 
 @router.post("/resolve", response_model=ResolveOut)
-async def resolve_source(payload: ResolveRequest) -> ResolveOut:
+async def resolve_source(
+    payload: ResolveRequest, session: Session = Depends(get_session)
+) -> ResolveOut:
     """Scrape-only preview of a CircleFTP URL (no DB writes)."""
     try:
         folders = await resolve_source_url(payload.url)
     except UnresolvableSourceError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return build_preview(folders, payload.url)
+    preview = build_preview(folders, payload.url)
+    preview.possible_duplicate = find_possible_duplicate(session, folders, preview)
+    return preview
+
+
+@router.get("/search", response_model=PostSearchOut)
+async def search_circleftp_posts(q: str = "") -> PostSearchOut:
+    """Fuzzy CircleFTP posts search (bridge discovery; cached upstream 5m)."""
+    cleaned = (q or "").strip()
+    if len(cleaned) < 2:
+        raise HTTPException(status_code=400, detail="Type at least 2 characters")
+    try:
+        results = await search_posts(cleaned)
+    except Exception as exc:  # noqa: BLE001 - upstream failure surfaces as 502
+        raise HTTPException(
+            status_code=502, detail=f"CircleFTP search failed: {exc}"
+        ) from exc
+    return PostSearchOut(
+        results=[
+            PostSummaryOut(
+                post_id=result.post_id,
+                name=result.name,
+                year=result.year,
+                quality=result.quality,
+                type=result.type,
+                image_url=result.image_url,
+                image_filename=result.image_filename,
+                categories=list(result.categories),
+            )
+            for result in results
+        ]
+    )
+
+
+@search_router.get("/api/search", response_model=UnifiedSearchOut)
+async def unified_search(
+    q: str = "", session: Session = Depends(get_session)
+) -> UnifiedSearchOut:
+    """Unified search: library titles + remote CircleFTP posts, grouped.
+
+    Library: case-insensitive name contains, starts-with matches first
+    then name asc, limit 8. Remote: the cached posts search, top 8; any
+    upstream failure degrades to ``remote=[]`` with ``remote_error`` set
+    so library results still return. ``q`` stripped shorter than 2
+    characters -> 400 (same rule/detail as ``/api/sources/search``).
+    """
+    cleaned = (q or "").strip()
+    if len(cleaned) < 2:
+        raise HTTPException(status_code=400, detail="Type at least 2 characters")
+
+    matches = (
+        session.query(Title)
+        .filter(Title.name.ilike(f"%{cleaned}%"))
+        .all()
+    )
+    lowered = cleaned.lower()
+    matches.sort(
+        key=lambda t: (
+            0 if t.name.lower().startswith(lowered) else 1,
+            t.name.lower(),
+            t.id or 0,
+        )
+    )
+    library = [TitleOut.model_validate(t) for t in matches[:8]]
+
+    remote: list[PostSummaryOut] = []
+    remote_error: str | None = None
+    try:
+        results = await search_posts(cleaned)
+        remote = [
+            PostSummaryOut(
+                post_id=result.post_id,
+                name=result.name,
+                year=result.year,
+                quality=result.quality,
+                type=result.type,
+                image_url=result.image_url,
+                image_filename=result.image_filename,
+                categories=list(result.categories),
+            )
+            for result in results[:8]
+        ]
+    except Exception as exc:  # noqa: BLE001 - remote down never fails search
+        remote = []
+        remote_error = str(exc) or exc.__class__.__name__
+    return UnifiedSearchOut(
+        library=library, remote=remote, remote_error=remote_error
+    )
+
+
+# Disk cache for the thumb proxy (same project-data root logic as the
+# posters dir in app.main / app.scraper.posts). Monkeypatchable in tests.
+THUMB_CACHE_DIR = PROJECT_ROOT / "data" / "thumb-cache"
+
+
+def _thumb_cache_file(image: str) -> Path:
+    """Cache path for a validated bare image filename."""
+    return THUMB_CACHE_DIR / image
+
+
+def _thumb_media_type(filename: str) -> str:
+    lower = filename.lower()
+    if lower.endswith(".png"):
+        return "image/png"
+    if lower.endswith(".webp"):
+        return "image/webp"
+    if lower.endswith((".jpeg", ".jpg")):
+        return "image/jpeg"
+    return "image/jpeg"
+
+
+@router.get("/thumb")
+async def get_post_thumb(file: str = "") -> Response:
+    """Same-origin poster thumb proxy (guarded fetch, ≤5MB, image only).
+
+    Search-result thumbnails go through here instead of hotlinking
+    circleftp directly, so the politeness controls (UA, guarded
+    redirects, retry, size/type limits) apply and browsers that block
+    localhost→public image requests still render them.
+
+    Successful fetches are cached on disk under ``data/thumb-cache/``
+    (validated basename only, checked BEFORE any cache lookup) so repeat
+    search views don't re-fetch the same thumbs upstream. Writes are
+    atomic (temp file in the cache dir + ``os.replace``); a failed cache
+    write never fails the request.
+    """
+    image = valid_image_filename(file)
+    if image is None:
+        raise HTTPException(status_code=400, detail="Invalid image filename")
+    cache_file = _thumb_cache_file(image)
+    data: bytes | None = None
+    if cache_file.is_file():
+        try:
+            data = cache_file.read_bytes()
+        except OSError:
+            data = None
+    if data is None:
+        fetched = await fetch_poster_bytes(image)
+        if fetched is None:
+            raise HTTPException(status_code=404, detail="Thumbnail not found")
+        data = fetched
+        try:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp_name = tempfile.mkstemp(
+                dir=str(cache_file.parent), prefix=".thumb-", suffix=".tmp"
+            )
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+                os.replace(tmp_name, cache_file)
+            except BaseException:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise
+        except OSError:
+            pass
+    return Response(
+        content=data,
+        media_type=_thumb_media_type(image),
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 # --------------------------------------------------------------------- browse

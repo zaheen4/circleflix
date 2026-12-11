@@ -105,6 +105,48 @@ def _int_or_none(value) -> int | None:
         return None
 
 
+def _float_or_none(value) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _genres_from_show(show: dict) -> list[str]:
+    raw = show.get("genres")
+    if not isinstance(raw, list):
+        return []
+    genres: list[str] = []
+    for item in raw:
+        text = str(item).strip() if item is not None else ""
+        if text and text not in genres:
+            genres.append(text)
+    return genres
+
+
+def _rating_from_show(show: dict) -> float | None:
+    rating = show.get("rating")
+    if isinstance(rating, dict):
+        return _float_or_none(rating.get("average"))
+    return _float_or_none(rating)
+
+
+def _image_url_from(data: dict) -> str | None:
+    image = data.get("image") if isinstance(data.get("image"), dict) else {}
+    return (image.get("medium") or image.get("original") or None)
+
+
+def _runtime_seconds_from_episode(item: dict) -> int | None:
+    """Episode ``runtime`` minutes -> seconds, falling back to the
+    show-level ``averageRuntime`` minutes when the episode runtime is
+    null (both keys may appear on TVmaze episode payloads)."""
+    minutes = item.get("runtime")
+    if minutes is None:
+        minutes = item.get("averageRuntime")
+    minutes_int = _int_or_none(minutes)
+    return minutes_int * 60 if minutes_int is not None else None
+
+
 def _candidate_from_show(show) -> MetadataCandidate | None:
     if not isinstance(show, dict):
         return None
@@ -116,8 +158,7 @@ def _candidate_from_show(show) -> MetadataCandidate | None:
         external_id = int(show_id)
     except (TypeError, ValueError):
         return None
-    image = show.get("image") if isinstance(show.get("image"), dict) else {}
-    poster_url = image.get("medium") or image.get("original") or None
+    poster_url = _image_url_from(show)
     summary = show.get("summary")
     return MetadataCandidate(
         external_source="tvmaze",
@@ -127,6 +168,8 @@ def _candidate_from_show(show) -> MetadataCandidate | None:
         poster_url=poster_url,
         overview=strip_html(summary if isinstance(summary, str) else None),
         backdrop_url=None,
+        genres=_genres_from_show(show),
+        rating=_rating_from_show(show),
     )
 
 
@@ -195,6 +238,9 @@ async def tvmaze_episodes(
                 number=_int_or_none(item.get("number")),
                 name=item.get("name") or None,
                 airdate=str(item.get("airdate")) if item.get("airdate") else None,
+                runtime_seconds=_runtime_seconds_from_episode(item),
+                image_url=_image_url_from(item),
+                external_id=_int_or_none(item.get("id")),
             )
         )
     return episodes

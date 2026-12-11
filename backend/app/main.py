@@ -13,6 +13,7 @@ from app.api.downloads import router as downloads_router
 from app.api.imports import router as imports_router
 from app.api.library import router as library_router
 from app.api.sources import router as sources_router
+from app.api.sources import search_router as unified_search_router
 from app.config import PROJECT_ROOT, Settings
 from app.db import init_db
 from app.downloads.worker import DownloadWorker
@@ -150,6 +151,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return HealthResponse(status="ok", port=resolved.port)
 
     app.include_router(sources_router)
+    app.include_router(unified_search_router)
     app.include_router(library_router)
     app.include_router(downloads_router)
     app.include_router(imports_router)

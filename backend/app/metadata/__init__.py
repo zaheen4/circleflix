@@ -5,6 +5,7 @@ from app.metadata.matcher import (
     MetadataCandidate,
     MetadataUnavailable,
     apply_metadata,
+    download_episode_thumb,
     find_candidates,
 )
 from app.metadata.tmdb import tmdb_image_url, tmdb_search
@@ -15,6 +16,7 @@ __all__ = [
     "MetadataCandidate",
     "MetadataUnavailable",
     "apply_metadata",
+    "download_episode_thumb",
     "find_candidates",
     "tmdb_image_url",
     "tmdb_search",

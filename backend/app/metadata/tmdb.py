@@ -6,6 +6,10 @@ unset — the default in this environment, where TMDB returns 401),
 the network. With a key it searches ``/3/search/{tv|movie}`` using
 Bearer auth. HTTP/network failures also degrade to ``[]`` so TMDB can
 never break the TVmaze-primary flow.
+
+Ratings map from ``vote_average``. Genres stay ``[]``: search payloads
+carry only ``genre_ids`` (numbers), and this client never fetches the
+TMDB genre-list endpoints needed to map ids to names.
 """
 
 from __future__ import annotations
@@ -93,6 +97,10 @@ def _candidate_from_result(item, kind: str) -> MetadataCandidate | None:
         if isinstance(overview_raw, str)
         else None
     )
+    try:
+        rating = float(item["vote_average"]) if item.get("vote_average") is not None else None
+    except (TypeError, ValueError):
+        rating = None
     return MetadataCandidate(
         external_source="tmdb",
         external_id=external_id,
@@ -101,6 +109,10 @@ def _candidate_from_result(item, kind: str) -> MetadataCandidate | None:
         poster_url=tmdb_image_url(item.get("poster_path")),
         overview=overview,
         backdrop_url=tmdb_image_url(item.get("backdrop_path")),
+        # genre_ids in search results are numeric ids without names; no
+        # genre-list fetch exists here (see module docstring).
+        genres=[],
+        rating=rating,
     )
 
 

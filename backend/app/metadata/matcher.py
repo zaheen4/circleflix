@@ -14,7 +14,7 @@ import inspect
 import logging
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -35,11 +35,14 @@ __all__ = [
     "MetadataCandidate",
     "MetadataUnavailable",
     "apply_metadata",
+    "download_episode_thumb",
     "find_candidates",
     "normalize_kind",
     "parse_year",
     "strip_html",
 ]
+
+MAX_IMAGE_BYTES = 5_000_000
 
 
 class MetadataUnavailable(Exception):
@@ -62,16 +65,28 @@ class MetadataCandidate:
     poster_url: str | None = None
     overview: str | None = None
     backdrop_url: str | None = None
+    genres: list[str] = field(default_factory=list)
+    rating: float | None = None
 
 
 @dataclass(frozen=True)
 class EpisodeMeta:
-    """One episode's season/number/title/airdate from TVmaze."""
+    """One episode's season/number/title/airdate from TVmaze.
+
+    ``runtime_seconds`` (TVmaze minutes x 60) and ``image_url`` (episode
+    still, medium preferred) are enrichment-only; ``external_id`` is the
+    TVmaze episode id used to name the downloaded still
+    (``ep-<external_id>.jpg``). All default to ``None`` so older
+    constructions keep working.
+    """
 
     season: int | None
     number: int | None
     name: str | None
     airdate: str | None
+    runtime_seconds: int | None = None
+    image_url: str | None = None
+    external_id: int | None = None
 
 
 def strip_html(text: str | None) -> str | None:
@@ -223,6 +238,31 @@ async def _download_image(
                 getattr(response, "status_code", None),
             )
             return None
+        # Same guards as the CircleFTP poster fetch: image content-type
+        # (absent header tolerated, as MockTransport responses omit it)
+        # and a 5MB cap. Failures are swallowed like every download here.
+        content_type = ""
+        try:
+            content_type = (response.headers.get("content-type") or "")
+        except Exception:  # noqa: BLE001 - header access must never fail apply
+            content_type = ""
+        if content_type.strip() and not content_type.strip().lower().startswith(
+            "image/"
+        ):
+            logger.warning(
+                "Image download rejected for %s (content-type %s)",
+                url,
+                content_type,
+            )
+            return None
+        if len(response.content) > MAX_IMAGE_BYTES:
+            logger.warning(
+                "Image download rejected for %s (%s bytes > %s cap)",
+                url,
+                len(response.content),
+                MAX_IMAGE_BYTES,
+            )
+            return None
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(response.content)
         return dest
@@ -236,6 +276,63 @@ def _relative_path(path: Path, root: Path) -> str:
         return path.resolve().relative_to(root.resolve()).as_posix()
     except ValueError:
         return Path(os.path.relpath(path, root)).as_posix()
+
+
+async def download_episode_thumb(
+    image_url: str | None,
+    episode_external_id,
+    client: httpx.AsyncClient | httpx.Client | None = None,
+    posters_dir: Path | None = None,
+    project_root: Path | None = None,
+) -> str | None:
+    """Download an episode still to ``data/posters/ep-<tvmaze-episode-id>.jpg``.
+
+    Reuses :func:`_download_image` (HTTP 200 required, image content-type
+    when present, <=5MB, every failure logged and swallowed). Returns the
+    project-relative relpath (``data/posters/ep-<id>.jpg``, served at
+    ``/posters/ep-<id>.jpg``) or ``None`` when there is no image/id or the
+    download failed — callers leave ``Episode.thumb_relpath`` unset then.
+    """
+    if not image_url:
+        return None
+    try:
+        external_id = int(episode_external_id)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    root = Path(project_root) if project_root is not None else PROJECT_ROOT
+    images_dir = (
+        Path(posters_dir)
+        if posters_dir is not None
+        else root / "data" / "posters"
+    )
+    dest = images_dir / f"ep-{external_id}.jpg"
+    downloaded = await _download_image(str(image_url), dest, client)
+    if downloaded is None:
+        return None
+    return _relative_path(downloaded, root)
+
+
+def _clean_genres(value) -> list[str]:
+    if not value:
+        return []
+    if isinstance(value, str):
+        cleaned = value.strip()
+        return [cleaned] if cleaned else []
+    cleaned: list[str] = []
+    for item in value:
+        text = str(item).strip() if item is not None else ""
+        if text and text not in cleaned:
+            cleaned.append(text)
+    return cleaned
+
+
+def _clean_rating(value) -> float | None:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 async def apply_metadata(
@@ -277,6 +374,19 @@ async def apply_metadata(
 
     if candidate.overview is not None:
         title.synopsis = candidate.overview
+
+    # Genres/rating from the candidate. An empty candidate value (e.g. a
+    # TMDB match, whose search payloads carry genre_ids without names)
+    # preserves any previously stored genres/rating instead of erasing
+    # them on re-match; a fresh title still ends up ``[]``/``None``.
+    genres = _clean_genres(getattr(candidate, "genres", []))
+    if genres:
+        title.genres = genres
+    elif getattr(title, "genres", None) is None:
+        title.genres = []
+    rating = _clean_rating(getattr(candidate, "rating", None))
+    if rating is not None:
+        title.rating = rating
 
     if candidate.poster_url:
         poster_path = images_dir / f"{source}-{external_id}.jpg"

@@ -1,21 +1,43 @@
-import { FolderOpen, Plus, Search } from "lucide-react";
+import { FolderOpen, Loader2, Plus, Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { ApiError, api, type ContinueWatchingOut, type TitleKind } from "../api/client";
-import { useHome, useLibraryStats, useTitles } from "../api/hooks";
+import {
+  useHome,
+  useLibraryStats,
+  useTitles,
+  type TitleFilter,
+  type TitleSort,
+} from "../api/hooks";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { PosterArtwork, PosterCard } from "../components/PosterCard";
 import { Skeleton } from "../components/Skeleton";
+import { useToast } from "../components/Toast";
 import {
+  backdropUrl,
   episodeCode,
   episodeDisplayName,
   formatBytes,
   formatResumeAt,
+  posterUrl,
 } from "../lib/format";
 
 type KindFilter = "all" | TitleKind;
+
+const LIBRARY_FILTER_OPTIONS: Array<{ value: TitleFilter; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "unwatched", label: "Unwatched" },
+  { value: "downloaded", label: "Downloaded" },
+];
+
+const SORT_OPTIONS: Array<{ value: TitleSort; label: string }> = [
+  { value: "recent", label: "Recently added" },
+  { value: "az", label: "A–Z" },
+  { value: "year_desc", label: "Year ↓" },
+  { value: "year_asc", label: "Year ↑" },
+];
 
 const KIND_OPTIONS: Array<{ value: KindFilter; label: string }> = [
   { value: "all", label: "All" },
@@ -40,6 +62,158 @@ function PosterGridSkeleton({ count = 6 }: { count?: number }) {
   );
 }
 
+/** Shared POST /open flow for the billboard and banner rows: pending state,
+ * inline error, and toast on error (existing behaviour, unchanged). */
+function useOpenEpisode(entry: ContinueWatchingOut) {
+  const ep = entry.episode;
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const toast = useToast();
+
+  const handleOpen = async () => {
+    setOpening(true);
+    setOpenError(null);
+    try {
+      const result = await api<{ opened: boolean; path: string }>(
+        `/api/episodes/${ep.id}/open`,
+        { method: "POST" },
+      );
+      try {
+        await navigator.clipboard.writeText(result.path);
+      } catch {
+        // Clipboard may be unavailable; opening on the host still succeeded.
+      }
+      toast.success(`Opened ${entry.title.name} on this machine`);
+    } catch (error) {
+      const message =
+        error instanceof ApiError
+          ? error.detail
+          : error instanceof Error
+            ? error.message
+            : "Could not open this episode.";
+      setOpenError(message);
+      toast.error(message);
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  return { opening, openError, handleOpen };
+}
+
+function billboardHref(entry: ContinueWatchingOut): string {
+  const ep = entry.episode;
+  const params = new URLSearchParams();
+  if (ep.season_number != null) params.set("season", String(ep.season_number));
+  params.set("episode", String(ep.id));
+  return `/title/${entry.title.id}?${params.toString()}`;
+}
+
+function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
+  const ep = entry.episode;
+  const code = episodeCode(ep);
+  const href = billboardHref(entry);
+  const hasProgress = ep.progress_seconds > 0;
+  const isDownloaded = ep.status === "downloaded";
+  const statusLine = hasProgress
+    ? `Resume at ${formatResumeAt(ep.progress_seconds)}`
+    : isDownloaded
+      ? "Downloaded — ready to play"
+      : "Up next";
+  const episodeLine = code
+    ? `${code} · ${episodeDisplayName(ep)}`
+    : episodeDisplayName(ep);
+  const cover = backdropUrl(entry.title) ?? posterUrl(entry.title);
+  // Additive Task 2 payload fields; absent on the pre-integration server.
+  const fraction = entry.progress_fraction ?? null;
+  const clampedFraction =
+    fraction != null && Number.isFinite(fraction)
+      ? Math.max(0, Math.min(1, fraction))
+      : null;
+
+  const { opening, openError, handleOpen } = useOpenEpisode(entry);
+
+  return (
+    <div className="relative overflow-hidden rounded-xl border border-border bg-surface">
+      {cover ? (
+        <img
+          src={cover}
+          alt=""
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      ) : null}
+      <div className="absolute inset-0 bg-black/55" aria-hidden="true" />
+      <div className="relative flex items-center gap-5 p-5 sm:p-6">
+        <div className="hidden w-28 shrink-0 overflow-hidden rounded-md sm:block lg:w-32">
+          <div className="aspect-[2/3] w-full">
+            <PosterArtwork title={entry.title} className="h-full w-full" />
+          </div>
+        </div>
+        <div className="min-w-0 flex-1 space-y-2">
+          <p className="truncate text-xl font-semibold text-text sm:text-2xl">
+            <Link
+              to={href}
+              className="hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              {entry.title.name}
+            </Link>
+          </p>
+          <p className="truncate text-sm text-text/90" title={episodeLine}>
+            {episodeLine}
+          </p>
+          {clampedFraction != null ? (
+            <div
+              role="progressbar"
+              aria-label={`Watched progress for ${entry.title.name}`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(clampedFraction * 100)}
+              aria-valuetext={`${Math.round(clampedFraction * 100)}% watched`}
+              className="h-1.5 w-full max-w-md overflow-hidden rounded-full bg-surface2"
+            >
+              <div
+                className="h-full rounded-full bg-accent"
+                style={{ width: `${clampedFraction * 100}%` }}
+              />
+            </div>
+          ) : (
+            <p className="truncate text-xs text-text/80">{statusLine}</p>
+          )}
+          {openError ? (
+            <p role="alert" className="truncate text-xs text-danger" title={openError}>
+              {openError}
+            </p>
+          ) : null}
+          <div className="pt-1">
+            {isDownloaded ? (
+              <button
+                type="button"
+                onClick={() => void handleOpen()}
+                disabled={opening}
+                className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium whitespace-nowrap text-bg transition duration-200 ease-out hover:opacity-90 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {opening ? (
+                  <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+                ) : (
+                  <FolderOpen aria-hidden="true" className="size-4" />
+                )}
+                {opening ? "Opening…" : "Open"}
+              </button>
+            ) : (
+              <Link
+                to={href}
+                className="inline-flex items-center rounded-md bg-accent px-4 py-2 text-sm font-medium whitespace-nowrap text-bg transition duration-200 ease-out hover:opacity-90 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0"
+              >
+                View title
+              </Link>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
   const ep = entry.episode;
   const code = episodeCode(ep);
@@ -58,40 +232,13 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
     ? `${code} · ${episodeDisplayName(ep)}`
     : episodeDisplayName(ep);
 
-  const [opening, setOpening] = useState(false);
-  const [openError, setOpenError] = useState<string | null>(null);
-
-  const handleOpen = async () => {
-    setOpening(true);
-    setOpenError(null);
-    try {
-      const result = await api<{ opened: boolean; path: string }>(
-        `/api/episodes/${ep.id}/open`,
-        { method: "POST" },
-      );
-      try {
-        await navigator.clipboard.writeText(result.path);
-      } catch {
-        // Clipboard may be unavailable; opening on the host still succeeded.
-      }
-    } catch (error) {
-      setOpenError(
-        error instanceof ApiError
-          ? error.detail
-          : error instanceof Error
-            ? error.message
-            : "Could not open this episode.",
-      );
-    } finally {
-      setOpening(false);
-    }
-  };
+  const { opening, openError, handleOpen } = useOpenEpisode(entry);
 
   return (
     <li className="group flex items-center gap-4 rounded-lg border border-border bg-surface p-3 transition-[border-color,background-color,transform] duration-200 ease-out hover:-translate-y-0.5 hover:border-accent/60 hover:bg-surface2 motion-reduce:transition-none motion-reduce:hover:translate-y-0">
       <Link
         to={href}
-        aria-label={`Open ${entry.title.name}`}
+        aria-label={`View ${entry.title.name}`}
         className="shrink-0 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       >
         <div className="aspect-[2/3] h-28 overflow-hidden rounded-md">
@@ -128,8 +275,12 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
             disabled={opening}
             className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-medium whitespace-nowrap text-bg transition duration-200 ease-out hover:opacity-90 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <FolderOpen aria-hidden="true" className="size-4" />
-            {opening ? "Opening..." : "Open"}
+            {opening ? (
+              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+            ) : (
+              <FolderOpen aria-hidden="true" className="size-4" />
+            )}
+            {opening ? "Opening…" : "Open"}
           </button>
         ) : (
           <Link
@@ -150,6 +301,8 @@ export function HomePage() {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
+  const [libraryFilter, setLibraryFilter] = useState<TitleFilter>("all");
+  const [sort, setSort] = useState<TitleSort>("recent");
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 300);
@@ -159,6 +312,8 @@ export function HomePage() {
   const titles = useTitles({
     kind: kindFilter === "all" ? undefined : kindFilter,
     q: debouncedQuery || undefined,
+    filter: libraryFilter,
+    sort,
   });
 
   const libraryEmpty =
@@ -166,7 +321,7 @@ export function HomePage() {
     !titles.isError &&
     (titles.data?.length ?? 0) === 0;
   const libraryUnfiltered =
-    kindFilter === "all" && debouncedQuery === "";
+    kindFilter === "all" && debouncedQuery === "" && libraryFilter === "all";
   const showLibraryEmptyState =
     libraryEmpty &&
     libraryUnfiltered &&
@@ -203,11 +358,14 @@ export function HomePage() {
       {homeData && homeData.continue_watching.length > 0 ? (
         <div className="space-y-4">
           <h1 className="text-xl font-semibold text-text">Continue watching</h1>
-          <ul className="space-y-3">
-            {homeData.continue_watching.map((entry) => (
-              <ContinueWatchingBanner key={entry.episode.id} entry={entry} />
-            ))}
-          </ul>
+          <ContinueWatchingBillboard entry={homeData.continue_watching[0]} />
+          {homeData.continue_watching.length > 1 ? (
+            <ul className="space-y-3">
+              {homeData.continue_watching.slice(1).map((entry) => (
+                <ContinueWatchingBanner key={entry.episode.id} entry={entry} />
+              ))}
+            </ul>
+          ) : null}
         </div>
       ) : null}
 
@@ -262,6 +420,47 @@ export function HomePage() {
               className="w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
             />
           </div>
+
+          <div
+            role="group"
+            aria-label="Filter library"
+            className="inline-flex shrink-0 rounded-md border border-border bg-surface p-1"
+          >
+            {LIBRARY_FILTER_OPTIONS.map((option) => {
+              const active = libraryFilter === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setLibraryFilter(option.value)}
+                  className={`rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition duration-200 ease-out active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 ${
+                    active
+                      ? "bg-accent text-bg"
+                      : "text-muted hover:bg-surface2 hover:text-text"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <label className="inline-flex shrink-0 items-center gap-2 text-xs text-muted">
+            Sort
+            <select
+              value={sort}
+              onChange={(event) => setSort(event.target.value as TitleSort)}
+              aria-label="Sort library"
+              className="rounded-md border border-border bg-surface px-2 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              {SORT_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
 
           <div
             role="group"

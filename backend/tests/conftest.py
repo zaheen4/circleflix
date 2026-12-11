@@ -6,6 +6,19 @@ from app.db import get_session, get_session_factory, init_db, reset_engine
 from app.main import create_app
 
 
+@pytest.fixture(autouse=True)
+def _clear_bridge_caches():
+    """Module-level TTL caches must not leak between tests."""
+    from app.scraper import posts as posts_module
+    from app.scraper import resolver
+
+    resolver._clear_index_cache()
+    posts_module._clear_search_cache()
+    yield
+    resolver._clear_index_cache()
+    posts_module._clear_search_cache()
+
+
 @pytest.fixture()
 def client(tmp_path):
     settings = Settings(

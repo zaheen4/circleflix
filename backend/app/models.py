@@ -6,12 +6,15 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     Enum as SQLAlchemyEnum,
+    Float,
     ForeignKey,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -59,6 +62,12 @@ class Title(Base):
     name: Mapped[str] = mapped_column(String, nullable=False, index=True)
     year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     synopsis: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # JSON text in SQLite (SQLAlchemy JSON type); server_default keeps
+    # raw legacy INSERTs that omit the column valid on fresh tables.
+    genres: Mapped[list[str]] = mapped_column(
+        JSON, default=list, server_default=text("'[]'"), nullable=False
+    )
+    rating: Mapped[float | None] = mapped_column(Float, nullable=True)
     poster_relpath: Mapped[str | None] = mapped_column(String, nullable=True)
     backdrop_relpath: Mapped[str | None] = mapped_column(String, nullable=True)
     tvmaze_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
@@ -123,6 +132,8 @@ class Episode(Base):
     progress_seconds: Mapped[int] = mapped_column(
         Integer, default=0, nullable=False
     )
+    runtime_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    thumb_relpath: Mapped[str | None] = mapped_column(String, nullable=True)
 
     title: Mapped["Title"] = relationship(back_populates="episodes")
     download_jobs: Mapped[list["DownloadJob"]] = relationship(

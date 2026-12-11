@@ -1,4 +1,15 @@
-import { AlertCircle, Check, Film, Gauge, Search, Trash2, X } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  Eye,
+  Film,
+  FolderOpen,
+  Gauge,
+  Loader2,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -16,19 +27,24 @@ import {
   useDownloads,
   useSetSeasonWatched,
   useTitle,
+  useTitles,
 } from "../api/hooks";
 import { useToast } from "../components/Toast";
 import { DownloadButton } from "../components/DownloadButton";
 import { EmptyState } from "../components/EmptyState";
 import { EpisodeRow } from "../components/EpisodeRow";
 import { ErrorState } from "../components/ErrorState";
-import { PosterArtwork } from "../components/PosterCard";
+import { PosterArtwork, PosterCard } from "../components/PosterCard";
 import { SeasonTabs } from "../components/SeasonTabs";
 import { Skeleton } from "../components/Skeleton";
 import {
+  artworkUrl,
   backdropUrl,
+  episodeCode,
   episodeDisplayName,
   formatBytes,
+  formatRuntime,
+  humanizeByteCounts,
   posterUrl,
   summarizeSizes,
 } from "../lib/format";
@@ -47,7 +63,7 @@ function InlineAlert({ message }: { message: string }) {
       className="flex items-start gap-2 rounded-md border border-danger bg-surface px-3 py-2 text-sm text-danger"
     >
       <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-      <span>{message}</span>
+      <span>{humanizeByteCounts(message)}</span>
     </div>
   );
 }
@@ -281,7 +297,7 @@ function MatchMetadataSection({ title }: { title: TitleDetailOut }) {
   );
 }
 
-function DangerZone({ title }: { title: TitleDetailOut }) {
+function RemoveTitleButton({ title }: { title: TitleDetailOut }) {
   const navigate = useNavigate();
   const toast = useToast();
   const deleteTitle = useDeleteTitle();
@@ -320,25 +336,19 @@ function DangerZone({ title }: { title: TitleDetailOut }) {
   };
 
   return (
-    <section
-      aria-label="Danger zone"
-      className="space-y-3 rounded-lg border border-danger/50 bg-surface p-4"
-    >
-      <h2 className="text-base font-semibold text-danger">Danger zone</h2>
-      <p className="text-sm text-muted">
-        Remove this title and its episodes from your library. Downloaded files
-        stay on disk unless you choose to delete them too.
-      </p>
+    <>
       <button
         type="button"
+        aria-label={`Remove ${title.name} from library`}
+        title="Remove from library"
         onClick={() => {
           setDeleteError(null);
           setConfirmOpen(true);
         }}
-        className="inline-flex items-center gap-2 rounded-md border border-danger px-3 py-2 text-sm font-medium text-danger transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        className="ml-auto inline-flex shrink-0 items-center gap-2 rounded-md border border-danger/60 px-3 py-2 text-sm font-medium text-danger transition duration-200 ease-out hover:bg-danger/10 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0"
       >
         <Trash2 aria-hidden="true" className="size-4" />
-        Remove from library
+        Remove
       </button>
 
       {confirmOpen ? (
@@ -401,6 +411,142 @@ function DangerZone({ title }: { title: TitleDetailOut }) {
           </div>
         </div>
       ) : null}
+    </>
+  );
+}
+
+function scrollBehavior(): ScrollBehavior {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ? "auto"
+    : "smooth";
+}
+
+interface UpNextCardProps {
+  title: TitleDetailOut;
+  episode: EpisodeOut;
+  onView: () => void;
+  onActionError: (detail: string) => void;
+  onDownloadSuccess: (jobCount: number) => void;
+}
+
+function UpNextCard({
+  title,
+  episode,
+  onView,
+  onActionError,
+  onDownloadSuccess,
+}: UpNextCardProps) {
+  const toast = useToast();
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [thumbError, setThumbError] = useState(false);
+
+  const code = title.kind === "tv" ? episodeCode(episode) : "";
+  const name = episodeDisplayName(episode);
+  const line = code ? `Up next · ${code} ${name}` : `Up next · ${name}`;
+  const runtimeLabel = formatRuntime(episode.runtime_seconds);
+  const thumbSrc =
+    artworkUrl(episode.thumb_relpath) ?? posterUrl(title);
+  const isDownloaded = episode.status === "downloaded";
+  const isAvailable = episode.status === "available";
+
+  const handleOpen = async () => {
+    setOpening(true);
+    setOpenError(null);
+    try {
+      const result = await api<{ opened: boolean; path: string }>(
+        `/api/episodes/${episode.id}/open`,
+        { method: "POST" },
+      );
+      try {
+        await navigator.clipboard.writeText(result.path);
+      } catch {
+        // Clipboard may be unavailable; opening on the host still succeeded.
+      }
+      toast.success(`Opened ${title.name} on this machine`);
+    } catch (error) {
+      const message =
+        error instanceof ApiError
+          ? error.detail
+          : error instanceof Error
+            ? error.message
+            : "Could not open this episode.";
+      setOpenError(message);
+      toast.error(message);
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  return (
+    <section
+      aria-label="Up next"
+      className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface p-3 sm:p-4"
+    >
+      <div
+        aria-hidden="true"
+        className="aspect-video w-24 shrink-0 overflow-hidden rounded-md bg-surface2 sm:w-28"
+      >
+        {thumbSrc && !thumbError ? (
+          <img
+            src={thumbSrc}
+            alt=""
+            loading="lazy"
+            onError={() => setThumbError(true)}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <span className="flex h-full w-full items-center justify-center text-muted">
+            <Film className="size-5" />
+          </span>
+        )}
+      </div>
+      <div className="min-w-0 flex-1 basis-48 space-y-1">
+        <p className="truncate text-sm font-medium text-text" title={line}>
+          {line}
+        </p>
+        {runtimeLabel ? (
+          <p className="text-xs text-muted">{runtimeLabel}</p>
+        ) : null}
+        {openError ? (
+          <p role="alert" className="truncate text-xs text-danger" title={openError}>
+            {openError}
+          </p>
+        ) : null}
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {isDownloaded ? (
+          <button
+            type="button"
+            onClick={() => void handleOpen()}
+            disabled={opening}
+            className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-medium whitespace-nowrap text-bg transition duration-200 ease-out hover:opacity-90 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {opening ? (
+              <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin" />
+            ) : (
+              <FolderOpen aria-hidden="true" className="size-4 shrink-0" />
+            )}
+            {opening ? "Opening…" : "Open"}
+          </button>
+        ) : isAvailable ? (
+          <DownloadButton
+            label="Download"
+            episodeIds={[episode.id]}
+            variant="primary"
+            onError={onActionError}
+            onSuccess={onDownloadSuccess}
+          />
+        ) : null}
+        <button
+          type="button"
+          onClick={onView}
+          className="inline-flex items-center gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm font-medium text-text transition duration-200 ease-out hover:bg-surface active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0"
+        >
+          <Eye aria-hidden="true" className="size-4 shrink-0" />
+          View
+        </button>
+      </div>
     </section>
   );
 }
@@ -410,6 +556,7 @@ export function TitlePage() {
   const [searchParams] = useSearchParams();
   const titleId = id ? Number(id) : null;
   const { data, isPending, isError, error, refetch } = useTitle(titleId);
+  const allTitles = useTitles();
   const setSeasonWatched = useSetSeasonWatched();
   const toast = useToast();
 
@@ -424,6 +571,7 @@ export function TitlePage() {
   );
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [viewedEpisodeId, setViewedEpisodeId] = useState<number | null>(null);
 
   // Keep the requested season applied once data arrives.
   useEffect(() => {
@@ -524,6 +672,51 @@ export function TitlePage() {
   const missingButtonLabel = `Download missing · ${allDownloadable.length} ${
     allDownloadable.length === 1 ? "ep" : "eps"
   } · ${missingSize.label}`;
+
+  // Up Next: first unwatched by season/episode, preferring a downloaded one.
+  const sortedMatched = [...matchedEpisodes].sort((a, b) => {
+    const seasonDelta =
+      (a.season_number ?? 1) - (b.season_number ?? 1);
+    if (seasonDelta !== 0) return seasonDelta;
+    const numberDelta =
+      (a.number ?? Number.MAX_SAFE_INTEGER) -
+      (b.number ?? Number.MAX_SAFE_INTEGER);
+    if (numberDelta !== 0) return numberDelta;
+    return a.id - b.id;
+  });
+  const unwatchedEpisodes = sortedMatched.filter((e) => e.watched_at == null);
+  const upNextEpisode =
+    unwatchedEpisodes.find((e) => e.status === "downloaded") ??
+    unwatchedEpisodes[0] ??
+    null;
+
+  const currentGenres = new Set(
+    (data.genres ?? [])
+      .map((genre) => genre.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const moreLikeThis =
+    currentGenres.size === 0
+      ? []
+      : (allTitles.data ?? []).filter(
+          (title) =>
+            title.id !== data.id &&
+            (title.genres ?? []).some((genre) =>
+              currentGenres.has(genre.trim().toLowerCase()),
+            ),
+        );
+
+  const handleViewUpNext = () => {
+    if (!upNextEpisode) return;
+    setSelectedSeason(upNextEpisode.season_number ?? 1);
+    setViewedEpisodeId(upNextEpisode.id);
+    const targetId = upNextEpisode.id;
+    window.setTimeout(() => {
+      document
+        .getElementById(`episode-${targetId}`)
+        ?.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
+    }, 100);
+  };
 
   const handleDownloadSuccess = (jobCount: number) => {
     setActionError(null);
@@ -652,6 +845,7 @@ export function TitlePage() {
                 ? `Mark season ${activeSeason} unwatched`
                 : `Mark season ${activeSeason} watched`}
           </button>
+          <RemoveTitleButton title={data} />
         </div>
         <p className="flex items-center gap-2 text-xs text-muted">
           <Gauge aria-hidden="true" className="size-4" />
@@ -665,6 +859,20 @@ export function TitlePage() {
           </p>
         ) : null}
       </div>
+
+      {upNextEpisode ? (
+        <UpNextCard
+          key={upNextEpisode.id}
+          title={data}
+          episode={upNextEpisode}
+          onView={handleViewUpNext}
+          onActionError={(detail) => {
+            setActionMessage(null);
+            setActionError(detail);
+          }}
+          onDownloadSuccess={handleDownloadSuccess}
+        />
+      ) : null}
 
       <SeasonTabs
         seasons={seasons}
@@ -689,7 +897,10 @@ export function TitlePage() {
               key={episode.id}
               episode={episode}
               kind={data.kind}
-              highlighted={episode.id === highlightedEpisodeId}
+              highlighted={
+                episode.id === highlightedEpisodeId ||
+                episode.id === viewedEpisodeId
+              }
               onActionError={(detail) => {
                 setActionMessage(null);
                 setActionError(detail);
@@ -723,7 +934,20 @@ export function TitlePage() {
         </div>
       ) : null}
 
-      <DangerZone title={data} />
+      {moreLikeThis.length >= 2 ? (
+        <div className="space-y-3">
+          <h2 className="text-lg font-semibold text-text">More like this</h2>
+          <div className="flex gap-4 overflow-x-auto px-1 pt-1 pb-2">
+            {moreLikeThis.map((title) => (
+              <PosterCard
+                key={title.id}
+                title={title}
+                className="w-32 shrink-0 sm:w-36"
+              />
+            ))}
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

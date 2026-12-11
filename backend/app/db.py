@@ -77,6 +77,33 @@ def _ensure_download_speed_column(engine: Engine) -> None:
             )
 
 
+def _ensure_metadata_columns(engine: Engine) -> None:
+    """Additive migration for Majors-UX metadata fields (mirrors
+    :func:`_ensure_download_speed_column`): ``create_all`` never alters
+    existing tables, so add any missing column by guarded ALTER TABLE.
+    Idempotent: columns already present are skipped."""
+    additions: dict[str, dict[str, str]] = {
+        "titles": {
+            "genres": "ALTER TABLE titles ADD COLUMN genres JSON NOT NULL DEFAULT '[]'",
+            "rating": "ALTER TABLE titles ADD COLUMN rating FLOAT",
+        },
+        "episodes": {
+            "runtime_seconds": "ALTER TABLE episodes ADD COLUMN runtime_seconds INTEGER",
+            "thumb_relpath": "ALTER TABLE episodes ADD COLUMN thumb_relpath VARCHAR",
+        },
+    }
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+    for table, columns in additions.items():
+        if table not in tables:
+            continue
+        existing = {c["name"] for c in inspector.get_columns(table)}
+        for column, ddl in columns.items():
+            if column not in existing:
+                with engine.begin() as conn:
+                    conn.exec_driver_sql(ddl)
+
+
 def _normalize_legacy_watched_status(engine: Engine) -> None:
     """Pre-fix rows may carry status='watched'; watched-ness now lives only
     in watched_at. Normalize every such row to 'available' (watched_at is
@@ -100,6 +127,7 @@ def init_db(settings: Settings | None = None) -> Engine:
     engine = get_engine(settings)
     Base.metadata.create_all(engine)
     _ensure_download_speed_column(engine)
+    _ensure_metadata_columns(engine)
     _normalize_legacy_watched_status(engine)
     return engine
 

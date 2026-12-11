@@ -29,6 +29,10 @@ export interface TitleOut {
   name: string;
   year: number | null;
   synopsis: string | null;
+  // Majors UX additive fields (backend in parallel); optional so the UI
+  // tolerates the pre-integration server, which omits them.
+  genres?: string[];
+  rating?: number | null;
   poster_relpath: string | null;
   backdrop_relpath: string | null;
   tvmaze_id: number | null;
@@ -58,6 +62,9 @@ export interface EpisodeOut {
   status: EpisodeStatus;
   watched_at: string | null;
   progress_seconds: number;
+  // Majors UX additive fields; optional pre-integration (see TitleOut).
+  runtime_seconds?: number | null;
+  thumb_relpath?: string | null;
 }
 
 export interface DownloadJobOut {
@@ -152,6 +159,11 @@ export interface QualityTotalOut {
   total_bytes: number | null;
 }
 
+export interface PossibleDuplicateOut {
+  title_id: number;
+  name: string;
+}
+
 export interface ResolveOut {
   url: string;
   kind_guess: string;
@@ -160,6 +172,29 @@ export interface ResolveOut {
   folders: PreviewFolderOut[];
   qualities: QualityTotalOut[];
   unmatched_filenames: string[];
+  possible_duplicate: PossibleDuplicateOut | null;
+}
+
+export interface PostSummaryOut {
+  post_id: number;
+  name: string;
+  year: string | null;
+  quality: string | null;
+  type: string;
+  image_url: string | null;
+  image_filename: string | null;
+  categories: string[];
+}
+
+export interface PostSearchOut {
+  results: PostSummaryOut[];
+}
+
+/** GET /api/search payload (Task 2): unified library + CircleFTP groups. */
+export interface GlobalSearchOut {
+  library: TitleOut[];
+  remote: PostSummaryOut[];
+  remote_error?: string | null;
 }
 
 export interface AddTitleRequest {
@@ -188,6 +223,10 @@ export interface EpisodePatchRequest {
 export interface ContinueWatchingOut {
   title: TitleOut;
   episode: EpisodeOut;
+  // Majors UX (Task 2, backend in parallel): optional so the UI tolerates
+  // the pre-integration server, which returns neither field.
+  runtime_seconds?: number | null;
+  progress_fraction?: number | null;
 }
 
 export interface HomeOut {

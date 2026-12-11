@@ -33,6 +33,17 @@ export function formatBytes(value: number | null | undefined): string {
   return `${size.toFixed(decimals)} ${unit}`;
 }
 
+/**
+ * Humanize raw byte counts in API detail text (e.g. the storage guardrail:
+ * "needs 179100136244 bytes, free 87449948160 bytes" -> "needs 166.9 GiB,
+ * free 81.4 GiB"). Backend detail strings are unchanged; display only.
+ */
+export function humanizeByteCounts(text: string): string {
+  return text.replace(/(\d+) bytes/g, (_match, digits: string) =>
+    formatBytes(Number(digits)),
+  );
+}
+
 export function formatSpeed(bytesPerSecond: number): string {
   if (!bytesPerSecond || bytesPerSecond <= 0) return "0 B/s";
   return `${formatBytes(bytesPerSecond)}/s`;
@@ -47,6 +58,18 @@ export function formatDuration(totalSeconds: number): string {
   if (minutes < 60) {
     return remSeconds > 0 ? `${minutes}m ${remSeconds}s` : `${minutes}m`;
   }
+  const hours = Math.floor(minutes / 60);
+  const remMinutes = minutes % 60;
+  return remMinutes > 0 ? `${hours}h ${remMinutes}m` : `${hours}h`;
+}
+
+/** Episode runtime label: `48m` under an hour, `1h 5m` above; null when unknown. */
+export function formatRuntime(totalSeconds: number | null | undefined): string | null {
+  if (totalSeconds == null || !Number.isFinite(totalSeconds) || totalSeconds <= 0) {
+    return null;
+  }
+  const minutes = Math.round(totalSeconds / 60);
+  if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   const remMinutes = minutes % 60;
   return remMinutes > 0 ? `${hours}h ${remMinutes}m` : `${hours}h`;

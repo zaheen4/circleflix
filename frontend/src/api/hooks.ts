@@ -10,12 +10,14 @@ import {
   type DownloadLimitsUpdate,
   type EpisodeOut,
   type FolderListOut,
+  type GlobalSearchOut,
   type HomeOut,
   type ImportCommitOut,
   type ImportCommitRequest,
   type ImportScanOut,
   type ImportScanRequest,
   type LibraryStatsOut,
+  type PostSearchOut,
   type ResolveOut,
   type ResolveRequest,
   type SeasonWatchedOut,
@@ -26,11 +28,21 @@ import {
   type WatchedRequest,
 } from "./client";
 
-export const homeQueryKey = ["home"] as const;
-export const titlesQueryKey = (params?: {
+export type TitleFilter = "all" | "unwatched" | "downloaded";
+export type TitleSort = "recent" | "az" | "year_desc" | "year_asc";
+
+export interface TitlesParams {
   kind?: TitleKind;
   q?: string;
-}) => ["titles", params ?? {}] as const;
+  filter?: TitleFilter;
+  sort?: TitleSort;
+}
+
+export const homeQueryKey = ["home"] as const;
+export const titlesQueryKey = (params?: TitlesParams) =>
+  ["titles", params ?? {}] as const;
+export const globalSearchQueryKey = (query: string) =>
+  ["global-search", query.trim().toLowerCase()] as const;
 export const titleQueryKey = (id: number) => ["title", id] as const;
 export const downloadsQueryKey = ["downloads"] as const;
 export const downloadLimitsQueryKey = ["download-limits"] as const;
@@ -42,13 +54,21 @@ export function useHome() {
   });
 }
 
-export function useTitles(params?: { kind?: TitleKind; q?: string }) {
+export function useTitles(params?: TitlesParams) {
   const search = new URLSearchParams();
   if (params?.kind) {
     search.set("kind", params.kind);
   }
   if (params?.q) {
     search.set("q", params.q);
+  }
+  // Defaults (all/recent) are omitted so pre-existing callers and the
+  // pre-integration server keep their current behaviour.
+  if (params?.filter && params.filter !== "all") {
+    search.set("filter", params.filter);
+  }
+  if (params?.sort && params.sort !== "recent") {
+    search.set("sort", params.sort);
   }
   const suffix = search.toString() ? `?${search.toString()}` : "";
   return useQuery<TitleOut[]>({
@@ -69,6 +89,33 @@ export function useDownloads() {
   return useQuery<DownloadJobOut[]>({
     queryKey: downloadsQueryKey,
     queryFn: () => api<DownloadJobOut[]>("/api/downloads"),
+  });
+}
+
+export const postSearchQueryKey = (query: string) =>
+  ["post-search", query.trim().toLowerCase()] as const;
+
+export function usePostSearch(query: string) {
+  const trimmed = query.trim();
+  return useQuery<PostSearchOut>({
+    queryKey: postSearchQueryKey(trimmed),
+    queryFn: () =>
+      api<PostSearchOut>(`/api/sources/search?q=${encodeURIComponent(trimmed)}`),
+    enabled: trimmed.length >= 2,
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+/** Unified search (Task 2): library + remote groups; remote failures ride
+ * along as `remote_error` and never fail the whole query. */
+export function useGlobalSearch(query: string) {
+  const trimmed = query.trim();
+  return useQuery<GlobalSearchOut>({
+    queryKey: globalSearchQueryKey(trimmed),
+    queryFn: () =>
+      api<GlobalSearchOut>(`/api/search?q=${encodeURIComponent(trimmed)}`),
+    enabled: trimmed.length >= 2,
+    staleTime: 60 * 1000,
   });
 }
 
