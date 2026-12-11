@@ -1,0 +1,25 @@
+[project]
+name = "circleflix"
+version = "0.1.0"
+description = "Personal local web app managing CircleFTP series downloads"
+requires-python = ">=3.12"
+dependencies = [
+    "beautifulsoup4",
+    "fastapi",
+    "httpx",
+    "pydantic-settings",
+    "sqlalchemy>=2.0",
+    "uvicorn",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+pythonpath = ["backend"]
