@@ -123,17 +123,22 @@ def parse_season_number(name: str) -> int | None:
 def parse_season_folders(entries: list[DirEntry]) -> list[tuple[int, DirEntry]]:
     """Directory entries that look like season folders, sorted by season.
 
-    Returns ``[(season_number, entry), ...]`` de-duplicated by URL. This is
-    the helper Task 4 can use on ``SourceFolder.entries`` of a series-root
-    folder, and the resolver uses it to decide when to recurse.
+    Returns ``[(season_number, entry), ...]`` for ALL season-folder
+    entries, de-duplicated by exact URL only (I-5): alternate-quality
+    folders for the same season (``Season 1 720p`` + ``Season 1 1080p``)
+    all survive, in listing order within a season, so the resolver
+    fetches every one and downstream quality filtering/dedupe can choose.
+    This is the helper Task 4 can use on ``SourceFolder.entries`` of a
+    series-root folder, and the resolver uses it to decide when to recurse.
     """
-    seasons: dict[int, DirEntry] = {}
+    seasons: list[tuple[int, DirEntry]] = []
     seen_urls: set[str] = set()
     for entry in entries:
         if not entry.is_dir or entry.url in seen_urls:
             continue
         seen_urls.add(entry.url)
         number = parse_season_number(entry.name)
-        if number is not None and number not in seasons:
-            seasons[number] = entry
-    return sorted(seasons.items(), key=lambda item: item[0])
+        if number is not None:
+            seasons.append((number, entry))
+    # Stable sort: listing order is preserved within the same season.
+    return sorted(seasons, key=lambda item: item[0])

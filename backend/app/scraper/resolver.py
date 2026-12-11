@@ -45,7 +45,7 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
 # httpx imported lazily at first real use (idle server stays lean, Task 8).
 if TYPE_CHECKING:
@@ -62,14 +62,22 @@ from app.scraper.naming import (
 __all__ = [
     "API_BASE",
     "INDEX_ROOTS",
+    "IndexGroup",
     "IndexRoot",
     "SourceFolder",
+    "TooManyRedirectsError",
     "UnresolvableSourceError",
+    "UnsafeRedirectError",
+    "circleftp_url_error",
     "fetch_index_roots",
+    "fetch_index_tree",
+    "get_with_guarded_redirects",
+    "parse_index_tree",
     "parse_post_payload",
     "parse_season_folders",
     "resolve_source_url",
     "source_folders_from_post",
+    "validate_circleftp_url",
 ]
 
 API_BASE = "http://new.circleftp.net:5000/api"
@@ -91,6 +99,82 @@ class UnresolvableSourceError(Exception):
     """
 
 
+class UnsafeRedirectError(ValueError):
+    """A fetch (initial URL or a redirect hop) targets a non-CircleFTP host.
+
+    Raised before the disallowed target is ever requested, so a
+    ``*.circleftp.net`` URL redirecting to localhost/another host is
+    never fetched server-side.
+    """
+
+
+class TooManyRedirectsError(ValueError):
+    """A fetch exceeded the bounded manual redirect hop count."""
+
+
+MAX_REDIRECTS = 5
+_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+
+
+def circleftp_url_error(url: str) -> str | None:
+    """Shared SSRF allowlist: http/https on circleftp.net or a subdomain.
+
+    Returns a user-facing error detail, or ``None`` when the URL passes.
+    Used for initial URLs and re-validated on every redirect hop.
+    """
+    split = urlsplit(url)
+    host = (split.hostname or "").rstrip(".").lower()
+    if split.scheme.lower() not in {"http", "https"}:
+        return (
+            f"Unsupported scheme '{split.scheme or '(none)'}': "
+            "only http/https CircleFTP URLs can be fetched"
+        )
+    if host != "circleftp.net" and not host.endswith(".circleftp.net"):
+        return (
+            f"Unsupported host '{host or url}': only circleftp.net hosts "
+            "can be fetched"
+        )
+    return None
+
+
+def validate_circleftp_url(url: str) -> None:
+    """Raise :class:`UnsafeRedirectError` unless ``url`` passes the allowlist."""
+    error = circleftp_url_error(url)
+    if error is not None:
+        raise UnsafeRedirectError(error)
+
+
+async def get_with_guarded_redirects(
+    client: "httpx.AsyncClient", url: str, *, max_redirects: int = MAX_REDIRECTS
+) -> "httpx.Response":
+    """GET ``url`` following at most ``max_redirects`` redirects manually.
+
+    Automatic redirect following is never used: the initial URL and every
+    ``Location`` target are re-validated against the circleftp allowlist
+    *before* being requested, so a redirect to a disallowed host raises
+    :class:`UnsafeRedirectError` without fetching it. Exceeding the hop
+    bound raises :class:`TooManyRedirectsError`.
+    """
+    current = url
+    redirects = 0
+    while True:
+        validate_circleftp_url(current)
+        response = await client.get(current, follow_redirects=False)
+        if response.status_code not in _REDIRECT_STATUSES:
+            return response
+        location = response.headers.get("location")
+        if not location:
+            return response
+        redirects += 1
+        if redirects > max_redirects:
+            raise TooManyRedirectsError(
+                f"Too many redirects (>{max_redirects}) fetching {url}"
+            )
+        next_url = urljoin(current, location)
+        validate_circleftp_url(next_url)
+        current = next_url
+
+
 @dataclass(frozen=True)
 class IndexRoot:
     """One leaf link from ``GET /api/index-links`` (name + folder URL)."""
@@ -102,6 +186,14 @@ class IndexRoot:
     def link(self) -> str:
         """Alias matching the API's ``link`` field name."""
         return self.url
+
+
+@dataclass(frozen=True)
+class IndexGroup:
+    """A named group of index roots (one top-level tree node + its leaves)."""
+
+    name: str
+    roots: list[IndexRoot] = field(default_factory=list)
 
 
 # Fallback mirror of GET /api/index-links, captured live 2026-12-11.
@@ -164,7 +256,7 @@ async def _client_or_new(client: httpx.AsyncClient | None):
         import httpx  # lazy: see TYPE_CHECKING note above
 
         async with httpx.AsyncClient(
-            timeout=30, follow_redirects=True
+            timeout=30, follow_redirects=False
         ) as new_client:
             yield new_client
 
@@ -199,13 +291,106 @@ async def fetch_index_roots(
     """Fetch index roots live; degrade to the embedded INDEX_ROOTS offline."""
     try:
         async with _client_or_new(client) as http:
-            response = await http.get(INDEX_LINKS_URL, follow_redirects=True)
+            response = await get_with_guarded_redirects(http, INDEX_LINKS_URL)
             if response.status_code != 200:
                 return list(INDEX_ROOTS)
             roots = _flatten_index_links(response.json())
             return roots or list(INDEX_ROOTS)
     except Exception:
         return list(INDEX_ROOTS)
+
+
+def _fallback_group_name(root: IndexRoot) -> str:
+    """Best-effort group for an embedded INDEX_ROOTS entry (no tree data)."""
+    name = root.name.lower()
+    if "award" in name:
+        return "Award Shows"
+    if "movie" in name:
+        return "Movies"
+    if "tv" in name or "series" in name or "shows" in name:
+        return "TV Series"
+    if "game" in name or "software" in name or "apps" in name:
+        return "Apps & Games"
+    return "Other"
+
+
+def _fallback_index_tree() -> list[IndexGroup]:
+    groups: "OrderedDict[str, list[IndexRoot]]" = OrderedDict()
+    for root in INDEX_ROOTS:
+        groups.setdefault(_fallback_group_name(root), []).append(root)
+    return [IndexGroup(name=name, roots=roots) for name, roots in groups.items()]
+
+
+def parse_index_tree(payload) -> list[IndexGroup]:
+    """Parse an ``index-links`` payload into top-level groups + leaf roots.
+
+    Top-level nodes with children become one group named after the node
+    (``Movies``, ``TV Series``, ``Games`` ...); top-level leaf links are
+    collected into a trailing ``Other`` group. Duplicate URLs keep only
+    their first occurrence.
+    """
+    nodes = []
+    if isinstance(payload, dict):
+        nodes = payload.get("indexLinks") or []
+    elif isinstance(payload, list):
+        nodes = payload
+    if not isinstance(nodes, list):
+        return []
+
+    groups: list[IndexGroup] = []
+    other: list[IndexRoot] = []
+    seen: set[str] = set()
+
+    def collect(node_list) -> list[IndexRoot]:
+        roots: list[IndexRoot] = []
+
+        def walk(items) -> None:
+            if not isinstance(items, list):
+                return
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                link = str(item.get("link") or "").strip()
+                name = str(item.get("name") or "").strip()
+                if link.startswith("http") and link not in seen:
+                    seen.add(link)
+                    roots.append(IndexRoot(name=name, url=link))
+                walk(item.get("children"))
+
+        walk(node_list)
+        return roots
+
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        children = node.get("children")
+        link = str(node.get("link") or "").strip()
+        name = str(node.get("name") or "").strip()
+        if isinstance(children, list) and children:
+            roots = collect(children)
+            if roots:
+                groups.append(IndexGroup(name=name or "Other", roots=roots))
+        elif link.startswith("http"):
+            roots = collect([node])
+            other.extend(roots)
+    if other:
+        groups.append(IndexGroup(name="Other", roots=other))
+    return groups
+
+
+async def fetch_index_tree(
+    client: httpx.AsyncClient | None = None,
+) -> list[IndexGroup]:
+    """Fetch the grouped index tree live; degrade to a grouped fallback."""
+    try:
+        async with _client_or_new(client) as http:
+            response = await get_with_guarded_redirects(http, INDEX_LINKS_URL)
+            if response.status_code != 200:
+                return _fallback_index_tree()
+            groups = parse_index_tree(response.json())
+            return groups or _fallback_index_tree()
+    except Exception:
+        return _fallback_index_tree()
 
 
 def _guess_kind(
@@ -319,7 +504,10 @@ parse_post_payload = source_folders_from_post
 
 
 async def _fetch_listing(url: str, client: httpx.AsyncClient) -> list[DirEntry]:
-    response = await client.get(url, follow_redirects=True)
+    try:
+        response = await get_with_guarded_redirects(client, url)
+    except (UnsafeRedirectError, TooManyRedirectsError) as exc:
+        raise UnresolvableSourceError(f"{exc}. " + _FOLDER_GUIDANCE) from exc
     if response.status_code != 200:
         raise UnresolvableSourceError(
             f"Could not fetch folder {url} (HTTP {response.status_code}). "
@@ -333,7 +521,9 @@ async def _resolve_content(content_id: str, client: httpx.AsyncClient) -> list[S
 
     posts_url = f"{API_BASE}/posts/{content_id}"
     try:
-        response = await client.get(posts_url, follow_redirects=True)
+        response = await get_with_guarded_redirects(client, posts_url)
+    except (UnsafeRedirectError, TooManyRedirectsError) as exc:
+        raise UnresolvableSourceError(f"{exc}. " + _FOLDER_GUIDANCE) from exc
     except httpx.HTTPError as exc:
         raise UnresolvableSourceError(
             f"Could not resolve this content link ({posts_url} failed: {exc}). "

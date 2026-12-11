@@ -25,6 +25,7 @@ apply_metadata / tvmaze_episodes) are ``async def`` and ``await`` them.
 import ipaddress
 import logging
 import re
+import shutil
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -61,21 +62,27 @@ from app.scraper.resolver import (
     UnresolvableSourceError,
     resolve_source_url,
 )
+from app.config import PROJECT_ROOT, Settings
 from app.schemas import (
     AddTitleRequest,
     ContinueWatchingOut,
+    DeleteTitleOut,
     EpisodeOut,
     EpisodePatchRequest,
     HomeOut,
+    LibraryStatsOut,
     MatchRequest,
     MetadataCandidateOut,
     ProgressRequest,
     SeasonOut,
+    SeasonWatchedOut,
     SourceOut,
     TitleDetailOut,
     TitleOut,
     WatchedRequest,
 )
+
+POSTERS_DIR = PROJECT_ROOT / "data" / "posters"
 
 router = APIRouter(tags=["library"])
 
@@ -519,6 +526,177 @@ def get_title(title_id: int, session: Session = Depends(get_session)) -> TitleDe
     return _title_detail(session, _get_title(session, title_id))
 
 
+def _settings_for(request: Request):
+    settings = getattr(request.app.state, "settings", None)
+    return settings if settings is not None else Settings()
+
+
+def _library_root(request: Request) -> Path:
+    return Path(_settings_for(request).library_path).resolve()
+
+
+def _existing_ancestor(path: Path) -> Path:
+    candidate = Path(path)
+    while not candidate.exists() and candidate.parent != candidate:
+        candidate = candidate.parent
+    return candidate
+
+
+def _unlink_artwork(relpath: str | None) -> None:
+    """Unlink a poster/backdrop file from data/posters (basename-scoped)."""
+    if not relpath:
+        return
+    posters_root = Path(POSTERS_DIR).resolve()
+    candidates = [
+        (posters_root / Path(relpath).name).resolve(),
+        (PROJECT_ROOT / relpath).resolve(),
+    ]
+    for candidate in candidates:
+        try:
+            if candidate.is_relative_to(posters_root) and candidate.is_file():
+                candidate.unlink()
+                return
+        except OSError:
+            continue
+
+
+@router.get("/api/library/stats", response_model=LibraryStatsOut)
+def get_library_stats(
+    request: Request, session: Session = Depends(get_session)
+) -> LibraryStatsOut:
+    library_path = Path(_settings_for(request).library_path)
+    usage = shutil.disk_usage(_existing_ancestor(library_path))
+    library_root = library_path.resolve()
+    library_bytes = 0
+    complete_jobs = (
+        session.query(DownloadJob)
+        .filter_by(status=DownloadJobStatus.COMPLETE)
+        .all()
+    )
+    for job in complete_jobs:
+        if not job.dest_path:
+            continue
+        try:
+            dest = Path(job.dest_path).resolve()
+        except OSError:
+            continue
+        if not dest.is_relative_to(library_root):
+            continue
+        try:
+            if dest.is_file():
+                library_bytes += dest.stat().st_size
+        except OSError:
+            continue
+    return LibraryStatsOut(
+        library_bytes=library_bytes,
+        free_bytes=int(usage.free),
+        total_bytes=int(usage.total),
+        title_count=session.query(Title).count(),
+        downloaded_episodes=session.query(Episode)
+        .filter_by(status=EpisodeStatus.DOWNLOADED)
+        .count(),
+        watched_episodes=session.query(Episode)
+        .filter(Episode.watched_at.isnot(None))
+        .count(),
+    )
+
+
+@router.delete("/api/titles/{title_id}", response_model=DeleteTitleOut)
+async def delete_title(
+    title_id: int,
+    request: Request,
+    delete_files: bool = False,
+    session: Session = Depends(get_session),
+) -> DeleteTitleOut:
+    """Delete a title and its rows; optionally delete its library files.
+
+    Rows are deleted and committed FIRST; files are unlinked only after
+    the commit succeeds, so a failed unlink can never resurrect (or
+    strand) DB state. ``files_deleted`` counts only post-commit library
+    unlink successes via ``delete_files=true`` (complete jobs whose
+    resolved dest is inside the library). Artwork under ``data/posters``
+    is unlinked post-commit when present and is not counted. Unlink
+    failures are logged; the response stays ``deleted: true``. Active
+    jobs are cancelled best-effort via the worker when one is attached.
+    """
+    title = _get_title(session, title_id)
+    jobs = session.query(DownloadJob).filter_by(title_id=title.id).all()
+    job_ids = [job.id for job in jobs]
+    active_ids = [
+        job.id
+        for job in jobs
+        if str(getattr(job.status, "value", job.status)) == "active"
+    ]
+    complete_dest_paths = [
+        job.dest_path
+        for job in jobs
+        if str(getattr(job.status, "value", job.status)) == "complete"
+        and job.dest_path
+    ]
+    poster_relpath = title.poster_relpath
+    backdrop_relpath = title.backdrop_relpath
+    title_pk = title.id
+
+    worker = getattr(request.app.state, "download_worker", None)
+    if worker is not None:
+        for job_id in active_ids:
+            try:
+                await worker.cancel_job(job_id)
+            except Exception:  # noqa: BLE001 - best-effort, never block delete
+                logger.warning(
+                    "failed to cancel active job %s before title delete",
+                    job_id,
+                    exc_info=True,
+                )
+
+    # Manual ordered deletes (DownloadJob rows may reference episodes),
+    # committed BEFORE any filesystem unlink.
+    session.query(DownloadJob).filter_by(title_id=title_pk).delete(
+        synchronize_session=False
+    )
+    session.query(Episode).filter_by(title_id=title_pk).delete(
+        synchronize_session=False
+    )
+    session.query(Source).filter_by(title_id=title_pk).delete(
+        synchronize_session=False
+    )
+    session.query(Season).filter_by(title_id=title_pk).delete(
+        synchronize_session=False
+    )
+    session.delete(title)
+    session.commit()
+
+    files_deleted = 0
+    if delete_files:
+        library_root = _library_root(request)
+        for dest_path in complete_dest_paths:
+            try:
+                dest = Path(dest_path).resolve()
+            except OSError:
+                continue
+            if not dest.is_relative_to(library_root):
+                continue
+            try:
+                if dest.is_file():
+                    dest.unlink()
+                    files_deleted += 1
+            except OSError:
+                logger.warning(
+                    "failed to delete library file %s", dest, exc_info=True
+                )
+
+    _unlink_artwork(poster_relpath)
+    _unlink_artwork(backdrop_relpath)
+
+    logger.info(
+        "deleted title %s (jobs=%s files_deleted=%s)",
+        title_id,
+        len(job_ids),
+        files_deleted,
+    )
+    return DeleteTitleOut(deleted=True, files_deleted=files_deleted)
+
+
 @router.get("/api/home", response_model=HomeOut)
 def get_home(session: Session = Depends(get_session)) -> HomeOut:
     titles = (
@@ -629,6 +807,35 @@ def set_watched(
     session.commit()
     session.refresh(episode)
     return episode
+
+
+@router.post(
+    "/api/titles/{title_id}/seasons/{season}/watched",
+    response_model=SeasonWatchedOut,
+)
+def set_season_watched(
+    title_id: int,
+    season: int,
+    payload: WatchedRequest,
+    session: Session = Depends(get_session),
+) -> SeasonWatchedOut:
+    """Bulk watched toggle for one season (status untouched).
+
+    Episodes with a NULL season_number are treated as season 1, matching
+    the Title page season tabs.
+    """
+    _get_title(session, title_id)
+    episodes = session.query(Episode).filter_by(title_id=title_id).all()
+    selected = [
+        e
+        for e in episodes
+        if (e.season_number if e.season_number is not None else 1) == season
+    ]
+    now = datetime.now(timezone.utc) if payload.watched else None
+    for episode in selected:
+        episode.watched_at = now
+    session.commit()
+    return SeasonWatchedOut(updated=len(selected), watched=payload.watched)
 
 
 @router.post("/api/episodes/{episode_id}/progress", response_model=EpisodeOut)

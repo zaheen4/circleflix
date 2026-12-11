@@ -9,10 +9,12 @@ parsing are listed explicitly as unmatched (with the folder-derived
 season number when the folder name carries one).
 """
 
+from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
 
 from fastapi import APIRouter, HTTPException
 
+from app.scraper.listing import DirEntry, parse_listing
 from app.scraper.naming import (
     is_video_file,
     parse_episode_tag,
@@ -21,16 +23,29 @@ from app.scraper.naming import (
 )
 from app.scraper.resolver import (
     SourceFolder,
+    TooManyRedirectsError,
     UnresolvableSourceError,
+    UnsafeRedirectError,
+    _client_or_new,
+    circleftp_url_error,
+    fetch_index_tree,
+    get_with_guarded_redirects,
     resolve_source_url,
 )
 from app.schemas import (
+    FolderEntryOut,
+    FolderListOut,
+    IndexRootOut,
     PreviewEpisodeOut,
     PreviewFolderOut,
     QualityTotalOut,
     ResolveOut,
     ResolveRequest,
+    SourceRootsOut,
 )
+
+if TYPE_CHECKING:
+    import httpx
 
 router = APIRouter(prefix="/api/sources", tags=["sources"])
 
@@ -172,3 +187,93 @@ async def resolve_source(payload: ResolveRequest) -> ResolveOut:
     except UnresolvableSourceError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return build_preview(folders, payload.url)
+
+
+# --------------------------------------------------------------------- browse
+
+
+class FolderFetchError(Exception):
+    """A guarded folder fetch failed (non-200 upstream response)."""
+
+
+class FolderRedirectBlocked(Exception):
+    """A redirect hop targeted a disallowed host (mapped to 400)."""
+
+
+async def fetch_folder_listing(
+    url: str, client: "httpx.AsyncClient | None" = None
+) -> list[DirEntry]:
+    """Fetch one folder URL and parse its listing.
+
+    ``client`` is injectable for offline tests (``httpx.MockTransport``,
+    the same pattern as the resolver); production callers omit it and get
+    a 30s-timeout client from the resolver's helper. Redirects are
+    followed manually (bounded) with the circleftp allowlist re-validated
+    on every hop, so a redirect off circleftp.net is never fetched.
+    """
+    async with _client_or_new(client) as http:
+        try:
+            response = await get_with_guarded_redirects(http, url)
+        except UnsafeRedirectError as exc:
+            raise FolderRedirectBlocked(str(exc)) from exc
+        except TooManyRedirectsError as exc:
+            raise FolderFetchError(str(exc)) from exc
+        if response.status_code != 200:
+            raise FolderFetchError(
+                f"Could not fetch folder {url} (HTTP {response.status_code})"
+            )
+        return parse_listing(response.text, url)
+
+
+def _browse_host_ok(url: str) -> tuple[bool, str]:
+    """SSRF guard for browse: http(s) on circleftp.net or a subdomain.
+
+    Delegates to the resolver's shared validator so the initial-URL check
+    and every redirect hop enforce exactly the same allowlist.
+    """
+    error = circleftp_url_error(url)
+    if error is not None:
+        # Keep the browse wording for the initial-URL user error.
+        return False, error.replace("can be fetched", "can be browsed")
+    return True, ""
+
+
+@router.get("/roots", response_model=SourceRootsOut)
+async def get_source_roots() -> SourceRootsOut:
+    """Grouped index roots for the Browse page (live tree, embedded fallback)."""
+    groups = await fetch_index_tree()
+    return SourceRootsOut(
+        roots=[
+            IndexRootOut(group=group.name, name=root.name, url=root.url)
+            for group in groups
+            for root in group.roots
+        ]
+    )
+
+
+@router.get("/list", response_model=FolderListOut)
+async def list_folder(url: str) -> FolderListOut:
+    """List one CircleFTP folder (guarded to circleftp.net over http/https)."""
+    ok, detail = _browse_host_ok(url)
+    if not ok:
+        raise HTTPException(status_code=400, detail=detail)
+    folder_url = url if url.endswith("/") else url + "/"
+    try:
+        entries = await fetch_folder_listing(folder_url)
+    except FolderRedirectBlocked as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FolderFetchError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 - httpx errors surface as 502
+        raise HTTPException(
+            status_code=502, detail=f"Could not fetch folder {folder_url}: {exc}"
+        ) from exc
+    return FolderListOut(
+        url=folder_url,
+        entries=[
+            FolderEntryOut(
+                name=e.name, url=e.url, size_bytes=e.size_bytes, is_dir=e.is_dir
+            )
+            for e in entries
+        ],
+    )

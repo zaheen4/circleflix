@@ -652,7 +652,8 @@ def test_battery_low_blocks_start_until_next_job_event(tmp_path):
                 with open_session(settings) as s:
                     assert s.get(DownloadJob, job_id).status == DownloadJobStatus.QUEUED
                 assert server.added == {}
-                assert not worker.is_idle  # deferred by battery guard
+                assert worker.is_idle  # I-4: deferred-only counts as idle
+                assert not rpc.running
 
                 battery["value"] = (80, True)  # charged again
                 await worker.enqueue([])  # next job event re-checks
@@ -1013,3 +1014,349 @@ def test_concurrency_limit_gates_starts_until_raised(tmp_path):
         )
         assert r.status_code == 200, r.text
         _wait_for(lambda: len(server.added) == 2)
+
+
+# ------------------------------------------------- final fix wave I-1/I-2/I-4
+
+
+def _make_direct_worker(settings, tmp_path, server, rpc=None, battery=(90, False)):
+    rpc = rpc or Aria2Client(
+        aria2c_path="aria2c",
+        process_factory=ProcessRecorder(),
+        transport=httpx.MockTransport(server.handle),
+    )
+    battery_state = {"value": battery}
+    worker = DownloadWorker(
+        settings,
+        client=rpc,
+        poll_interval=0.01,
+        disk_usage_fn=lambda p: SimpleNamespace(free=10**15),
+        battery_reader=lambda: battery_state["value"],
+        limits_path=tmp_path / "download-limits.json",
+    )
+    return worker, rpc, battery_state
+
+
+def _set_job_fields(settings, job_id, **fields):
+    with open_session(settings) as s:
+        job = s.get(DownloadJob, job_id)
+        for key, value in fields.items():
+            setattr(job, key, value)
+        s.commit()
+
+
+def _job_status_value(settings, job_id):
+    with open_session(settings) as s:
+        return _status_value_of(s.get(DownloadJob, job_id))
+
+
+def _status_value_of(job):
+    return str(getattr(job.status, "value", job.status)) if job else None
+
+
+async def _async_wait_for(predicate, timeout=3.0):
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        if predicate():
+            return True
+        await asyncio.sleep(0.01)
+    return predicate()
+
+
+def test_worker_start_reconciles_queued_and_active_jobs(tmp_path):
+    """I-1(a): start() demotes active (clear gid, keep bytes) and enqueues
+    both queued and demoted jobs through the normal scheduler."""
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        _t1, ep1 = _seed(settings, filename="queued.mkv")
+        _t2, ep2 = _seed(
+            settings, filename="active.mkv", status=EpisodeStatus.DOWNLOADING
+        )
+        dest1 = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "queued.mkv")
+        dest2 = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "active.mkv")
+        queued_id = _seed_job(settings, ep1, _t1, dest_path=dest1)
+        active_id = _seed_job(
+            settings, ep2, _t2, dest_path=dest2, status=DownloadJobStatus.ACTIVE
+        )
+        _set_job_fields(
+            settings, active_id,
+            aria2_gid="dead-gid", bytes_downloaded=250, download_speed_bps=999,
+        )
+        server = FakeAria2()
+        worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
+
+        async def run():
+            try:
+                await worker.start()
+                # No await since create_task: scheduler has not run yet, so
+                # the demotion itself is observable.
+                with open_session(settings) as s:
+                    demoted = s.get(DownloadJob, active_id)
+                    assert demoted.status == DownloadJobStatus.QUEUED
+                    assert demoted.aria2_gid is None
+                    assert demoted.bytes_downloaded == 250  # counters kept
+                ok = await _async_wait_for(
+                    lambda: len(server.added) == 2
+                    and all(
+                        _job_status_value(settings, j) == "complete"
+                        for j in (queued_id, active_id)
+                    )
+                )
+                assert ok, "reconciled jobs never completed"
+            finally:
+                await worker.stop()
+
+        asyncio.run(run())
+        with open_session(settings) as s:
+            for jid in (queued_id, active_id):
+                job = s.get(DownloadJob, jid)
+                assert job.status == DownloadJobStatus.COMPLETE
+                assert job.aria2_gid and job.aria2_gid != "dead-gid"
+    finally:
+        reset_engine()
+
+
+def test_resume_active_job_without_poller_requeues_and_completes(tmp_path):
+    """I-1(b): resume on an active row with no live poller must not no-op."""
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        _t, ep = _seed(settings, status=EpisodeStatus.DOWNLOADING)
+        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        job_id = _seed_job(
+            settings, ep, _t, dest_path=dest, status=DownloadJobStatus.ACTIVE
+        )
+        _set_job_fields(settings, job_id, aria2_gid="dead-gid", bytes_downloaded=250)
+        server = FakeAria2()
+        worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
+
+        async def run():
+            try:
+                await worker.start()  # DB still empty: nothing to reconcile
+                # Seed the orphaned active row AFTER start (poller died /
+                # restart state), then resume it.
+                out = await worker.resume_job(job_id)
+                assert out.status in ("queued", "active")
+                ok = await _async_wait_for(
+                    lambda: _job_status_value(settings, job_id) == "complete"
+                )
+                assert ok, "resumed orphaned active job never completed"
+            finally:
+                await worker.stop()
+
+        asyncio.run(run())
+        with open_session(settings) as s:
+            job = s.get(DownloadJob, job_id)
+            assert job.status == DownloadJobStatus.COMPLETE
+            assert job.aria2_gid != "dead-gid"
+    finally:
+        reset_engine()
+
+
+def test_worker_start_sweep_recovers_orphans_added_after_start(tmp_path):
+    """I-1(a) continued: start() on an already-running worker sweeps
+    untracked queued/active orphans without duplicating tracked jobs."""
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        server = FakeAria2()
+        worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
+        holder = {}
+
+        async def run():
+            try:
+                await worker.start()  # empty DB: nothing to reconcile
+                # Orphan rows appear after start (restart leftovers):
+                _t, ep = _seed(settings, status=EpisodeStatus.DOWNLOADING)
+                dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+                job_id = _seed_job(
+                    settings, ep, _t, dest_path=dest, status=DownloadJobStatus.ACTIVE
+                )
+                _set_job_fields(
+                    settings, job_id, aria2_gid="dead-gid", bytes_downloaded=250
+                )
+                holder["job_id"] = job_id
+                await worker.start()  # sweep on the running worker
+                await worker.start()  # idempotent: no duplicate addUri
+                ok = await _async_wait_for(
+                    lambda: _job_status_value(settings, job_id) == "complete"
+                )
+                assert ok, "orphaned active job never completed after start sweep"
+                assert len(server.added) == 1
+            finally:
+                await worker.stop()
+
+        asyncio.run(run())
+    finally:
+        reset_engine()
+
+
+def test_worker_poll_apply_status_exception_recovers_next_tick(tmp_path):
+    """I-1(c): a transient _apply_status exception logs and polling
+    continues (job completes) instead of wedging in active forever."""
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        _t, ep = _seed(settings)
+        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        job_id = _seed_job(settings, ep, _t, dest_path=dest)
+        server = FakeAria2()
+        worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
+        original_apply = worker._apply_status
+        calls = {"n": 0}
+
+        def flaky_apply(jid, st):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("transient DB boom")
+            return original_apply(jid, st)
+
+        worker._apply_status = flaky_apply
+
+        async def run():
+            try:
+                await worker.start()
+                await worker.enqueue([job_id])
+                ok = await _async_wait_for(
+                    lambda: _job_status_value(settings, job_id) == "complete",
+                    timeout=3.0,
+                )
+                assert ok, f"job wedged after poll exception (calls={calls['n']})"
+                assert calls["n"] >= 2  # retried after the transient failure
+            finally:
+                await worker.stop()
+
+        asyncio.run(run())
+    finally:
+        reset_engine()
+
+
+def test_poll_broadcasts_only_on_snapshot_change(tmp_path):
+    """I-2: unchanged tellStatus across polls -> no broadcast; changed
+    bytes -> broadcast."""
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        _t, ep = _seed(settings)
+        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        job_id = _seed_job(settings, ep, _t, dest_path=dest)
+        server = FakeAria2(default_script=ACTIVE_SCRIPT)
+        worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
+
+        async def run():
+            queue = worker.subscribe()
+            try:
+                await worker.start()
+                await worker.enqueue([job_id])
+                def _at_active_snapshot():
+                    with open_session(settings) as s:
+                        j = s.get(DownloadJob, job_id)
+                        return (
+                            j is not None
+                            and j.bytes_downloaded == 400
+                            and j.download_speed_bps == 123
+                        )
+
+                ok = await _async_wait_for(_at_active_snapshot)
+                assert ok
+                while not queue.empty():
+                    queue.get_nowait()
+                await asyncio.sleep(0.3)  # many unchanged polls
+                assert queue.empty(), "unchanged polls must not broadcast"
+                with open_session(settings) as s:
+                    gid = s.get(DownloadJob, job_id).aria2_gid
+                server.downloads[gid]["script"].append(
+                    _entry("active", completed=500, total=1000, speed=124)
+                )
+                ok = await _async_wait_for(lambda: not queue.empty(), timeout=3.0)
+                assert ok, "changed bytes never broadcast"
+                snap = queue.get_nowait()
+                assert snap[0]["bytes_downloaded"] == 500
+            finally:
+                worker.unsubscribe(queue)
+                await worker.stop()
+
+        asyncio.run(run())
+    finally:
+        reset_engine()
+
+
+def test_slow_subscriber_dropped_at_bound_healthy_keeps_receiving(tmp_path):
+    """I-2: subscriber queues are bounded (64); a never-draining subscriber
+    is dropped at the bound while a draining one keeps receiving."""
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        _t, ep = _seed(settings)
+        job_id = _seed_job(settings, ep, _t)
+        worker = DownloadWorker(
+            settings, poll_interval=0.01,
+            limits_path=tmp_path / "download-limits.json",
+        )
+        slow = worker.subscribe()
+        healthy = worker.subscribe()
+        assert slow.maxsize == 64
+        for i in range(1, 80):
+            _set_job_fields(settings, job_id, bytes_downloaded=i)
+            worker.broadcast()
+            snap = healthy.get_nowait()  # healthy drains every broadcast
+            assert snap[0]["bytes_downloaded"] == i
+            if i == 65:
+                # 64 queued for slow; the 65th changed broadcast drops it.
+                assert slow not in worker._subscribers
+        assert slow not in worker._subscribers
+        assert healthy in worker._subscribers
+        assert slow.qsize() <= 64
+        worker.unsubscribe(healthy)
+    finally:
+        reset_engine()
+
+
+def test_battery_park_stops_aria2_when_no_active_and_resumes_on_ac(tmp_path):
+    """I-4: jobs parked for battery with nothing active stop aria2 (idle
+    True, jobs stay queued); AC + next job event restarts them."""
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        _t1, ep1 = _seed(settings, filename="one.mkv")
+        _t2, ep2 = _seed(settings, filename="two.mkv")
+        base = tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01"
+        job1 = _seed_job(settings, ep1, _t1, dest_path=str(base / "one.mkv"))
+        job2 = _seed_job(settings, ep2, _t2, dest_path=str(base / "two.mkv"))
+        server = FakeAria2(default_script=COMPLETE_SCRIPT)
+        server.next_script = ACTIVE_SCRIPT  # job1 stays active until cancelled
+        worker, rpc, battery = _make_direct_worker(settings, tmp_path, server)
+
+        async def run():
+            try:
+                await worker.start()
+                await worker.enqueue([job1, job2])
+                ok = await _async_wait_for(
+                    lambda: _job_status_value(settings, job1) == "active"
+                )
+                assert ok
+                assert rpc.running
+                battery["value"] = (20, True)  # now low + discharging
+                await worker.cancel_job(job1)
+                # job2 gets parked by the battery guard; with nothing
+                # active aria2 must stop and the worker is idle.
+                ok = await _async_wait_for(lambda: not rpc.running, timeout=3.0)
+                assert ok, "aria2 kept running while jobs battery-parked"
+                with open_session(settings) as s:
+                    assert s.get(DownloadJob, job2).status == DownloadJobStatus.QUEUED
+                assert worker.is_idle is True
+                battery["value"] = (90, False)  # AC again
+                await worker.enqueue([])  # next job event re-checks deferred
+                ok = await _async_wait_for(
+                    lambda: _job_status_value(settings, job2) == "complete",
+                    timeout=3.0,
+                )
+                assert ok, "parked job never started after AC resume"
+            finally:
+                await worker.stop()
+
+        asyncio.run(run())
+    finally:
+        reset_engine()

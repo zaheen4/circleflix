@@ -1,7 +1,7 @@
-import { AlertCircle, Check, Film, Gauge, Search } from "lucide-react";
+import { AlertCircle, Check, Film, Gauge, Search, Trash2, X } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
   ApiError,
@@ -12,9 +12,12 @@ import {
 } from "../api/client";
 import {
   titleQueryKey,
-  useSetWatched,
+  useDeleteTitle,
+  useDownloads,
+  useSetSeasonWatched,
   useTitle,
 } from "../api/hooks";
+import { useToast } from "../components/Toast";
 import { DownloadButton } from "../components/DownloadButton";
 import { EmptyState } from "../components/EmptyState";
 import { EpisodeRow } from "../components/EpisodeRow";
@@ -278,12 +281,137 @@ function MatchMetadataSection({ title }: { title: TitleDetailOut }) {
   );
 }
 
+function DangerZone({ title }: { title: TitleDetailOut }) {
+  const navigate = useNavigate();
+  const toast = useToast();
+  const deleteTitle = useDeleteTitle();
+  const downloadsQuery = useDownloads();
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [deleteFiles, setDeleteFiles] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const completeJobs = (downloadsQuery.data ?? []).filter(
+    (job) => job.title_id === title.id && job.status === "complete",
+  );
+  const completeBytes = completeJobs.reduce(
+    (sum, job) => sum + (job.total_bytes ?? job.bytes_downloaded ?? 0),
+    0,
+  );
+
+  const handleDelete = () => {
+    setDeleteError(null);
+    deleteTitle.mutate(
+      { titleId: title.id, deleteFiles },
+      {
+        onSuccess: () => {
+          toast.success(`Removed ${title.name} from your library`);
+          navigate("/");
+        },
+        onError: (error) =>
+          setDeleteError(
+            error instanceof ApiError
+              ? error.detail
+              : error instanceof Error
+                ? error.message
+                : "Could not remove this title.",
+          ),
+      },
+    );
+  };
+
+  return (
+    <section
+      aria-label="Danger zone"
+      className="space-y-3 rounded-lg border border-danger/50 bg-surface p-4"
+    >
+      <h2 className="text-base font-semibold text-danger">Danger zone</h2>
+      <p className="text-sm text-muted">
+        Remove this title and its episodes from your library. Downloaded files
+        stay on disk unless you choose to delete them too.
+      </p>
+      <button
+        type="button"
+        onClick={() => {
+          setDeleteError(null);
+          setConfirmOpen(true);
+        }}
+        className="inline-flex items-center gap-2 rounded-md border border-danger px-3 py-2 text-sm font-medium text-danger transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      >
+        <Trash2 aria-hidden="true" className="size-4" />
+        Remove from library
+      </button>
+
+      {confirmOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80 px-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Remove ${title.name}`}
+            className="w-full max-w-md space-y-4 rounded-lg border border-border bg-surface p-5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-base font-semibold text-text">
+                Remove {title.name}?
+              </h3>
+              <button
+                type="button"
+                onClick={() => setConfirmOpen(false)}
+                aria-label="Close"
+                className="rounded p-1 text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                <X aria-hidden="true" className="size-4" />
+              </button>
+            </div>
+            <p className="text-sm text-muted">
+              This removes the title, its episodes and download history from
+              CircleFlix. This cannot be undone.
+            </p>
+            {completeJobs.length > 0 ? (
+              <label className="flex cursor-pointer items-center gap-3 text-sm text-text">
+                <input
+                  type="checkbox"
+                  checked={deleteFiles}
+                  onChange={(event) => setDeleteFiles(event.target.checked)}
+                  className="size-4 accent-accent"
+                />
+                <span>
+                  Also delete downloaded files ({formatBytes(completeBytes)})
+                </span>
+              </label>
+            ) : null}
+            {deleteError ? <InlineAlert message={deleteError} /> : null}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmOpen(false)}
+                className="rounded-md border border-border bg-surface2 px-3 py-2 text-sm font-medium text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={deleteTitle.isPending}
+                className="inline-flex items-center gap-2 rounded-md bg-danger px-3 py-2 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Trash2 aria-hidden="true" className="size-4" />
+                {deleteTitle.isPending ? "Removing..." : "Remove"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 export function TitlePage() {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const titleId = id ? Number(id) : null;
   const { data, isPending, isError, error, refetch } = useTitle(titleId);
-  const setWatched = useSetWatched();
+  const setSeasonWatched = useSetSeasonWatched();
+  const toast = useToast();
 
   const requestedSeason = searchParams.get("season");
   const requestedEpisode = searchParams.get("episode");
@@ -296,7 +424,6 @@ export function TitlePage() {
   );
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
-  const [markingWatched, setMarkingWatched] = useState(false);
 
   // Keep the requested season applied once data arrives.
   useEffect(() => {
@@ -385,6 +512,18 @@ export function TitlePage() {
   const missingSize = summarizeSizes(allDownloadable.map((e) => e.size_bytes));
   const backdrop = backdropUrl(data) ?? posterUrl(data);
   const needsMatch = data.tvmaze_id == null && data.tmdb_id == null;
+  const sourceLine = [
+    ...new Set(
+      data.sources.map(
+        (s) => `${s.host ?? s.base_url}${s.quality ? ` · ${s.quality}` : ""}`,
+      ),
+    ),
+  ].join(" · ");
+  const seasonCount = seasons.length;
+  const seasonButtonLabel = `Download season ${activeSeason} · ${seasonSize.label}`;
+  const missingButtonLabel = `Download missing · ${allDownloadable.length} ${
+    allDownloadable.length === 1 ? "ep" : "eps"
+  } · ${missingSize.label}`;
 
   const handleDownloadSuccess = (jobCount: number) => {
     setActionError(null);
@@ -393,31 +532,35 @@ export function TitlePage() {
     );
   };
 
-  const markSeasonWatched = async () => {
+  const allSeasonWatched =
+    seasonEpisodes.length > 0 &&
+    seasonEpisodes.every((episode) => episode.watched_at != null);
+
+  const markSeasonWatched = () => {
     setActionError(null);
     setActionMessage(null);
-    setMarkingWatched(true);
-    try {
-      for (const episode of seasonEpisodes) {
-        if (episode.watched_at == null) {
-          await setWatched.mutateAsync({
-            episodeId: episode.id,
-            watched: true,
-          });
-        }
-      }
-      setActionMessage(`Season ${activeSeason} marked as watched.`);
-    } catch (err) {
-      setActionError(
-        err instanceof ApiError
-          ? err.detail
-          : err instanceof Error
-            ? err.message
-            : "Could not mark this season as watched.",
-      );
-    } finally {
-      setMarkingWatched(false);
-    }
+    const nextWatched = !allSeasonWatched;
+    setSeasonWatched.mutate(
+      { titleId: data.id, season: activeSeason, watched: nextWatched },
+      {
+        onSuccess: (result) => {
+          const message = nextWatched
+            ? `Season ${activeSeason} marked as watched.`
+            : `Season ${activeSeason} marked as unwatched.`;
+          setActionMessage(message);
+          toast.success(message);
+          void result;
+        },
+        onError: (err) =>
+          setActionError(
+            err instanceof ApiError
+              ? err.detail
+              : err instanceof Error
+                ? err.message
+                : "Could not update this season's watched state.",
+          ),
+      },
+    );
   };
 
   return (
@@ -431,7 +574,7 @@ export function TitlePage() {
             className="absolute inset-0 h-full w-full object-cover opacity-40"
           />
         ) : null}
-        <div className="absolute inset-0 bg-bg/60" aria-hidden="true" />
+        <div className="absolute inset-0 bg-bg/70 sm:bg-bg/60" aria-hidden="true" />
         <div className="relative flex gap-5 p-5 sm:p-6">
           <div className="hidden w-32 shrink-0 overflow-hidden rounded-md sm:block lg:w-36">
             <div className="aspect-[2/3] w-full">
@@ -452,18 +595,16 @@ export function TitlePage() {
             <p className="text-sm text-muted">
               {matchedEpisodes.length}{" "}
               {matchedEpisodes.length === 1 ? "episode" : "episodes"}
+              {data.kind === "tv"
+                ? ` · ${seasonCount} ${seasonCount === 1 ? "season" : "seasons"}`
+                : ""}
               {unmatchedEpisodes.length > 0
                 ? ` · ${unmatchedEpisodes.length} unmatched`
                 : ""}
             </p>
-            {data.sources.length > 0 ? (
-              <p className="text-xs text-muted">
-                {data.sources
-                  .map(
-                    (s) =>
-                      `${s.host ?? s.base_url}${s.quality ? ` · ${s.quality}` : ""}`,
-                  )
-                  .join("  ·  ")}
+            {sourceLine ? (
+              <p className="truncate text-xs text-muted" title={sourceLine}>
+                {sourceLine}
               </p>
             ) : null}
           </div>
@@ -475,47 +616,41 @@ export function TitlePage() {
       {/* Header actions */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex flex-col gap-1">
-            <DownloadButton
-              label={`Download season ${activeSeason}`}
-              episodeIds={seasonDownloadable.map((e) => e.id)}
-              disabled={seasonDownloadable.length === 0}
-              variant="primary"
-              onError={(detail) => {
-                setActionMessage(null);
-                setActionError(detail);
-              }}
-              onSuccess={handleDownloadSuccess}
-            />
-            <span className="text-xs text-muted">
-              {seasonDownloadable.length} episodes · {seasonSize.label}
-            </span>
-          </div>
-          <div className="flex flex-col gap-1">
-            <DownloadButton
-              label="Download missing"
-              episodeIds={allDownloadable.map((e) => e.id)}
-              disabled={allDownloadable.length === 0}
-              onError={(detail) => {
-                setActionMessage(null);
-                setActionError(detail);
-              }}
-              onSuccess={handleDownloadSuccess}
-            />
-            <span className="text-xs text-muted">
-              {allDownloadable.length} episodes · {missingSize.label}
-            </span>
-          </div>
+          <DownloadButton
+            label={seasonButtonLabel}
+            episodeIds={seasonDownloadable.map((e) => e.id)}
+            disabled={seasonDownloadable.length === 0}
+            variant="primary"
+            onError={(detail) => {
+              setActionMessage(null);
+              setActionError(detail);
+            }}
+            onSuccess={handleDownloadSuccess}
+          />
+          <DownloadButton
+            label={missingButtonLabel}
+            episodeIds={allDownloadable.map((e) => e.id)}
+            disabled={allDownloadable.length === 0}
+            onError={(detail) => {
+              setActionMessage(null);
+              setActionError(detail);
+            }}
+            onSuccess={handleDownloadSuccess}
+          />
           <button
             type="button"
-            disabled={seasonEpisodes.length === 0 || markingWatched}
-            onClick={() => void markSeasonWatched()}
-            className="inline-flex items-center gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm font-medium text-text transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={
+              seasonEpisodes.length === 0 || setSeasonWatched.isPending
+            }
+            onClick={() => markSeasonWatched()}
+            className="inline-flex items-center gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm font-medium text-text transition duration-200 ease-out hover:bg-surface active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Check aria-hidden="true" className="size-4" />
-            {markingWatched
-              ? "Marking watched..."
-              : `Mark season ${activeSeason} watched`}
+            {setSeasonWatched.isPending
+              ? "Updating watched..."
+              : allSeasonWatched
+                ? `Mark season ${activeSeason} unwatched`
+                : `Mark season ${activeSeason} watched`}
           </button>
         </div>
         <p className="flex items-center gap-2 text-xs text-muted">
@@ -587,6 +722,8 @@ export function TitlePage() {
           </ul>
         </div>
       ) : null}
+
+      <DangerZone title={data} />
     </section>
   );
 }

@@ -2,6 +2,7 @@ import { Download } from "lucide-react";
 
 import { ApiError } from "../api/client";
 import { useEnqueueDownloads } from "../api/hooks";
+import { useToast } from "./Toast";
 
 interface DownloadButtonProps {
   label: string;
@@ -12,6 +13,8 @@ interface DownloadButtonProps {
   /** Called after a successful enqueue with the created job count. */
   onSuccess?: (jobCount: number) => void;
   variant?: "primary" | "secondary";
+  /** Smaller padding/text/gap so the label fits the fixed episode-row action slot. */
+  compact?: boolean;
   className?: string;
 }
 
@@ -22,15 +25,24 @@ export function DownloadButton({
   onError,
   onSuccess,
   variant = "secondary",
+  compact = false,
   className = "",
 }: DownloadButtonProps) {
   const enqueue = useEnqueueDownloads();
+  const toast = useToast();
   const isDisabled = disabled || enqueue.isPending || episodeIds.length === 0;
 
   const handleClick = () => {
     if (isDisabled) return;
     enqueue.mutate(episodeIds, {
-      onSuccess: (result) => onSuccess?.(result.jobs.length),
+      onSuccess: (result) => {
+        if (result.jobs.length > 0) {
+          toast.success(
+            `Queued ${result.jobs.length} ${result.jobs.length === 1 ? "download" : "downloads"}`,
+          );
+        }
+        onSuccess?.(result.jobs.length);
+      },
       onError: (error) =>
         onError?.(
           error instanceof ApiError
@@ -45,7 +57,10 @@ export function DownloadButton({
       type="button"
       onClick={handleClick}
       disabled={isDisabled}
-      className={`inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 ${
+      title={label}
+      className={`inline-flex max-w-full items-center rounded-md font-medium transition duration-200 ease-out active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50 ${
+        compact ? "gap-1.5 px-2 py-2 text-xs" : "gap-2 px-3 py-2 text-sm"
+      } ${
         variant === "primary"
           ? "bg-accent text-bg hover:opacity-90"
           : "border border-border bg-surface2 text-text hover:bg-surface"
@@ -53,9 +68,11 @@ export function DownloadButton({
     >
       <Download
         aria-hidden="true"
-        className={`size-4 ${enqueue.isPending ? "animate-pulse" : ""}`}
+        className={`size-4 shrink-0 ${enqueue.isPending ? "animate-pulse" : ""}`}
       />
-      {enqueue.isPending ? "Starting..." : label}
+      <span className="min-w-0 truncate">
+        {enqueue.isPending ? "Starting..." : label}
+      </span>
     </button>
   );
 }

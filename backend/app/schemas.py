@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.models import DownloadJobStatus, EpisodeStatus, TitleKind
 
@@ -228,3 +228,125 @@ class ContinueWatchingOut(BaseModel):
 class HomeOut(BaseModel):
     continue_watching: list[ContinueWatchingOut] = []
     recently_added: list[TitleOut] = []
+
+
+# ---------------------------------------------------------------------------
+# UX round: folder browse
+# ---------------------------------------------------------------------------
+
+
+class IndexRootOut(BaseModel):
+    group: str
+    name: str
+    url: str
+
+
+class SourceRootsOut(BaseModel):
+    roots: list[IndexRootOut] = []
+
+
+class FolderEntryOut(BaseModel):
+    name: str
+    url: str
+    size_bytes: int | None = None
+    is_dir: bool = False
+
+
+class FolderListOut(BaseModel):
+    url: str
+    entries: list[FolderEntryOut] = []
+
+
+# ---------------------------------------------------------------------------
+# UX round: stats / delete / bulk season watched
+# ---------------------------------------------------------------------------
+
+
+class LibraryStatsOut(BaseModel):
+    library_bytes: int
+    free_bytes: int
+    total_bytes: int
+    title_count: int
+    downloaded_episodes: int
+    watched_episodes: int
+
+
+class DeleteTitleOut(BaseModel):
+    deleted: bool = True
+    files_deleted: int = 0
+
+
+class SeasonWatchedOut(BaseModel):
+    updated: int
+    watched: bool
+
+
+# ---------------------------------------------------------------------------
+# UX round: import existing local files
+# ---------------------------------------------------------------------------
+
+
+class ImportScanRequest(BaseModel):
+    path: str | None = None
+
+
+class ParsedEpisodeOut(BaseModel):
+    season: int
+    episode: int
+
+
+class ImportSuggestionOut(BaseModel):
+    episode_id: int
+    title_id: int
+    title_name: str
+    season_number: int | None = None
+    number: int | None = None
+    file_url_filename: str = ""
+    score: int = 0
+
+
+class ImportScanItemOut(BaseModel):
+    path: str
+    size_bytes: int
+    parsed_episode: ParsedEpisodeOut | None = None
+    parent_name: str
+    suggestions: list[ImportSuggestionOut] = []
+
+
+class ImportScanOut(BaseModel):
+    path: str
+    items: list[ImportScanItemOut] = []
+
+
+class NewMovieIn(BaseModel):
+    name: str = Field(min_length=1)
+    year: int | None = None
+
+
+class ImportCommitItem(BaseModel):
+    src_path: str
+    episode_id: int | None = None
+    new_movie: NewMovieIn | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one_target(self):
+        if (self.episode_id is None) == (self.new_movie is None):
+            raise ValueError(
+                "exactly one of episode_id or new_movie must be provided"
+            )
+        return self
+
+
+class ImportCommitRequest(BaseModel):
+    items: list[ImportCommitItem] = Field(min_length=1)
+
+
+class ImportCommitResultOut(BaseModel):
+    src_path: str
+    ok: bool
+    dest_path: str | None = None
+    error: str | None = None
+
+
+class ImportCommitOut(BaseModel):
+    results: list[ImportCommitResultOut] = []

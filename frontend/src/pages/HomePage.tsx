@@ -1,16 +1,17 @@
-import { Plus, Search } from "lucide-react";
+import { FolderOpen, Plus, Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import type { TitleKind } from "../api/client";
-import { useHome, useTitles } from "../api/hooks";
+import { ApiError, api, type ContinueWatchingOut, type TitleKind } from "../api/client";
+import { useHome, useLibraryStats, useTitles } from "../api/hooks";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
-import { PosterCard } from "../components/PosterCard";
+import { PosterArtwork, PosterCard } from "../components/PosterCard";
 import { Skeleton } from "../components/Skeleton";
 import {
   episodeCode,
   episodeDisplayName,
+  formatBytes,
   formatResumeAt,
 } from "../lib/format";
 
@@ -39,8 +40,113 @@ function PosterGridSkeleton({ count = 6 }: { count?: number }) {
   );
 }
 
+function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
+  const ep = entry.episode;
+  const code = episodeCode(ep);
+  const params = new URLSearchParams();
+  if (ep.season_number != null) params.set("season", String(ep.season_number));
+  params.set("episode", String(ep.id));
+  const href = `/title/${entry.title.id}?${params.toString()}`;
+  const hasProgress = ep.progress_seconds > 0;
+  const isDownloaded = ep.status === "downloaded";
+  const statusLine = hasProgress
+    ? `Resume at ${formatResumeAt(ep.progress_seconds)}`
+    : isDownloaded
+      ? "Downloaded — ready to play"
+      : "Up next";
+  const episodeLine = code
+    ? `${code} · ${episodeDisplayName(ep)}`
+    : episodeDisplayName(ep);
+
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
+
+  const handleOpen = async () => {
+    setOpening(true);
+    setOpenError(null);
+    try {
+      const result = await api<{ opened: boolean; path: string }>(
+        `/api/episodes/${ep.id}/open`,
+        { method: "POST" },
+      );
+      try {
+        await navigator.clipboard.writeText(result.path);
+      } catch {
+        // Clipboard may be unavailable; opening on the host still succeeded.
+      }
+    } catch (error) {
+      setOpenError(
+        error instanceof ApiError
+          ? error.detail
+          : error instanceof Error
+            ? error.message
+            : "Could not open this episode.",
+      );
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  return (
+    <li className="group flex items-center gap-4 rounded-lg border border-border bg-surface p-3 transition-[border-color,background-color,transform] duration-200 ease-out hover:-translate-y-0.5 hover:border-accent/60 hover:bg-surface2 motion-reduce:transition-none motion-reduce:hover:translate-y-0">
+      <Link
+        to={href}
+        aria-label={`Open ${entry.title.name}`}
+        className="shrink-0 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      >
+        <div className="aspect-[2/3] h-28 overflow-hidden rounded-md">
+          <PosterArtwork
+            title={entry.title}
+            className="h-full w-full transition-transform duration-200 ease-out group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
+          />
+        </div>
+      </Link>
+      <div className="min-w-0 flex-1 space-y-1">
+        <p className="truncate text-sm font-medium text-text">
+          <Link
+            to={href}
+            className="hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            {entry.title.name}
+          </Link>
+        </p>
+        <p className="truncate text-xs text-muted" title={episodeLine}>
+          {episodeLine}
+        </p>
+        <p className="truncate text-xs text-muted">{statusLine}</p>
+        {openError ? (
+          <p role="alert" className="truncate text-xs text-danger" title={openError}>
+            {openError}
+          </p>
+        ) : null}
+      </div>
+      <div className="flex shrink-0 items-center">
+        {isDownloaded ? (
+          <button
+            type="button"
+            onClick={() => void handleOpen()}
+            disabled={opening}
+            className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-medium whitespace-nowrap text-bg transition duration-200 ease-out hover:opacity-90 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <FolderOpen aria-hidden="true" className="size-4" />
+            {opening ? "Opening..." : "Open"}
+          </button>
+        ) : (
+          <Link
+            to={href}
+            className="inline-flex items-center rounded-md bg-accent px-3 py-2 text-sm font-medium whitespace-nowrap text-bg transition duration-200 ease-out hover:opacity-90 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0"
+          >
+            View title
+          </Link>
+        )}
+      </div>
+    </li>
+  );
+}
+
 export function HomePage() {
   const home = useHome();
+  const stats = useLibraryStats();
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
@@ -64,7 +170,6 @@ export function HomePage() {
   const showLibraryEmptyState =
     libraryEmpty &&
     libraryUnfiltered &&
-    (home.data?.recently_added.length ?? 0) === 0 &&
     (home.data?.continue_watching.length ?? 0) === 0;
 
   if (home.isPending) {
@@ -72,11 +177,7 @@ export function HomePage() {
       <section aria-busy="true" aria-label="Loading home" className="space-y-10">
         <div className="space-y-3">
           <Skeleton className="h-6 w-48" />
-          <div className="flex gap-4 overflow-hidden">
-            <Skeleton className="aspect-[2/3] w-40 shrink-0" />
-            <Skeleton className="aspect-[2/3] w-40 shrink-0" />
-            <Skeleton className="aspect-[2/3] w-40 shrink-0" />
-          </div>
+          <Skeleton className="h-32 w-full" />
         </div>
         <div className="space-y-3">
           <Skeleton className="h-6 w-40" />
@@ -102,57 +203,70 @@ export function HomePage() {
       {homeData && homeData.continue_watching.length > 0 ? (
         <div className="space-y-4">
           <h1 className="text-xl font-semibold text-text">Continue watching</h1>
-          <ul className="flex gap-4 overflow-x-auto pb-2">
-            {homeData.continue_watching.map((entry) => {
-              const ep = entry.episode;
-              const code = episodeCode(ep);
-              const params = new URLSearchParams();
-              if (ep.season_number != null) params.set("season", String(ep.season_number));
-              params.set("episode", String(ep.id));
-              const hasProgress = ep.progress_seconds > 0;
-              return (
-                <li key={ep.id} className="w-40 shrink-0 sm:w-44">
-                  <PosterCard
-                    title={entry.title}
-                    to={`/title/${entry.title.id}?${params.toString()}`}
-                  >
-                    <p className="truncate text-xs font-medium text-accent">
-                      {code ? `${code} · ` : ""}
-                      {episodeDisplayName(ep)}
-                    </p>
-                    <p className="truncate text-xs text-muted">
-                      {hasProgress
-                        ? `Resume at ${formatResumeAt(ep.progress_seconds)}`
-                        : ep.status === "downloaded"
-                          ? "Downloaded"
-                          : "Up next"}
-                    </p>
-                  </PosterCard>
-                </li>
-              );
-            })}
+          <ul className="space-y-3">
+            {homeData.continue_watching.map((entry) => (
+              <ContinueWatchingBanner key={entry.episode.id} entry={entry} />
+            ))}
           </ul>
         </div>
       ) : null}
 
-      {homeData && homeData.recently_added.length > 0 ? (
-        <div className="space-y-4">
-          <h2 className="text-xl font-semibold text-text">Recently added</h2>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-            {homeData.recently_added.slice(0, 5).map((title) => (
-              <PosterCard key={title.id} title={title} />
-            ))}
-          </div>
-        </div>
-      ) : null}
-
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl font-semibold text-text">Library</h2>
+        <h2 className="text-xl font-semibold text-text">Library</h2>
+
+        {stats.data ? (
+          <div className="space-y-1.5">
+            <p className="text-xs text-muted">
+              {stats.data.title_count}{" "}
+              {stats.data.title_count === 1 ? "title" : "titles"} ·{" "}
+              {formatBytes(stats.data.library_bytes)} in library ·{" "}
+              {formatBytes(stats.data.free_bytes)} free
+            </p>
+            <div
+              aria-hidden="true"
+              className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-surface2"
+            >
+              <div
+                className="h-full rounded-full bg-accent"
+                style={{
+                  width: `${(() => {
+                    const denom =
+                      stats.data.total_bytes -
+                      stats.data.free_bytes +
+                      stats.data.library_bytes;
+                    return denom > 0
+                      ? Math.min(
+                          100,
+                          (stats.data.library_bytes / denom) * 100,
+                        )
+                      : 0;
+                  })()}%`,
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative min-w-0 flex-1 basis-full sm:basis-64">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search titles..."
+              aria-label="Search titles"
+              className="w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+            />
+          </div>
+
           <div
             role="group"
             aria-label="Filter by kind"
-            className="inline-flex rounded-md border border-border bg-surface p-1"
+            className="ml-auto inline-flex shrink-0 rounded-md border border-border bg-surface p-1"
           >
             {KIND_OPTIONS.map((option) => {
               const active = kindFilter === option.value;
@@ -162,7 +276,7 @@ export function HomePage() {
                   type="button"
                   aria-pressed={active}
                   onClick={() => setKindFilter(option.value)}
-                  className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                  className={`rounded-md px-3 py-1.5 text-sm font-medium transition duration-200 ease-out active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 ${
                     active
                       ? "bg-accent text-bg"
                       : "text-muted hover:bg-surface2 hover:text-text"
@@ -173,21 +287,6 @@ export function HomePage() {
               );
             })}
           </div>
-        </div>
-
-        <div className="relative max-w-md">
-          <Search
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
-          />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search titles..."
-            aria-label="Search titles"
-            className="w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
-          />
         </div>
 
         {titles.isPending ? (
@@ -204,7 +303,7 @@ export function HomePage() {
             action={
               <Link
                 to="/add"
-                className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-bg transition duration-200 ease-out hover:opacity-90 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0"
               >
                 <Plus aria-hidden="true" className="size-4" />
                 Add a title

@@ -1,0 +1,301 @@
+import { ChevronRight, Film, Folder, FolderOpen, Plus } from "lucide-react";
+import { useMemo } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+
+import { ApiError, type IndexRootOut } from "../api/client";
+import { useIndexRoots, useListFolder } from "../api/hooks";
+import { EmptyState } from "../components/EmptyState";
+import { ErrorState } from "../components/ErrorState";
+import { Skeleton } from "../components/Skeleton";
+import { formatBytes } from "../lib/format";
+
+function detailOf(error: unknown, fallback: string): string {
+  return error instanceof ApiError
+    ? error.detail
+    : error instanceof Error && error.message
+      ? error.message
+      : fallback;
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+function browseHref(url: string): string {
+  return `/browse?url=${encodeURIComponent(url)}`;
+}
+
+interface Crumb {
+  label: string;
+  url: string;
+}
+
+function breadcrumbsFor(
+  currentUrl: string,
+  roots: Array<{ name: string; url: string }>,
+): Crumb[] {
+  let parsed: URL;
+  try {
+    parsed = new URL(currentUrl);
+  } catch {
+    return [{ label: currentUrl, url: currentUrl }];
+  }
+  // Longest matching root (by URL prefix) provides the root name.
+  const normalizedCurrent = currentUrl.endsWith("/")
+    ? currentUrl
+    : `${currentUrl}/`;
+  let rootName = parsed.host;
+  let rootUrl = `${parsed.protocol}//${parsed.host}/`;
+  let rootPathSegments: string[] = [];
+  let bestLength = -1;
+  for (const root of roots) {
+    const rootNorm = root.url.endsWith("/") ? root.url : `${root.url}/`;
+    if (
+      normalizedCurrent.startsWith(rootNorm) &&
+      rootNorm.length > bestLength
+    ) {
+      bestLength = rootNorm.length;
+      rootName = root.name;
+      rootUrl = root.url;
+      try {
+        rootPathSegments = new URL(root.url).pathname
+          .split("/")
+          .filter(Boolean);
+      } catch {
+        rootPathSegments = [];
+      }
+    }
+  }
+  const rawSegments = parsed.pathname.split("/").filter(Boolean);
+  const crumbs: Crumb[] = [{ label: rootName, url: rootUrl }];
+  const startIndex =
+    normalizedCurrent.startsWith(rootUrl.endsWith("/") ? rootUrl : `${rootUrl}/`)
+      ? rootPathSegments.length
+      : 0;
+  for (let i = startIndex; i < rawSegments.length; i += 1) {
+    const segment = rawSegments[i];
+    let label = segment;
+    try {
+      label = decodeURIComponent(segment);
+    } catch {
+      label = segment;
+    }
+    const cumulative = rawSegments.slice(0, i + 1).join("/");
+    crumbs.push({
+      label,
+      url: `${parsed.protocol}//${parsed.host}/${cumulative}/`,
+    });
+  }
+  return crumbs;
+}
+
+function FolderListSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading folder" className="space-y-2">
+      <Skeleton className="h-5 w-64" />
+      <Skeleton className="h-11 w-full" />
+      <Skeleton className="h-11 w-full" />
+      <Skeleton className="h-11 w-full" />
+      <Skeleton className="h-11 w-full" />
+    </div>
+  );
+}
+
+export function BrowsePage() {
+  const [searchParams] = useSearchParams();
+  const currentUrl = searchParams.get("url") ?? "";
+  const rootsQuery = useIndexRoots();
+  const folderQuery = useListFolder(currentUrl || null);
+
+  const groupedRoots = useMemo(() => {
+    const groups = new Map<string, IndexRootOut[]>();
+    for (const root of rootsQuery.data?.roots ?? []) {
+      const existing = groups.get(root.group) ?? [];
+      existing.push(root);
+      groups.set(root.group, existing);
+    }
+    return [...groups.entries()];
+  }, [rootsQuery.data]);
+
+  const crumbs = useMemo(
+    () =>
+      currentUrl
+        ? breadcrumbsFor(currentUrl, rootsQuery.data?.roots ?? [])
+        : [],
+    [currentUrl, rootsQuery.data],
+  );
+
+  const sortedEntries = useMemo(() => {
+    const entries = [...(folderQuery.data?.entries ?? [])];
+    entries.sort((a, b) => {
+      if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
+      return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+    });
+    return entries;
+  }, [folderQuery.data]);
+
+  if (currentUrl) {
+    return (
+      <section className="space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-2">
+            <h1 className="sr-only">Browse folder</h1>
+            <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-sm">
+              {crumbs.map((crumb, index) => {
+                const isLast = index === crumbs.length - 1;
+                return (
+                  <span key={`${crumb.url}-${index}`} className="inline-flex items-center gap-1">
+                    {index > 0 ? (
+                      <ChevronRight aria-hidden="true" className="size-3.5 text-muted" />
+                    ) : null}
+                    {isLast ? (
+                      <span aria-current="page" className="max-w-56 truncate font-medium text-text sm:max-w-none">
+                        {crumb.label}
+                      </span>
+                    ) : (
+                      <Link
+                        to={browseHref(crumb.url)}
+                        className="max-w-48 truncate text-muted hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:max-w-none"
+                      >
+                        {crumb.label}
+                      </Link>
+                    )}
+                  </span>
+                );
+              })}
+            </nav>
+            <p className="truncate text-xs text-muted" title={currentUrl}>
+              {currentUrl}
+            </p>
+          </div>
+          <Link
+            to={`/add?url=${encodeURIComponent(currentUrl)}`}
+            className="inline-flex shrink-0 items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            <Plus aria-hidden="true" className="size-4" />
+            Add this folder
+          </Link>
+        </div>
+
+        <Link
+          to="/browse"
+          className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          <FolderOpen aria-hidden="true" className="size-4" />
+          All roots
+        </Link>
+
+        {folderQuery.isPending ? (
+          <FolderListSkeleton />
+        ) : folderQuery.isError ? (
+          <ErrorState
+            message={detailOf(folderQuery.error, "Could not list this folder.")}
+            onRetry={() => void folderQuery.refetch()}
+          />
+        ) : sortedEntries.length === 0 ? (
+          <EmptyState
+            title="This folder is empty"
+            message="No files or subfolders were listed here."
+          />
+        ) : (
+          <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
+            {sortedEntries.map((entry) =>
+              entry.is_dir ? (
+                <li key={entry.url}>
+                  <Link
+                    to={browseHref(entry.url)}
+                    className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
+                  >
+                    <Folder aria-hidden="true" className="size-4 shrink-0 text-accent" />
+                    <span className="min-w-0 flex-1 truncate text-sm text-text" title={entry.name}>
+                      {entry.name}
+                    </span>
+                    <span className="shrink-0 text-xs text-muted">
+                      {entry.size_bytes != null ? formatBytes(entry.size_bytes) : ""}
+                    </span>
+                  </Link>
+                </li>
+              ) : (
+                <li key={entry.url} className="flex items-center gap-3 px-3 py-2.5">
+                  <Film aria-hidden="true" className="size-4 shrink-0 text-muted" />
+                  <span className="min-w-0 flex-1 truncate text-sm text-text" title={entry.name}>
+                    {entry.name}
+                  </span>
+                  <span className="shrink-0 text-xs text-muted">
+                    {formatBytes(entry.size_bytes)}
+                  </span>
+                </li>
+              ),
+            )}
+          </ul>
+        )}
+      </section>
+    );
+  }
+
+  return (
+    <section className="space-y-6">
+      <div className="space-y-1">
+        <h1 className="text-xl font-semibold text-text">Browse CircleFTP</h1>
+        <p className="text-sm text-muted">
+          Pick a root folder, drill down to a series or movie folder, then add
+          it to your library.
+        </p>
+      </div>
+
+      {rootsQuery.isPending ? (
+        <div aria-busy="true" aria-label="Loading roots" className="space-y-6">
+          <div className="space-y-2">
+            <Skeleton className="h-5 w-32" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+          <div className="space-y-2">
+            <Skeleton className="h-5 w-32" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        </div>
+      ) : rootsQuery.isError ? (
+        <ErrorState
+          message={detailOf(rootsQuery.error, "Could not load folder roots.")}
+          onRetry={() => void rootsQuery.refetch()}
+        />
+      ) : groupedRoots.length === 0 ? (
+        <EmptyState
+          title="No roots available"
+          message="The index returned no folders to browse."
+        />
+      ) : (
+        groupedRoots.map(([group, roots]) => (
+          <div key={group} className="space-y-2">
+            <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
+              {group}
+            </h2>
+            <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
+              {roots.map((root) => (
+                <li key={root.url}>
+                  <Link
+                    to={browseHref(root.url)}
+                    className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
+                  >
+                    <FolderOpen aria-hidden="true" className="size-4 shrink-0 text-accent" />
+                    <span className="min-w-0 flex-1 truncate text-sm text-text" title={root.name}>
+                      {root.name}
+                    </span>
+                    <span className="shrink-0 text-xs text-muted">{hostOf(root.url)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      )}
+    </section>
+  );
+}

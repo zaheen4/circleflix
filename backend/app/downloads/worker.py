@@ -9,23 +9,32 @@ Design (Task 5 + runtime-limits scope addition):
   every ``poll_interval`` seconds while active (polling stops when the job
   leaves the active state). Unstarted jobs stay queued.
 * aria2 is lazily started on the first job and stopped when the queue
-  drains (stop-when-idle). ``is_idle`` is true when the queue is empty, no
-  job is active, and no job is battery-deferred.
+  drains (stop-when-idle). ``is_idle`` is true when the queue is empty and
+  no job is active; battery-deferred jobs alone count as idle (aria2 is
+  stopped while parked — I-4).
+* Restart reconciliation (I-1): ``start()`` demotes DB-active jobs to
+  queued (dead gid cleared, byte counters kept) and enqueues queued +
+  demoted jobs through the scheduler, so a server restart never wedges
+  jobs in queued/active with no poller.
 * Guardrail: before each start, the worker re-checks that the episode's
   known size fits the library filesystem; if not, the job is paused with
   both numbers in its error text. Unknown sizes (``None``) skip the check.
 * Battery: when ``pause_on_low_battery`` is set and the battery is <30%
   and discharging, jobs are not started; they are parked in a deferred
   set (DB status stays ``queued``) and only re-checked when the next job
-  event arrives (enqueue/resume) — never by polling.
+  event arrives (enqueue/resume) — never by polling. When parked jobs are
+  all that remain, aria2 is stopped (I-4); the AC-resume start fresh-
+  addUri's them (dead-gid handling in ``_try_start``).
 * On complete: episode -> ``downloaded``. On error: episode ->
   ``available`` (retryable); the partial file and aria2 control file stay
   in the destination directory so a retry resumes. ``retry`` resets the
   SAME DownloadJob row to ``queued`` (documented choice) with the old gid
   removed and cleared.
-* Progress: every status/bytes change broadcasts a snapshot (list of
-  DownloadJobOut dicts) to SSE subscribers. aria2 field names never leave
-  this module — snapshots use DB/API names only.
+* Progress: snapshots (list of DownloadJobOut dicts) broadcast to SSE
+  subscribers only when the snapshot changed (I-2: per-poll before/after
+  projection of bytes/speed/status/error fields; subscriber queues are
+  bounded and slow subscribers are dropped). aria2 field names never
+  leave this module — snapshots use DB/API names only.
 
 Download limits (speed / concurrency / connections per file) are held by
 the worker, persisted atomically to ``data/download-limits.json``, loaded
@@ -58,6 +67,16 @@ from app.schemas import DownloadJobOut
 logger = logging.getLogger(__name__)
 
 BATTERY_LOW_PERCENT = 30
+SUBSCRIBER_QUEUE_MAXSIZE = 64
+_POLL_FAILURE_LIMIT = 5
+_SNAPSHOT_FIELDS = (
+    "id",
+    "status",
+    "bytes_downloaded",
+    "total_bytes",
+    "download_speed_bps",
+    "error",
+)
 _ILLEGAL_CHARS = set('/\\:*?"<>|')
 
 
@@ -256,6 +275,8 @@ class DownloadWorker:
         self._active: set[int] = set()
         self._deferred: set[int] = set()
         self._subscribers: set[asyncio.Queue] = set()
+        self._subscriber_dropped: dict[asyncio.Queue, asyncio.Event] = {}
+        self._last_broadcast_projection: str | None = None
         self._stopping = False
 
     # ------------------------------------------------------------- guardrail
@@ -356,15 +377,87 @@ class DownloadWorker:
 
     @property
     def is_idle(self) -> bool:
+        # I-4: battery-deferred jobs alone are idle (nothing active or
+        # running; aria2 is stopped while parked).
         queue_empty = self._queue is None or self._queue.empty()
-        return queue_empty and not self._active and not self._deferred
+        return queue_empty and not self._active
+
+    def _reconcile_on_start(self) -> list[int]:
+        """I-1(a): demote DB-active jobs to queued (clear the dead gid,
+        keep byte counters) and return queued+demoted ids in DB order.
+        Jobs already tracked (in the internal queue, battery-deferred, or
+        with a live poller) are skipped, so calling start() on a running
+        worker only sweeps up orphans. A DB failure here must never
+        prevent the worker from starting."""
+        skip_queued = set(self._deferred)
+        if self._queue is not None:
+            try:
+                skip_queued.update(self._queue._queue)  # asyncio.Queue deque
+            except Exception:  # noqa: BLE001 - duplicate entries are harmless
+                pass
+        skip_active = {
+            job_id
+            for job_id, task in self._poll_tasks.items()
+            if not task.done()
+        }
+        session = None
+        try:
+            session = self._open()
+            jobs = (
+                session.query(DownloadJob)
+                .filter(
+                    DownloadJob.status.in_(
+                        [DownloadJobStatus.QUEUED, DownloadJobStatus.ACTIVE]
+                    )
+                )
+                .order_by(DownloadJob.id)
+                .all()
+            )
+            job_ids: list[int] = []
+            for job in jobs:
+                status = _status_value(job.status)
+                if status == "active" and job.id not in skip_active:
+                    job.status = DownloadJobStatus.QUEUED
+                    job.aria2_gid = None
+                    job.download_speed_bps = 0
+                    job_ids.append(job.id)
+                elif status == "queued" and job.id not in skip_queued:
+                    job_ids.append(job.id)
+            if job_ids:
+                session.commit()
+            return job_ids
+        except Exception:  # noqa: BLE001 - boot must not die on reconcile
+            logger.warning("failed to reconcile jobs on worker start", exc_info=True)
+            try:
+                if session is not None:
+                    session.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            return []
+        finally:
+            if session is not None:
+                session.close()
 
     async def start(self) -> None:
         self._limits = self._load_limits()
         self._ensure_primitives()
+        assert self._queue is not None
         if self._task is not None and not self._task.done():
+            # Already running: sweep only untracked orphans (see
+            # _reconcile_on_start) so a restart-style start() call can
+            # never leave queued/active rows wedged.
+            swept = self._reconcile_on_start()
+            for job_id in swept:
+                self._queue.put_nowait(job_id)
+            if swept:
+                self._wake_up()
             return
         self._stopping = False
+        # Reconcile BEFORE the scheduler task exists: demoted/queued ids
+        # are queued first, then the scheduler admits them through the
+        # normal battery + concurrency gates in _try_start.
+        for job_id in self._reconcile_on_start():
+            self._queue.put_nowait(job_id)
         self._task = asyncio.create_task(self._scheduler())
 
     async def stop(self) -> None:
@@ -409,14 +502,59 @@ class DownloadWorker:
             session.close()
 
     def subscribe(self) -> asyncio.Queue:
-        queue: asyncio.Queue = asyncio.Queue()
+        queue: asyncio.Queue = asyncio.Queue(maxsize=SUBSCRIBER_QUEUE_MAXSIZE)
         self._subscribers.add(queue)
+        self._subscriber_dropped.setdefault(queue, asyncio.Event())
         return queue
 
     def unsubscribe(self, queue: asyncio.Queue) -> None:
         self._subscribers.discard(queue)
+        self._subscriber_dropped.pop(queue, None)
+
+    def subscriber_dropped_event(self, queue: asyncio.Queue) -> asyncio.Event:
+        """Event set when ``queue`` is dropped for falling behind (I-2);
+        the SSE generator races its queue read against this event."""
+        event = self._subscriber_dropped.get(queue)
+        if event is None:
+            event = asyncio.Event()
+            self._subscriber_dropped[queue] = event
+        return event
+
+    def _drop_subscriber(self, queue: asyncio.Queue) -> None:
+        self._subscribers.discard(queue)
+        event = self._subscriber_dropped.get(queue)
+        if event is not None:
+            event.set()
+        logger.warning(
+            "dropping slow downloads subscriber (queue full at %s)",
+            SUBSCRIBER_QUEUE_MAXSIZE,
+        )
+
+    @staticmethod
+    def _projection(snap) -> str:
+        return json.dumps(
+            [
+                {field: job.get(field) for field in _SNAPSHOT_FIELDS}
+                for job in snap
+            ],
+            sort_keys=True,
+            default=str,
+        )
+
+    def _snapshot_projection(self, snap=None) -> str:
+        if snap is None:
+            snap = self.snapshot()
+        return self._projection(snap)
 
     def broadcast(self) -> None:
+        """Deliver the current snapshot to every subscriber.
+
+        This is the low-frequency, event-driven path (enqueue/pause/
+        resume/cancel/retry/fail/start). The high-frequency poll path
+        gates on the before/after projection comparison in _poll_job
+        (I-2) and only calls this when a job actually changed.
+        A subscriber whose bounded queue is full is dropped.
+        """
         if not self._subscribers:
             return
         try:
@@ -424,8 +562,12 @@ class DownloadWorker:
         except Exception:  # noqa: BLE001 - a dead DB must not kill the worker
             logger.warning("failed to build snapshot for broadcast", exc_info=True)
             return
+        self._last_broadcast_projection = self._projection(snap)
         for queue in list(self._subscribers):
-            queue.put_nowait(snap)
+            try:
+                queue.put_nowait(snap)
+            except asyncio.QueueFull:
+                self._drop_subscriber(queue)
 
     def _job_out(self, job_id: int) -> DownloadJobOut:
         session = self._open()
@@ -504,8 +646,34 @@ class DownloadWorker:
             out = DownloadJobOut.model_validate(job)
         finally:
             session.close()
-        if status != "paused":
-            return out  # queued/active: resume is idempotent, already on its way
+        if status == "active":
+            poll_task = self._poll_tasks.get(job_id)
+            if poll_task is not None and not poll_task.done():
+                return out  # live poller: resume is idempotent
+            # I-1(b): orphaned active row (restart / dead poller) — demote
+            # to queued (dead gid cleared, byte counters kept) and requeue
+            # through the scheduler's battery/concurrency gates.
+            session = self._open()
+            try:
+                job = session.get(DownloadJob, job_id)
+                assert job is not None
+                if _status_value(job.status) == "active":
+                    job.status = DownloadJobStatus.QUEUED
+                    job.aria2_gid = None
+                    job.download_speed_bps = 0
+                    session.commit()
+            finally:
+                session.close()
+            self._active.discard(job_id)
+            await self.enqueue([job_id])
+            return self._job_out(job_id)
+
+        if status == "queued":
+            # Ensure the job is actually on its way (restart leftovers,
+            # battery-deferred re-check) instead of assuming the queue has
+            # it; a duplicate queue entry is a harmless no-op in _try_start.
+            await self.enqueue([job_id])
+            return self._job_out(job_id)
 
         # Fast path: the gid is still live in a running aria2 — unpause THAT
         # download and reactivate it in place. No second addUri, no orphan
@@ -821,34 +989,64 @@ class DownloadWorker:
         return True
 
     async def _poll_job(self, job_id: int) -> None:
+        failures = 0
         try:
             while not self._stopping:
                 await asyncio.sleep(self.poll_interval)
-                session = self._open()
+                should_break = False
+                terminal = False
                 try:
-                    job = session.get(DownloadJob, job_id)
-                    if job is None or _status_value(job.status) != "active":
-                        break  # paused/cancelled from the API meanwhile
-                    gid = job.aria2_gid
-                finally:
-                    session.close()
-                if not gid:
-                    break
-                try:
+                    # I-2: compare the projected snapshot before/after this
+                    # poll and broadcast only on change.
+                    before = self._snapshot_projection()
+                    session = self._open()
+                    try:
+                        job = session.get(DownloadJob, job_id)
+                        if job is None or _status_value(job.status) != "active":
+                            should_break = True  # paused/cancelled meanwhile
+                            gid = None
+                        else:
+                            gid = job.aria2_gid
+                    finally:
+                        session.close()
+                    if should_break or not gid:
+                        break
                     st = await self.client.status(gid)
-                except Exception as exc:  # noqa: BLE001
-                    if asyncio.current_task() is not None and asyncio.current_task().cancelling():
-                        raise
-                    self._fail_job(job_id, f"download status failed: {exc}")
-                    break
-                try:
                     terminal = self._apply_status(job_id, st)
-                except Exception:  # noqa: BLE001
-                    if asyncio.current_task() is not None and asyncio.current_task().cancelling():
-                        raise
-                    logger.warning("failed to apply status for job %s", job_id, exc_info=True)
-                    break
-                self.broadcast()
+                    after = self._snapshot_projection()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    # I-1(c): a per-poll failure (transient DB/RPC/apply
+                    # error) must not wedge the job in active with no
+                    # poller. Retry next tick; only after repeated
+                    # consecutive failures fail the JOB to a retryable
+                    # error state.
+                    failures += 1
+                    logger.warning(
+                        "poll failed for job %s (attempt %s/%s): %s",
+                        job_id, failures, _POLL_FAILURE_LIMIT, exc,
+                        exc_info=True,
+                    )
+                    if failures >= _POLL_FAILURE_LIMIT:
+                        try:
+                            self._fail_job(
+                                job_id, f"download polling failed: {exc}"
+                            )
+                        except Exception:  # noqa: BLE001 - DB may be the
+                            # very thing failing; keep polling so a
+                            # recovered DB can still fail/complete it.
+                            logger.warning(
+                                "failed to mark job %s error after poll failures",
+                                job_id, exc_info=True,
+                            )
+                            failures = 0
+                            continue
+                        break
+                    continue
+                failures = 0
+                if after != before:
+                    self.broadcast()
                 if terminal:
                     break
         finally:

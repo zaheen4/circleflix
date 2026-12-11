@@ -1,10 +1,11 @@
 import { AlertCircle, FolderOpen, Plus, Search } from "lucide-react";
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { ApiError, type ResolveOut } from "../api/client";
 import { useAddTitle, useResolveSource } from "../api/hooks";
 import { ErrorState } from "../components/ErrorState";
+import { useToast } from "../components/Toast";
 import { Skeleton } from "../components/Skeleton";
 import { formatBytes } from "../lib/format";
 
@@ -18,34 +19,57 @@ function detailOf(error: unknown, fallback: string): string {
 
 export function AddPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const toast = useToast();
   const resolveSource = useResolveSource();
   const addTitle = useAddTitle();
 
-  const [url, setUrl] = useState("");
+  const initialUrl = searchParams.get("url") ?? "";
+  const [url, setUrl] = useState(initialUrl);
   const [preview, setPreview] = useState<ResolveOut | null>(null);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
   // Index into preview.qualities, or -1 for "any quality".
   const [qualityIndex, setQualityIndex] = useState<number>(-1);
+  const autoResolvedRef = useRef(false);
+
+  const resolveUrl = useCallback(
+    (value: string) => {
+      const trimmed = value.trim();
+      if (!trimmed) return;
+      setResolveError(null);
+      setAddError(null);
+      setPreview(null);
+      resolveSource.mutate(
+        { url: trimmed },
+        {
+          onSuccess: (data) => {
+            setPreview(data);
+            setQualityIndex(data.qualities.length === 1 ? 0 : -1);
+          },
+          onError: (error) =>
+            setResolveError(detailOf(error, "Could not resolve that URL.")),
+        },
+      );
+    },
+    // resolveSource is a stable mutation object per render cycle; the
+    // callback identity only needs to be stable enough for the mount effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  // Arriving from Browse (?url=): prefill and auto-resolve once on mount.
+  useEffect(() => {
+    if (initialUrl && !autoResolvedRef.current) {
+      autoResolvedRef.current = true;
+      resolveUrl(initialUrl);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialUrl]);
 
   const handleResolve = (event: React.FormEvent) => {
     event.preventDefault();
-    const trimmed = url.trim();
-    if (!trimmed) return;
-    setResolveError(null);
-    setAddError(null);
-    setPreview(null);
-    resolveSource.mutate(
-      { url: trimmed },
-      {
-        onSuccess: (data) => {
-          setPreview(data);
-          setQualityIndex(data.qualities.length === 1 ? 0 : -1);
-        },
-        onError: (error) =>
-          setResolveError(detailOf(error, "Could not resolve that URL.")),
-      },
-    );
+    resolveUrl(url);
   };
 
   const selectedQuality: string | null =
@@ -63,6 +87,7 @@ export function AddPage() {
       },
       {
         onSuccess: (title) => {
+          toast.success(`Added ${title.name} to your library`);
           navigate(`/title/${title.id}`);
         },
         onError: (error) =>

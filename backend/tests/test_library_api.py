@@ -772,6 +772,54 @@ def test_add_quality_omitted_dedupes_keeping_largest_and_filter_first(
     assert body["episodes"][0]["filename"].startswith("mr.robot.s01e01.720p")
 
 
+def test_add_two_quality_season_folders_dedupes_and_filters(client, monkeypatch):
+    """I-5 downstream: two Season 1 folders (720p + 1080p) reach add-title.
+    Quality omitted -> dedupe keeps the largest (1080p) rows; quality=720p
+    -> only the 720p rows import."""
+    low_url = MR_ROBOT_SOURCE_URL + "Season%201%20720p/"
+    high_url = MR_ROBOT_SOURCE_URL + "Season%201%201080p/"
+
+    def entry(base, name, size):
+        return DirEntry(name=name, url=base + name, size_bytes=size, is_dir=False)
+
+    def factory():
+        return [
+            SourceFolder(
+                base_url=low_url, host="ftp6.circleftp.net", kind_guess="tv",
+                entries=[
+                    entry(low_url, "mr.robot.s01e01.720p.webrip.mkv", 800_000_000),
+                    entry(low_url, "mr.robot.s01e02.720p.webrip.mkv", 810_000_000),
+                ],
+            ),
+            SourceFolder(
+                base_url=high_url, host="ftp6.circleftp.net", kind_guess="tv",
+                entries=[
+                    entry(high_url, "mr.robot.s01e01.1080p.bluray.mkv", 1_510_000_000),
+                    entry(high_url, "mr.robot.s01e02.1080p.bluray.mkv", 1_520_000_000),
+                ],
+            ),
+        ]
+
+    _patch_resolve(monkeypatch, factory)
+
+    r = client.post("/api/titles", json={"source_url": MR_ROBOT_SOURCE_URL})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert len(body["episodes"]) == 2
+    assert {e["quality"] for e in body["episodes"]} == {"1080p"}
+    assert {e["size_bytes"] for e in body["episodes"]} == {1_510_000_000, 1_520_000_000}
+
+    r = client.post(
+        "/api/titles",
+        json={"source_url": MR_ROBOT_SOURCE_URL + "mirror/", "quality": "720p"},
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert len(body["episodes"]) == 2
+    assert {e["quality"] for e in body["episodes"]} == {"720p"}
+    assert {e["size_bytes"] for e in body["episodes"]} == {800_000_000, 810_000_000}
+
+
 # ------------------------------------------- fix round 1: watched independent
 # Watched-ness is watched_at only; the status enum must never be overwritten
 # by the watched toggle (downloaded+watched is the common state).

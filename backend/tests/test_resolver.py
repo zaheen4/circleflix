@@ -37,6 +37,72 @@ def test_parse_season_folders_from_series_root():
     assert [number for number, _entry in seasons] == [1, 2, 3, 4]
 
 
+def test_parse_season_folders_keeps_alternate_quality_same_season():
+    """I-5: ALL season folders survive (dedupe exact URL only), including
+    two Season 1 folders at different qualities."""
+    from app.scraper.listing import DirEntry
+
+    def folder(name):
+        return DirEntry(
+            name=name, url=f"http://ftp6.example/Show/{name}/", is_dir=True
+        )
+
+    entries = [
+        folder("Season 1 720p"),
+        folder("Season 1 1080p"),
+        folder("Season 1 720p"),  # exact URL duplicate -> dropped
+        folder("Season 2 720p"),
+    ]
+    seasons = parse_season_folders(entries)
+    assert [(n, e.name) for n, e in seasons] == [
+        (1, "Season 1 720p"),
+        (1, "Season 1 1080p"),
+        (2, "Season 2 720p"),
+    ]
+
+
+def test_resolve_series_root_fetches_alternate_quality_season_folders():
+    """I-5: a root with Season 1 720p + Season 1 1080p resolves BOTH."""
+    root_html = """
+    <html><body><table>
+      <tr><td><a href="Season%201%20720p/">Season 1 720p</a></td></tr>
+      <tr><td><a href="Season%201%201080p/">Season 1 1080p</a></td></tr>
+    </table></body></html>
+    """
+    low_html = """
+    <html><body><table>
+      <tr><td><a href="show.s01e01.720p.mkv">show.s01e01.720p.mkv</a></td>
+          <td>800M</td></tr>
+    </table></body></html>
+    """
+    high_html = """
+    <html><body><table>
+      <tr><td><a href="show.s01e01.1080p.mkv">show.s01e01.1080p.mkv</a></td>
+          <td>1.5G</td></tr>
+    </table></body></html>
+    """
+    root_url = "http://ftp6.circleftp.net/FILE/Show/"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if "720p" in path and path.endswith("/"):
+            return httpx.Response(200, text=low_html)
+        if "1080p" in path and path.endswith("/"):
+            return httpx.Response(200, text=high_html)
+        return httpx.Response(200, text=root_html)
+
+    async def run():
+        async with _client(handler) as client:
+            return await resolve_source_url(root_url, client=client)
+
+    folders = asyncio.run(run())
+    assert len(folders) == 2
+    assert "720p" in folders[0].base_url
+    assert "1080p" in folders[1].base_url
+    assert folders[0].entries[0].name == "show.s01e01.720p.mkv"
+    assert folders[1].entries[0].name == "show.s01e01.1080p.mkv"
+
+
 def test_resolve_direct_season_folder():
     html = (FIXTURES / "mr_robot_ftp6.html").read_text(encoding="utf-8")
 

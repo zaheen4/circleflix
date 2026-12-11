@@ -2,8 +2,10 @@ import { createBrowserRouter } from "react-router-dom";
 
 import { App } from "./App";
 import { AddPage } from "./pages/AddPage";
+import { BrowsePage } from "./pages/BrowsePage";
 import { DownloadsPage } from "./pages/DownloadsPage";
 import { HomePage } from "./pages/HomePage";
+import { ImportPage } from "./pages/ImportPage";
 import { TitlePage } from "./pages/TitlePage";
 
 export const router = createBrowserRouter([
@@ -13,6 +15,8 @@ export const router = createBrowserRouter([
       { index: true, element: <HomePage /> },
       { path: "title/:id", element: <TitlePage /> },
       { path: "downloads", element: <DownloadsPage /> },
+      { path: "browse", element: <BrowsePage /> },
+      { path: "import", element: <ImportPage /> },
       { path: "add", element: <AddPage /> },
     ],
   },

@@ -13,9 +13,11 @@ import {
   titleQueryKey,
   useDownloadLimits,
   useDownloads,
+  useLibraryStats,
   useTitles,
   useUpdateDownloadLimits,
 } from "../api/hooks";
+import { useToast } from "../components/Toast";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { ProgressBar } from "../components/ProgressBar";
@@ -68,6 +70,7 @@ interface LimitsPanelProps {
 function LimitsPanel({ onError }: LimitsPanelProps) {
   const limitsQuery = useDownloadLimits();
   const update = useUpdateDownloadLimits();
+  const toast = useToast();
   const [kbps, setKbps] = useState("");
   const [concurrent, setConcurrent] = useState("");
   const [connections, setConnections] = useState("");
@@ -117,7 +120,10 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
         connections_per_file: connectionsValue,
       },
       {
-        onSuccess: () => setSavedMessage("Download limits saved."),
+        onSuccess: () => {
+          setSavedMessage("Download limits saved.");
+          toast.success("Download limits saved");
+        },
         onError: (error) =>
           onError(
             error instanceof ApiError
@@ -223,6 +229,7 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
 export function DownloadsPage() {
   const queryClient = useQueryClient();
   const downloadsQuery = useDownloads();
+  const statsQuery = useLibraryStats();
   const titlesQuery = useTitles();
   const [liveJobs, setLiveJobs] = useState<DownloadJobOut[] | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -274,19 +281,42 @@ export function DownloadsPage() {
     return map;
   }, [titlesQuery.data]);
 
+  const cachedEpisodeFor = (job: DownloadJobOut) => {
+    if (job.episode_id == null) return null;
+    const cached = queryClient.getQueryData<TitleDetailOut>(
+      titleQueryKey(job.title_id),
+    );
+    return cached?.episodes.find((e) => e.id === job.episode_id) ?? null;
+  };
+
   const episodeLabelFor = (job: DownloadJobOut): string => {
-    if (job.episode_id != null) {
-      const cached = queryClient.getQueryData<TitleDetailOut>(
-        titleQueryKey(job.title_id),
-      );
-      const episode = cached?.episodes.find((e) => e.id === job.episode_id);
-      if (episode) {
-        const code = episodeCode(episode);
-        const name = episode.name || episode.filename || "";
-        return [code, name].filter(Boolean).join(" · ");
-      }
+    const episode = cachedEpisodeFor(job);
+    if (episode) {
+      const code = episodeCode(episode);
+      const name = episode.name || episode.filename || "";
+      return [code, name].filter(Boolean).join(" · ");
     }
     return basename(job.dest_path);
+  };
+
+  const friendlyLabelFor = (job: DownloadJobOut, titleName: string): string => {
+    const episode = cachedEpisodeFor(job);
+    if (episode) {
+      const code = episodeCode(episode);
+      const name = episode.name || "";
+      const suffix = [code, name].filter(Boolean).join(" ");
+      return suffix ? `${titleName} — ${suffix}` : titleName;
+    }
+    return titleName;
+  };
+
+  const showDestFor = (job: DownloadJobOut, friendlyLabel: string): boolean => {
+    const dest = basename(job.dest_path);
+    if (!dest) return false;
+    const episode = cachedEpisodeFor(job);
+    if (episode?.filename && dest === episode.filename) return false;
+    if (friendlyLabel.includes(dest)) return false;
+    return true;
   };
 
   if (downloadsQuery.isPending && liveJobs == null) {
@@ -319,6 +349,12 @@ export function DownloadsPage() {
 
       <LimitsPanel onError={setActionError} />
 
+      {statsQuery.data ? (
+        <p className="text-xs text-muted">
+          Free space: {formatBytes(statsQuery.data.free_bytes)}
+        </p>
+      ) : null}
+
       {actionError ? (
         <div
           role="alert"
@@ -340,6 +376,25 @@ export function DownloadsPage() {
             const percent = jobPercent(job);
             const eta = jobEta(job);
             const titleName = titleNames.get(job.title_id) ?? `Title #${job.title_id}`;
+            const friendlyLabel = friendlyLabelFor(job, titleName);
+            const destBase = basename(job.dest_path);
+            const showDest = showDestFor(job, friendlyLabel);
+            const metaLine = [
+              `${formatBytes(job.bytes_downloaded)} downloaded${
+                job.total_bytes != null
+                  ? ` of ${formatBytes(job.total_bytes)}`
+                  : " · total size unknown"
+              }`,
+              percent != null && job.status !== "complete"
+                ? `${Math.round(percent)}%`
+                : null,
+              job.download_speed_bps > 0
+                ? formatSpeed(job.download_speed_bps)
+                : null,
+              eta,
+            ]
+              .filter(Boolean)
+              .join(" · ");
             const busy = busyJobId === job.id;
             const buttonClass =
               "inline-flex items-center gap-1.5 rounded-md border border-border bg-surface2 px-2.5 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
@@ -352,16 +407,16 @@ export function DownloadsPage() {
                   <div className="min-w-0">
                     <Link
                       to={`/title/${job.title_id}`}
-                      className="text-sm font-medium text-text hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                      className="block truncate text-sm font-medium text-text hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                      title={friendlyLabel}
                     >
-                      {titleName}
+                      {friendlyLabel}
                     </Link>
-                    <p className="truncate text-sm text-muted">
-                      {episodeLabelFor(job)}
-                    </p>
-                    <p className="truncate text-xs text-muted" title={job.dest_path}>
-                      {basename(job.dest_path)}
-                    </p>
+                    {showDest ? (
+                      <p className="truncate text-xs text-muted" title={job.dest_path}>
+                        {destBase}
+                      </p>
+                    ) : null}
                   </div>
                   <span
                     className={`rounded-full border bg-surface2 px-2.5 py-1 text-xs font-medium capitalize ${STATUS_PILL[job.status]}`}
@@ -375,21 +430,9 @@ export function DownloadsPage() {
                   label={`Download progress for ${episodeLabelFor(job)}`}
                 />
 
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-                  <span>
-                    {formatBytes(job.bytes_downloaded)} downloaded
-                    {job.total_bytes != null
-                      ? ` of ${formatBytes(job.total_bytes)}`
-                      : " · total size unknown"}
-                  </span>
-                  {percent != null && job.status !== "complete" ? (
-                    <span>{Math.round(percent)}%</span>
-                  ) : null}
-                  {job.download_speed_bps > 0 ? (
-                    <span>{formatSpeed(job.download_speed_bps)}</span>
-                  ) : null}
-                  {eta ? <span>{eta}</span> : null}
-                </div>
+                <p className="truncate text-xs text-muted" title={metaLine}>
+                  {metaLine}
+                </p>
 
                 {job.error ? (
                   <p className="text-sm text-danger">{job.error}</p>

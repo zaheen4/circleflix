@@ -55,7 +55,7 @@ env vars (see `.env.example`).
   your network can open it — with a startup warning, because there is
   **no auth in v1: anyone on the network can use the app**. Don't
   port-forward it. (Local file-open playback is disabled
-  in LAN mode.)
+  in LAN mode.) In LAN mode use the literal IP (`http://192.168.x.x:18765`) — `hostname.local` is not supported by design (DNS-rebinding protection: mutating requests from non-loopback Origins/Hosts are rejected with `403`).
 - **Port busy:** if 18765 is taken, uvicorn exits immediately with a
   clear bind error. That fail-fast behavior is intentional — set a
   free `CIRCLEFLIX_PORT` in `.env` (find the squatter with
@@ -91,8 +91,13 @@ real total once aria2 reports it).
 ## Downloads and the speed limiter
 
 Enqueue episodes from a title page (or `POST /api/downloads` with
-episode ids). Progress streams live to the Downloads page over SSE.
-Pause / resume / cancel / retry are per-job:
+episode ids). Progress streams live to the Downloads page over SSE —
+snapshots are sent only when a job actually changes (bytes/speed/
+status/error), never on every poll; a subscriber that falls too far
+behind is dropped and its EventSource reconnects with a fresh snapshot.
+Queued jobs left by a server restart are re-enqueued automatically on
+startup (active jobs are demoted to queued and restarted). Pause /
+resume / cancel / retry are per-job:
 
 - **Cancel** lands the job in `error` ("cancelled by user" — there is
   no separate cancelled status) and makes the episode available and
@@ -111,18 +116,72 @@ env `CIRCLEFLIX_MAX_DOWNLOAD_KBPS` etc. only seed the defaults):
 - **Concurrent downloads:** 1–4 (default 1).
 - **Connections per file:** 1–16 (default 8).
 
+## Browsing CircleFTP folders
+
+The **Browse** page (`/browse`) lists the grouped CircleFTP index roots
+(`GET /api/sources/roots` — the live index-links tree, falling back to an
+embedded grouped copy when offline). Opening a root or subfolder lists it
+via `GET /api/sources/list?url=…` (folders first, files after; the URL
+lives in the page's `?url=` query parameter so back/refresh works). For
+safety the list endpoint only fetches `http`/`https` URLs on
+`circleftp.net` or a subdomain of it — anything else is rejected with
+`400`, and upstream fetch failures surface as `502` with the reason.
+From any folder, **Add this folder** jumps to the Add page prefilled with
+that folder's URL and auto-resolves it.
+
+## Importing files you already have
+
+The **Import** page (`/import`) scans a local folder for video
+files and moves them into the library:
+
+- `POST /api/import/scan` (default `~/Downloads/Videos`, or the path you
+  type) walks up to three levels deep, skipping hidden folders. Paths
+  must resolve inside your home directory (`400` otherwise). Each file
+  reports its parsed `SxxExx` tag and up to three suggested library
+  episodes (same season/episode number plus title-token overlap with the
+  filename/parent path).
+- `POST /api/import/commit` takes exactly one target per file — an
+  existing `episode_id`, or a `new_movie` `{name, year}` — and moves the
+  file into the Jellyfin layout (`TV/…/Season NN/…` via the download
+  worker's path helper, or `Movies/<Name> (<year>)/…` for new movies),
+  recording a complete download job and marking the episode downloaded.
+  Destination-exists and other per-file problems come back as per-item
+  errors without stopping the rest of the batch.
+
+## Removing a title
+
+Each title page ends with a **Danger zone**: removing a title deletes its
+Title/Season/Episode/DownloadJob/Source rows and unlinks its poster and
+backdrop artwork, but keeps downloaded files by default. Tick *Also
+delete downloaded files* in the confirmation dialog to also unlink
+completed-download files — only files inside the library folder are
+removed; anything resolving outside it is left alone. Active downloads
+for the title are cancelled first, best-effort.
+
+## Storage stats
+
+`GET /api/library/stats` reports library bytes (actual sizes of
+complete-download files present inside the library), free/total disk
+space, and title/downloaded/watched counts. The Home page shows a slim
+stats line with a usage bar above the library grid, and the Downloads
+page shows free space under the Download limits panel.
+
 ## Battery behavior
 
 - **Idle is near-zero** (measured numbers below): the download worker
   blocks on an internal event when idle — it never sleep-polls — and
   SSE only sends on actual job changes (no heartbeats).
 - **aria2 runs only while downloading.** It is spawned lazily on the
-  first job and stopped as soon as the queue drains.
+  first job and stopped as soon as the queue drains — and also stopped
+  while jobs are battery-parked with nothing active (see below), so it
+  is not kept alive indefinitely by deferred jobs.
 - **Low-battery pause:** with `CIRCLEFLIX_PAUSE_ON_LOW_BATTERY` on
   (default), while on battery below 30% new downloads are **not
-  started**. Parked jobs are re-checked only at the next job event
-  (enqueue/resume), never by polling. Downloads already active are
-  not force-paused by this guard — pause them manually if needed.
+  started**. Parked jobs stay queued, aria2 stops if nothing else is
+  active, and parked jobs are re-checked only at the next job event
+  (enqueue/resume) after power returns — never by polling. Downloads
+  already active are not force-paused by this guard — pause them
+  manually if needed.
 
 ### Idle power (measured 2026-12-11)
 
@@ -185,7 +244,9 @@ SQLite WAL files are checkpointed into the main database file.
 ## Development
 
 ```sh
-uv run pytest                                   # backend tests (offline)
+uv run pytest                                   # backend tests (offline, incl. browse/import/delete/stats)
+uv run pytest backend/tests/test_ux_browse.py backend/tests/test_ux_import.py backend/tests/test_ux_library.py
+                                                # UX-round endpoints only
 RUN_IDLE_TEST=1 uv run pytest backend/tests/test_idle.py
                                                 # idle smoke test (skipped otherwise)
 cd frontend && npm install && npm run dev       # Vite dev server (proxies /api to :18765)

@@ -49,10 +49,13 @@ export function PosterCard({ title, to, children, className = "" }: PosterCardPr
   return (
     <Link
       to={href}
-      className={`group block rounded-lg border border-border bg-surface p-2 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${className}`}
+      className={`group block rounded-lg border border-border bg-surface p-2 transition-[border-color,background-color,box-shadow,transform] duration-200 ease-out hover:-translate-y-0.5 hover:border-accent/60 hover:bg-surface2 hover:ring-1 hover:ring-accent/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none motion-reduce:hover:translate-y-0 ${className}`}
     >
       <div className="aspect-[2/3] w-full overflow-hidden rounded-md">
-        <PosterArtwork title={title} className="h-full w-full" />
+        <PosterArtwork
+          title={title}
+          className="h-full w-full transition-transform duration-200 ease-out group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
+        />
       </div>
       <div className="space-y-1 px-1 pt-2 pb-1">
         <p className="truncate text-sm font-medium text-text group-hover:text-accent">

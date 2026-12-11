@@ -1,13 +1,16 @@
+import ipaddress
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import models  # noqa: F401 - ensure models register before init_db
 from app.api.downloads import router as downloads_router
+from app.api.imports import router as imports_router
 from app.api.library import router as library_router
 from app.api.sources import router as sources_router
 from app.config import PROJECT_ROOT, Settings
@@ -24,6 +27,75 @@ LAN_WARNING = (
     "WARNING: CircleFlix LAN mode enabled: binding 0.0.0.0 - "
     "anyone on your network can use this app (no auth in v1)."
 )
+
+_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_PRIVATE_LAN_NETWORKS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+)
+
+
+def _hostname_of(netloc_or_host: str) -> str:
+    """Lowercased hostname from a netloc/Host value ('' when unparseable)."""
+    value = (netloc_or_host or "").strip()
+    if not value:
+        return ""
+    try:
+        host = urlsplit(f"//{value}").hostname or ""
+    except ValueError:
+        return ""
+    return host.rstrip(".").lower()
+
+
+def _is_loopback_hostname(hostname: str) -> bool:
+    if hostname in {"localhost", "testserver"}:
+        return True
+    try:
+        return ipaddress.ip_address(hostname).is_loopback
+    except ValueError:
+        return False
+
+
+def _is_allowed_hostname(hostname: str, *, lan: bool) -> bool:
+    if _is_loopback_hostname(hostname):
+        return True
+    if not lan:
+        return False
+    try:
+        addr = ipaddress.ip_address(hostname)
+    except ValueError:
+        return False
+    return any(addr in net for net in _PRIVATE_LAN_NETWORKS)
+
+
+def _origin_allowed(origin: str, host: str, *, lan: bool) -> bool:
+    """I-3 guard for mutating requests carrying an Origin header.
+
+    Allowed iff the Origin hostname and the Host hostname are each in the
+    allowed set (loopback/testserver always; private-literal IPs only in
+    LAN mode) AND (Origin netloc == Host netloc, or both are loopback-class
+    hosts on any port — the Vite dev-proxy shape).
+    """
+    origin_value = (origin or "").strip()
+    if "://" in origin_value:
+        origin_split = urlsplit(origin_value)
+        origin_netloc = origin_split.netloc
+        origin_host = (origin_split.hostname or "").rstrip(".").lower()
+    else:
+        origin_netloc = origin_value
+        origin_host = _hostname_of(origin_value)
+    host_value = (host or "").strip()
+    host_host = _hostname_of(host_value)
+    if not origin_host or not host_host:
+        return False
+    if not _is_allowed_hostname(origin_host, lan=lan):
+        return False
+    if not _is_allowed_hostname(host_host, lan=lan):
+        return False
+    if origin_netloc.lower() == host_value.lower():
+        return True
+    return _is_loopback_hostname(origin_host) and _is_loopback_hostname(host_host)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -50,6 +122,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # fine when aria2c is not installed).
     app.state.download_worker = DownloadWorker(resolved)
 
+    @app.middleware("http")
+    async def validate_mutating_origin(request: Request, call_next):
+        # I-3: the unauthenticated loopback API must not be drivable by a
+        # browser on another origin (DNS rebinding / cross-origin simple
+        # requests), including /open. No Origin -> curl/native/tests pass.
+        # GET/HEAD/OPTIONS are unaffected.
+        if request.method in _MUTATING_METHODS:
+            origin = request.headers.get("origin")
+            if origin is not None and not _origin_allowed(
+                origin, request.headers.get("host", ""), lan=resolved.lan
+            ):
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "detail": (
+                            "Request blocked: mutating requests with an "
+                            "Origin header must come from a loopback origin "
+                            "matching the Host header"
+                        )
+                    },
+                )
+        return await call_next(request)
+
     @app.get("/api/health", response_model=HealthResponse)
     def health() -> HealthResponse:
         return HealthResponse(status="ok", port=resolved.port)
@@ -57,6 +152,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(sources_router)
     app.include_router(library_router)
     app.include_router(downloads_router)
+    app.include_router(imports_router)
 
     # Poster/backdrop artwork downloaded by the metadata matcher lives in
     # <project>/data/posters and is referenced from TitleOut relpaths such

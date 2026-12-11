@@ -195,6 +195,105 @@ export interface HomeOut {
   recently_added: TitleOut[];
 }
 
+export interface IndexRootOut {
+  group: string;
+  name: string;
+  url: string;
+}
+
+export interface SourceRootsOut {
+  roots: IndexRootOut[];
+}
+
+export interface FolderEntryOut {
+  name: string;
+  url: string;
+  size_bytes: number | null;
+  is_dir: boolean;
+}
+
+export interface FolderListOut {
+  url: string;
+  entries: FolderEntryOut[];
+}
+
+export interface LibraryStatsOut {
+  library_bytes: number;
+  free_bytes: number;
+  total_bytes: number;
+  title_count: number;
+  downloaded_episodes: number;
+  watched_episodes: number;
+}
+
+export interface DeleteTitleOut {
+  deleted: boolean;
+  files_deleted: number;
+}
+
+export interface SeasonWatchedOut {
+  updated: number;
+  watched: boolean;
+}
+
+export interface ImportScanRequest {
+  path?: string | null;
+}
+
+export interface ParsedEpisodeOut {
+  season: number;
+  episode: number;
+}
+
+export interface ImportSuggestionOut {
+  episode_id: number;
+  title_id: number;
+  title_name: string;
+  season_number: number | null;
+  number: number | null;
+  file_url_filename: string;
+  score: number;
+}
+
+export interface ImportScanItemOut {
+  path: string;
+  size_bytes: number;
+  parsed_episode: ParsedEpisodeOut | null;
+  parent_name: string;
+  suggestions: ImportSuggestionOut[];
+}
+
+export interface ImportScanOut {
+  path: string;
+  items: ImportScanItemOut[];
+}
+
+export interface NewMovieIn {
+  name: string;
+  year: number | null;
+}
+
+export interface ImportCommitItem {
+  src_path: string;
+  episode_id?: number | null;
+  new_movie?: NewMovieIn | null;
+}
+
+export interface ImportCommitRequest {
+  items: ImportCommitItem[];
+}
+
+export interface ImportCommitResultOut {
+  src_path: string;
+  ok: boolean;
+  dest_path: string | null;
+  error: string | null;
+}
+
+export interface ImportCommitOut {
+  results: ImportCommitResultOut[];
+}
+
 // Short aliases matching the brief's naming.
 export type Title = TitleOut;
 export type Season = SeasonOut;

@@ -1,12 +1,4 @@
-import {
-  AlertCircle,
-  Check,
-  Clock,
-  Copy,
-  Download,
-  FolderOpen,
-  Play,
-} from "lucide-react";
+import { Check, Copy, Download, FolderOpen } from "lucide-react";
 import { useState } from "react";
 
 import { ApiError, api, type EpisodeOut, type TitleKind } from "../api/client";
@@ -22,77 +14,6 @@ import { DownloadButton } from "./DownloadButton";
 interface OpenResponse {
   opened: boolean;
   path: string;
-}
-
-function StatusIcon({ episode }: { episode: EpisodeOut }) {
-  switch (episode.status) {
-    case "downloaded":
-      return (
-        <span
-          title="Downloaded"
-          className="inline-flex size-6 items-center justify-center rounded-full bg-surface2 text-success"
-        >
-          <Check aria-hidden="true" className="size-4" />
-        </span>
-      );
-    case "watched":
-      return (
-        <span
-          title="Watched"
-          className="inline-flex size-6 items-center justify-center rounded-full bg-surface2 text-accent"
-        >
-          <Check aria-hidden="true" className="size-4" />
-        </span>
-      );
-    case "downloading":
-      return (
-        <span
-          title="Downloading"
-          className="inline-flex size-6 items-center justify-center rounded-full bg-surface2 text-accent"
-        >
-          <Download aria-hidden="true" className="size-4 animate-pulse" />
-        </span>
-      );
-    case "queued":
-      return (
-        <span
-          title="Queued"
-          className="inline-flex size-6 items-center justify-center rounded-full bg-surface2 text-muted"
-        >
-          <Clock aria-hidden="true" className="size-4" />
-        </span>
-      );
-    case "unmatched":
-      return (
-        <span
-          title="Unmatched"
-          className="inline-flex size-6 items-center justify-center rounded-full bg-surface2 text-danger"
-        >
-          <AlertCircle aria-hidden="true" className="size-4" />
-        </span>
-      );
-    default:
-      // Watched-ness is watched_at, independent of status (fix round 1):
-      // an available+watched episode shows the watched check, not Play.
-      if (episode.watched_at != null) {
-        return (
-          <span
-            title="Watched"
-            className="inline-flex size-6 items-center justify-center rounded-full bg-surface2 text-accent"
-          >
-            <Check aria-hidden="true" className="size-4" />
-          </span>
-        );
-      }
-      return (
-        <span
-          title="Available"
-          className="inline-flex size-6 items-center justify-center rounded-full bg-surface2 text-muted"
-        >
-          <Play aria-hidden="true" className="size-4" />
-        </span>
-      );
-  }
 }
 
 interface EpisodeRowProps {
@@ -112,13 +33,22 @@ export function EpisodeRow({
   const [openState, setOpenState] = useState<"idle" | "opening" | "opened">("idle");
   const [openPath, setOpenPath] = useState<string | null>(null);
 
-  // Fix round 1: watched-ness is watched_at, never status.
   const watched = episode.watched_at != null;
   const inProgress =
     episode.status === "queued" || episode.status === "downloading";
   const isDownloaded = episode.status === "downloaded";
   const code = kind === "tv" ? episodeCode(episode) : "";
   const label = episodeDisplayName(episode);
+
+  const metaParts = [
+    episode.quality,
+    formatBytes(episode.size_bytes),
+    episode.airdate,
+    episode.progress_seconds > 0 && !watched
+      ? `started (${formatDuration(episode.progress_seconds)} watched)`
+      : null,
+  ].filter((part): part is string => Boolean(part));
+  const metaLine = metaParts.join(" · ");
 
   const handleWatched = (next: boolean) => {
     setWatched.mutate(
@@ -142,7 +72,6 @@ export function EpisodeRow({
       });
       setOpenPath(result.path);
       setOpenState("opened");
-      // Brief: Open also copies the absolute path (resolved server-side).
       try {
         await navigator.clipboard.writeText(result.path);
       } catch {
@@ -173,56 +102,56 @@ export function EpisodeRow({
     <li
       id={`episode-${episode.id}`}
       data-episode-id={episode.id}
-      className={`flex flex-wrap items-center gap-3 rounded-md border px-3 py-3 ${
+      className={`grid grid-cols-[auto_minmax(0,1fr)_7rem] items-center gap-3 rounded-md border px-3 py-3 ${
         highlighted
           ? "border-accent bg-surface2"
           : "border-border bg-surface"
       }`}
     >
-      <label className="inline-flex items-center gap-2 text-sm text-muted">
-        <input
-          type="checkbox"
-          checked={watched}
-          disabled={setWatched.isPending}
-          onChange={(event) => handleWatched(event.target.checked)}
-          aria-label={`Mark ${code ? `${code} ` : ""}${label} as watched`}
-          className="size-4 accent-accent disabled:opacity-50"
+      <button
+        type="button"
+        role="switch"
+        aria-checked={watched}
+        aria-label={watched ? "Mark unwatched" : "Mark watched"}
+        disabled={setWatched.isPending}
+        onClick={() => handleWatched(!watched)}
+        className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full border transition duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 ${
+          watched
+            ? "border-accent bg-accent text-bg"
+            : "border-muted bg-transparent text-muted hover:border-text"
+        }`}
+      >
+        <Check
+          aria-hidden="true"
+          className={`size-3.5 ${watched ? "opacity-100" : "opacity-0"}`}
         />
-        <span className="sr-only">Watched</span>
-      </label>
+      </button>
 
-      <StatusIcon episode={episode} />
-
-      <div className="min-w-0 flex-1 basis-48">
-        <p className="truncate text-sm font-medium text-text">
+      <div className="min-w-0">
+        <p
+          className={`truncate text-sm font-medium ${
+            watched ? "text-muted" : "text-text"
+          }`}
+          title={code ? `${code} · ${label}` : label}
+        >
           {code ? <span className="text-muted">{code} · </span> : null}
           {label}
         </p>
-        <p className="truncate text-xs text-muted">
-          {episode.quality ? `${episode.quality} · ` : ""}
-          {formatBytes(episode.size_bytes)}
-          {episode.airdate ? ` · ${episode.airdate}` : ""}
-          {episode.progress_seconds > 0 && !watched
-            ? ` · started (${formatDuration(episode.progress_seconds)} watched)`
-            : ""}
+        <p className="truncate text-xs text-muted" title={metaLine || undefined}>
+          {metaLine}
         </p>
-        {episode.quality ? (
-          <span className="mt-1 inline-block rounded-full border border-border bg-surface2 px-2 py-0.5 text-xs text-muted">
-            {episode.quality}
-          </span>
-        ) : null}
       </div>
 
-      <div className="ml-auto flex items-center gap-2">
+      <div className="flex w-28 items-center justify-end gap-2">
         {isDownloaded ? (
           <>
             <button
               type="button"
               onClick={() => void handleOpen()}
               disabled={openState === "opening"}
-              className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-2.5 py-2 text-sm font-medium whitespace-nowrap text-bg transition duration-200 ease-out hover:opacity-90 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <FolderOpen aria-hidden="true" className="size-4" />
+              <FolderOpen aria-hidden="true" className="size-4 shrink-0" />
               {openState === "opening" ? "Opening..." : "Open"}
             </button>
             {openPath ? (
@@ -231,7 +160,7 @@ export function EpisodeRow({
                 onClick={() => void handleCopyPath()}
                 aria-label="Copy file path"
                 title={openPath}
-                className="inline-flex items-center justify-center rounded-md border border-border bg-surface2 p-2 text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                className="inline-flex shrink-0 items-center justify-center rounded-md border border-border bg-surface2 p-2 text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
                 <Copy aria-hidden="true" className="size-4" />
               </button>
@@ -241,24 +170,24 @@ export function EpisodeRow({
           <button
             type="button"
             disabled
-            className="inline-flex cursor-not-allowed items-center gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm font-medium text-muted opacity-70"
+            className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-md border border-border bg-surface2 px-2 py-2 text-xs font-medium whitespace-nowrap text-muted opacity-70"
           >
-            <Download aria-hidden="true" className="size-4 animate-pulse" />
+            <Download aria-hidden="true" className="size-4 shrink-0 animate-pulse" />
             {episode.status === "downloading" ? "Downloading" : "Queued"}
           </button>
         ) : episode.status === "available" ? (
-          // Fix round 1: available+watched may still download; downloaded
-          // (above, Open) and in-progress rows never offer Download.
           <DownloadButton
             label="Download"
             episodeIds={[episode.id]}
             onError={onActionError}
+            compact
+            className="w-full justify-center"
           />
         ) : null}
       </div>
 
       {openState === "opened" && openPath ? (
-        <p className="w-full truncate text-xs text-muted" title={openPath}>
+        <p className="col-span-full truncate text-xs text-muted" title={openPath}>
           Opened on the host machine · path copied when clipboard is available
         </p>
       ) : null}

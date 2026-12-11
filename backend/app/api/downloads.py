@@ -181,12 +181,30 @@ async def stream_downloads(request: Request):
     queue = worker.subscribe()
 
     async def generate():
+        dropped = worker.subscriber_dropped_event(queue)
+        get_task = None
+        drop_task = None
         try:
             yield f"data: {json.dumps(worker.snapshot())}\n\n"
             while True:
-                snapshot = await queue.get()
+                # I-2: a dropped (too-slow) subscriber's generator ends;
+                # EventSource then reconnects and gets a fresh snapshot.
+                get_task = asyncio.ensure_future(queue.get())
+                drop_task = asyncio.ensure_future(dropped.wait())
+                done, _pending = await asyncio.wait(
+                    {get_task, drop_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if drop_task in done and dropped.is_set():
+                    break
+                snapshot = get_task.result()
+                get_task = None
+                drop_task = None
                 yield f"data: {json.dumps(snapshot)}\n\n"
         finally:
+            for task in (get_task, drop_task):
+                if task is not None:
+                    task.cancel()
             worker.unsubscribe(queue)
 
     return StreamingResponse(

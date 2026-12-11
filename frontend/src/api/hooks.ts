@@ -3,14 +3,23 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
   type AddTitleRequest,
+  type DeleteTitleOut,
   type DownloadCreateOut,
   type DownloadJobOut,
   type DownloadLimitsOut,
   type DownloadLimitsUpdate,
   type EpisodeOut,
+  type FolderListOut,
   type HomeOut,
+  type ImportCommitOut,
+  type ImportCommitRequest,
+  type ImportScanOut,
+  type ImportScanRequest,
+  type LibraryStatsOut,
   type ResolveOut,
   type ResolveRequest,
+  type SeasonWatchedOut,
+  type SourceRootsOut,
   type TitleDetailOut,
   type TitleKind,
   type TitleOut,
@@ -221,6 +230,115 @@ export function useDownloadLimits() {
   return useQuery<DownloadLimitsOut>({
     queryKey: downloadLimitsQueryKey,
     queryFn: () => api<DownloadLimitsOut>("/api/downloads/limits"),
+  });
+}
+
+export const libraryStatsQueryKey = ["library-stats"] as const;
+export const indexRootsQueryKey = ["index-roots"] as const;
+export const folderQueryKey = (url: string | null | undefined) =>
+  ["folder", url ?? ""] as const;
+
+export function useLibraryStats() {
+  return useQuery<LibraryStatsOut>({
+    queryKey: libraryStatsQueryKey,
+    queryFn: () => api<LibraryStatsOut>("/api/library/stats"),
+  });
+}
+
+export function useIndexRoots() {
+  return useQuery<SourceRootsOut>({
+    queryKey: indexRootsQueryKey,
+    queryFn: () => api<SourceRootsOut>("/api/sources/roots"),
+  });
+}
+
+export function useListFolder(url: string | null | undefined) {
+  return useQuery<FolderListOut>({
+    queryKey: folderQueryKey(url),
+    queryFn: () =>
+      api<FolderListOut>(`/api/sources/list?url=${encodeURIComponent(url ?? "")}`),
+    enabled: url != null && url !== "",
+  });
+}
+
+export function useScanImport() {
+  return useMutation<ImportScanOut, Error, ImportScanRequest>({
+    mutationFn: (request) =>
+      api<ImportScanOut>("/api/import/scan", {
+        method: "POST",
+        body: JSON.stringify(request),
+      }),
+  });
+}
+
+export function useImportCommit() {
+  const queryClient = useQueryClient();
+  return useMutation<ImportCommitOut, Error, ImportCommitRequest>({
+    mutationFn: (request) =>
+      api<ImportCommitOut>("/api/import/commit", {
+        method: "POST",
+        body: JSON.stringify(request),
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["titles"] });
+      void queryClient.invalidateQueries({ queryKey: ["title"] });
+      void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+      void queryClient.invalidateQueries({ queryKey: downloadsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: libraryStatsQueryKey });
+    },
+  });
+}
+
+export interface DeleteTitleVariables {
+  titleId: number;
+  deleteFiles: boolean;
+}
+
+export function useDeleteTitle() {
+  const queryClient = useQueryClient();
+  return useMutation<DeleteTitleOut, Error, DeleteTitleVariables>({
+    mutationFn: ({ titleId, deleteFiles }) =>
+      api<DeleteTitleOut>(
+        `/api/titles/${titleId}?delete_files=${deleteFiles ? "true" : "false"}`,
+        { method: "DELETE" },
+      ),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ["titles"] });
+      void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+      void queryClient.invalidateQueries({ queryKey: downloadsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: libraryStatsQueryKey });
+      void queryClient.removeQueries({
+        queryKey: titleQueryKey(variables.titleId),
+      });
+    },
+  });
+}
+
+export interface SetSeasonWatchedVariables {
+  titleId: number;
+  season: number;
+  watched: boolean;
+}
+
+export function useSetSeasonWatched() {
+  const queryClient = useQueryClient();
+  return useMutation<SeasonWatchedOut, Error, SetSeasonWatchedVariables>({
+    mutationFn: ({ titleId, season, watched }) =>
+      api<SeasonWatchedOut>(
+        `/api/titles/${titleId}/seasons/${season}/watched`,
+        {
+          method: "POST",
+          body: JSON.stringify({ watched } satisfies WatchedRequest),
+        },
+      ),
+    onSettled: (_data, _error, variables) => {
+      if (variables) {
+        void queryClient.invalidateQueries({
+          queryKey: titleQueryKey(variables.titleId),
+        });
+      }
+      void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+    },
   });
 }
 
