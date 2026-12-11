@@ -1,0 +1,295 @@
+"""Shared metadata types, candidate merging, and applying metadata to titles.
+
+TVmaze (``app.metadata.tvmaze``) is the primary source for TV; TMDB
+(``app.metadata.tmdb``) is an optional supplement merged in by
+:func:`find_candidates`. This module owns the shared dataclasses so the
+clients can return them without circular imports (``find_candidates``
+imports the clients lazily).
+"""
+
+import html
+import inspect
+import logging
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import httpx
+from sqlalchemy.orm import Session
+
+from app.config import PROJECT_ROOT
+
+if TYPE_CHECKING:
+    from app.models import Title
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "EpisodeMeta",
+    "MetadataCandidate",
+    "MetadataUnavailable",
+    "apply_metadata",
+    "find_candidates",
+    "normalize_kind",
+    "parse_year",
+    "strip_html",
+]
+
+
+class MetadataUnavailable(Exception):
+    """Raised when a required metadata lookup cannot be completed.
+
+    TVmaze raises this after a 429 has been retried once, and for other
+    HTTP/network failures. ``find_candidates`` re-raises it only when no
+    fallback source produced any candidate.
+    """
+
+
+@dataclass(frozen=True)
+class MetadataCandidate:
+    """One external match for a show/movie from TVmaze or TMDB."""
+
+    external_source: str  # "tvmaze" | "tmdb"
+    external_id: int
+    name: str
+    year: int | None = None
+    poster_url: str | None = None
+    overview: str | None = None
+    backdrop_url: str | None = None
+
+
+@dataclass(frozen=True)
+class EpisodeMeta:
+    """One episode's season/number/title/airdate from TVmaze."""
+
+    season: int | None
+    number: int | None
+    name: str | None
+    airdate: str | None
+
+
+def strip_html(text: str | None) -> str | None:
+    """Strip HTML tags (TVmaze summaries are HTML) to plain text."""
+    if not text:
+        return None
+    cleaned = re.sub(r"</?(p|br)[^>]*>", " ", str(text), flags=re.IGNORECASE)
+    cleaned = re.sub(r"<[^>]+>", "", cleaned)
+    cleaned = html.unescape(cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned or None
+
+
+def parse_year(value) -> int | None:
+    """Extract a 4-digit year from an int or a date string like 2015-06-24."""
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    match = re.match(r"(\d{4})", str(value).strip())
+    return int(match.group(1)) if match else None
+
+
+def normalize_kind(kind) -> str:
+    """Normalize a kind hint to "tv" or "movie". Defaults to "tv"."""
+    if kind is None:
+        return "tv"
+    value = getattr(kind, "value", kind)
+    text = str(value).strip().lower()
+    if text.endswith(".tv"):
+        text = "tv"
+    elif text.endswith(".movie"):
+        text = "movie"
+    if text in ("tv", "series", "show", "television"):
+        return "tv"
+    if text in ("movie", "film"):
+        return "movie"
+    raise ValueError(f"Unknown metadata kind {kind!r}; expected 'tv' or 'movie'.")
+
+
+def _normalize_name(name: str | None) -> str:
+    text = re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).strip()
+    text = re.sub(r"\s+", " ", text)
+    if text.startswith("the "):
+        text = text[4:]
+    return text
+
+
+def _is_duplicate(left: MetadataCandidate, right: MetadataCandidate) -> bool:
+    if (
+        left.external_source == right.external_source
+        and left.external_id == right.external_id
+    ):
+        return True
+    left_name = _normalize_name(left.name)
+    if not left_name or left_name != _normalize_name(right.name):
+        return False
+    # Same normalized name counts as the same title when the years agree
+    # (or either side does not know its year).
+    return (
+        left.year is None
+        or right.year is None
+        or left.year == right.year
+    )
+
+
+def _dedupe(candidates: list[MetadataCandidate]) -> list[MetadataCandidate]:
+    kept: list[MetadataCandidate] = []
+    for candidate in candidates:
+        if not any(_is_duplicate(candidate, existing) for existing in kept):
+            kept.append(candidate)
+    return kept
+
+
+async def find_candidates(
+    name: str,
+    year: int | None = None,
+    client: httpx.AsyncClient | None = None,
+    settings=None,
+    api_key: str | None = None,
+    kind: str = "tv",
+    retry_delay: float = 1.0,
+) -> list[MetadataCandidate]:
+    """Find metadata candidates for ``name``/``year``, TVmaze first for TV.
+
+    For TV (the default) the TVmaze results come first in TVmaze order,
+    with TMDB results appended, de-duplicated by normalized name/year
+    (same-source duplicate ids are also dropped). For movies TVmaze is
+    skipped and only TMDB is searched. TMDB silently contributes nothing
+    when no API key is configured. If TVmaze is unavailable but TMDB
+    yields candidates those are returned as a graceful fallback; if
+    nothing at all is found from a failed TVmaze lookup, the
+    :class:`MetadataUnavailable` error is re-raised.
+    """
+    normalized_kind = normalize_kind(kind)
+
+    primary: list[MetadataCandidate] = []
+    tvmaze_error: MetadataUnavailable | None = None
+    if normalized_kind == "tv":
+        from app.metadata.tvmaze import tvmaze_search
+
+        try:
+            primary = await tvmaze_search(
+                name, client=client, retry_delay=retry_delay
+            )
+        except MetadataUnavailable as exc:
+            tvmaze_error = exc
+            logger.warning("TVmaze search unavailable for %r: %s", name, exc)
+    else:
+        primary = []
+
+    from app.metadata.tmdb import tmdb_search
+
+    tmdb_candidates = await tmdb_search(
+        name, normalized_kind, client=client, settings=settings, api_key=api_key
+    )
+
+    merged = _dedupe([*primary, *tmdb_candidates])
+    if tvmaze_error is not None and not merged:
+        raise tvmaze_error
+    if tvmaze_error is not None:
+        logger.warning(
+            "Falling back to TMDB candidates for %r after TVmaze failure", name
+        )
+    return merged
+
+
+async def _download_image(
+    url: str, dest: Path, client: httpx.AsyncClient | httpx.Client | None
+) -> Path | None:
+    """Download ``url`` to ``dest``; return dest or None on any failure."""
+    try:
+        if client is None:
+            async with httpx.AsyncClient(
+                timeout=10.0, follow_redirects=True
+            ) as http:
+                response = await http.get(url, follow_redirects=True, timeout=10.0)
+        elif inspect.iscoroutinefunction(getattr(client, "get", None)):
+            response = await client.get(url, follow_redirects=True, timeout=10.0)
+        else:
+            # A synchronous httpx.Client (e.g. a sync MockTransport client).
+            response = client.get(url, follow_redirects=True, timeout=10.0)  # type: ignore[attr-defined]
+        if getattr(response, "status_code", None) != 200 or not response.content:
+            logger.warning(
+                "Image download failed for %s (HTTP %s)",
+                url,
+                getattr(response, "status_code", None),
+            )
+            return None
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(response.content)
+        return dest
+    except Exception as exc:  # noqa: BLE001 - poster failure must never fail apply
+        logger.warning("Image download failed for %s: %s", url, exc)
+        return None
+
+
+def _relative_path(path: Path, root: Path) -> str:
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return Path(os.path.relpath(path, root)).as_posix()
+
+
+async def apply_metadata(
+    session: Session,
+    title: "Title",
+    candidate: MetadataCandidate,
+    client: httpx.AsyncClient | httpx.Client | None = None,
+    posters_dir: Path | None = None,
+    project_root: Path | None = None,
+) -> "Title":
+    """Apply a chosen candidate to ``title`` and persist it (sync session).
+
+    Sets the external id for the candidate's source (``tvmaze_id`` or
+    ``tmdb_id``), ``synopsis`` from the candidate overview, and downloads
+    the poster/backdrop (when the candidate has URLs) via httpx into
+    ``<project_root>/data/posters/<external_source>-<id>.jpg`` (backdrop:
+    ``...-<id>-backdrop.jpg``), storing the project-relative path in
+    ``poster_relpath``/``backdrop_relpath``. A failed image download is
+    logged and ignored — the relpath stays ``None`` and the rest of the
+    apply still commits. ``client`` is injectable for offline tests.
+    """
+    root = Path(project_root) if project_root is not None else PROJECT_ROOT
+    images_dir = (
+        Path(posters_dir)
+        if posters_dir is not None
+        else root / "data" / "posters"
+    )
+    source = str(candidate.external_source or "").strip().lower()
+
+    try:
+        external_id = int(candidate.external_id)
+    except (TypeError, ValueError):
+        external_id = candidate.external_id  # type: ignore[assignment]
+
+    if source == "tvmaze":
+        title.tvmaze_id = external_id  # type: ignore[assignment]
+    elif source in ("tmdb", "themoviedb", "the movie db"):
+        title.tmdb_id = external_id  # type: ignore[assignment]
+
+    if candidate.overview is not None:
+        title.synopsis = candidate.overview
+
+    if candidate.poster_url:
+        poster_path = images_dir / f"{source}-{external_id}.jpg"
+        downloaded = await _download_image(
+            candidate.poster_url, poster_path, client
+        )
+        title.poster_relpath = (
+            _relative_path(downloaded, root) if downloaded is not None else None
+        )
+
+    if candidate.backdrop_url:
+        backdrop_path = images_dir / f"{source}-{external_id}-backdrop.jpg"
+        downloaded = await _download_image(
+            candidate.backdrop_url, backdrop_path, client
+        )
+        title.backdrop_relpath = (
+            _relative_path(downloaded, root) if downloaded is not None else None
+        )
+
+    session.add(title)
+    session.commit()
+    return title

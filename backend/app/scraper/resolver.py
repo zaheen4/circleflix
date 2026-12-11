@@ -1,0 +1,455 @@
+"""Resolve any CircleFTP URL to structured source folders.
+
+Direct ``ftp*``/``index*`` folder URLs are fetched and parsed as directory
+listings. When a folder contains season subfolders (``Mr.Robot.S01...``,
+``Season 1 1080p`` ...) the resolver recurses one level into them and
+returns one :class:`SourceFolder` per season folder, whose entries are the
+episode files. A season folder URL returns a single folder of files; a
+single video-file URL returns its parent folder with that one file. A
+collection root (e.g. a TV-series index with show subfolders) is *not*
+recursed into — it returns one folder whose entries are the show folders.
+
+Spike findings for ``new.circleftp.net/content/<id>`` (probed 2026-12-11)
+------------------------------------------------------------------------
+The SPA at ``http://new.circleftp.net/content/73467`` is a React shell. Its
+bundle (``/static/js/main.c4cd587c.js``) sets the API base to
+``http://new.circleftp.net:5000/api`` and, in the bundle, only calls
+``GET /index-links`` and ``/categories`` (plus admin variants); there is no
+``/posts`` or ``/api/content`` string in the bundle. Live probes:
+
+* ``GET http://new.circleftp.net/content/73467``        -> 200, React shell
+* ``GET http://new.circleftp.net:5000/api/content/73467`` -> 404 JSON
+* ``GET http://new.circleftp.net:5000/api/categories`` -> 200 JSON
+* ``GET http://new.circleftp.net:5000/api/index-links`` -> 200 JSON
+  ``{"indexLinks": [{"name": ..., "link": ..., "children": [...]}, ...]}``
+* ``GET http://new.circleftp.net:5000/api/posts/73467`` -> **200 JSON**,
+  contrary to the earlier planning assumption. The post is
+  ``Mr. Robot (TV Series 2015-2019) [Dual Audio] [Hin+Eng]`` with
+  ``content: [{seasonName, episodes: [{link, title}, ...]}, ...]`` whose
+  links point at ``ftp16.circleftp.net`` dubbed season folders
+  (Seasons 1-3 only; no Season 4 in this post).
+
+Decision: implement the ``/api/posts/<id>`` mapping — episode links are
+grouped by their parent folder, preserving season order — because the
+endpoint demonstrably works. It is undocumented (not referenced by the
+current SPA bundle), so it is treated as best-effort: any failure (HTTP
+error, non-JSON, no links) raises :class:`UnresolvableSourceError` with a
+message telling the user to paste a direct CircleFTP folder URL instead.
+All tests run offline against captured fixtures / ``httpx.MockTransport``.
+"""
+
+import re
+from collections import OrderedDict
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from urllib.parse import unquote, urlsplit, urlunsplit
+
+import httpx
+
+from app.scraper.listing import DirEntry, parse_listing
+from app.scraper.naming import (
+    is_video_file,
+    parse_episode_tag,
+    parse_season_folders,
+    parse_season_number,
+)
+
+__all__ = [
+    "API_BASE",
+    "INDEX_ROOTS",
+    "IndexRoot",
+    "SourceFolder",
+    "UnresolvableSourceError",
+    "fetch_index_roots",
+    "parse_post_payload",
+    "parse_season_folders",
+    "resolve_source_url",
+    "source_folders_from_post",
+]
+
+API_BASE = "http://new.circleftp.net:5000/api"
+INDEX_LINKS_URL = f"{API_BASE}/index-links"
+
+_CONTENT_PATH_RE = re.compile(r"^/content/(\d+)/?$")
+
+_FOLDER_GUIDANCE = (
+    "Please paste a direct CircleFTP folder URL instead "
+    "(an ftp*/index* folder link, e.g. "
+    "http://ftp6.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/)."
+)
+
+
+class UnresolvableSourceError(Exception):
+    """Raised when a URL cannot be mapped to CircleFTP source folders.
+
+    The message is user-facing and always contains folder guidance.
+    """
+
+
+@dataclass(frozen=True)
+class IndexRoot:
+    """One leaf link from ``GET /api/index-links`` (name + folder URL)."""
+
+    name: str
+    url: str
+
+    @property
+    def link(self) -> str:
+        """Alias matching the API's ``link`` field name."""
+        return self.url
+
+
+# Fallback mirror of GET /api/index-links, captured live 2026-12-11.
+# fetch_index_roots() prefers the live API and falls back to this list.
+INDEX_ROOTS: list[IndexRoot] = [
+    IndexRoot('Animation Movies', 'http://ftp5.circleftp.net/FILE/Animation%20Movies/'),
+    IndexRoot('Animation Dubbed Movies', 'http://ftp5.circleftp.net/FILE/Animation%20Dubbed%20Movies/'),
+    IndexRoot('English Movies 1 (1995-2015)', 'http://index.circleftp.net/FILE/English%20Movies/'),
+    IndexRoot('English Movies 2 (2016-2024)', 'http://index2.circleftp.net/FILE/English%20Movies/'),
+    IndexRoot('English & Foreign Dubbed 1  (1995-2015)', 'http://index.circleftp.net/FILE/English%20%26%20Foreign%20Dubbed%20Movies/'),
+    IndexRoot('English & Foreign Dubbed 2 (2016-2024)', 'http://index2.circleftp.net/FILE/English%20%26%20Foreign%20Dubbed%20Movies/'),
+    IndexRoot('Foreign Language Movies ', 'http://ftp5.circleftp.net/FILE/Foreign%20Language%20Movies/'),
+    IndexRoot('Hindi Movies', 'http://index1.circleftp.net/FILE/Hindi%20Movies/'),
+    IndexRoot('Tamil Telugu & Others (2000-2023)', 'http://ftp17.circleftp.net/FILE/Tamil%20Telugu%20%26%20Others/'),
+    IndexRoot('Tamil Telugu & Others (2024-)', 'http://ftp13.circleftp.net/FILE/Tamil%20Telugu%20%26%20Others/'),
+    IndexRoot('Tamil Telugu & Others Hindi Dubbed (2000-2023)', 'http://ftp17.circleftp.net/FILE/Tamil%20Telugu%20%26%20Others%20Hindi%20Dubbed/'),
+    IndexRoot('Tamil Telugu & Others Hindi Dubbed (2024-)', 'http://ftp13.circleftp.net/FILE/Tamil%20Telugu%20%26%20Others%20Hindi%20Dubbed/'),
+    IndexRoot('English & Foreign TV Series FTP 4', 'http://ftp4.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/'),
+    IndexRoot('English & Foreign TV Series FTP 6', 'http://ftp6.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/'),
+    IndexRoot('English & Foreign TV Series FTP 9', 'http://ftp9.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/'),
+    IndexRoot('English & Foreign TV Series FTP 10', 'http://ftp10.circleftp.net/FILE/File/English%20%26%20Foreign%20TV%20Series/'),
+    IndexRoot('English & Foreign TV Series FTP 12', 'http://ftp12.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/'),
+    IndexRoot('English & Foreign TV Series FTP 11', 'http://ftp11.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/'),
+    IndexRoot('English & Foreign TV Series FTP 7', 'http://ftp7.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/'),
+    IndexRoot('English & Foreign Anime TV Series 1', 'http://ftp15.circleftp.net/FILE/English%20%26%20Foreign%20Anime%20Series/'),
+    IndexRoot('English & Foreign Anime TV Series 2', 'http://ftp17.circleftp.net/FILE/English%20%26%20Foreign%20Anime%20Series/'),
+    IndexRoot('Hindi TV Series', 'http://ftp8.circleftp.net/FILE/Hindi%20TV%20Series/'),
+    IndexRoot('Dubbed TV Series & Shows', 'http://ftp16.circleftp.net/FILE/Dubbed%20TV%20Series%20%26%20Shows/'),
+    IndexRoot('Indian TV Shows', 'http://ftp8.circleftp.net/FILE/Indian%20TV%20Shows/'),
+    IndexRoot('English Awards', 'http://ftp5.circleftp.net/FILE/English%20Awards%20Show/'),
+    IndexRoot('Hindi Awards', 'http://ftp8.circleftp.net/FILE/Hindi%20Awards%20Shows/'),
+    IndexRoot('Mobile Apps & Games', 'http://ftp3.circleftp.net/FILE/Android%20Apps%20%26%20Games/'),
+    IndexRoot('Software', 'http://ftp3.circleftp.net/FILE/Software/'),
+    IndexRoot('Games 1', 'http://ftp2.circleftp.net/FILE/GAMES%20-%20PC/'),
+    IndexRoot('Games 2', 'http://ftp14.circleftp.net/FILE/GAMES%20-%20PC%202/'),
+    IndexRoot('Games 3', 'http://ftp18.circleftp.net/FILE/GAMES%20-%20PC%203/'),
+    IndexRoot('PC Games Backup', 'http://ftp14.circleftp.net/FILE/PC%20Game%20Backup/'),
+    IndexRoot('Console Games', 'http://ftp14.circleftp.net/FILE/Consoles%20Game/'),
+    IndexRoot('WWE', 'http://ftp5.circleftp.net/FILE/WWE%20Wrestling/'),
+    IndexRoot('Tutorial & Courses', 'http://ftp3.circleftp.net/FILE/Tutorials%20%26%20Training/'),
+    IndexRoot('Documentary', 'http://ftp5.circleftp.net/FILE/Documentary/'),
+]
+
+
+@dataclass
+class SourceFolder:
+    """A resolved folder: its URL, host, guessed kind, and listing entries."""
+
+    base_url: str
+    host: str
+    kind_guess: str
+    entries: list[DirEntry] = field(default_factory=list)
+
+
+@asynccontextmanager
+async def _client_or_new(client: httpx.AsyncClient | None):
+    if client is not None:
+        yield client
+    else:
+        async with httpx.AsyncClient(
+            timeout=30, follow_redirects=True
+        ) as new_client:
+            yield new_client
+
+
+def _flatten_index_links(payload) -> list[IndexRoot]:
+    roots: list[IndexRoot] = []
+    seen: set[str] = set()
+
+    def walk(nodes) -> None:
+        if not isinstance(nodes, list):
+            return
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            link = str(node.get("link") or "").strip()
+            name = str(node.get("name") or "").strip()
+            if link.startswith("http") and link not in seen:
+                seen.add(link)
+                roots.append(IndexRoot(name=name, url=link))
+            walk(node.get("children"))
+
+    if isinstance(payload, dict):
+        walk(payload.get("indexLinks"))
+    elif isinstance(payload, list):
+        walk(payload)
+    return roots
+
+
+async def fetch_index_roots(
+    client: httpx.AsyncClient | None = None,
+) -> list[IndexRoot]:
+    """Fetch index roots live; degrade to the embedded INDEX_ROOTS offline."""
+    try:
+        async with _client_or_new(client) as http:
+            response = await http.get(INDEX_LINKS_URL, follow_redirects=True)
+            if response.status_code != 200:
+                return list(INDEX_ROOTS)
+            roots = _flatten_index_links(response.json())
+            return roots or list(INDEX_ROOTS)
+    except Exception:
+        return list(INDEX_ROOTS)
+
+
+def _guess_kind(
+    base_url: str,
+    entries: list[DirEntry],
+    payload_type: str | None = None,
+) -> str:
+    if payload_type:
+        mapped = {
+            "series": "tv",
+            "tv": "tv",
+            "show": "tv",
+            "movie": "movie",
+        }.get(payload_type.strip().lower())
+        if mapped:
+            return mapped
+    for entry in entries:
+        if not entry.is_dir and is_video_file(entry.name) and parse_episode_tag(entry.name):
+            return "tv"
+    for entry in entries:
+        if entry.is_dir and parse_season_number(entry.name) is not None:
+            return "tv"
+    unquoted_path = unquote(urlsplit(base_url).path).lower()
+    if "tv series" in unquoted_path or "tv shows" in unquoted_path:
+        return "tv"
+    if any(not e.is_dir and is_video_file(e.name) for e in entries):
+        return "movie"
+    return "unknown"
+
+
+def _parent_folder_url(file_url: str) -> str:
+    split = urlsplit(file_url)
+    parent_path = split.path.rsplit("/", 1)[0] + "/"
+    return urlunsplit((split.scheme, split.netloc, parent_path, "", ""))
+
+
+def _entry_name(url: str) -> str:
+    return unquote(urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1])
+
+
+def source_folders_from_post(payload) -> list[SourceFolder]:
+    """Map a ``/api/posts/<id>`` payload to folders grouped by parent link.
+
+    Structured ``content[].episodes[].link`` entries are used first (in
+    season order); otherwise every ``link`` string in the payload is
+    collected recursively. Sizes/dates are absent from the post API, so
+    entries carry ``size_bytes=None`` and ``modified=None``.
+    """
+    if not isinstance(payload, dict):
+        return []
+    payload_type = payload.get("type") if isinstance(payload.get("type"), str) else None
+
+    groups: "OrderedDict[str, list[DirEntry]]" = OrderedDict()
+    seen: set[str] = set()
+
+    def add_link(link: str) -> None:
+        if not isinstance(link, str) or not link.startswith("http"):
+            return
+        link = link.strip()
+        if link in seen:
+            return
+        seen.add(link)
+        parent = _parent_folder_url(link)
+        entry = DirEntry(
+            name=_entry_name(link),
+            url=link,
+            size_bytes=None,
+            is_dir=urlsplit(link).path.endswith("/"),
+            modified=None,
+        )
+        groups.setdefault(parent, []).append(entry)
+
+    content = payload.get("content")
+    if isinstance(content, list):
+        for item in content:
+            if isinstance(item, dict) and isinstance(item.get("episodes"), list):
+                for episode in item["episodes"]:
+                    if isinstance(episode, dict):
+                        add_link(str(episode.get("link") or ""))
+
+    if not groups:
+
+        def walk(node) -> None:
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if key == "link" and isinstance(value, str):
+                        add_link(value)
+                    else:
+                        walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value)
+
+        walk(payload)
+
+    folders: list[SourceFolder] = []
+    for parent_url, entries in groups.items():
+        folders.append(
+            SourceFolder(
+                base_url=parent_url,
+                host=urlsplit(parent_url).hostname or "",
+                kind_guess=_guess_kind(parent_url, entries, payload_type),
+                entries=entries,
+            )
+        )
+    return folders
+
+
+# Alias with a parser-flavoured name for callers/tests that prefer it.
+parse_post_payload = source_folders_from_post
+
+
+async def _fetch_listing(url: str, client: httpx.AsyncClient) -> list[DirEntry]:
+    response = await client.get(url, follow_redirects=True)
+    if response.status_code != 200:
+        raise UnresolvableSourceError(
+            f"Could not fetch folder {url} (HTTP {response.status_code}). "
+            + _FOLDER_GUIDANCE
+        )
+    return parse_listing(response.text, url)
+
+
+async def _resolve_content(content_id: str, client: httpx.AsyncClient) -> list[SourceFolder]:
+    posts_url = f"{API_BASE}/posts/{content_id}"
+    try:
+        response = await client.get(posts_url, follow_redirects=True)
+    except httpx.HTTPError as exc:
+        raise UnresolvableSourceError(
+            f"Could not resolve this content link ({posts_url} failed: {exc}). "
+            + _FOLDER_GUIDANCE
+        ) from exc
+    if response.status_code != 200:
+        raise UnresolvableSourceError(
+            f"Could not resolve this content link (HTTP {response.status_code} "
+            f"from {posts_url}). " + _FOLDER_GUIDANCE
+        )
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise UnresolvableSourceError(
+            "Could not resolve this content link (unexpected response). "
+            + _FOLDER_GUIDANCE
+        ) from exc
+    folders = source_folders_from_post(payload)
+    if not folders:
+        raise UnresolvableSourceError(
+            "This content link contains no downloadable folder links. "
+            + _FOLDER_GUIDANCE
+        )
+    return folders
+
+
+async def _resolve_source_url(
+    url: str, client: httpx.AsyncClient
+) -> list[SourceFolder]:
+    split = urlsplit(url)
+    host = (split.hostname or "").lower()
+
+    content_match = _CONTENT_PATH_RE.match(split.path)
+    if content_match and host == "new.circleftp.net":
+        return await _resolve_content(content_match.group(1), client)
+
+    is_circleftp = host == "circleftp.net" or host.endswith(".circleftp.net")
+    if not is_circleftp or host == "new.circleftp.net":
+        raise UnresolvableSourceError(
+            f"Unsupported URL host '{host or url}'. " + _FOLDER_GUIDANCE
+        )
+
+    if is_video_file(split.path) and not split.path.endswith("/"):
+        entry = DirEntry(
+            name=_entry_name(url),
+            url=urlunsplit((split.scheme, split.netloc, split.path, split.query, "")),
+            size_bytes=None,
+            is_dir=False,
+            modified=None,
+        )
+        return [
+            SourceFolder(
+                base_url=_parent_folder_url(url),
+                host=host,
+                kind_guess=_guess_kind(url, [entry]),
+                entries=[entry],
+            )
+        ]
+
+    folder_url = url if split.path.endswith("/") else url + "/"
+    try:
+        entries = await _fetch_listing(folder_url, client)
+    except httpx.HTTPError as exc:
+        raise UnresolvableSourceError(
+            f"Could not fetch folder {folder_url} ({exc}). " + _FOLDER_GUIDANCE
+        ) from exc
+    if not entries:
+        raise UnresolvableSourceError(
+            f"No entries found in folder {folder_url}. " + _FOLDER_GUIDANCE
+        )
+
+    seasons = parse_season_folders(entries)
+    if seasons:
+        folders: list[SourceFolder] = []
+        for _number, season_entry in seasons:
+            season_url = (
+                season_entry.url
+                if season_entry.url.endswith("/")
+                else season_entry.url + "/"
+            )
+            try:
+                season_entries = await _fetch_listing(season_url, client)
+            except (httpx.HTTPError, UnresolvableSourceError):
+                continue
+            if season_entries:
+                folders.append(
+                    SourceFolder(
+                        base_url=season_url,
+                        host=urlsplit(season_url).hostname or host,
+                        kind_guess="tv",
+                        entries=season_entries,
+                    )
+                )
+        if folders:
+            return folders
+        raise UnresolvableSourceError(
+            f"Could not fetch any season folder under {folder_url}. "
+            + _FOLDER_GUIDANCE
+        )
+
+    return [
+        SourceFolder(
+            base_url=folder_url,
+            host=host,
+            kind_guess=_guess_kind(folder_url, entries),
+            entries=entries,
+        )
+    ]
+
+
+async def resolve_source_url(
+    url: str, client: httpx.AsyncClient | None = None
+) -> list[SourceFolder]:
+    """Resolve a CircleFTP URL to structured source folders.
+
+    Supports direct ``ftp*``/``index*`` folder URLs (recursing one level
+    into season subfolders), direct video-file URLs, and
+    ``new.circleftp.net/content/<id>`` via the ``/api/posts/<id>`` mapping
+    described in the module docstring. Anything else — or any fetch failure
+    on the content path — raises :class:`UnresolvableSourceError` with
+    folder guidance. ``client`` is injectable for offline tests
+    (``httpx.MockTransport``); production callers omit it.
+    """
+    cleaned = (url or "").strip()
+    if not cleaned:
+        raise UnresolvableSourceError("Empty URL. " + _FOLDER_GUIDANCE)
+    async with _client_or_new(client) as http:
+        return await _resolve_source_url(cleaned, http)
