@@ -8,6 +8,7 @@ import {
   type DownloadJobOut,
   type DownloadLimitsOut,
   type DownloadLimitsUpdate,
+  type EnrichResult,
   type EpisodeOut,
   type FolderListOut,
   type GlobalSearchOut,
@@ -17,6 +18,7 @@ import {
   type ImportScanOut,
   type ImportScanRequest,
   type LibraryStatsOut,
+  type PosterFallbackResult,
   type PostSearchOut,
   type ResolveOut,
   type ResolveRequest,
@@ -386,6 +388,43 @@ export function useSetSeasonWatched() {
       }
       void queryClient.invalidateQueries({ queryKey: homeQueryKey });
     },
+  });
+}
+
+/**
+ * Taste Task 4: CircleFTP poster fallback for a title with no poster.
+ * A non-null result updates the stored poster server-side, so invalidate
+ * the title (hero) plus home/titles (grid cards) to surface it. A null
+ * result is a successful "no match" for the caller to toast — no
+ * invalidation needed.
+ */
+export function usePosterFallback() {
+  const queryClient = useQueryClient();
+  return useMutation<PosterFallbackResult, Error, number>({
+    mutationFn: (titleId) =>
+      api<PosterFallbackResult>(`/api/titles/${titleId}/poster-fallback`, {
+        method: "POST",
+      }),
+    onSuccess: (result, titleId) => {
+      if (!result.poster_relpath) return;
+      void queryClient.invalidateQueries({
+        queryKey: titleQueryKey(titleId),
+      });
+      void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+      void queryClient.invalidateQueries({ queryKey: ["titles"] });
+    },
+  });
+}
+
+/**
+ * Taste Task 4b: lazy enrichment. Fire-and-forget from TitlePage's mount
+ * effect; the caller decides on the one-shot refetch for "scheduled" and
+ * stays silent for every other outcome (see TitlePage).
+ */
+export function useEnrichTitle() {
+  return useMutation<EnrichResult, Error, number>({
+    mutationFn: (titleId) =>
+      api<EnrichResult>(`/api/titles/${titleId}/enrich`, { method: "POST" }),
   });
 }
 

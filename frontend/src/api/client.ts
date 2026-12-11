@@ -39,6 +39,28 @@ export interface TitleOut {
   tmdb_id: number | null;
   source_url: string | null;
   created_at: string;
+  // Taste Task 4b (backend 3a160c7): always present in serialized output.
+  // Required here; UI checks `=== false` so stale-cached payloads that
+  // predate the field simply never trigger lazy enrichment.
+  metadata_complete: boolean;
+}
+
+/** POST /api/titles/{id}/poster-fallback outcome (Taste Task 4). */
+export interface PosterFallbackResult {
+  poster_relpath: string | null;
+  source_post_id: number | null;
+}
+
+/** POST /api/titles/{id}/enrich outcome (Taste Task 4b). */
+export type EnrichStatus =
+  | "scheduled"
+  | "already_complete"
+  | "already_running"
+  | "skipped_busy"
+  | "skipped_battery";
+
+export interface EnrichResult {
+  status: EnrichStatus;
 }
 
 export interface SeasonOut {

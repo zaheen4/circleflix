@@ -30,6 +30,45 @@ def _coerce_genres(value) -> list[str]:
     return [str(value)]
 
 
+def _kind_value(kind) -> str:
+    return str(getattr(kind, "value", kind) or "").strip().lower()
+
+
+def metadata_complete_from(genres, kind, episodes) -> bool:
+    """True iff genres non-empty AND (movie OR an episode has runtime)."""
+    if not _coerce_genres(genres):
+        return False
+    kind_text = _kind_value(kind)
+    if kind_text == "movie" or kind_text.endswith(".movie"):
+        return True
+    if episodes is None:
+        return False
+    for episode in episodes:
+        if isinstance(episode, dict):
+            if episode.get("runtime_seconds") is not None:
+                return True
+        elif getattr(episode, "runtime_seconds", None) is not None:
+            return True
+    return False
+
+
+_TITLE_OUT_FIELDS = (
+    "id",
+    "kind",
+    "name",
+    "year",
+    "synopsis",
+    "genres",
+    "rating",
+    "poster_relpath",
+    "backdrop_relpath",
+    "tvmaze_id",
+    "tmdb_id",
+    "source_url",
+    "created_at",
+)
+
+
 class HealthResponse(BaseModel):
     status: str
     port: int
@@ -51,11 +90,41 @@ class TitleOut(BaseModel):
     tmdb_id: int | None = None
     source_url: str | None = None
     created_at: datetime
+    # Always present in serialized output. Callers that already know the
+    # episode-runtime answer (list/home/detail in library.py) pass it
+    # explicitly; the before-validator below derives it from an ORM
+    # title's genres/kind/episodes otherwise.
+    metadata_complete: bool = False
 
     @field_validator("genres", mode="before")
     @classmethod
     def _genres_never_null(cls, value) -> list[str]:
         return _coerce_genres(value)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_metadata_complete(cls, data):
+        if isinstance(data, dict):
+            if data.get("metadata_complete") is not None:
+                return data
+            filled = dict(data)
+            filled["metadata_complete"] = metadata_complete_from(
+                filled.get("genres"), filled.get("kind"), filled.get("episodes")
+            )
+            return filled
+        if isinstance(data, BaseModel):
+            # Already validated (e.g. a TitleOut built with an explicit
+            # value): keep it verbatim.
+            return data
+        values = {field: getattr(data, field, None) for field in _TITLE_OUT_FIELDS}
+        try:
+            episodes = getattr(data, "episodes", None)
+        except Exception:  # noqa: BLE001 - detached/expired ORM object
+            episodes = None
+        values["metadata_complete"] = metadata_complete_from(
+            values.get("genres"), values.get("kind"), episodes
+        )
+        return values
 
 
 class SeasonOut(BaseModel):
@@ -277,6 +346,26 @@ class AddTitleRequest(BaseModel):
 
 class MatchRequest(BaseModel):
     candidate: MetadataCandidateOut
+
+
+class PosterFallbackOut(BaseModel):
+    """POST /api/titles/{id}/poster-fallback outcome. Nulls = no poster."""
+
+    poster_relpath: str | None = None
+    source_post_id: int | None = None
+
+
+class EnrichOut(BaseModel):
+    """POST /api/titles/{id}/enrich outcome (always HTTP 202 when title
+    exists and has a TVmaze match)."""
+
+    status: Literal[
+        "scheduled",
+        "already_complete",
+        "already_running",
+        "skipped_busy",
+        "skipped_battery",
+    ]
 
 
 class WatchedRequest(BaseModel):

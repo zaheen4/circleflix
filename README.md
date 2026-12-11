@@ -250,6 +250,62 @@ page shows free space under the Download limits panel.
   Import) replaces the top links; the top bar keeps the wordmark and
   search. At 768px and up the desktop top nav is unchanged.
 
+## Home, search and title pages
+
+- **Billboard Continue Watching:** the first Continue Watching item is
+  a full-width hero (key art, episode, one primary action — Open when
+  that episode is downloaded, otherwise View title; the whole banner
+  is clickable). The progress bar is **per-episode**
+  (`progress_seconds / runtime_seconds` of the next unwatched
+  episode — for a movie that episode is the film). Runtime comes from
+  TVmaze metadata (often the show average rather than the exact file
+  runtime), so the fraction is approximate; without runtime it falls
+  back to "Resume at m:ss".
+- **Global search:** the nav search box (or the `/` key) searches your
+  library and CircleFTP together (`GET /api/search?q=…`, grouped
+  results). Library hits open the title; CircleFTP hits open the Add
+  modal for that post. Esc/outside-click closes.
+- **Filters & sort:** library chips All/Unwatched/Downloaded and a
+  sort select (Recently added, A–Z, Year), wired to
+  `GET /api/titles?filter=…&sort=…`.
+- **Episodes:** rows show a still image and runtime (`48m`) when
+  metadata has them; **Up Next** (TV only) surfaces the next unwatched
+  episode with Open/Download/View; **More Like This** appears only
+  when at least two other library titles share a genre.
+- **Honest heroes:** title/billboard heroes use a real backdrop image
+  only when one exists (TMDB-sourced `backdrop_relpath`); otherwise
+  the hero is a clean solid surface with the poster as the artwork
+  anchor — never a stretched poster. Adding a TMDB token (see
+  Prerequisites) unlocks real backdrops; nothing else changes.
+- **Typography:** Inter Variable is self-hosted/bundled (no webfont
+  requests leave the machine); the billboard title uses a display
+  size, section headings one consistent step.
+
+## Poster fallback & lazy enrichment
+
+- **Fetch poster from CircleFTP:** on a title page with no poster, the
+  button calls `POST /api/titles/{id}/poster-fallback`, which finds an
+  exact name+year+type posts-API match and downloads its `/uploads`
+  image locally (`data/posters/circleftp-<postid>.jpg`). Movies also
+  auto-try this once at add time. No match/failure leaves the poster
+  empty (200 with nulls) — it never errors the page.
+- **Lazy auto-enrichment:** opening a matched TV title whose metadata
+  is incomplete (no genres/runtime/stills) triggers one background
+  enrichment (`POST /api/titles/{id}/enrich` → 202), deduped and
+  skipped while downloads are active or battery is <30% discharging.
+  Stills download 4-at-a-time (bounded, shared client). Results appear
+  on the next refetch after a one-shot 15s timer — no polling.
+  Unmatched titles are never auto-matched; re-matching manually also
+  backfills everything.
+
+## Mobile navigation
+
+Under 768px a bottom tab bar (Home · Browse · raised centre **Add** ·
+Downloads with a live active-download badge · Import) replaces the
+top links; the top bar keeps the wordmark and search. At 768px and up
+the desktop top nav is unchanged. Content gets bottom padding so
+nothing hides behind the bar.
+
 ## Battery behavior
 
 - **Idle is near-zero** (measured numbers below): the download worker

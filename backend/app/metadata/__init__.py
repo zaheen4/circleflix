@@ -9,7 +9,7 @@ from app.metadata.matcher import (
     find_candidates,
 )
 from app.metadata.tmdb import tmdb_image_url, tmdb_search
-from app.metadata.tvmaze import tvmaze_episodes, tvmaze_search
+from app.metadata.tvmaze import tvmaze_episodes, tvmaze_search, tvmaze_show
 
 __all__ = [
     "EpisodeMeta",
@@ -22,4 +22,5 @@ __all__ = [
     "tmdb_search",
     "tvmaze_episodes",
     "tvmaze_search",
+    "tvmaze_show",
 ]

@@ -22,6 +22,7 @@ Endpoints that call async collaborators (resolve / find_candidates /
 apply_metadata / tvmaze_episodes) are ``async def`` and ``await`` them.
 """
 
+import asyncio
 import ipaddress
 import logging
 import re
@@ -38,7 +39,7 @@ from sqlalchemy import exists, func
 from sqlalchemy.orm import Session
 
 from app.api.sources import build_preview, derive_identity as _derive_identity
-from app.db import get_session
+from app.db import get_session, get_session_factory
 from app.metadata.matcher import (
     MetadataCandidate,
     MetadataUnavailable,
@@ -46,8 +47,8 @@ from app.metadata.matcher import (
     download_episode_thumb,
     find_candidates,
 )
-from app.metadata.tvmaze import tvmaze_episodes
-from app.downloads.worker import dest_path_for
+from app.metadata.tvmaze import tvmaze_episodes, tvmaze_show
+from app.downloads.worker import battery_is_low, dest_path_for, read_battery
 from app.models import (
     DownloadJob,
     DownloadJobStatus,
@@ -58,7 +59,10 @@ from app.models import (
     Title,
     TitleKind,
 )
-from app.scraper.posts import ensure_circleftp_poster
+from app.scraper.posts import (
+    ensure_circleftp_poster,
+    ensure_poster_from_posts_search,
+)
 from app.scraper.resolver import (
     SourceFolder,
     UnresolvableSourceError,
@@ -69,12 +73,14 @@ from app.schemas import (
     AddTitleRequest,
     ContinueWatchingOut,
     DeleteTitleOut,
+    EnrichOut,
     EpisodeOut,
     EpisodePatchRequest,
     HomeOut,
     LibraryStatsOut,
     MatchRequest,
     MetadataCandidateOut,
+    PosterFallbackOut,
     ProgressRequest,
     SeasonOut,
     SeasonWatchedOut,
@@ -82,9 +88,16 @@ from app.schemas import (
     TitleDetailOut,
     TitleOut,
     WatchedRequest,
+    _coerce_genres,
 )
 
 POSTERS_DIR = PROJECT_ROOT / "data" / "posters"
+
+# Episode-still downloads during enrichment run bounded-parallel (one
+# shared client, at most this many in flight) inside the add/match
+# request — never fire-and-forget deferred, so the response still
+# returns with thumbs attempted.
+_THUMB_DOWNLOAD_CONCURRENCY = 4
 
 router = APIRouter(tags=["library"])
 
@@ -122,6 +135,62 @@ def _get_episode(session: Session, episode_id: int) -> Episode:
     return episode
 
 
+_TITLE_OUT_FIELD_NAMES = (
+    "id",
+    "kind",
+    "name",
+    "year",
+    "synopsis",
+    "genres",
+    "rating",
+    "poster_relpath",
+    "backdrop_relpath",
+    "tvmaze_id",
+    "tmdb_id",
+    "source_url",
+    "created_at",
+)
+
+
+def _kind_text(title) -> str:
+    kind = getattr(title, "kind", None)
+    return str(getattr(kind, "value", kind) or "").strip().lower()
+
+
+def _has_runtime_episode(session: Session, title_id: int) -> bool:
+    return (
+        session.query(Episode.id)
+        .filter(
+            Episode.title_id == title_id,
+            Episode.runtime_seconds.isnot(None),
+        )
+        .first()
+        is not None
+    )
+
+
+def _metadata_complete_for(title, has_runtime: bool) -> bool:
+    if not _coerce_genres(getattr(title, "genres", None)):
+        return False
+    return _kind_text(title) == "movie" or bool(has_runtime)
+
+
+def _is_metadata_complete(session: Session, title: Title) -> bool:
+    if not _coerce_genres(getattr(title, "genres", None)):
+        return False
+    if _kind_text(title) == "movie":
+        return True
+    return _has_runtime_episode(session, title.id)
+
+
+def _title_out(title: Title, *, complete: bool) -> TitleOut:
+    """TitleOut with an explicitly computed ``metadata_complete`` (no
+    per-title episode query / lazy relationship load)."""
+    data = {field: getattr(title, field, None) for field in _TITLE_OUT_FIELD_NAMES}
+    data["metadata_complete"] = bool(complete)
+    return TitleOut.model_validate(data)
+
+
 def _title_detail(session: Session, title: Title) -> TitleDetailOut:
     seasons = (
         session.query(Season)
@@ -139,7 +208,10 @@ def _title_detail(session: Session, title: Title) -> TitleDetailOut:
         .order_by(Source.id)
         .all()
     )
-    base = TitleOut.model_validate(title)
+    has_runtime = any(
+        getattr(episode, "runtime_seconds", None) is not None for episode in episodes
+    )
+    base = _title_out(title, complete=_metadata_complete_for(title, has_runtime))
     return TitleDetailOut(
         **base.model_dump(),
         seasons=[SeasonOut.model_validate(s) for s in seasons],
@@ -182,6 +254,7 @@ async def _enrich_episodes_with_tvmaze(
     client=None,
     posters_dir: Path | None = None,
     project_root: Path | None = None,
+    thumb_guard=None,
 ) -> None:
     """Fill Episode name/airdate/runtime/still from TVmaze.
 
@@ -192,7 +265,14 @@ async def _enrich_episodes_with_tvmaze(
     ``posters_dir`` / ``project_root`` are injectable for offline tests;
     production calls pass none of them. Stills land at
     ``data/posters/ep-<tvmaze-episode-id>.jpg`` and are not re-downloaded
-    when the episode already points at that file.
+    when the episode already points at that file. ``thumb_guard`` (lazy
+    enrichment only) is consulted before the still batch: when it returns
+    True the stills are skipped but runtime/name changes still commit.
+    Pending stills are
+    collected first, then downloaded bounded-parallel
+    (``asyncio.gather`` + ``Semaphore(4)``) over ONE shared client —
+    created here only when none was injected — still inside this request
+    (no background deferral), with a single commit at the end.
     """
     if not title.tvmaze_id:
         return
@@ -212,6 +292,7 @@ async def _enrich_episodes_with_tvmaze(
     if not lookup:
         return
     changed = False
+    pending_thumbs: list[tuple[Episode, str, object]] = []
     for episode in session.query(Episode).filter_by(title_id=title.id).all():
         meta = lookup.get((episode.season_number, episode.number))
         if meta is None:
@@ -232,18 +313,219 @@ async def _enrich_episodes_with_tvmaze(
             expected_name = f"ep-{external_id}.jpg"
             existing = getattr(episode, "thumb_relpath", None) or ""
             if PurePosixPath(existing).name != expected_name:
-                thumb_relpath = await download_episode_thumb(
-                    image_url,
-                    external_id,
-                    client=client,
-                    posters_dir=posters_dir,
-                    project_root=project_root,
+                pending_thumbs.append((episode, str(image_url), external_id))
+
+    if pending_thumbs and thumb_guard is not None:
+        try:
+            if thumb_guard():
+                logger.info(
+                    "skipping episode still downloads for title %s (guard tripped)",
+                    title.id,
                 )
-                if thumb_relpath is not None:
-                    episode.thumb_relpath = thumb_relpath
-                    changed = True
+                pending_thumbs = []
+        except Exception as exc:  # noqa: BLE001 - a broken guard never blocks
+            logger.warning(
+                "episode still guard failed for title %s: %s", title.id, exc
+            )
+
+    if pending_thumbs:
+        semaphore = asyncio.Semaphore(_THUMB_DOWNLOAD_CONCURRENCY)
+
+        async def _download_one(batch_client, image_url, external_id):
+            async with semaphore:
+                try:
+                    return await download_episode_thumb(
+                        image_url,
+                        external_id,
+                        client=batch_client,
+                        posters_dir=posters_dir,
+                        project_root=project_root,
+                    )
+                except Exception as exc:  # noqa: BLE001 - per-item swallow
+                    logger.warning(
+                        "Episode still download failed for title %s "
+                        "(episode %s): %s",
+                        title.id,
+                        external_id,
+                        exc,
+                    )
+                    return None
+
+        async def _run_batch(batch_client):
+            return await asyncio.gather(
+                *(
+                    _download_one(batch_client, image_url, external_id)
+                    for _episode, image_url, external_id in pending_thumbs
+                )
+            )
+
+        try:
+            if client is not None:
+                # Injected client (async or sync httpx client, per
+                # _download_image's dispatch) is shared as-is.
+                thumb_relpaths = await _run_batch(client)
+            else:
+                import httpx  # lazy, same convention as the metadata clients
+
+                async with httpx.AsyncClient(
+                    timeout=10.0, follow_redirects=True
+                ) as http:
+                    thumb_relpaths = await _run_batch(http)
+        except Exception as exc:  # noqa: BLE001 - stills never fail enrichment
+            logger.warning(
+                "Episode still downloads failed for title %s: %s", title.id, exc
+            )
+            thumb_relpaths = [None] * len(pending_thumbs)
+        for (episode, _image_url, _external_id), thumb_relpath in zip(
+            pending_thumbs, thumb_relpaths
+        ):
+            if thumb_relpath is not None:
+                episode.thumb_relpath = thumb_relpath
+                changed = True
     if changed:
         session.commit()
+
+
+# ------------------------------------------------------- lazy enrichment
+# POST /api/titles/{id}/enrich schedules at most one background run per
+# title (registry below, deduped while the task is pending/running) and
+# at most one run globally (``_enrich_lock``; a different title's task
+# waits on the lock). Guards are checked at POST time (synchronous
+# ``skipped_*`` answers) and again when the runner actually starts (and
+# before its still batch, via ``thumb_guard``): busy downloads (worker
+# not idle — battery-deferred-only still counts idle, matching
+# ``DownloadWorker.is_idle``) or a low discharging battery abort the
+# run silently; the next title open simply re-triggers.
+
+_enrich_tasks: dict[int, "asyncio.Task"] = {}
+_enrich_lock: asyncio.Lock | None = None
+_enrich_lock_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _get_enrich_lock() -> asyncio.Lock:
+    global _enrich_lock, _enrich_lock_loop
+    loop = asyncio.get_running_loop()
+    if _enrich_lock is None or _enrich_lock_loop is not loop:
+        _enrich_lock = asyncio.Lock()
+        _enrich_lock_loop = loop
+    return _enrich_lock
+
+
+def _downloads_busy(worker) -> bool:
+    if worker is None:
+        return False
+    try:
+        return not bool(worker.is_idle)
+    except Exception:  # noqa: BLE001 - unreadable worker state never blocks
+        return False
+
+
+def _battery_low_now(settings=None) -> bool:
+    """True when discharging below the downloads 30% threshold.
+
+    Reuses the downloads battery reader/threshold; respects the
+    ``pause_on_low_battery`` setting just like the download worker.
+    """
+    if settings is not None and not getattr(settings, "pause_on_low_battery", True):
+        return False
+    try:
+        capacity, discharging = read_battery()
+    except Exception:  # noqa: BLE001 - unreadable battery never blocks
+        return False
+    return battery_is_low(capacity, discharging)
+
+
+async def _run_lazy_enrichment(
+    title_id: int,
+    *,
+    worker=None,
+    settings=None,
+) -> str:
+    """Run one lazy enrichment under the global lock; returns the outcome
+    string (internal only — the endpoint already answered). Never raises."""
+    lock = _get_enrich_lock()
+    async with lock:
+        session = None
+        try:
+            session = (
+                get_session_factory(settings)() if settings is not None else get_session_factory()()
+            )
+            title = session.get(Title, title_id)
+            if title is None:
+                logger.info("lazy enrichment: title %s gone, skipping", title_id)
+                return "gone"
+            if not title.tvmaze_id:
+                logger.info("lazy enrichment: title %s has no TVmaze id", title_id)
+                return "no_tvmaze"
+            if _is_metadata_complete(session, title):
+                logger.info("lazy enrichment: title %s already complete", title_id)
+                return "already_complete"
+            if _downloads_busy(worker):
+                logger.info(
+                    "lazy enrichment: downloads busy, skipping title %s", title_id
+                )
+                return "skipped_busy"
+            if _battery_low_now(settings):
+                logger.info(
+                    "lazy enrichment: battery low, skipping title %s", title_id
+                )
+                return "skipped_battery"
+
+            if not _coerce_genres(getattr(title, "genres", None)) or title.rating is None:
+                try:
+                    show = await tvmaze_show(title.tvmaze_id)
+                except Exception as exc:  # noqa: BLE001 - logged, left incomplete
+                    logger.warning(
+                        "lazy enrichment: TVmaze show fetch failed for title %s: %s",
+                        title_id,
+                        exc,
+                    )
+                    show = None
+                if show is not None:
+                    changed = False
+                    show_genres = _coerce_genres(getattr(show, "genres", None))
+                    if show_genres and not _coerce_genres(
+                        getattr(title, "genres", None)
+                    ):
+                        title.genres = show_genres
+                        changed = True
+                    show_rating = getattr(show, "rating", None)
+                    if title.rating is None and show_rating is not None:
+                        title.rating = float(show_rating)
+                        changed = True
+                    if changed:
+                        session.add(title)
+                        session.commit()
+
+            await _enrich_episodes_with_tvmaze(
+                session,
+                title,
+                thumb_guard=lambda: _downloads_busy(worker)
+                or _battery_low_now(settings),
+            )
+            return "done"
+        except Exception as exc:  # noqa: BLE001 - background run never raises
+            logger.warning(
+                "lazy enrichment failed for title %s: %s", title_id, exc, exc_info=True
+            )
+            if session is not None:
+                try:
+                    session.rollback()
+                except Exception:  # noqa: BLE001
+                    pass
+            return "failed"
+        finally:
+            if session is not None:
+                session.close()
+
+
+async def _lazy_enrichment_task(title_id: int, *, worker=None, settings=None) -> None:
+    try:
+        await _run_lazy_enrichment(title_id, worker=worker, settings=settings)
+    finally:
+        current = asyncio.current_task()
+        if _enrich_tasks.get(title_id) is current:
+            _enrich_tasks.pop(title_id, None)
 
 
 # Title-name derivation lives in app.api.sources (derive_identity),
@@ -501,6 +783,16 @@ async def add_title(
     await ensure_circleftp_poster(session, title)
     session.refresh(title)
 
+    # Name-search poster fallback at add time is MOVIES ONLY (best-effort,
+    # swallowed inside the helper): a posterless movie gets one exact-match
+    # posts search via the cached path. TV titles are deliberately not
+    # auto-searched here — they use the explicit poster-fallback endpoint.
+    if not title.poster_relpath and _kind_text(title) == "movie":
+        await ensure_poster_from_posts_search(
+            session, title, posters_dir=POSTERS_DIR
+        )
+        session.refresh(title)
+
     return _title_detail(session, title)
 
 
@@ -518,7 +810,7 @@ def list_titles(
     filter_: str | None = Query(default=None, alias="filter"),
     sort_: str | None = Query(default=None, alias="sort"),
     session: Session = Depends(get_session),
-) -> list[Title]:
+) -> list[TitleOut]:
     """List titles. ``filter``: all|unwatched|downloaded (default all;
     unwatched = zero episodes with watched_at set, downloaded = >=1
     episode with status downloaded). ``sort``: recent|az|year_desc|
@@ -568,7 +860,29 @@ def list_titles(
         )
     else:  # recent — preserved default behaviour
         ordering = (Title.created_at.desc(), Title.id.desc())
-    return query.order_by(*ordering).all()
+    titles = query.order_by(*ordering).all()
+    # metadata_complete without N+1: one DISTINCT runtime-title query for
+    # the whole page (movies with genres are complete by definition).
+    title_ids = [title.id for title in titles]
+    runtime_title_ids: set[int] = set()
+    if title_ids:
+        runtime_title_ids = {
+            row[0]
+            for row in session.query(Episode.title_id)
+            .filter(
+                Episode.title_id.in_(title_ids),
+                Episode.runtime_seconds.isnot(None),
+            )
+            .distinct()
+            .all()
+        }
+    return [
+        _title_out(
+            title,
+            complete=_metadata_complete_for(title, title.id in runtime_title_ids),
+        )
+        for title in titles
+    ]
 
 
 @router.get("/api/titles/{title_id}", response_model=TitleDetailOut)
@@ -755,6 +1069,15 @@ def get_home(session: Session = Depends(get_session)) -> HomeOut:
         .all()
     )
     continue_watching: list[ContinueWatchingOut] = []
+    runtime_title_ids: set[int] = set()
+    if titles:
+        runtime_title_ids = {
+            row[0]
+            for row in session.query(Episode.title_id)
+            .filter(Episode.runtime_seconds.isnot(None))
+            .distinct()
+            .all()
+        }
     for title in titles:
         episodes = sorted(
             session.query(Episode).filter_by(title_id=title.id).all(),
@@ -789,7 +1112,12 @@ def get_home(session: Session = Depends(get_session)) -> HomeOut:
             progress_fraction = None
         continue_watching.append(
             ContinueWatchingOut(
-                title=TitleOut.model_validate(title),
+                title=_title_out(
+                    title,
+                    complete=_metadata_complete_for(
+                        title, title.id in runtime_title_ids
+                    ),
+                ),
                 episode=EpisodeOut.model_validate(next_episode),
                 runtime_seconds=runtime_seconds,
                 progress_fraction=progress_fraction,
@@ -797,7 +1125,13 @@ def get_home(session: Session = Depends(get_session)) -> HomeOut:
         )
     return HomeOut(
         continue_watching=continue_watching,
-        recently_added=[TitleOut.model_validate(t) for t in titles[:10]],
+        recently_added=[
+            _title_out(
+                t,
+                complete=_metadata_complete_for(t, t.id in runtime_title_ids),
+            )
+            for t in titles[:10]
+        ],
     )
 
 
@@ -844,7 +1178,78 @@ async def match_title(
         await _enrich_episodes_with_tvmaze(session, title)
     await ensure_circleftp_poster(session, title)
     session.refresh(title)
+    # Name-search poster fallback on match is user-triggered, so it runs
+    # for BOTH kinds when the poster is still missing (add-time is
+    # movie-only; see add_title). Best-effort/swallowed in the helper.
+    if not title.poster_relpath:
+        await ensure_poster_from_posts_search(
+            session, title, posters_dir=POSTERS_DIR
+        )
+        session.refresh(title)
     return _title_detail(session, title)
+
+
+@router.post(
+    "/api/titles/{title_id}/poster-fallback", response_model=PosterFallbackOut
+)
+async def poster_fallback(
+    title_id: int,
+    session: Session = Depends(get_session),
+) -> PosterFallbackOut:
+    """Exact-match poster lookup via CircleFTP posts name-search.
+
+    Already-set poster -> returned unchanged with ``source_post_id`` null
+    and zero upstream calls. No match / any failure -> nulls with HTTP 200.
+    """
+    title = _get_title(session, title_id)
+    if title.poster_relpath:
+        return PosterFallbackOut(
+            poster_relpath=title.poster_relpath, source_post_id=None
+        )
+    poster_relpath, source_post_id = await ensure_poster_from_posts_search(
+        session, title, posters_dir=POSTERS_DIR
+    )
+    return PosterFallbackOut(
+        poster_relpath=poster_relpath, source_post_id=source_post_id
+    )
+
+
+@router.post("/api/titles/{title_id}/enrich", response_model=EnrichOut, status_code=202)
+async def enrich_title(
+    title_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> EnrichOut:
+    """Schedule lazy TVmaze enrichment for an incomplete matched title.
+
+    Unknown title -> 404; no TVmaze match -> 409. Already complete ->
+    ``already_complete`` (zero upstream calls); a run for this title is
+    already pending/running -> ``already_running``; downloads busy or
+    low battery at POST time -> ``skipped_busy`` / ``skipped_battery``
+    (the runner re-checks both guards when it starts). Otherwise a
+    background task is scheduled -> ``scheduled``.
+    """
+    title = _get_title(session, title_id)
+    if not title.tvmaze_id:
+        raise HTTPException(
+            status_code=409, detail="title has no TVmaze match yet"
+        )
+    if _is_metadata_complete(session, title):
+        return EnrichOut(status="already_complete")
+    existing = _enrich_tasks.get(title_id)
+    if existing is not None and not existing.done():
+        return EnrichOut(status="already_running")
+    worker = getattr(request.app.state, "download_worker", None)
+    settings = _settings_for(request)
+    if _downloads_busy(worker):
+        return EnrichOut(status="skipped_busy")
+    if _battery_low_now(settings):
+        return EnrichOut(status="skipped_battery")
+    task = asyncio.create_task(
+        _lazy_enrichment_task(title_id, worker=worker, settings=settings)
+    )
+    _enrich_tasks[title_id] = task
+    return EnrichOut(status="scheduled")
 
 
 # --------------------------------------------------------------- episode state

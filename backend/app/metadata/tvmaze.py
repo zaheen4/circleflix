@@ -36,6 +36,7 @@ __all__ = [
     "MetadataUnavailable",
     "tvmaze_episodes",
     "tvmaze_search",
+    "tvmaze_show",
 ]
 
 BASE_URL = "https://api.tvmaze.com"
@@ -206,6 +207,33 @@ async def tvmaze_search(
         if candidate is not None:
             candidates.append(candidate)
     return candidates
+
+
+async def tvmaze_show(
+    show_id: int | str,
+    client: httpx.AsyncClient | None = None,
+    retry_delay: float = _DEFAULT_RETRY_DELAY,
+) -> MetadataCandidate | None:
+    """Fetch one show by TVmaze id (``GET /shows/<id>``).
+
+    Returns the candidate (genres/rating/poster parsed like search hits)
+    or ``None`` on 404/unparseable payloads. HTTP/network failures raise
+    :class:`MetadataUnavailable`, same as the other TVmaze fetches.
+    """
+    url = f"{BASE_URL}/shows/{show_id}"
+    async with _client_or_new(client) as http:
+        response = await _get_with_retry(http, url, retry_delay=retry_delay)
+        if response.status_code == 404:
+            return None
+        if response.status_code != 200:
+            raise MetadataUnavailable(
+                f"TVmaze show failed with HTTP {response.status_code} for {url}"
+            )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise MetadataUnavailable("TVmaze show returned invalid JSON") from exc
+    return _candidate_from_show(payload)
 
 
 async def tvmaze_episodes(

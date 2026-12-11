@@ -5,13 +5,14 @@ import {
   Film,
   FolderOpen,
   Gauge,
+  ImageDown,
   Loader2,
   Search,
   Trash2,
   X,
 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
@@ -25,6 +26,8 @@ import {
   titleQueryKey,
   useDeleteTitle,
   useDownloads,
+  useEnrichTitle,
+  usePosterFallback,
   useSetSeasonWatched,
   useTitle,
   useTitles,
@@ -210,7 +213,7 @@ function MatchMetadataSection({ title }: { title: TitleDetailOut }) {
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-text">Match metadata</h2>
+          <h2 className="text-lg font-semibold text-text">Match metadata</h2>
           <p className="text-sm text-muted">
             This title has no TVmaze/TMDB match yet. Skipping is fine — you can
             match it later.
@@ -345,7 +348,7 @@ function RemoveTitleButton({ title }: { title: TitleDetailOut }) {
           setDeleteError(null);
           setConfirmOpen(true);
         }}
-        className="ml-auto inline-flex shrink-0 items-center gap-2 rounded-md border border-danger/60 px-3 py-2 text-sm font-medium text-danger transition duration-200 ease-out hover:bg-danger/10 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0"
+        className="order-last inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-md border border-danger/60 px-3 py-2 text-sm font-medium text-danger transition duration-200 ease-out hover:bg-danger/10 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 sm:order-none sm:ml-auto sm:w-auto sm:justify-start"
       >
         <Trash2 aria-hidden="true" className="size-4" />
         Remove
@@ -558,6 +561,9 @@ export function TitlePage() {
   const { data, isPending, isError, error, refetch } = useTitle(titleId);
   const allTitles = useTitles();
   const setSeasonWatched = useSetSeasonWatched();
+  const posterFallback = usePosterFallback();
+  const enrichTitle = useEnrichTitle();
+  const queryClient = useQueryClient();
   const toast = useToast();
 
   const requestedSeason = searchParams.get("season");
@@ -591,6 +597,56 @@ export function TitlePage() {
       return () => window.clearTimeout(timer);
     }
   }, [highlightedEpisodeId, data]);
+
+  // Taste Task 4b: lazy enrichment, exactly once per mount per title.
+  // Ref guard absorbs StrictMode's double effect; the backend also
+  // dedupes ("already_running"). Only "scheduled" earns a single
+  // one-shot refetch after 15s (no polling); every other outcome and
+  // every error (409 no-match, network, ...) is silent — the next
+  // mount retries naturally. `metadata_complete === false` (not `!`)
+  // so stale-cached payloads predating the field never fire it.
+  const enrichAttemptedFor = useRef<number | null>(null);
+  const enrichRefetchTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!data || data.metadata_complete !== false || data.tvmaze_id == null) {
+      return;
+    }
+    if (enrichAttemptedFor.current === data.id) return;
+    enrichAttemptedFor.current = data.id;
+    const titleIdForEnrich = data.id;
+    enrichTitle.mutate(titleIdForEnrich, {
+      onSuccess: (result) => {
+        if (result.status !== "scheduled" && result.status !== "already_running")
+          return;
+        if (enrichRefetchTimer.current != null) {
+          window.clearTimeout(enrichRefetchTimer.current);
+        }
+        enrichRefetchTimer.current = window.setTimeout(() => {
+          enrichRefetchTimer.current = null;
+          void queryClient.invalidateQueries({
+            queryKey: titleQueryKey(titleIdForEnrich),
+          });
+        }, 15_000);
+      },
+      onError: () => {
+        // Silent by design: enrichment is best-effort background polish.
+      },
+    });
+    // Fire once per mount per title; the ref guard is the real gate, so
+    // the data fields (not the unstable mutation object) are the deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, queryClient]);
+
+  // Cancel the pending one-shot refetch on unmount or title change.
+  useEffect(() => {
+    return () => {
+      if (enrichRefetchTimer.current != null) {
+        window.clearTimeout(enrichRefetchTimer.current);
+        enrichRefetchTimer.current = null;
+      }
+    };
+  }, [titleId]);
 
   const seasons = useMemo(() => {
     if (!data) return [] as number[];
@@ -658,7 +714,7 @@ export function TitlePage() {
   const allDownloadable = matchedEpisodes.filter(isDownloadable);
   const seasonSize = summarizeSizes(seasonDownloadable.map((e) => e.size_bytes));
   const missingSize = summarizeSizes(allDownloadable.map((e) => e.size_bytes));
-  const backdrop = backdropUrl(data) ?? posterUrl(data);
+  const backdrop = backdropUrl(data);
   const needsMatch = data.tvmaze_id == null && data.tmdb_id == null;
   const sourceLine = [
     ...new Set(
@@ -668,7 +724,10 @@ export function TitlePage() {
     ),
   ].join(" · ");
   const seasonCount = seasons.length;
-  const seasonButtonLabel = `Download season ${activeSeason} · ${seasonSize.label}`;
+  const seasonButtonLabel =
+    data.kind === "movie"
+      ? `Download movie · ${seasonSize.label}`
+      : `Download season ${activeSeason} · ${seasonSize.label}`;
   const missingButtonLabel = `Download missing · ${allDownloadable.length} ${
     allDownloadable.length === 1 ? "ep" : "eps"
   } · ${missingSize.label}`;
@@ -756,18 +815,40 @@ export function TitlePage() {
     );
   };
 
+  const handleFetchPoster = () => {
+    posterFallback.mutate(data.id, {
+      onSuccess: (result) => {
+        if (result.poster_relpath) {
+          toast.success("Poster fetched from CircleFTP");
+        } else {
+          toast.error("No poster found on CircleFTP for this title.");
+        }
+      },
+      onError: (err) =>
+        toast.error(
+          err instanceof ApiError
+            ? err.detail
+            : err instanceof Error
+              ? err.message
+              : "Could not fetch a poster from CircleFTP.",
+        ),
+    });
+  };
+
   return (
     <section className="space-y-6">
       {/* Hero */}
       <div className="relative overflow-hidden rounded-xl border border-border bg-surface">
         {backdrop ? (
-          <img
-            src={backdrop}
-            alt=""
-            className="absolute inset-0 h-full w-full object-cover opacity-40"
-          />
+          <>
+            <img
+              src={backdrop}
+              alt=""
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+            <div className="absolute inset-0 bg-bg/70 sm:bg-bg/60" aria-hidden="true" />
+          </>
         ) : null}
-        <div className="absolute inset-0 bg-bg/70 sm:bg-bg/60" aria-hidden="true" />
         <div className="relative flex gap-5 p-5 sm:p-6">
           <div className="hidden w-32 shrink-0 overflow-hidden rounded-md sm:block lg:w-36">
             <div className="aspect-[2/3] w-full">
@@ -786,13 +867,11 @@ export function TitlePage() {
               <p className="max-w-2xl text-sm text-text/90">{data.synopsis}</p>
             ) : null}
             <p className="text-sm text-muted">
-              {matchedEpisodes.length}{" "}
-              {matchedEpisodes.length === 1 ? "episode" : "episodes"}
               {data.kind === "tv"
-                ? ` · ${seasonCount} ${seasonCount === 1 ? "season" : "seasons"}`
+                ? `${matchedEpisodes.length} ${matchedEpisodes.length === 1 ? "episode" : "episodes"} · ${seasonCount} ${seasonCount === 1 ? "season" : "seasons"}`
                 : ""}
               {unmatchedEpisodes.length > 0
-                ? ` · ${unmatchedEpisodes.length} unmatched`
+                ? `${data.kind === "tv" ? " · " : ""}${unmatchedEpisodes.length} unmatched`
                 : ""}
             </p>
             {sourceLine ? (
@@ -808,11 +887,12 @@ export function TitlePage() {
 
       {/* Header actions */}
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           <DownloadButton
             label={seasonButtonLabel}
             episodeIds={seasonDownloadable.map((e) => e.id)}
             disabled={seasonDownloadable.length === 0}
+            className="w-full justify-center sm:w-auto"
             variant="primary"
             onError={(detail) => {
               setActionMessage(null);
@@ -824,6 +904,7 @@ export function TitlePage() {
             label={missingButtonLabel}
             episodeIds={allDownloadable.map((e) => e.id)}
             disabled={allDownloadable.length === 0}
+            className="w-full justify-center sm:w-auto"
             onError={(detail) => {
               setActionMessage(null);
               setActionError(detail);
@@ -836,15 +917,39 @@ export function TitlePage() {
               seasonEpisodes.length === 0 || setSeasonWatched.isPending
             }
             onClick={() => markSeasonWatched()}
-            className="inline-flex items-center gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm font-medium text-text transition duration-200 ease-out hover:bg-surface active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm font-medium text-text transition duration-200 ease-out hover:bg-surface active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
           >
-            <Check aria-hidden="true" className="size-4" />
+            <Check aria-hidden="true" className="size-4 shrink-0" />
             {setSeasonWatched.isPending
               ? "Updating watched..."
-              : allSeasonWatched
-                ? `Mark season ${activeSeason} unwatched`
-                : `Mark season ${activeSeason} watched`}
+              : data.kind === "movie"
+                ? allSeasonWatched
+                  ? "Mark unwatched"
+                  : "Mark watched"
+                : allSeasonWatched
+                  ? `Mark season ${activeSeason} unwatched`
+                  : `Mark season ${activeSeason} watched`}
           </button>
+          {!data.poster_relpath ? (
+            <button
+              type="button"
+              disabled={posterFallback.isPending}
+              onClick={handleFetchPoster}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm font-medium text-text transition duration-200 ease-out hover:bg-surface active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+            >
+              {posterFallback.isPending ? (
+                <Loader2
+                  aria-hidden="true"
+                  className="size-4 shrink-0 animate-spin"
+                />
+              ) : (
+                <ImageDown aria-hidden="true" className="size-4 shrink-0" />
+              )}
+              {posterFallback.isPending
+                ? "Fetching poster…"
+                : "Fetch poster from CircleFTP"}
+            </button>
+          ) : null}
           <RemoveTitleButton title={data} />
         </div>
         <p className="flex items-center gap-2 text-xs text-muted">
@@ -860,7 +965,7 @@ export function TitlePage() {
         ) : null}
       </div>
 
-      {upNextEpisode ? (
+      {data.kind === "tv" && upNextEpisode ? (
         <UpNextCard
           key={upNextEpisode.id}
           title={data}

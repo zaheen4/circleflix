@@ -485,3 +485,236 @@ def test_migration_adds_columns_to_legacy_db_idempotently(tmp_path):
         assert title_cols2 == title_cols
     finally:
         reset_engine()
+
+
+# ------------------------------------------- bounded-concurrency still downloads
+# Fix round: enrichment must not download stills strictly sequentially (one
+# fresh AsyncClient, one episode at a time) inside the add/match request.
+# Bounded to 4 concurrent downloads over ONE shared client; semantics
+# (runtime fill, skip-known-thumb, per-item failure swallow, single commit)
+# unchanged, and still synchronous within the request (no fire-and-forget).
+
+
+class _RecordingThumbTransport(httpx.AsyncBaseTransport):
+    """Async transport recording peak in-flight requests."""
+
+    def __init__(self, fail_urls=()):
+        self.in_flight = 0
+        self.max_in_flight = 0
+        self.urls: list[str] = []
+        self.fail_urls = set(fail_urls)
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        self.urls.append(url)
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        try:
+            await asyncio.sleep(0.05)
+            if url in self.fail_urls:
+                return httpx.Response(
+                    500, content=b"boom", request=request
+                )
+            return httpx.Response(
+                200,
+                content=b"fake-still:" + url.encode(),
+                headers={"content-type": "image/jpeg"},
+                request=request,
+            )
+        finally:
+            self.in_flight -= 1
+
+
+def _seed_many_episodes(session, count, *, preset_thumb_number=None):
+    title = Title(kind=TitleKind.TV, name="Mr. Robot", year=2015, tvmaze_id=1871)
+    session.add(title)
+    session.flush()
+    for number in range(1, count + 1):
+        thumb = (
+            f"data/posters/ep-{900 + number}.jpg"
+            if number == preset_thumb_number
+            else None
+        )
+        session.add(
+            Episode(
+                title_id=title.id,
+                season_number=1,
+                number=number,
+                name=f"file{number}",
+                thumb_relpath=thumb,
+            )
+        )
+    session.commit()
+    return title
+
+
+def _many_metas(count, *, base_id=600):
+    return [
+        EpisodeMeta(
+            season=1,
+            number=number,
+            name=f"eps{number}",
+            airdate="2015-06-24",
+            runtime_seconds=number * 60,
+            image_url=f"https://static.tvmaze.com/img/still-{number}.jpg",
+            external_id=base_id + number,
+        )
+        for number in range(1, count + 1)
+    ]
+
+
+def test_enrichment_thumb_downloads_bounded_concurrency(tmp_path, monkeypatch):
+    from app.api import library as library_api
+
+    session = _make_session(tmp_path)
+    try:
+        # 12 episodes need thumbs; #13 already points at its ep-<id>.jpg
+        # and must be skipped (no request for its still).
+        title = _seed_many_episodes(session, 13, preset_thumb_number=13)
+        metas = _many_metas(13, base_id=600)
+        metas[12] = EpisodeMeta(
+            season=1,
+            number=13,
+            name="eps13",
+            airdate="2015-06-24",
+            runtime_seconds=13 * 60,
+            image_url="https://static.tvmaze.com/img/still-13.jpg",
+            external_id=913,
+        )
+
+        async def fake_episodes(show_id, client=None, **kwargs):
+            return metas
+
+        monkeypatch.setattr(library_api, "tvmaze_episodes", fake_episodes)
+        transport = _RecordingThumbTransport()
+
+        async def run():
+            async with httpx.AsyncClient(transport=transport) as client:
+                await library_api._enrich_episodes_with_tvmaze(
+                    session,
+                    title,
+                    client=client,
+                    posters_dir=tmp_path / "data" / "posters",
+                    project_root=tmp_path,
+                )
+
+        asyncio.run(run())
+
+        assert transport.max_in_flight <= 4, transport.max_in_flight
+        assert transport.max_in_flight >= 2, transport.max_in_flight  # parallel
+        assert len(transport.urls) == 12
+        assert "https://static.tvmaze.com/img/still-13.jpg" not in transport.urls
+
+        session.expire_all()
+        eps = {
+            e.number: e
+            for e in session.query(Episode).filter_by(title_id=title.id).all()
+        }
+        for number in range(1, 13):
+            assert eps[number].runtime_seconds == number * 60
+            expected = f"data/posters/ep-{600 + number}.jpg"
+            assert eps[number].thumb_relpath == expected
+            assert (tmp_path / expected).is_file()
+        # Pre-known thumb untouched (still runtime-enriched).
+        assert eps[13].thumb_relpath == "data/posters/ep-913.jpg"
+        assert eps[13].runtime_seconds == 13 * 60
+    finally:
+        session.close()
+        reset_engine()
+
+
+def test_enrichment_thumb_downloads_share_one_client(tmp_path, monkeypatch):
+    from app.api import library as library_api
+
+    session = _make_session(tmp_path)
+    try:
+        title = _seed_many_episodes(session, 8)
+        metas = _many_metas(8, base_id=800)
+
+        async def fake_episodes(show_id, client=None, **kwargs):
+            return metas
+
+        monkeypatch.setattr(library_api, "tvmaze_episodes", fake_episodes)
+        transport = _RecordingThumbTransport()
+        real_async_client = httpx.AsyncClient
+        created: list[int] = []
+
+        def factory(*args, **kwargs):
+            created.append(1)
+            kwargs.setdefault("transport", transport)
+            return real_async_client(*args, **kwargs)
+
+        monkeypatch.setattr(httpx, "AsyncClient", factory)
+        # No injected client: enrichment must create exactly ONE client for
+        # the whole batch (not one fresh client per download).
+        asyncio.run(
+            library_api._enrich_episodes_with_tvmaze(
+                session,
+                title,
+                posters_dir=tmp_path / "data" / "posters",
+                project_root=tmp_path,
+            )
+        )
+
+        assert len(created) == 1, created
+        assert transport.max_in_flight <= 4, transport.max_in_flight
+        assert transport.max_in_flight >= 2, transport.max_in_flight
+        assert len(transport.urls) == 8
+
+        session.expire_all()
+        eps = {
+            e.number: e
+            for e in session.query(Episode).filter_by(title_id=title.id).all()
+        }
+        for number in range(1, 9):
+            assert eps[number].thumb_relpath == f"data/posters/ep-{800 + number}.jpg"
+    finally:
+        session.close()
+        reset_engine()
+
+
+def test_enrichment_thumb_failure_injection_keeps_runtime_and_other_thumbs(
+    tmp_path, monkeypatch
+):
+    from app.api import library as library_api
+
+    session = _make_session(tmp_path)
+    try:
+        title = _seed_many_episodes(session, 8)
+        metas = _many_metas(8, base_id=700)
+        fail_url = "https://static.tvmaze.com/img/still-3.jpg"
+
+        async def fake_episodes(show_id, client=None, **kwargs):
+            return metas
+
+        monkeypatch.setattr(library_api, "tvmaze_episodes", fake_episodes)
+        transport = _RecordingThumbTransport(fail_urls={fail_url})
+
+        async def run():
+            async with httpx.AsyncClient(transport=transport) as client:
+                await library_api._enrich_episodes_with_tvmaze(
+                    session,
+                    title,
+                    client=client,
+                    posters_dir=tmp_path / "data" / "posters",
+                    project_root=tmp_path,
+                )
+
+        asyncio.run(run())  # one failed still must not fail enrichment
+
+        assert transport.max_in_flight <= 4, transport.max_in_flight
+        session.expire_all()
+        eps = {
+            e.number: e
+            for e in session.query(Episode).filter_by(title_id=title.id).all()
+        }
+        # Failed item: runtime filled regardless, thumb stays None, no file.
+        assert eps[3].runtime_seconds == 180
+        assert eps[3].thumb_relpath is None
+        assert not (tmp_path / "data" / "posters" / "ep-703.jpg").exists()
+        for number in (1, 2, 4, 5, 6, 7, 8):
+            assert eps[number].runtime_seconds == number * 60
+            assert eps[number].thumb_relpath == f"data/posters/ep-{700 + number}.jpg"
+    finally:
+        session.close()
+        reset_engine()

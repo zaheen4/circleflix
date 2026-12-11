@@ -24,12 +24,13 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import urlencode
+from urllib.parse import unquote, urlencode, urlsplit
 
 if TYPE_CHECKING:
     import httpx
 
 from app.config import PROJECT_ROOT
+from app.metadata.matcher import normalize_name
 from app.scraper.resolver import (
     _client_or_new,
     get_with_guarded_redirects,
@@ -47,6 +48,8 @@ __all__ = [
     "fetch_post_detail",
     "fetch_poster_bytes",
     "ensure_circleftp_poster",
+    "ensure_poster_from_posts_search",
+    "find_exact_post_match",
     "valid_image_filename",
 ]
 
@@ -306,3 +309,186 @@ async def ensure_circleftp_poster(
         except Exception:  # noqa: BLE001
             pass
         return None
+
+
+_TV_POST_TYPES = {"series"}
+_MOVIE_POST_TYPES = {"singleVideo", "multiFile", "multiVideo"}
+
+
+def _title_kind_text(title) -> str:
+    kind = getattr(title, "kind", None)
+    return str(getattr(kind, "value", kind) or "").strip().lower()
+
+
+def _result_year_matches(result_year, year) -> bool:
+    if year is None:
+        return True
+    text = "" if result_year is None else str(result_year).strip()
+    year_text = str(year)
+    return (
+        text == year_text
+        or text.startswith(f"{year_text}-")
+        or text.startswith(f"{year_text} ")
+    )
+
+
+def find_exact_post_match(title, results) -> "PostSummary | None":
+    """First search result exactly matching ``title``, or ``None``.
+
+    Exact means: normalized name (matcher normalization) equal, year
+    compatible (title year unknown, or result year equals it / starts
+    with ``<year>-`` / ``<year> ``), and post type compatible with the
+    title kind (tv -> ``series``; movie -> ``singleVideo`` /
+    ``multiFile`` / ``multiVideo``).
+    """
+    target = normalize_name(getattr(title, "name", None))
+    if not target:
+        return None
+    kind = _title_kind_text(title)
+    if kind == "tv":
+        allowed_types = _TV_POST_TYPES
+    elif kind == "movie":
+        allowed_types = _MOVIE_POST_TYPES
+    else:
+        return None
+    year = getattr(title, "year", None)
+    for result in results or []:
+        if normalize_name(getattr(result, "name", None)) != target:
+            continue
+        if not _result_year_matches(getattr(result, "year", None), year):
+            continue
+        if str(getattr(result, "type", "") or "").strip() not in allowed_types:
+            continue
+        return result
+    return None
+
+
+def _valid_filename_from_url(image_url) -> str | None:
+    """Validated basename from an uploads URL (traversal segments rejected)."""
+    if not isinstance(image_url, str) or not image_url.strip():
+        return None
+    try:
+        split = urlsplit(image_url.strip())
+    except ValueError:
+        return None
+    parts = split.path.split("/")
+    if any(part in (".", "..") for part in parts):
+        return None
+    if not parts:
+        return None
+    return valid_image_filename(unquote(parts[-1]))
+
+
+async def _poster_filename_for_summary(summary, client=None) -> str | None:
+    """Image filename for a search hit: validated summary fields first,
+    then the post-detail ``image`` field. ``None`` when none is valid."""
+    direct = valid_image_filename(getattr(summary, "image_filename", None))
+    if direct is not None:
+        return direct
+    from_url = _valid_filename_from_url(getattr(summary, "image_url", None))
+    if from_url is not None:
+        return from_url
+    try:
+        payload = await fetch_post_detail(getattr(summary, "post_id"), client=client)
+    except Exception as exc:  # noqa: BLE001 - detail fetch is best-effort
+        logger.warning(
+            "CircleFTP post detail fetch failed for poster fallback (post %s): %s",
+            getattr(summary, "post_id", None),
+            exc,
+        )
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return valid_image_filename(payload.get("image"))
+
+
+async def ensure_poster_from_posts_search(
+    session,
+    title,
+    client: "httpx.AsyncClient | None" = None,
+    posters_dir: "Path | None" = None,
+) -> tuple[str | None, int | None]:
+    """Name-search poster fallback for a title with no poster yet.
+
+    Searches via the cached :func:`search_posts` path, picks the first
+    exact match (:func:`find_exact_post_match`), downloads its image via
+    :func:`fetch_poster_bytes`, and writes it atomically to
+    ``data/posters/circleftp-<post_id>.jpg``. On success sets
+    ``title.poster_relpath`` and commits. Every failure is swallowed and
+    logged (returns ``(None, None)``) — this must never fail add/match.
+    Returns ``(poster_relpath, source_post_id)``; an already-set poster
+    returns ``(existing_relpath, None)`` with zero upstream calls.
+    """
+    if getattr(title, "poster_relpath", None):
+        return title.poster_relpath, None
+    try:
+        query = f"{getattr(title, 'name', '')} {getattr(title, 'year', None) or ''}"
+        results = await search_posts(query, client=client)
+    except Exception as exc:  # noqa: BLE001 - fallback must never fail callers
+        logger.warning(
+            "CircleFTP poster name-search failed for title %s: %s",
+            getattr(title, "id", None),
+            exc,
+        )
+        return None, None
+    match = find_exact_post_match(title, results)
+    if match is None:
+        return None, None
+    post_id = getattr(match, "post_id", None)
+    tmp_path: Path | None = None
+    try:
+        image = await _poster_filename_for_summary(match, client=client)
+        if image is None:
+            logger.warning(
+                "CircleFTP poster fallback: no valid image for post %s (title %s)",
+                post_id,
+                getattr(title, "id", None),
+            )
+            return None, None
+        data = await fetch_poster_bytes(image, client=client)
+        if data is None:
+            return None, None
+        dest_dir = Path(posters_dir) if posters_dir is not None else POSTERS_DIR
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / f"circleftp-{post_id}.jpg"
+        tmp_path = dest_dir / f".circleftp-{post_id}.jpg.tmp"
+        tmp_path.write_bytes(data)
+        tmp_path.replace(dest)
+        tmp_path = None
+    except Exception as exc:  # noqa: BLE001 - never fail add/match
+        logger.warning(
+            "CircleFTP poster fallback failed for title %s (post %s): %s",
+            getattr(title, "id", None),
+            post_id,
+            exc,
+        )
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        try:
+            session.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        return None, None
+    title.poster_relpath = f"data/posters/circleftp-{post_id}.jpg"
+    try:
+        session.add(title)
+        session.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "CircleFTP poster fallback commit failed for title %s: %s",
+            getattr(title, "id", None),
+            exc,
+        )
+        try:
+            session.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        return None, None
+    try:
+        source_post_id = int(post_id)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        source_post_id = None
+    return title.poster_relpath, source_post_id

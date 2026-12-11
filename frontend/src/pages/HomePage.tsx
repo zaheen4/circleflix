@@ -21,7 +21,6 @@ import {
   episodeDisplayName,
   formatBytes,
   formatResumeAt,
-  posterUrl,
 } from "../lib/format";
 
 type KindFilter = "all" | TitleKind;
@@ -123,7 +122,7 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
   const episodeLine = code
     ? `${code} · ${episodeDisplayName(ep)}`
     : episodeDisplayName(ep);
-  const cover = backdropUrl(entry.title) ?? posterUrl(entry.title);
+  const cover = backdropUrl(entry.title);
   // Additive Task 2 payload fields; absent on the pre-integration server.
   const fraction = entry.progress_fraction ?? null;
   const clampedFraction =
@@ -134,29 +133,31 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
   const { opening, openError, handleOpen } = useOpenEpisode(entry);
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-border bg-surface">
+    <div className="group relative overflow-hidden rounded-xl border border-border bg-surface">
       {cover ? (
-        <img
-          src={cover}
-          alt=""
-          className="absolute inset-0 h-full w-full object-cover"
-        />
+        <>
+          <img
+            src={cover}
+            alt=""
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+          <div className="absolute inset-0 bg-black/55" aria-hidden="true" />
+        </>
       ) : null}
-      <div className="absolute inset-0 bg-black/55" aria-hidden="true" />
-      <div className="relative flex items-center gap-5 p-5 sm:p-6">
+      <Link
+        to={href}
+        aria-label={`View ${entry.title.name}`}
+        className="absolute inset-0 z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+      />
+      <div className="pointer-events-none relative z-20 flex items-center gap-5 p-5 sm:p-6">
         <div className="hidden w-28 shrink-0 overflow-hidden rounded-md sm:block lg:w-32">
           <div className="aspect-[2/3] w-full">
             <PosterArtwork title={entry.title} className="h-full w-full" />
           </div>
         </div>
         <div className="min-w-0 flex-1 space-y-2">
-          <p className="truncate text-xl font-semibold text-text sm:text-2xl">
-            <Link
-              to={href}
-              className="hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              {entry.title.name}
-            </Link>
+          <p className="truncate text-3xl font-bold tracking-tight text-text transition-colors group-hover:text-accent sm:text-5xl">
+            {entry.title.name}
           </p>
           <p className="truncate text-sm text-text/90" title={episodeLine}>
             {episodeLine}
@@ -184,7 +185,7 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
               {openError}
             </p>
           ) : null}
-          <div className="pt-1">
+          <div className="pointer-events-auto pt-1">
             {isDownloaded ? (
               <button
                 type="button"
@@ -357,7 +358,7 @@ export function HomePage() {
     <section className="space-y-10">
       {homeData && homeData.continue_watching.length > 0 ? (
         <div className="space-y-4">
-          <h1 className="text-xl font-semibold text-text">Continue watching</h1>
+          <h1 className="text-lg font-semibold text-text">Continue watching</h1>
           <ContinueWatchingBillboard entry={homeData.continue_watching[0]} />
           {homeData.continue_watching.length > 1 ? (
             <ul className="space-y-3">
@@ -370,7 +371,7 @@ export function HomePage() {
       ) : null}
 
       <div className="space-y-4">
-        <h2 className="text-xl font-semibold text-text">Library</h2>
+        <h2 className="text-lg font-semibold text-text">Library</h2>
 
         {stats.data ? (
           <div className="space-y-1.5">

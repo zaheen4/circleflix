@@ -38,6 +38,7 @@ __all__ = [
     "download_episode_thumb",
     "find_candidates",
     "normalize_kind",
+    "normalize_name",
     "parse_year",
     "strip_html",
 ]
@@ -133,6 +134,10 @@ def _normalize_name(name: str | None) -> str:
     if text.startswith("the "):
         text = text[4:]
     return text
+
+
+# Public alias for callers outside candidate dedupe (posts poster matching).
+normalize_name = _normalize_name
 
 
 def _is_duplicate(left: MetadataCandidate, right: MetadataCandidate) -> bool:
