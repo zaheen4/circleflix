@@ -25,6 +25,7 @@ apply_metadata / tvmaze_episodes) are ``async def`` and ``await`` them.
 import asyncio
 import ipaddress
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -35,7 +36,7 @@ from urllib.parse import unquote, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import exists, func
+from sqlalchemy import case, exists, func
 from sqlalchemy.orm import Session
 
 from app.api.sources import build_preview, derive_identity as _derive_identity
@@ -48,6 +49,7 @@ from app.metadata.matcher import (
     find_candidates,
 )
 from app.metadata.tvmaze import tvmaze_episodes, tvmaze_show
+from app.downloads.auto_next import maybe_enqueue_next_episode_async
 from app.downloads.worker import battery_is_low, dest_path_for, read_battery
 from app.models import (
     DownloadJob,
@@ -87,6 +89,7 @@ from app.schemas import (
     SourceOut,
     TitleDetailOut,
     TitleOut,
+    TitlePatchRequest,
     WatchedRequest,
     _coerce_genres,
 )
@@ -148,6 +151,7 @@ _TITLE_OUT_FIELD_NAMES = (
     "tvmaze_id",
     "tmdb_id",
     "source_url",
+    "auto_download_next",
     "created_at",
 )
 
@@ -183,11 +187,77 @@ def _is_metadata_complete(session: Session, title: Title) -> bool:
     return _has_runtime_episode(session, title.id)
 
 
-def _title_out(title: Title, *, complete: bool) -> TitleOut:
-    """TitleOut with an explicitly computed ``metadata_complete`` (no
-    per-title episode query / lazy relationship load)."""
+def _aggregates_from_episodes(episodes) -> dict:
+    """TitleOut aggregates from an already-loaded episode list."""
+    watched_ats = [ep.watched_at for ep in episodes if ep.watched_at is not None]
+    return {
+        "watched_episodes": len(watched_ats),
+        "total_episodes": len(episodes),
+        "downloaded_episodes": sum(
+            1 for ep in episodes if _status_value(ep) == "downloaded"
+        ),
+        "last_watched_at": max(watched_ats) if watched_ats else None,
+        "has_runtime": any(ep.runtime_seconds is not None for ep in episodes),
+    }
+
+
+def _title_aggregates(session: Session, title_ids) -> dict[int, dict]:
+    """TitleOut aggregates for many titles in ONE grouped query (no
+    N+1): counts of total/watched/downloaded episodes, latest
+    watched_at, and whether any episode carries a runtime."""
+    ids = [tid for tid in title_ids if tid is not None]
+    if not ids:
+        return {}
+    watched_case = case((Episode.watched_at.isnot(None), 1), else_=0)
+    downloaded_case = case(
+        (Episode.status == EpisodeStatus.DOWNLOADED, 1), else_=0
+    )
+    runtime_case = case((Episode.runtime_seconds.isnot(None), 1), else_=0)
+    rows = (
+        session.query(
+            Episode.title_id,
+            func.count(Episode.id),
+            func.coalesce(func.sum(watched_case), 0),
+            func.coalesce(func.sum(downloaded_case), 0),
+            func.max(Episode.watched_at),
+            func.coalesce(func.max(runtime_case), 0),
+        )
+        .filter(Episode.title_id.in_(ids))
+        .group_by(Episode.title_id)
+        .all()
+    )
+    aggregates: dict[int, dict] = {}
+    for title_id, total, watched, downloaded, last_watched, has_runtime in rows:
+        aggregates[title_id] = {
+            "watched_episodes": int(watched or 0),
+            "total_episodes": int(total or 0),
+            "downloaded_episodes": int(downloaded or 0),
+            "last_watched_at": last_watched,
+            "has_runtime": bool(has_runtime),
+        }
+    return aggregates
+
+
+_EMPTY_AGGREGATES = {
+    "watched_episodes": 0,
+    "total_episodes": 0,
+    "downloaded_episodes": 0,
+    "last_watched_at": None,
+    "has_runtime": False,
+}
+
+
+def _title_out(title: Title, *, complete: bool, aggregates: dict | None = None) -> TitleOut:
+    """TitleOut with an explicitly computed ``metadata_complete`` and
+    episode aggregates (no per-title episode query / lazy load)."""
     data = {field: getattr(title, field, None) for field in _TITLE_OUT_FIELD_NAMES}
     data["metadata_complete"] = bool(complete)
+    data["auto_download_next"] = bool(data.get("auto_download_next"))
+    agg = aggregates or _EMPTY_AGGREGATES
+    data["watched_episodes"] = int(agg.get("watched_episodes") or 0)
+    data["total_episodes"] = int(agg.get("total_episodes") or 0)
+    data["downloaded_episodes"] = int(agg.get("downloaded_episodes") or 0)
+    data["last_watched_at"] = agg.get("last_watched_at")
     return TitleOut.model_validate(data)
 
 
@@ -208,10 +278,13 @@ def _title_detail(session: Session, title: Title) -> TitleDetailOut:
         .order_by(Source.id)
         .all()
     )
-    has_runtime = any(
-        getattr(episode, "runtime_seconds", None) is not None for episode in episodes
+    aggregates = _aggregates_from_episodes(episodes)
+    has_runtime = aggregates["has_runtime"]
+    base = _title_out(
+        title,
+        complete=_metadata_complete_for(title, has_runtime),
+        aggregates=aggregates,
     )
-    base = _title_out(title, complete=_metadata_complete_for(title, has_runtime))
     return TitleDetailOut(
         **base.model_dump(),
         seasons=[SeasonOut.model_validate(s) for s in seasons],
@@ -861,25 +934,22 @@ def list_titles(
     else:  # recent — preserved default behaviour
         ordering = (Title.created_at.desc(), Title.id.desc())
     titles = query.order_by(*ordering).all()
-    # metadata_complete without N+1: one DISTINCT runtime-title query for
-    # the whole page (movies with genres are complete by definition).
-    title_ids = [title.id for title in titles]
-    runtime_title_ids: set[int] = set()
-    if title_ids:
-        runtime_title_ids = {
-            row[0]
-            for row in session.query(Episode.title_id)
-            .filter(
-                Episode.title_id.in_(title_ids),
-                Episode.runtime_seconds.isnot(None),
-            )
-            .distinct()
-            .all()
-        }
+    # Aggregates + metadata_complete without N+1: ONE grouped episode
+    # query for the whole page (movies with genres are complete by
+    # definition; has_runtime rides along in the same pass).
+    aggregates_by_title = _title_aggregates(session, [t.id for t in titles])
     return [
         _title_out(
             title,
-            complete=_metadata_complete_for(title, title.id in runtime_title_ids),
+            complete=_metadata_complete_for(
+                title,
+                bool(
+                    aggregates_by_title.get(title.id, _EMPTY_AGGREGATES).get(
+                        "has_runtime"
+                    )
+                ),
+            ),
+            aggregates=aggregates_by_title.get(title.id),
         )
         for title in titles
     ]
@@ -888,6 +958,50 @@ def list_titles(
 @router.get("/api/titles/{title_id}", response_model=TitleDetailOut)
 def get_title(title_id: int, session: Session = Depends(get_session)) -> TitleDetailOut:
     return _title_detail(session, _get_title(session, title_id))
+
+
+async def _maybe_enqueue_next_for_title(request: Request, session: Session, title_id: int) -> None:
+    """Keep-next-ready trigger (best-effort): enqueue the next episode
+    for ``title_id`` when its toggle is on. NEVER raises — a failed
+    auto-next attempt is logged and the originating request succeeds."""
+    try:
+        title = session.get(Title, title_id)
+        if title is None:
+            return
+        worker = getattr(request.app.state, "download_worker", None)
+        settings = getattr(request.app.state, "settings", None)
+        await maybe_enqueue_next_episode_async(
+            session, title, worker=worker, settings=settings
+        )
+    except Exception:  # noqa: BLE001 - trigger failures never fail requests
+        logger.warning(
+            "auto-next enqueue failed for title %s", title_id, exc_info=True
+        )
+
+
+@router.patch("/api/titles/{title_id}", response_model=TitleOut)
+async def patch_title(
+    title_id: int,
+    payload: TitlePatchRequest,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> TitleOut:
+    """Minimal title patch: currently only ``auto_download_next``.
+    Enabling the toggle immediately attempts one keep-next-ready
+    enqueue (best-effort; the response is still just the title)."""
+    title = _get_title(session, title_id)
+    title.auto_download_next = bool(payload.auto_download_next)
+    session.commit()
+    session.refresh(title)
+    if payload.auto_download_next:
+        await _maybe_enqueue_next_for_title(request, session, title.id)
+        session.refresh(title)
+    aggregates = _title_aggregates(session, [title.id]).get(title.id)
+    return _title_out(
+        title,
+        complete=_is_metadata_complete(session, title),
+        aggregates=aggregates,
+    )
 
 
 def _settings_for(request: Request):
@@ -924,6 +1038,36 @@ def _unlink_artwork(relpath: str | None) -> None:
             continue
 
 
+def _library_bytes_on_disk(library_root: Path) -> int:
+    """Total ``st_size`` of regular files under ``library_root``.
+
+    Measured from the filesystem, not from DownloadJob rows: rows are
+    deleted by clear-finished while files stay on disk, so a job-derived
+    sum would report 0 for a populated library. A single walk per stats
+    request is acceptable at personal scale; no caching needed.
+    Symlinked directories are not descended (``followlinks=False``) and
+    a file counts only when its resolved path stays inside the library,
+    so a symlink pointing outside contributes nothing. Missing or
+    unreadable entries are skipped.
+    """
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(
+        library_root, followlinks=False
+    ):
+        for name in filenames:
+            candidate = Path(dirpath) / name
+            try:
+                resolved = candidate.resolve()
+                if not resolved.is_relative_to(library_root):
+                    continue
+                if not resolved.is_file():
+                    continue
+                total += resolved.stat().st_size
+            except (OSError, RuntimeError):
+                continue
+    return total
+
+
 @router.get("/api/library/stats", response_model=LibraryStatsOut)
 def get_library_stats(
     request: Request, session: Session = Depends(get_session)
@@ -931,26 +1075,7 @@ def get_library_stats(
     library_path = Path(_settings_for(request).library_path)
     usage = shutil.disk_usage(_existing_ancestor(library_path))
     library_root = library_path.resolve()
-    library_bytes = 0
-    complete_jobs = (
-        session.query(DownloadJob)
-        .filter_by(status=DownloadJobStatus.COMPLETE)
-        .all()
-    )
-    for job in complete_jobs:
-        if not job.dest_path:
-            continue
-        try:
-            dest = Path(job.dest_path).resolve()
-        except OSError:
-            continue
-        if not dest.is_relative_to(library_root):
-            continue
-        try:
-            if dest.is_file():
-                library_bytes += dest.stat().st_size
-        except OSError:
-            continue
+    library_bytes = _library_bytes_on_disk(library_root)
     return LibraryStatsOut(
         library_bytes=library_bytes,
         free_bytes=int(usage.free),
@@ -1069,15 +1194,10 @@ def get_home(session: Session = Depends(get_session)) -> HomeOut:
         .all()
     )
     continue_watching: list[ContinueWatchingOut] = []
-    runtime_title_ids: set[int] = set()
-    if titles:
-        runtime_title_ids = {
-            row[0]
-            for row in session.query(Episode.title_id)
-            .filter(Episode.runtime_seconds.isnot(None))
-            .distinct()
-            .all()
-        }
+    aggregates_by_title = _title_aggregates(session, [t.id for t in titles])
+    runtime_title_ids = {
+        tid for tid, agg in aggregates_by_title.items() if agg.get("has_runtime")
+    }
     for title in titles:
         episodes = sorted(
             session.query(Episode).filter_by(title_id=title.id).all(),
@@ -1117,6 +1237,7 @@ def get_home(session: Session = Depends(get_session)) -> HomeOut:
                     complete=_metadata_complete_for(
                         title, title.id in runtime_title_ids
                     ),
+                    aggregates=aggregates_by_title.get(title.id),
                 ),
                 episode=EpisodeOut.model_validate(next_episode),
                 runtime_seconds=runtime_seconds,
@@ -1129,6 +1250,7 @@ def get_home(session: Session = Depends(get_session)) -> HomeOut:
             _title_out(
                 t,
                 complete=_metadata_complete_for(t, t.id in runtime_title_ids),
+                aggregates=aggregates_by_title.get(t.id),
             )
             for t in titles[:10]
         ],
@@ -1256,9 +1378,10 @@ async def enrich_title(
 
 
 @router.post("/api/episodes/{episode_id}/watched", response_model=EpisodeOut)
-def set_watched(
+async def set_watched(
     episode_id: int,
     payload: WatchedRequest,
+    request: Request,
     session: Session = Depends(get_session),
 ) -> Episode:
     episode = _get_episode(session, episode_id)
@@ -1269,8 +1392,13 @@ def set_watched(
         episode.watched_at = datetime.now(timezone.utc)
     else:
         episode.watched_at = None
+    title_id = episode.title_id
     session.commit()
     session.refresh(episode)
+    if payload.watched:
+        # Keep-next-ready (best-effort; never fails this request).
+        await _maybe_enqueue_next_for_title(request, session, title_id)
+        session.refresh(episode)
     return episode
 
 
@@ -1278,10 +1406,11 @@ def set_watched(
     "/api/titles/{title_id}/seasons/{season}/watched",
     response_model=SeasonWatchedOut,
 )
-def set_season_watched(
+async def set_season_watched(
     title_id: int,
     season: int,
     payload: WatchedRequest,
+    request: Request,
     session: Session = Depends(get_session),
 ) -> SeasonWatchedOut:
     """Bulk watched toggle for one season (status untouched).
@@ -1300,6 +1429,9 @@ def set_season_watched(
     for episode in selected:
         episode.watched_at = now
     session.commit()
+    if payload.watched:
+        # Keep-next-ready runs once after the bulk toggle (best-effort).
+        await _maybe_enqueue_next_for_title(request, session, title_id)
     return SeasonWatchedOut(updated=len(selected), watched=payload.watched)
 
 
@@ -1362,18 +1494,11 @@ def _is_loopback_host(host: str | None) -> bool:
         return host in {"localhost"}
 
 
-@router.post("/api/episodes/{episode_id}/open")
-def open_episode(
-    episode_id: int,
-    request: Request,
-    session: Session = Depends(get_session),
-) -> dict:
-    """Localhost-only playback handoff via ``xdg-open`` (host machine).
+def enforce_open_guards(request: Request) -> None:
+    """Shared localhost-only guards for ``/open`` and ``/play``.
 
-    Disabled in LAN mode, and only loopback/testclient callers are
-    accepted. The path is resolved server-side (latest complete job, else
-    the worker's ``dest_path_for`` layout) — never from user input — and
-    launched with an argv list (no shell).
+    Disabled in LAN mode; only loopback/testclient callers are accepted.
+    Raises the exact 403s the legacy ``/open`` endpoint has always used.
     """
     settings = getattr(request.app.state, "settings", None)
     if settings is not None and getattr(settings, "lan", False):
@@ -1388,8 +1513,11 @@ def open_episode(
             detail="Open is only available from the host machine (localhost)",
         )
 
-    episode = _get_episode(session, episode_id)
 
+def resolve_episode_file(session: Session, episode: Episode, settings=None) -> Path:
+    """Server-side file path for an episode (latest complete job, else the
+    worker's ``dest_path_for`` layout) — never from user input. Raises the
+    same 404s as ``/open``. Shared with ``/play``."""
     job = (
         session.query(DownloadJob)
         .filter_by(episode_id=episode.id, status=DownloadJobStatus.COMPLETE)
@@ -1411,6 +1539,26 @@ def open_episode(
 
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Downloaded file not found on disk")
+    return path
+
+
+@router.post("/api/episodes/{episode_id}/open")
+def open_episode(
+    episode_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    """Localhost-only playback handoff via ``xdg-open`` (host machine).
+
+    Disabled in LAN mode, and only loopback/testclient callers are
+    accepted. The path is resolved server-side (latest complete job, else
+    the worker's ``dest_path_for`` layout) — never from user input — and
+    launched with an argv list (no shell).
+    """
+    enforce_open_guards(request)
+    settings = getattr(request.app.state, "settings", None)
+    episode = _get_episode(session, episode_id)
+    path = resolve_episode_file(session, episode, settings)
 
     try:
         subprocess.Popen(["xdg-open", str(path)])

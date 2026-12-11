@@ -1,20 +1,34 @@
 import {
   Check,
   Clock,
-  Copy,
   Download,
   Film,
+  History,
+  ListVideo,
   Pause,
   Play,
   RotateCcw,
+  X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-
-import { ApiError, api, type EpisodeOut, type TitleKind } from "../api/client";
 import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+
+import { ApiError, type EpisodeOut, type TitleKind } from "../api/client";
+import {
+  playlistPlaySuccessMessage,
+  playSuccessMessage,
   usePauseJob,
+  usePlaybackActive,
+  usePlayEpisode,
+  usePlayPlaylist,
   useResumeJob,
   useRetryJob,
+  useSetProgress,
   useSetWatched,
 } from "../api/hooks";
 import { useLiveJobs } from "../api/liveJobs";
@@ -24,17 +38,13 @@ import {
   episodeDisplayName,
   formatBytes,
   formatDuration,
+  formatResumeAt,
   formatRuntime,
   formatSpeed,
 } from "../lib/format";
 import { Button } from "./Button";
 import { DownloadButton } from "./DownloadButton";
 import { useToast } from "./Toast";
-
-interface OpenResponse {
-  opened: boolean;
-  path: string;
-}
 
 interface EpisodeRowProps {
   episode: EpisodeOut;
@@ -53,6 +63,22 @@ function packedEpisodeSuffix(filename: string | null | undefined): string {
   return ` (${fmt(match[1])}+${fmt(match[2])} combined file)`;
 }
 
+/** Parse a resume position: plain seconds, mm:ss, or h:mm:ss. Null when
+ * invalid (empty, signed/decimal text, wrong field count, seconds >= 60,
+ * or minutes >= 60 in the h:mm:ss form). */
+function parseResumePosition(input: string): number | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  const parts = trimmed.split(":");
+  if (parts.length !== 2 && parts.length !== 3) return null;
+  if (!parts.every((part) => /^\d+$/.test(part))) return null;
+  const values = parts.map(Number);
+  if (values[values.length - 1] >= 60) return null;
+  if (values.length === 3 && values[1] >= 60) return null;
+  return values.reduce((total, value) => total * 60 + value, 0);
+}
+
 export function EpisodeRow({
   episode,
   kind,
@@ -65,8 +91,18 @@ export function EpisodeRow({
   const resumeJob = useResumeJob();
   const retryJob = useRetryJob();
   const toast = useToast();
-  const [openState, setOpenState] = useState<"idle" | "opening" | "opened">("idle");
-  const [openPath, setOpenPath] = useState<string | null>(null);
+  const playEpisode = usePlayEpisode();
+  const playPlaylist = usePlayPlaylist();
+  const setProgress = useSetProgress();
+  const playbackActive = usePlaybackActive();
+  const [resumeOpen, setResumeOpen] = useState(false);
+  const [resumeInput, setResumeInput] = useState("");
+  const [resumeError, setResumeError] = useState<string | null>(null);
+  const resumeDialogRef = useRef<HTMLDialogElement>(null);
+  const resumeTriggerId = `resume-trigger-${episode.id}`;
+  const resumeHeadingId = `resume-heading-${episode.id}`;
+  const resumeDescriptionId = `resume-description-${episode.id}`;
+  const resumeInputId = `resume-position-${episode.id}`;
 
   const thumbSrc = artworkUrl(episode.thumb_relpath);
   const [thumbError, setThumbError] = useState(false);
@@ -81,6 +117,10 @@ export function EpisodeRow({
   const code = kind === "tv" ? episodeCode(episode) : "";
   const label = episodeDisplayName(episode);
   const packedSuffix = packedEpisodeSuffix(episode.filename);
+  const activeSession = playbackActive.data?.session ?? null;
+  const isPlayingThis = activeSession?.episode_id === episode.id;
+  const playingPlayerLabel =
+    activeSession?.player === "vlc" ? "VLC" : activeSession?.player === "mpv" ? "mpv" : null;
 
   const metaParts = [
     episode.quality,
@@ -118,7 +158,10 @@ export function EpisodeRow({
     ].filter((part): part is string => Boolean(part));
     jobMeta = parts.length > 0 ? parts.join(" · ") : "Downloading";
   } else if (isQueuedJob) {
-    jobMeta = "Queued";
+    jobMeta =
+      job && job.queue_position != null && job.queue_position > 0
+        ? `Queued · #${job.queue_position} in queue`
+        : "Queued";
   } else if (isPausedJob) {
     jobMeta = jobPct != null ? `Paused · ${jobPct}%` : "Paused";
   } else if (showRetryJob && job) {
@@ -175,38 +218,97 @@ export function EpisodeRow({
     );
   };
 
-  const handleOpen = async () => {
-    setOpenState("opening");
-    try {
-      const result = await api<OpenResponse>(`/api/episodes/${episode.id}/open`, {
-        method: "POST",
-      });
-      setOpenPath(result.path);
-      setOpenState("opened");
-      try {
-        await navigator.clipboard.writeText(result.path);
-      } catch {
-        // Clipboard may be unavailable; the on-screen path note remains.
-      }
-    } catch (error) {
-      setOpenState("idle");
-      onActionError?.(
-        error instanceof ApiError
-          ? error.detail
-          : error instanceof Error
-            ? error.message
-            : "Could not play this episode.",
-      );
+  const handlePlay = () => {
+    playEpisode.mutate(episode.id, {
+      onSuccess: (result) => toast.success(playSuccessMessage(result)),
+      onError: (error) =>
+        onActionError?.(
+          error instanceof ApiError
+            ? error.detail
+            : error.message || "Could not play this episode.",
+        ),
+    });
+  };
+
+  const handlePlaySeasonFromHere = () => {
+    playPlaylist.mutate(
+      { titleId: episode.title_id, fromEpisodeId: episode.id },
+      {
+        onSuccess: (result) =>
+          toast.success(playlistPlaySuccessMessage(result)),
+        onError: (error) =>
+          onActionError?.(
+            error instanceof ApiError
+              ? error.detail
+              : error.message || "Could not play the season from here.",
+          ),
+      },
+    );
+  };
+
+  // Native resume-marker dialog sync (AddPage modal idiom): showModal()
+  // traps focus and Esc fires cancel -> close; the close handler returns
+  // focus to the marker trigger.
+  useLayoutEffect(() => {
+    const dialog = resumeDialogRef.current;
+    if (!dialog) return;
+    if (resumeOpen) {
+      if (!dialog.open) dialog.showModal();
+      document.getElementById(resumeInputId)?.focus();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [resumeOpen]);
+
+  const closeResumeDialog = () => {
+    if (resumeDialogRef.current?.open) {
+      resumeDialogRef.current.close();
+    } else {
+      setResumeOpen(false);
     }
   };
 
-  const handleCopyPath = async () => {
-    if (!openPath) return;
-    try {
-      await navigator.clipboard.writeText(openPath);
-    } catch {
-      // No clipboard access in this context; path is shown in the note.
+  const openResumeDialog = () => {
+    setResumeInput(
+      episode.progress_seconds > 0
+        ? formatResumeAt(episode.progress_seconds)
+        : "",
+    );
+    setResumeError(null);
+    setResumeOpen(true);
+  };
+
+  const saveResumeProgress = (progressSeconds: number, cleared: boolean) => {
+    setProgress.mutate(
+      { episodeId: episode.id, progressSeconds },
+      {
+        onSuccess: () => {
+          setResumeOpen(false);
+          toast.success(
+            cleared ? "Resume position cleared" : "Resume position saved",
+          );
+        },
+        onError: (error) =>
+          setResumeError(
+            error instanceof ApiError
+              ? error.detail
+              : error.message || "Could not save the resume position.",
+          ),
+      },
+    );
+  };
+
+  const handleSaveResume = (event: FormEvent) => {
+    event.preventDefault();
+    const parsed = parseResumePosition(resumeInput);
+    if (parsed == null) {
+      setResumeError(
+        "Enter a position like 12:30, 1:02:30, or plain seconds (e.g. 750).",
+      );
+      return;
     }
+    setResumeError(null);
+    saveResumeProgress(parsed, parsed === 0);
   };
 
   return (
@@ -308,6 +410,15 @@ export function EpisodeRow({
               {jobMeta}
             </span>
           ) : null}
+          {isPlayingThis && playingPlayerLabel ? (
+            <span className="ml-2 inline-flex items-center gap-1 align-middle text-[11px] text-text">
+              <span
+                aria-hidden="true"
+                className="size-1.5 shrink-0 rounded-full bg-accent animate-pulse motion-reduce:animate-none"
+              />
+              Playing in {playingPlayerLabel}
+            </span>
+          ) : null}
         </p>
         {showJobBar ? (
           <div
@@ -388,29 +499,137 @@ export function EpisodeRow({
         ) : isDownloaded ? (
           <>
             <Button
+              id={resumeTriggerId}
+              variant="ghost"
+              size="sm"
+              onClick={openResumeDialog}
+              aria-label={`Set resume position for ${episodeAriaLabel}`}
+              title="Set resume position"
+              icon={<History aria-hidden="true" className="size-4 shrink-0" />}
+              className="min-w-11 shrink-0 px-2"
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              loading={playPlaylist.isPending}
+              disabled={playPlaylist.isPending}
+              onClick={handlePlaySeasonFromHere}
+              aria-label={`Play season from here starting at ${episodeAriaLabel}`}
+              title="Play season from here"
+              icon={<ListVideo aria-hidden="true" className="size-4 shrink-0" />}
+              className="min-w-11 shrink-0 px-2"
+            />
+            <Button
               variant="primary"
               size="sm"
-              loading={openState === "opening"}
+              loading={playEpisode.isPending}
               icon={
                 <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
               }
-              onClick={() => void handleOpen()}
+              onClick={handlePlay}
               aria-label={`Play ${episodeAriaLabel} in your player`}
               className="shrink-0 whitespace-nowrap"
             >
-              {openState === "opening" ? "Starting…" : "Play"}
+              {playEpisode.isPending ? "Starting…" : "Play"}
             </Button>
-            {openPath ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<Copy aria-hidden="true" className="size-4" />}
-                onClick={() => void handleCopyPath()}
-                aria-label={`Copy file path for ${episodeAriaLabel}`}
-                title={openPath}
-                className="min-w-11 shrink-0"
-              />
-            ) : null}
+            <dialog
+              ref={resumeDialogRef}
+              aria-labelledby={resumeHeadingId}
+              aria-describedby={resumeDescriptionId}
+              onClose={() => {
+                setResumeOpen(false);
+                document.getElementById(resumeTriggerId)?.focus();
+              }}
+              onClick={(event) => {
+                if (event.target === event.currentTarget) closeResumeDialog();
+              }}
+              className="m-auto w-[calc(100vw-2rem)] max-w-md rounded-lg border border-border bg-surface p-0 text-text shadow-2xl backdrop:bg-bg/80"
+            >
+              <form onSubmit={handleSaveResume} className="space-y-4 p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <h3
+                    id={resumeHeadingId}
+                    className="text-base font-semibold text-text"
+                  >
+                    Resume position
+                  </h3>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={closeResumeDialog}
+                    aria-label="Close"
+                    className="min-w-11 px-2"
+                  >
+                    <X aria-hidden="true" className="size-4" />
+                  </Button>
+                </div>
+                <p id={resumeDescriptionId} className="text-sm text-muted">
+                  {episode.progress_seconds > 0
+                    ? `Current progress: ${formatResumeAt(episode.progress_seconds)}. `
+                    : ""}
+                  Enter where playback should resume — mm:ss, h:mm:ss, or
+                  plain seconds.
+                </p>
+                <div className="space-y-1.5">
+                  <label htmlFor={resumeInputId} className="text-xs text-muted">
+                    Resume at
+                  </label>
+                  <input
+                    id={resumeInputId}
+                    type="text"
+                    inputMode="text"
+                    value={resumeInput}
+                    onChange={(event) => {
+                      setResumeInput(event.target.value);
+                      setResumeError(null);
+                    }}
+                    placeholder="12:30, 1:02:30, or 750"
+                    className="min-h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+                  />
+                </div>
+                {resumeError ? (
+                  <p role="alert" className="text-xs text-danger">
+                    {resumeError}
+                  </p>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  {episode.progress_seconds > 0 ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={setProgress.isPending}
+                      onClick={() => {
+                        setResumeError(null);
+                        saveResumeProgress(0, true);
+                      }}
+                      className="shrink-0"
+                    >
+                      Clear
+                    </Button>
+                  ) : null}
+                  <span className="ml-auto flex gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={closeResumeDialog}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      size="sm"
+                      loading={setProgress.isPending}
+                    >
+                      {setProgress.isPending ? "Saving…" : "Save"}
+                    </Button>
+                  </span>
+                </div>
+              </form>
+            </dialog>
           </>
         ) : inProgress ? (
           <Button
@@ -434,12 +653,6 @@ export function EpisodeRow({
           />
         ) : null}
       </div>
-
-      {openState === "opened" && openPath ? (
-        <p className="col-span-full truncate text-xs text-muted" title={openPath}>
-          Playing on the host machine · path copied when clipboard is available
-        </p>
-      ) : null}
     </li>
   );
 }

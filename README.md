@@ -183,6 +183,48 @@ Poster fallback & duplicate awareness:
   also treats trailing-slash / scheme-or-host-case variants of an
   existing `source_url` as duplicates).
 
+## Queue control & automation
+
+The download queue runs itself within the limits you set — your job is
+steering, not babysitting:
+
+- **Pause all / Resume all** (Downloads header) stop and restart the
+  whole queue. The paused state persists across restarts; per-job
+  pause still works too (the next queued job advances into the freed
+  slot, as usual). Aggregate speed shows in the header while anything
+  is downloading.
+- **Queue order & priorities:** queued rows show their `#N in queue`
+  position; the up/down arrows reprioritise them and the scheduler
+  always starts the highest-priority queued job first.
+- **Auto-retry:** transient failures (network errors, HTTP 5xx/429,
+  timeouts) retry automatically up to 3 times with 30s / 2m / 10m
+  backoff — the card shows the attempt count and next-try time.
+  Permanent errors (404 etc.) stay manual via Retry.
+- **Keep next episode ready:** the per-title *Auto-download next
+  episode* switch (title page) keeps one unwatched episode buffered:
+  marking an episode watched, finishing a download, or flipping the
+  switch on automatically queues the next unwatched episode —
+  respecting the space guardrail, battery pause, and your limits.
+  Off by default; movies count as their own single episode.
+
+## Watching (tracked playback)
+
+**Play** on a downloaded episode launches your default player
+(VLC via its HTTP interface, mpv via IPC — auto-detected, override
+with `CIRCLEFLIX_PLAYER=vlc|mpv`) from your saved position. While it
+plays, the backend polls position every few seconds and persists
+`progress_seconds` (and the file's real runtime), so Continue
+Watching shows a true progress bar. At ≥92% the episode marks itself
+watched; stopping early keeps the resume point. **Play season** /
+**Play from here** hand the player the remaining downloaded episodes
+as a playlist with the same per-episode tracking as it advances.
+Any other player falls back to a plain launch plus the manual
+resume-position marker on the episode row (labeled in the overflow menu).
+Home also gains discovery rows when your data supports them:
+*Recently watched*,
+— sections simply omit when there's nothing
+real to show.
+
 ## Importing files you already have
 
 The **Import** page (`/import`) scans a local folder for video

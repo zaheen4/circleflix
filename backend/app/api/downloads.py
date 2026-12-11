@@ -36,7 +36,8 @@ from app.downloads.worker import (
     InsufficientSpaceError,
     InvalidJobState,
     JobNotFound,
-    dest_path_for,
+    compute_queue_positions,
+    create_download_job,
     estimate_size,
     known_size_total,
 )
@@ -54,6 +55,9 @@ from app.schemas import (
     DownloadLimitsOut,
     DownloadLimitsUpdate,
     DownloadRequest,
+    PauseAllOut,
+    PriorityRequest,
+    ResumeAllOut,
     download_job_to_out,
 )
 
@@ -144,23 +148,15 @@ async def create_downloads(
 
     jobs: list[DownloadJob] = []
     for episode in eligible:
-        title = episode.title
-        dest = dest_path_for(settings.library_path, title, episode)
-        job = DownloadJob(
-            episode_id=episode.id,
-            title_id=episode.title_id,
-            url=episode.file_url or "",
-            dest_path=str(dest),
-            status=DownloadJobStatus.QUEUED,
-            total_bytes=episode.size_bytes,
-        )
-        session.add(job)
-        episode.status = EpisodeStatus.QUEUED
-        jobs.append(job)
+        # Shared creation path (also used by keep-next-ready automation).
+        jobs.append(create_download_job(session, episode, settings.library_path))
     session.commit()
     for job in jobs:
         session.refresh(job)
-    out_jobs = [download_job_to_out(j) for j in jobs]
+    positions = compute_queue_positions(session)
+    out_jobs = [
+        download_job_to_out(j, queue_position=positions.get(j.id)) for j in jobs
+    ]
 
     await worker.enqueue([j.id for j in jobs])
     return DownloadCreateOut(jobs=out_jobs, estimated_bytes=estimated, free_bytes=free)
@@ -182,7 +178,10 @@ def list_downloads(
             )
         )
     jobs = query.order_by(DownloadJob.id).all()
-    return [download_job_to_out(j) for j in jobs]
+    positions = compute_queue_positions(session)
+    return [
+        download_job_to_out(j, queue_position=positions.get(j.id)) for j in jobs
+    ]
 
 
 @router.get("/stream")
@@ -201,10 +200,19 @@ async def stream_downloads(request: Request):
                 # EventSource then reconnects and gets a fresh snapshot.
                 get_task = asyncio.ensure_future(queue.get())
                 drop_task = asyncio.ensure_future(dropped.wait())
-                done, _pending = await asyncio.wait(
+                done, pending = await asyncio.wait(
                     {get_task, drop_task},
                     return_when=asyncio.FIRST_COMPLETED,
                 )
+                # Cancel every loser before dropping refs: otherwise a
+                # winning queue.get() leaks the pending dropped.wait()
+                # task (and its Event waiter) once per snapshot for the
+                # life of the connection. Awaiting the cancellations
+                # makes the cleanup complete before the next yield.
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
                 if drop_task in done and dropped.is_set():
                     break
                 snapshot = get_task.result()
@@ -290,3 +298,36 @@ async def cancel_download(job_id: int, request: Request) -> DownloadJobOut:
 @router.post("/{job_id}/retry", response_model=DownloadJobOut)
 async def retry_download(job_id: int, request: Request) -> DownloadJobOut:
     return await _control(request, job_id, "retry")
+
+
+@router.post("/pause-all", response_model=PauseAllOut)
+async def pause_all_downloads(request: Request) -> PauseAllOut:
+    """Master pause (idempotent): persists queue_paused=true in
+    download-limits.json, pauses every active job (aria2 pauseAll when
+    running, else per-job), and blocks all scheduler starts."""
+    result = await _worker(request).pause_all()
+    return PauseAllOut(**result)
+
+
+@router.post("/resume-all", response_model=ResumeAllOut)
+async def resume_all_downloads(request: Request) -> ResumeAllOut:
+    """Master resume (idempotent): clears queue_paused and makes every
+    paused job eligible through the scheduler (concurrency/battery
+    gates still apply to actual starts)."""
+    result = await _worker(request).resume_all()
+    return ResumeAllOut(**result)
+
+
+@router.post("/{job_id}/priority", response_model=DownloadJobOut)
+async def move_download_priority(
+    job_id: int, payload: PriorityRequest, request: Request
+) -> DownloadJobOut:
+    """Move a queued/paused job one step up/down in scheduler order
+    (priorities rewritten to (n-i)*10 after the swap). Active/complete/
+    error jobs -> 409; at either end this is a no-op."""
+    try:
+        return await _worker(request).move_priority(job_id, payload.direction)
+    except JobNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except InvalidJobState as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

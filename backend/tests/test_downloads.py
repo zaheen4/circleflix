@@ -67,6 +67,8 @@ class FakeAria2:
         self.added = {}  # gid -> {"url":..., "options": {...}}
         self.calls = []
         self.pause_calls = []
+        self.pause_all_calls = 0
+        self.unpause_all_calls = 0
         self.unpause_calls = []
         self.global_option_calls = []
         self.shutdown_calls = 0
@@ -133,6 +135,16 @@ class FakeAria2:
                     "errorMessage": entry["error"],
                 }
             )
+        if method == "aria2.pauseAll":
+            self.pause_all_calls += 1
+            for state in self.downloads.values():
+                state["paused"] = True
+            return ok("OK")
+        if method == "aria2.unpauseAll":
+            self.unpause_all_calls += 1
+            for state in self.downloads.values():
+                state["paused"] = False
+            return ok("OK")
         if method == "aria2.pause":
             self.pause_calls.append(params[0])
             self.downloads[params[0]]["paused"] = True
@@ -543,7 +555,8 @@ def test_worker_error_returns_episode_to_available(tmp_path):
         title_id, episode_id = _seed(settings)
         job_id = _seed_job(settings, episode_id, title_id)
         server = FakeAria2(default_script=[
-            _entry("error", completed=10, total=1000, error="connection reset")
+            _entry("error", completed=10, total=1000,
+                   error="HTTP 404 Not Found: file not found")
         ])
         rpc = Aria2Client(
             aria2c_path="aria2c",
@@ -578,7 +591,8 @@ def test_worker_error_returns_episode_to_available(tmp_path):
         with open_session(settings) as s:
             job = s.get(DownloadJob, job_id)
             assert job.status == DownloadJobStatus.ERROR
-            assert "connection reset" in job.error
+            assert "404" in job.error
+            assert job.attempts == 0 and job.retry_at is None  # non-retryable: terminal
             assert s.get(Episode, episode_id).status == EpisodeStatus.AVAILABLE
     finally:
         reset_engine()
@@ -702,7 +716,8 @@ def test_api_create_dedupes_skips_downloaded_and_completes(tmp_path):
         assert set(job) == {
             "id", "episode_id", "title_id", "status", "dest_path",
             "bytes_downloaded", "total_bytes", "download_speed_bps",
-            "error", "created_at", "updated_at",
+            "error", "priority", "queue_position", "attempts", "retry_at",
+            "created_at", "updated_at",
             "title_name", "episode_code", "episode_name", "thumb_relpath",
         }
         assert job["dest_path"].endswith(
@@ -908,6 +923,7 @@ def test_limits_defaults_on_fresh_worker(tmp_path):
             "max_overall_download_limit_kbps": 0,
             "max_concurrent_downloads": 1,
             "connections_per_file": 8,
+            "queue_paused": False,
         }
 
 
@@ -929,6 +945,7 @@ def test_limits_put_persists_and_applies_live(tmp_path):
             "max_overall_download_limit_kbps": 500,
             "max_concurrent_downloads": 1,
             "connections_per_file": 4,
+            "queue_paused": False,
         }
         assert h.server.global_option_calls[-1] == {
             "max-overall-download-limit": "500K",
@@ -978,6 +995,7 @@ def test_limits_survive_worker_restart_and_corrupt_file_falls_back(tmp_path):
         "max_overall_download_limit_kbps": 250,
         "max_concurrent_downloads": 3,
         "connections_per_file": 16,
+        "queue_paused": False,
     }
 
     limits_path.write_text("{ not json !!")
@@ -986,6 +1004,7 @@ def test_limits_survive_worker_restart_and_corrupt_file_falls_back(tmp_path):
         "max_overall_download_limit_kbps": 0,
         "max_concurrent_downloads": 1,
         "connections_per_file": 8,
+        "queue_paused": False,
     }
 
 
@@ -1002,6 +1021,7 @@ def test_limits_env_defaults(tmp_path):
         "max_overall_download_limit_kbps": 123,
         "max_concurrent_downloads": 2,
         "connections_per_file": 4,
+        "queue_paused": False,
     }
 
 
@@ -1621,3 +1641,333 @@ def test_clear_finished_defaults_subset_and_invalid_status(tmp_path):
         r = h.client.post("/api/downloads/clear-finished")
         assert r.status_code == 200, r.text
         assert r.json() == {"deleted": 0}
+
+
+# ------------------------------------------------------- queue control plane
+
+def _positions_by_id(client):
+    return {j["id"]: j["queue_position"] for j in client.get("/api/downloads").json()}
+
+
+def test_pause_all_blocks_starts_then_resume_all_starts_moved_job_first(tmp_path):
+    """Task 1: pause-all pauses the active job and blocks queued starts
+    even with a free slot; priority moves rewrite scheduler order;
+    resume-all makes paused jobs eligible and the moved-up job (not the
+    originally-first) is the next addUri."""
+    server = FakeAria2(default_script=ACTIVE_SCRIPT)
+    with _harness(tmp_path, server=server) as h:
+        eps = []
+        for n in (1, 2, 3):
+            _t, ep = _seed(
+                h.settings, filename=f"ep{n}.mkv", number=n,
+                episode_name=f"Episode {n}",
+            )
+            eps.append(ep)
+        created = h.client.post("/api/downloads", json={"episode_ids": eps})
+        assert created.status_code == 201, created.text
+        job_ids = [j["id"] for j in created.json()["jobs"]]
+        _wait_job_status(h.client, job_ids[0], "active")
+        _wait_for(lambda: len(server.added) == 1)  # concurrency 1
+
+        r = h.client.post("/api/downloads/pause-all")
+        assert r.status_code == 200, r.text
+        assert r.json() == {"queue_paused": True, "paused": 1}
+        assert server.pause_all_calls >= 1  # aria2.pauseAll passthrough used
+        limits = h.client.get("/api/downloads/limits").json()
+        assert limits["queue_paused"] is True
+        persisted = json.loads((tmp_path / "download-limits.json").read_text())
+        assert persisted["queue_paused"] is True
+
+        jobs = {j["id"]: j for j in h.client.get("/api/downloads").json()}
+        assert jobs[job_ids[0]]["status"] == "paused"
+        assert jobs[job_ids[1]]["status"] == "queued"
+        assert jobs[job_ids[2]]["status"] == "queued"
+        time.sleep(0.3)
+        assert len(server.added) == 1  # nothing new started while paused
+
+        # Idempotent: second pause-all pauses nothing new.
+        r2 = h.client.post("/api/downloads/pause-all")
+        assert r2.json() == {"queue_paused": True, "paused": 0}
+
+        # Move job 3 to the front of the queue (two "up" swaps).
+        r = h.client.post(
+            f"/api/downloads/{job_ids[2]}/priority", json={"direction": "up"}
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["queue_position"] == 2
+        r = h.client.post(
+            f"/api/downloads/{job_ids[2]}/priority", json={"direction": "up"}
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["queue_position"] == 1
+        positions = _positions_by_id(h.client)
+        assert positions == {job_ids[2]: 1, job_ids[0]: 2, job_ids[1]: 3}
+
+        # Moving the front job up again is a no-op (still front).
+        r = h.client.post(
+            f"/api/downloads/{job_ids[2]}/priority", json={"direction": "up"}
+        )
+        assert r.status_code == 200 and r.json()["queue_position"] == 1
+
+        r = h.client.post("/api/downloads/resume-all")
+        assert r.status_code == 200, r.text
+        assert r.json() == {"queue_paused": False, "resumed": 1}
+        assert h.client.get("/api/downloads/limits").json()["queue_paused"] is False
+
+        started = _wait_job_status(h.client, job_ids[2], "active")
+        assert started["queue_position"] is None  # active jobs have no position
+        time.sleep(0.2)
+        assert len(server.added) == 2  # concurrency 1: only the moved job started
+        jobs = {j["id"]: j for j in h.client.get("/api/downloads").json()}
+        assert jobs[job_ids[0]]["status"] == "queued"
+        assert jobs[job_ids[1]]["status"] == "queued"
+        # The second addUri is for job 3's file (ep3.mkv).
+        second_gid = list(server.added)[1]
+        assert server.added[second_gid]["options"]["out"] == "ep3.mkv"
+        positions = _positions_by_id(h.client)
+        assert positions[job_ids[2]] is None
+        assert positions[job_ids[0]] == 1 and positions[job_ids[1]] == 2
+
+
+def test_priority_move_rejects_active_and_complete_jobs(tmp_path):
+    server = FakeAria2(default_script=ACTIVE_SCRIPT)
+    with _harness(tmp_path, server=server) as h:
+        _t, ep = _seed(h.settings)
+        created = h.client.post("/api/downloads", json={"episode_ids": [ep]})
+        job_id = created.json()["jobs"][0]["id"]
+        _wait_job_status(h.client, job_id, "active")
+        r = h.client.post(
+            f"/api/downloads/{job_id}/priority", json={"direction": "up"}
+        )
+        assert r.status_code == 409, r.text
+        r = h.client.post(f"/api/downloads/{job_id}/cancel")
+        assert r.status_code == 200, r.text
+        _wait_job_status(h.client, job_id, "error")
+        r = h.client.post(
+            f"/api/downloads/{job_id}/priority", json={"direction": "down"}
+        )
+        assert r.status_code == 409, r.text
+        r = h.client.post(
+            "/api/downloads/99999/priority", json={"direction": "up"}
+        )
+        assert r.status_code == 404, r.text
+        r = h.client.post(
+            f"/api/downloads/{job_id}/priority", json={"direction": "sideways"}
+        )
+        assert r.status_code == 422, r.text
+
+
+def test_priority_move_down_changes_queue_positions(tmp_path):
+    server = FakeAria2(default_script=ACTIVE_SCRIPT)
+    with _harness(tmp_path, server=server) as h:
+        eps = []
+        for n in (1, 2):
+            _t, ep = _seed(h.settings, filename=f"ep{n}.mkv", number=n)
+            eps.append(ep)
+        created = h.client.post("/api/downloads", json={"episode_ids": eps})
+        job1, job2 = [j["id"] for j in created.json()["jobs"]]
+        _wait_job_status(h.client, job1, "active")  # concurrency 1: job2 queued
+        r = h.client.post(
+            f"/api/downloads/{job2}/priority", json={"direction": "down"}
+        )
+        assert r.status_code == 200, r.text  # already last: no-op
+        assert r.json()["queue_position"] == 1  # only queued/paused ranked set
+        assert r.json()["priority"] == 0  # untouched at the boundary
+
+
+def test_queue_paused_persists_in_limits_file_across_worker_restart(tmp_path):
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        w1 = DownloadWorker(settings, limits_path=tmp_path / "download-limits.json")
+
+        async def pause(w):
+            return await w.pause_all()
+
+        assert asyncio.run(pause(w1)) == {"queue_paused": True, "paused": 0}
+        w2 = DownloadWorker(settings, limits_path=tmp_path / "download-limits.json")
+        assert w2.get_limits().queue_paused is True
+        assert w2.get_limits().to_dict()["queue_paused"] is True
+
+        async def resume(w):
+            return await w.resume_all()
+
+        asyncio.run(resume(w2))
+        w3 = DownloadWorker(settings, limits_path=tmp_path / "download-limits.json")
+        assert w3.get_limits().queue_paused is False
+    finally:
+        reset_engine()
+
+
+# ------------------------------------------------------------- auto-retry
+
+def test_retryable_error_classification_table():
+    from types import SimpleNamespace
+
+    from app.downloads.worker import is_retryable_error
+
+    retryable = [
+        "connection reset by peer",
+        "Connection timed out",
+        "network unreachable",
+        "HTTP 503 Service Unavailable",
+        "502 Bad Gateway",
+        "server error: HTTP 500",
+        "HTTP 429 Too Many Requests",
+        "temporary failure in name resolution",
+        "download polling failed: connection refused",
+    ]
+    non_retryable = [
+        "HTTP 404 Not Found",
+        "403 Forbidden",
+        "file not found on server",
+        "no space left on device",
+        "insufficient space: needs 5 bytes, free 1 bytes",
+        "permission denied",
+        "cancelled by user",
+        "download removed",
+        "boom",
+        "",
+        None,
+    ]
+    for text in retryable:
+        assert is_retryable_error(SimpleNamespace(error=text)) is True, text
+        assert is_retryable_error(text) is True, text
+        assert is_retryable_error({"error": text}) is True, text
+    for text in non_retryable:
+        assert is_retryable_error(SimpleNamespace(error=text)) is False, text
+    # Explicit non-retryable signals win over retryable words.
+    assert is_retryable_error(SimpleNamespace(error="HTTP 404 after connection reset")) is False
+    # aria2 timeout errorCode consults when attached.
+    assert is_retryable_error(SimpleNamespace(error="mystery", error_code=2)) is True
+    assert is_retryable_error(SimpleNamespace(error="mystery", error_code=9)) is False
+
+
+def test_retryable_failure_reschedules_with_backoff_and_starts_after_due(tmp_path):
+    """Task 2: a transient error parks the job queued with attempts=1
+    and retry_at=now+30s (fake clock); the scheduler does not start it
+    early, and starts it once the clock passes retry_at."""
+    from datetime import datetime, timedelta, timezone
+
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        title_id, episode_id = _seed(settings)
+        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        job_id = _seed_job(settings, episode_id, title_id, dest_path=dest)
+        server = FakeAria2(default_script=[
+            _entry("error", completed=10, total=1000, error="HTTP 503 Service Unavailable")
+        ])
+        clock = {"now": datetime(2026, 12, 12, 12, 0, 0, tzinfo=timezone.utc)}
+        worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
+        worker._now_fn = lambda: clock["now"]
+
+        async def run():
+            try:
+                await worker.start()
+                await worker.enqueue([job_id])
+
+                def _scheduled():
+                    with open_session(settings) as s:
+                        job = s.get(DownloadJob, job_id)
+                        if job.status == DownloadJobStatus.QUEUED and job.attempts == 1:
+                            return job.retry_at
+                        return None
+
+                ok = await _async_wait_for(lambda: _scheduled() is not None)
+                assert ok, "job never rescheduled with attempts=1"
+                retry_at = _scheduled()
+                assert retry_at is not None
+                naive_retry = retry_at.replace(tzinfo=None) if retry_at.tzinfo else retry_at
+                expected = (clock["now"] + timedelta(seconds=30)).replace(tzinfo=None)
+                assert naive_retry == expected
+                with open_session(settings) as s:
+                    job = s.get(DownloadJob, job_id)
+                    assert job.aria2_gid is None
+                    assert "503" in job.error
+                    assert s.get(Episode, episode_id).status == EpisodeStatus.AVAILABLE
+                assert len(server.added) == 1
+
+                # Not started before due even after a scheduler wake.
+                await asyncio.sleep(0.2)
+                await worker.enqueue([])
+                await asyncio.sleep(0.2)
+                assert len(server.added) == 1
+
+                # Advance the fake clock past retry_at; the retry start
+                # now completes (next addUri uses the complete script).
+                clock["now"] = clock["now"] + timedelta(seconds=31)
+                server.downloads[next(iter(server.added))]["script"] = COMPLETE_SCRIPT
+                server.next_script = COMPLETE_SCRIPT
+                await worker.enqueue([])  # promotes due retries + wakes
+                ok = await _async_wait_for(
+                    lambda: _job_status_value(settings, job_id) == "complete",
+                    timeout=5.0,
+                )
+                assert ok, "job never started/completed after retry_at"
+                assert len(server.added) == 2
+            finally:
+                await worker.stop()
+
+        asyncio.run(run())
+        with open_session(settings) as s:
+            job = s.get(DownloadJob, job_id)
+            assert job.status == DownloadJobStatus.COMPLETE
+            assert job.retry_at is None
+    finally:
+        reset_engine()
+
+
+def test_retry_attempts_exhausted_goes_terminal(tmp_path):
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        title_id, episode_id = _seed(settings)
+        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        job_id = _seed_job(settings, episode_id, title_id, dest_path=dest)
+        _set_job_fields(settings, job_id, attempts=3)
+        server = FakeAria2(default_script=[
+            _entry("error", completed=10, total=1000, error="connection reset")
+        ])
+        worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
+
+        async def run():
+            try:
+                await worker.start()
+                await worker.enqueue([job_id])
+                ok = await _async_wait_for(
+                    lambda: _job_status_value(settings, job_id) == "error",
+                    timeout=5.0,
+                )
+                assert ok
+                with open_session(settings) as s:
+                    job = s.get(DownloadJob, job_id)
+                    assert job.attempts == 3 and job.retry_at is None
+            finally:
+                await worker.stop()
+
+        asyncio.run(run())
+    finally:
+        reset_engine()
+
+
+def test_manual_retry_resets_attempts_and_clears_retry_at(tmp_path):
+    """Task 2: manual retry (existing error/paused-only behavior) also
+    resets the auto-retry budget."""
+    server = FakeAria2(default_script=[
+        _entry("error", completed=10, total=1000, error="boom")
+    ])
+    with _harness(tmp_path, server=server) as h:
+        _t, episode_id = _seed(h.settings)
+        created = h.client.post("/api/downloads", json={"episode_ids": [episode_id]})
+        job_id = created.json()["jobs"][0]["id"]
+        _wait_job_status(h.client, job_id, "error")
+        _set_job_fields(h.settings, job_id, attempts=3)
+
+        server.next_script = COMPLETE_SCRIPT
+        r = h.client.post(f"/api/downloads/{job_id}/retry")
+        assert r.status_code == 200, r.text
+        assert r.json()["attempts"] == 0
+        assert r.json()["retry_at"] is None
+        done = _wait_job_status(h.client, job_id, "complete")
+        assert done["attempts"] == 0

@@ -12,11 +12,13 @@ from app import models  # noqa: F401 - ensure models register before init_db
 from app.api.downloads import router as downloads_router
 from app.api.imports import router as imports_router
 from app.api.library import router as library_router
+from app.api.playback import router as playback_router
 from app.api.sources import router as sources_router
 from app.api.sources import search_router as unified_search_router
 from app.config import PROJECT_ROOT, Settings
 from app.db import init_db
 from app.downloads.worker import DownloadWorker
+from app.playback import PlaybackService
 from app.schemas import HealthResponse
 
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
@@ -110,10 +112,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Look the worker up on app.state at startup so tests that swap in
         # a fake-backed worker before entering the app are honored.
         worker = app.state.download_worker
+        # Same lookup-at-startup convention as the worker so tests that
+        # swap in a fake-backed service before entering the app are honored.
+        playback = getattr(app.state, "playback", None)
         await worker.start()
         try:
             yield
         finally:
+            if playback is not None:
+                try:
+                    await playback.shutdown()
+                except Exception:  # noqa: BLE001 - shutdown never blocks teardown
+                    logger.warning("playback shutdown failed", exc_info=True)
             await worker.stop()
 
     app = FastAPI(title="CircleFlix", lifespan=lifespan)
@@ -122,6 +132,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # and aria2c itself is lazily spawned on the first job (the app boots
     # fine when aria2c is not installed).
     app.state.download_worker = DownloadWorker(resolved)
+    # Constructed but not started here: playback sessions are spawned
+    # per-request by the playback routes; shutdown happens in lifespan.
+    app.state.playback = PlaybackService(resolved)
 
     @app.middleware("http")
     async def validate_mutating_origin(request: Request, call_next):
@@ -153,6 +166,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(sources_router)
     app.include_router(unified_search_router)
     app.include_router(library_router)
+    app.include_router(playback_router)
     app.include_router(downloads_router)
     app.include_router(imports_router)
 

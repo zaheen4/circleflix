@@ -5,6 +5,7 @@ import {
   Film,
   Gauge,
   ImageDown,
+  ListVideo,
   Pause,
   Play,
   Search,
@@ -12,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
@@ -23,12 +24,18 @@ import {
   type TitleDetailOut,
 } from "../api/client";
 import {
+  playlistPlaySuccessMessage,
+  playSuccessMessage,
   titleQueryKey,
   useDeleteTitle,
   useEnrichTitle,
   usePauseJob,
+  usePlaybackActive,
+  usePlayEpisode,
+  usePlayPlaylist,
   usePosterFallback,
   useResumeJob,
+  useSetAutoDownloadNext,
   useSetSeasonWatched,
   useTitle,
   useTitles,
@@ -308,14 +315,55 @@ function RemoveTitleButton({ title }: { title: TitleDetailOut }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [deleteFiles, setDeleteFiles] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const removeTriggerId = `remove-title-trigger-${title.id}`;
+  const removeHeadingId = `remove-title-heading-${title.id}`;
+  const removeDescriptionId = `remove-title-description-${title.id}`;
 
   const completeJobs = liveJobs.filter(
     (job) => job.title_id === title.id && job.status === "complete",
   );
-  const completeBytes = completeJobs.reduce(
+  // Dest-keyed unique sum: duplicate complete jobs pointing at the same
+  // file (e.g. import + download) must not count its bytes twice.
+  // Jobs without a dest_path have no file to dedupe on, so each counts.
+  const seenDestPaths = new Set<string>();
+  const uniqueCompleteJobs = completeJobs.filter((job) => {
+    if (!job.dest_path) return true;
+    if (seenDestPaths.has(job.dest_path)) return false;
+    seenDestPaths.add(job.dest_path);
+    return true;
+  });
+  const completeBytes = uniqueCompleteJobs.reduce(
     (sum, job) => sum + (job.total_bytes ?? job.bytes_downloaded ?? 0),
     0,
   );
+
+  // Native dialog sync (AddPage modal pattern): showModal() traps focus
+  // natively and Esc fires cancel -> close. The close handler returns
+  // focus to the Remove trigger.
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (confirmOpen) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [confirmOpen]);
+
+  const handleCloseConfirm = () => {
+    // The dialog "close" handler clears confirmOpen + refocuses trigger.
+    if (dialogRef.current?.open) {
+      dialogRef.current.close();
+    } else {
+      setConfirmOpen(false);
+    }
+  };
+
+  const handleDialogClose = () => {
+    setConfirmOpen(false);
+    document.getElementById(removeTriggerId)?.focus();
+  };
 
   const handleDelete = () => {
     setDeleteError(null);
@@ -341,6 +389,7 @@ function RemoveTitleButton({ title }: { title: TitleDetailOut }) {
   return (
     <>
       <Button
+        id={removeTriggerId}
         variant="danger"
         aria-label={`Remove ${title.name} from library`}
         title="Remove from library"
@@ -354,65 +403,64 @@ function RemoveTitleButton({ title }: { title: TitleDetailOut }) {
         Remove
       </Button>
 
-      {confirmOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80 px-4">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Remove ${title.name}`}
-            className="w-full max-w-md space-y-4 rounded-lg border border-border bg-surface p-5"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <h3 className="text-base font-semibold text-text">
-                Remove {title.name}?
-              </h3>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setConfirmOpen(false)}
-                aria-label="Close"
-                className="min-w-11 px-2"
-              >
-                <X aria-hidden="true" className="size-4" />
-              </Button>
-            </div>
-            <p className="text-sm text-muted">
-              This removes the title, its episodes and download history from
-              CircleFlix. This cannot be undone.
-            </p>
-            {completeJobs.length > 0 ? (
-              <label className="flex cursor-pointer items-center gap-3 text-sm text-text">
-                <input
-                  type="checkbox"
-                  checked={deleteFiles}
-                  onChange={(event) => setDeleteFiles(event.target.checked)}
-                  className="size-4 accent-accent"
-                />
-                <span>
-                  Also delete downloaded files ({formatBytes(completeBytes)})
-                </span>
-              </label>
-            ) : null}
-            {deleteError ? <InlineAlert message={deleteError} /> : null}
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button
-                variant="secondary"
-                onClick={() => setConfirmOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="danger"
-                loading={deleteTitle.isPending}
-                onClick={handleDelete}
-                icon={<Trash2 aria-hidden="true" className="size-4" />}
-              >
-                {deleteTitle.isPending ? "Removing..." : "Remove"}
-              </Button>
-            </div>
+      <dialog
+        ref={dialogRef}
+        aria-labelledby={removeHeadingId}
+        aria-describedby={removeDescriptionId}
+        onClose={handleDialogClose}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) handleCloseConfirm();
+        }}
+        className="m-auto w-[calc(100vw-2rem)] max-w-md rounded-lg border border-border bg-surface p-0 text-text shadow-2xl backdrop:bg-bg/80"
+      >
+        <div className="space-y-4 p-5">
+          <div className="flex items-start justify-between gap-3">
+            <h3 id={removeHeadingId} className="text-base font-semibold text-text">
+              Remove {title.name}?
+            </h3>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleCloseConfirm}
+              aria-label="Close"
+              className="min-w-11 px-2"
+            >
+              <X aria-hidden="true" className="size-4" />
+            </Button>
+          </div>
+          <p id={removeDescriptionId} className="text-sm text-muted">
+            This removes the title, its episodes and download history from
+            CircleFlix. This cannot be undone.
+          </p>
+          {completeJobs.length > 0 ? (
+            <label className="flex cursor-pointer items-center gap-3 text-sm text-text">
+              <input
+                type="checkbox"
+                checked={deleteFiles}
+                onChange={(event) => setDeleteFiles(event.target.checked)}
+                className="size-4 accent-accent"
+              />
+              <span>
+                Also delete downloaded files ({formatBytes(completeBytes)})
+              </span>
+            </label>
+          ) : null}
+          {deleteError ? <InlineAlert message={deleteError} /> : null}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="secondary" onClick={handleCloseConfirm}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              loading={deleteTitle.isPending}
+              onClick={handleDelete}
+              icon={<Trash2 aria-hidden="true" className="size-4" />}
+            >
+              {deleteTitle.isPending ? "Removing..." : "Remove"}
+            </Button>
           </div>
         </div>
-      ) : null}
+      </dialog>
     </>
   );
 }
@@ -442,9 +490,18 @@ function UpNextCard({
   const { byEpisodeId } = useLiveJobs();
   const pauseJob = usePauseJob();
   const resumeJob = useResumeJob();
-  const [opening, setOpening] = useState(false);
-  const [openError, setOpenError] = useState<string | null>(null);
+  const playEpisode = usePlayEpisode();
+  const playbackActive = usePlaybackActive();
+  const [playError, setPlayError] = useState<string | null>(null);
   const [thumbError, setThumbError] = useState(false);
+  const activeSession = playbackActive.data?.session ?? null;
+  const isPlayingThis = activeSession?.episode_id === episode.id;
+  const playingPlayerLabel =
+    activeSession?.player === "vlc"
+      ? "VLC"
+      : activeSession?.player === "mpv"
+        ? "mpv"
+        : null;
 
   const code = title.kind === "tv" ? episodeCode(episode) : "";
   const name = episodeDisplayName(episode);
@@ -487,32 +544,19 @@ function UpNextCard({
     });
   };
 
-  const handleOpen = async () => {
-    setOpening(true);
-    setOpenError(null);
-    try {
-      const result = await api<{ opened: boolean; path: string }>(
-        `/api/episodes/${episode.id}/open`,
-        { method: "POST" },
-      );
-      try {
-        await navigator.clipboard.writeText(result.path);
-      } catch {
-        // Clipboard may be unavailable; playback on the host still succeeded.
-      }
-      toast.success(`Playing ${title.name} in your player`);
-    } catch (error) {
-      const message =
-        error instanceof ApiError
-          ? error.detail
-          : error instanceof Error
-            ? error.message
-            : "Could not play this episode.";
-      setOpenError(message);
-      toast.error(message);
-    } finally {
-      setOpening(false);
-    }
+  const handlePlay = () => {
+    setPlayError(null);
+    playEpisode.mutate(episode.id, {
+      onSuccess: (result) => toast.success(playSuccessMessage(result)),
+      onError: (error) => {
+        const message =
+          error instanceof ApiError
+            ? error.detail
+            : error.message || "Could not play this episode.";
+        setPlayError(message);
+        toast.error(message);
+      },
+    });
   };
 
   return (
@@ -545,9 +589,18 @@ function UpNextCard({
         {runtimeLabel ? (
           <p className="text-xs text-muted">{runtimeLabel}</p>
         ) : null}
-        {openError ? (
-          <p role="alert" className="truncate text-xs text-danger" title={openError}>
-            {openError}
+        {isPlayingThis && playingPlayerLabel ? (
+          <p className="flex items-center gap-1.5 text-[11px] text-muted">
+            <span
+              aria-hidden="true"
+              className="size-1.5 shrink-0 rounded-full bg-accent animate-pulse motion-reduce:animate-none"
+            />
+            <span className="text-text">Playing in {playingPlayerLabel}</span>
+          </p>
+        ) : null}
+        {playError ? (
+          <p role="alert" className="truncate text-xs text-danger" title={playError}>
+            {playError}
           </p>
         ) : null}
       </div>
@@ -577,15 +630,15 @@ function UpNextCard({
         ) : isDownloaded ? (
           <Button
             variant="primary"
-            loading={opening}
-            onClick={() => void handleOpen()}
+            loading={playEpisode.isPending}
+            onClick={handlePlay}
             icon={
               <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
             }
             aria-label={`Play ${episodeAriaLabel} in your player`}
             className="shrink-0 whitespace-nowrap"
           >
-            {opening ? "Starting…" : "Play"}
+            {playEpisode.isPending ? "Starting…" : "Play"}
           </Button>
         ) : isAvailable ? (
           <DownloadButton
@@ -617,6 +670,9 @@ export function TitlePage() {
   const { data, isPending, isError, error, refetch } = useTitle(titleId);
   const allTitles = useTitles();
   const setSeasonWatched = useSetSeasonWatched();
+  const playEpisode = usePlayEpisode();
+  const playPlaylist = usePlayPlaylist();
+  const setAutoDownloadNext = useSetAutoDownloadNext();
   const posterFallback = usePosterFallback();
   const enrichTitle = useEnrichTitle();
   const queryClient = useQueryClient();
@@ -805,6 +861,41 @@ export function TitlePage() {
     unwatchedEpisodes[0] ??
     null;
 
+  // Play-first hero: first downloaded unwatched episode (title order).
+  const playNextEpisode =
+    unwatchedEpisodes.find((e) => e.status === "downloaded") ?? null;
+  const playNextCode =
+    playNextEpisode && data.kind === "tv"
+      ? episodeCode(playNextEpisode)
+      : "";
+  const playNextLabel = playNextEpisode
+    ? playNextEpisode.progress_seconds > 0
+      ? playNextCode
+        ? `Resume · ${playNextCode}`
+        : "Resume"
+      : "Play"
+    : "Play";
+
+  // Play season: downloaded episodes of the active season, episode order.
+  const seasonDownloadedSorted = [...seasonEpisodes]
+    .filter((e) => e.status === "downloaded")
+    .sort((a, b) => {
+      const numberDelta =
+        (a.number ?? Number.MAX_SAFE_INTEGER) -
+        (b.number ?? Number.MAX_SAFE_INTEGER);
+      return numberDelta !== 0 ? numberDelta : a.id - b.id;
+    });
+  const playlistStartEpisode =
+    seasonDownloadedSorted.find((e) => e.watched_at == null) ??
+    seasonDownloadedSorted[0] ??
+    null;
+  const playlistStartLabel = playlistStartEpisode
+    ? data.kind === "tv"
+      ? `${episodeCode(playlistStartEpisode)} ${episodeDisplayName(playlistStartEpisode)}`.trim()
+      : episodeDisplayName(playlistStartEpisode)
+    : "";
+  const autoDownloadNext = data.auto_download_next ?? false;
+
   const currentGenres = new Set(
     (data.genres ?? [])
       .map((genre) => genre.trim().toLowerCase())
@@ -891,6 +982,64 @@ export function TitlePage() {
     });
   };
 
+  const handlePlayError = (err: Error, fallback: string) => {
+    const detail =
+      err instanceof ApiError
+        ? err.detail
+        : err instanceof Error
+          ? err.message
+          : fallback;
+    setActionMessage(null);
+    setActionError(detail);
+    toast.error(detail);
+  };
+
+  const handlePlayNext = () => {
+    if (!playNextEpisode) return;
+    setActionError(null);
+    setActionMessage(null);
+    playEpisode.mutate(playNextEpisode.id, {
+      onSuccess: (result) => toast.success(playSuccessMessage(result)),
+      onError: (err) => handlePlayError(err, "Could not play this episode."),
+    });
+  };
+
+  const handlePlaySeason = () => {
+    if (!playlistStartEpisode) return;
+    setActionError(null);
+    setActionMessage(null);
+    playPlaylist.mutate(
+      { titleId: data.id, fromEpisodeId: playlistStartEpisode.id },
+      {
+        onSuccess: (result) =>
+          toast.success(playlistPlaySuccessMessage(result)),
+        onError: (err) =>
+          handlePlayError(err, "Could not play this season."),
+      },
+    );
+  };
+
+  const handleToggleAutoDownload = () => {
+    const next = !autoDownloadNext;
+    setAutoDownloadNext.mutate(
+      { titleId: data.id, autoDownloadNext: next },
+      {
+        onSuccess: () =>
+          toast.success(
+            next ? "We'll keep the next episode ready" : "Auto-download off",
+          ),
+        onError: (err) =>
+          toast.error(
+            err instanceof ApiError
+              ? err.detail
+              : err instanceof Error
+                ? err.message
+                : "Could not update auto-download.",
+          ),
+      },
+    );
+  };
+
   return (
     <section className="space-y-6">
       {/* Hero */}
@@ -944,12 +1093,26 @@ export function TitlePage() {
       {/* Header actions */}
       <div className="space-y-3">
         <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+          {playNextEpisode ? (
+            <Button
+              variant="primary"
+              loading={playEpisode.isPending}
+              onClick={handlePlayNext}
+              icon={
+                <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
+              }
+              aria-label={`Play ${playNextCode ? `${playNextCode} ` : ""}${episodeDisplayName(playNextEpisode)} in your player`}
+              className="w-full justify-center sm:w-auto"
+            >
+              {playEpisode.isPending ? "Starting…" : playNextLabel}
+            </Button>
+          ) : null}
           <DownloadButton
             label={seasonButtonLabel}
             episodeIds={seasonDownloadable.map((e) => e.id)}
             disabled={seasonDownloadable.length === 0}
             className="w-full justify-center sm:w-auto"
-            variant="primary"
+            variant={playNextEpisode ? "secondary" : "primary"}
             onError={(detail) => {
               setActionMessage(null);
               setActionError(detail);
@@ -967,6 +1130,22 @@ export function TitlePage() {
             }}
             onSuccess={handleDownloadSuccess}
           />
+          {seasonDownloadedSorted.length > 0 ? (
+            <Button
+              variant="secondary"
+              loading={playPlaylist.isPending}
+              onClick={handlePlaySeason}
+              icon={<ListVideo aria-hidden="true" className="size-4 shrink-0" />}
+              aria-label={
+                playlistStartLabel
+                  ? `Play season starting at ${playlistStartLabel}`
+                  : "Play season"
+              }
+              className="w-full justify-center sm:w-auto"
+            >
+              {playPlaylist.isPending ? "Starting…" : "Play season"}
+            </Button>
+          ) : null}
           <Button
             variant="secondary"
             loading={setSeasonWatched.isPending}
@@ -999,6 +1178,41 @@ export function TitlePage() {
             </Button>
           ) : null}
           <RemoveTitleButton title={data} />
+        </div>
+        <div className="flex items-center gap-3">
+          <Button
+            variant="ghost"
+            size="sm"
+            role="switch"
+            aria-checked={autoDownloadNext}
+            aria-label="Auto-download next episode"
+            disabled={setAutoDownloadNext.isPending}
+            onClick={handleToggleAutoDownload}
+            className="min-h-11 min-w-11 shrink-0 px-2"
+          >
+            <span
+              aria-hidden="true"
+              className={`inline-flex h-6 w-11 items-center rounded-full border px-0.5 transition duration-200 ease-out motion-reduce:transition-none ${
+                autoDownloadNext
+                  ? "border-accent bg-accent"
+                  : "border-border bg-surface2"
+              }`}
+            >
+              <span
+                className={`size-5 rounded-full transition-transform duration-200 ease-out motion-reduce:transition-none ${
+                  autoDownloadNext
+                    ? "translate-x-5 bg-bg"
+                    : "translate-x-0 bg-muted"
+                }`}
+              />
+            </span>
+          </Button>
+          <div className="min-w-0">
+            <p className="text-sm text-text">Auto-download next episode</p>
+            <p className="text-xs text-muted">
+              Keeps the next episode ready to watch.
+            </p>
+          </div>
         </div>
         <p className="flex items-center gap-2 text-xs text-muted">
           <Gauge aria-hidden="true" className="size-4" />

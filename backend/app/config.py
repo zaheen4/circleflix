@@ -42,6 +42,11 @@ class Settings(BaseSettings):
         default=True,
         validation_alias=AliasChoices("CIRCLEFLIX_PAUSE_ON_LOW_BATTERY"),
     )
+    # Host player for playback sessions: auto|vlc|mpv|none.
+    player: str = Field(
+        default="auto",
+        validation_alias=AliasChoices("CIRCLEFLIX_PLAYER"),
+    )
     # Explicit aria2c binary (path or name); None -> shutil.which("aria2c").
     aria2c_path: str | None = Field(
         default=None,
@@ -71,6 +76,12 @@ class Settings(BaseSettings):
     @classmethod
     def expand_user_path(cls, value: Path) -> Path:
         return Path(value).expanduser()
+
+    @field_validator("player", mode="after")
+    @classmethod
+    def normalize_player(cls, value: str) -> str:
+        normalized = str(value or "auto").strip().lower()
+        return normalized if normalized in {"auto", "vlc", "mpv", "none"} else "auto"
 
     @field_validator("aria2c_path", mode="after")
     @classmethod

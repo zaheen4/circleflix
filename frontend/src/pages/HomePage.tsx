@@ -1,18 +1,20 @@
 import { Pause, Play, Plus, Search } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import {
   ApiError,
-  api,
   type ContinueWatchingOut,
   type DownloadJobOut,
   type TitleKind,
+  type TitleOut,
 } from "../api/client";
 import {
+  playSuccessMessage,
   useHome,
   useLibraryStats,
   usePauseJob,
+  usePlayEpisode,
   useResumeJob,
   useTitles,
   type TitleFilter,
@@ -73,43 +75,55 @@ function PosterGridSkeleton({ count = 6 }: { count?: number }) {
   );
 }
 
-/** Shared POST /open flow for the billboard and banner rows: pending state,
- * inline error, and toast on error (existing behaviour, unchanged). */
-function useOpenEpisode(entry: ContinueWatchingOut) {
+function DiscoveryRow({
+  heading,
+  titles,
+}: {
+  heading: string;
+  titles: TitleOut[];
+}) {
+  if (titles.length === 0) return null;
+  return (
+    <section aria-label={heading} className="space-y-3">
+      <h2 className="text-lg font-semibold text-text">{heading}</h2>
+      <div className="flex gap-4 overflow-x-auto snap-x px-1 pt-1 pb-2">
+        {titles.map((title) => (
+          <PosterCard
+            key={title.id}
+            title={title}
+            className="w-32 shrink-0 snap-start sm:w-36"
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** Shared tracked-playback flow for the billboard and banner rows:
+ * pending state, inline error, and toasts (existing behaviour, with the
+ * by-mode success message for the /play handoff). */
+function usePlayEntry(entry: ContinueWatchingOut) {
   const ep = entry.episode;
-  const [opening, setOpening] = useState(false);
-  const [openError, setOpenError] = useState<string | null>(null);
+  const playEpisode = usePlayEpisode();
+  const [playError, setPlayError] = useState<string | null>(null);
   const toast = useToast();
 
-  const handleOpen = async () => {
-    setOpening(true);
-    setOpenError(null);
-    try {
-      const result = await api<{ opened: boolean; path: string }>(
-        `/api/episodes/${ep.id}/open`,
-        { method: "POST" },
-      );
-      try {
-        await navigator.clipboard.writeText(result.path);
-      } catch {
-        // Clipboard may be unavailable; playback on the host still succeeded.
-      }
-      toast.success(`Playing ${entry.title.name} in your player`);
-    } catch (error) {
-      const message =
-        error instanceof ApiError
-          ? error.detail
-          : error instanceof Error
-            ? error.message
-            : "Could not play this episode.";
-      setOpenError(message);
-      toast.error(message);
-    } finally {
-      setOpening(false);
-    }
+  const handlePlay = () => {
+    setPlayError(null);
+    playEpisode.mutate(ep.id, {
+      onSuccess: (result) => toast.success(playSuccessMessage(result)),
+      onError: (error) => {
+        const message =
+          error instanceof ApiError
+            ? error.detail
+            : error.message || "Could not play this episode.";
+        setPlayError(message);
+        toast.error(message);
+      },
+    });
   };
 
-  return { opening, openError, handleOpen };
+  return { playing: playEpisode.isPending, playError, handlePlay };
 }
 
 /** Latest queued/active/paused job for an entry's episode (live-jobs SSE),
@@ -201,7 +215,7 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
       ? Math.max(0, Math.min(1, fraction))
       : null;
 
-  const { opening, openError, handleOpen } = useOpenEpisode(entry);
+  const { playing, playError, handlePlay } = usePlayEntry(entry);
   const { dlJob, pauseJob, resumeJob, handlePause, handleResume } =
     useEpisodeDownloadJob(entry);
   const dlPct = dlJob ? downloadPercent(dlJob) : null;
@@ -281,9 +295,9 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
               />
             </div>
           ) : null}
-          {openError ? (
-            <p role="alert" className="truncate text-xs text-danger" title={openError}>
-              {openError}
+          {playError ? (
+            <p role="alert" className="truncate text-xs text-danger" title={playError}>
+              {playError}
             </p>
           ) : null}
           <div className="pointer-events-auto flex flex-wrap gap-2 pt-1">
@@ -322,18 +336,18 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
             ) : isDownloaded ? (
               <Button
                 variant="primary"
-                loading={opening}
+                loading={playing}
                 icon={
                   <Play
                     aria-hidden="true"
                     className="size-4 shrink-0 fill-current"
                   />
                 }
-                onClick={() => void handleOpen()}
+                onClick={handlePlay}
                 aria-label={`Play ${episodeLine} in your player`}
                 className="shrink-0 whitespace-nowrap"
               >
-                {opening ? "Starting…" : "Play"}
+                {playing ? "Starting…" : "Play"}
               </Button>
             ) : (
               <Button variant="primary" to={href} className="shrink-0 whitespace-nowrap">
@@ -365,7 +379,7 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
     ? `${code} · ${episodeDisplayName(ep)}`
     : episodeDisplayName(ep);
 
-  const { opening, openError, handleOpen } = useOpenEpisode(entry);
+  const { playing, playError, handlePlay } = usePlayEntry(entry);
   const { dlJob, pauseJob, resumeJob, handlePause, handleResume } =
     useEpisodeDownloadJob(entry);
   const dlPct = dlJob ? downloadPercent(dlJob) : null;
@@ -422,9 +436,9 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
             />
           </div>
         ) : null}
-        {openError ? (
-          <p role="alert" className="truncate text-xs text-danger" title={openError}>
-            {openError}
+        {playError ? (
+          <p role="alert" className="truncate text-xs text-danger" title={playError}>
+            {playError}
           </p>
         ) : null}
       </div>
@@ -457,15 +471,15 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
         {isDownloaded ? (
           <Button
             variant="primary"
-            loading={opening}
+            loading={playing}
             icon={
               <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
             }
-            onClick={() => void handleOpen()}
+            onClick={handlePlay}
             aria-label={`Play ${episodeLine} in your player`}
             className="shrink-0 whitespace-nowrap"
           >
-            {opening ? "Starting…" : "Play"}
+            {playing ? "Starting…" : "Play"}
           </Button>
         ) : (
           <Button variant="secondary" to={href} className="shrink-0 whitespace-nowrap">
@@ -497,6 +511,81 @@ export function HomePage() {
     filter: libraryFilter,
     sort,
   });
+  // Unfiltered library for discovery rows (independent of the Library
+  // search/filter/sort state above).
+  const allTitles = useTitles();
+
+  const { becauseYouWatched, topRated, recentlyWatched } = useMemo(() => {
+    const library = allTitles.data ?? [];
+    // Absent aggregates (pre-integration server) read as 0/null, which
+    // makes every discovery row omit itself rather than render empty.
+    const watchedCount = (title: TitleOut) => title.watched_episodes ?? 0;
+    const isFullyWatched = (title: TitleOut) => {
+      const total = title.total_episodes ?? 0;
+      return total > 0 && watchedCount(title) >= total;
+    };
+    const genreKey = (genre: string) => genre.trim().toLowerCase();
+    const ratingKey = (title: TitleOut) => title.rating ?? -1;
+
+    const watchedGenres = new Set<string>();
+    for (const title of library) {
+      if (watchedCount(title) <= 0) continue;
+      for (const genre of title.genres ?? []) {
+        const key = genreKey(genre);
+        if (key) watchedGenres.add(key);
+      }
+    }
+
+    let because: TitleOut[] = [];
+    if (watchedGenres.size > 0) {
+      const sharedCount = (title: TitleOut) => {
+        const own = new Set(
+          (title.genres ?? []).map(genreKey).filter(Boolean),
+        );
+        let count = 0;
+        for (const genre of own) {
+          if (watchedGenres.has(genre)) count += 1;
+        }
+        return count;
+      };
+      because = library
+        .filter((title) => watchedCount(title) === 0 && !isFullyWatched(title))
+        .map((title) => ({ title, shared: sharedCount(title) }))
+        .filter((entry) => entry.shared > 0)
+        .sort((a, b) => {
+          if (b.shared !== a.shared) return b.shared - a.shared;
+          const ratingDelta = ratingKey(b.title) - ratingKey(a.title);
+          if (ratingDelta !== 0) return ratingDelta;
+          return a.title.name.localeCompare(b.title.name);
+        })
+        .map((entry) => entry.title);
+      if (because.length < 2) because = [];
+    }
+
+    const rated = library
+      .filter((title) => title.rating != null)
+      .sort((a, b) => {
+        const ratingDelta = ratingKey(b) - ratingKey(a);
+        return ratingDelta !== 0
+          ? ratingDelta
+          : a.name.localeCompare(b.name);
+      });
+    const top = rated.length >= 4 ? rated : [];
+
+    const recent = library
+      .filter((title) => {
+        if (!title.last_watched_at) return false;
+        return Number.isFinite(Date.parse(title.last_watched_at));
+      })
+      .sort((a, b) => {
+        const delta =
+          Date.parse(b.last_watched_at ?? "") -
+          Date.parse(a.last_watched_at ?? "");
+        return delta !== 0 ? delta : a.name.localeCompare(b.name);
+      });
+
+    return { becauseYouWatched: because, topRated: top, recentlyWatched: recent };
+  }, [allTitles.data]);
 
   const libraryEmpty =
     !titles.isPending &&
@@ -548,6 +637,16 @@ export function HomePage() {
               ))}
             </ul>
           ) : null}
+        </div>
+      ) : null}
+
+      {becauseYouWatched.length > 0 ||
+      topRated.length > 0 ||
+      recentlyWatched.length > 0 ? (
+        <div className="space-y-8">
+          <DiscoveryRow heading="More like this" titles={becauseYouWatched} />
+          <DiscoveryRow heading="Top rated in your library" titles={topRated} />
+          <DiscoveryRow heading="Recently watched" titles={recentlyWatched} />
         </div>
       ) : null}
 

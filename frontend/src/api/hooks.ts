@@ -19,18 +19,29 @@ import {
   type ImportCommitRequest,
   type ImportScanOut,
   type ImportScanRequest,
+  type JobPriorityDirection,
   type LibraryStatsOut,
+  type PauseAllOut,
+  type PlayResult,
+  type PlaylistPlayOut,
+  type PlaylistPlayRequest,
+  type PlaybackActiveOut,
   type PosterFallbackResult,
   type PostSearchOut,
+  type ProgressRequest,
+  type ResumeAllOut,
   type ResolveOut,
   type ResolveRequest,
   type SeasonWatchedOut,
+  type SetJobPriorityRequest,
   type SourceRootsOut,
   type TitleDetailOut,
   type TitleKind,
+  type TitlePatchRequest,
   type TitleOut,
   type WatchedRequest,
 } from "./client";
+import { useToast } from "../components/Toast";
 
 export type TitleFilter = "all" | "unwatched" | "downloaded";
 export type TitleSort = "recent" | "az" | "year_desc" | "year_asc";
@@ -50,6 +61,7 @@ export const globalSearchQueryKey = (query: string) =>
 export const titleQueryKey = (id: number) => ["title", id] as const;
 export const downloadsQueryKey = ["downloads"] as const;
 export const downloadLimitsQueryKey = ["download-limits"] as const;
+export const playbackActiveQueryKey = ["playback-active"] as const;
 
 export function useHome() {
   return useQuery<HomeOut>({
@@ -314,22 +326,213 @@ export function useRetryJob() {
   return useJobControl("retry");
 }
 
-interface OpenEpisodeOut {
-  opened: boolean;
-  path: string;
+export interface SetJobPriorityVariables {
+  jobId: number;
+  direction: JobPriorityDirection;
 }
 
 /**
- * Launch a downloaded episode in the external player
- * (POST /api/episodes/{id}/open; endpoint name unchanged by the Play
- * rename). Shared by the Downloads page complete-job Play action.
+ * Move a queued/paused job one step in scheduler order
+ * (POST /api/downloads/{id}/priority). Server answers 409 for
+ * non-queued/paused jobs; callers toast that detail.
  */
-export function useOpenEpisodeJob() {
-  return useMutation<OpenEpisodeOut, Error, number>({
+export function useSetJobPriority() {
+  const queryClient = useQueryClient();
+  return useMutation<DownloadJobOut, Error, SetJobPriorityVariables>({
+    mutationFn: ({ jobId, direction }) =>
+      api<DownloadJobOut>(`/api/downloads/${jobId}/priority`, {
+        method: "POST",
+        body: JSON.stringify({ direction } satisfies SetJobPriorityRequest),
+      }),
+    onSuccess: () => invalidateJobQueries(queryClient),
+  });
+}
+
+/**
+ * Pause the whole queue (POST /api/downloads/pause-all): sets the
+ * persisted queue_paused flag so the scheduler starts nothing new.
+ */
+export function usePauseAll() {
+  const queryClient = useQueryClient();
+  return useMutation<PauseAllOut, Error, void>({
+    mutationFn: () =>
+      api<PauseAllOut>("/api/downloads/pause-all", { method: "POST" }),
+    onSuccess: () => {
+      invalidateJobQueries(queryClient);
+      void queryClient.invalidateQueries({
+        queryKey: downloadLimitsQueryKey,
+      });
+    },
+  });
+}
+
+/**
+ * Resume the whole queue (POST /api/downloads/resume-all): clears
+ * queue_paused; paused jobs become resumable via the scheduler.
+ */
+export function useResumeAll() {
+  const queryClient = useQueryClient();
+  return useMutation<ResumeAllOut, Error, void>({
+    mutationFn: () =>
+      api<ResumeAllOut>("/api/downloads/resume-all", { method: "POST" }),
+    onSuccess: () => {
+      invalidateJobQueries(queryClient);
+      void queryClient.invalidateQueries({
+        queryKey: downloadLimitsQueryKey,
+      });
+    },
+  });
+}
+
+/** Success toast for a tracked-playback launch, by handed-off mode. */
+export function playSuccessMessage(result: PlayResult): string {
+  if (result.mode === "vlc") return "Playing in VLC · progress tracked";
+  if (result.mode === "mpv") return "Playing in mpv · progress tracked";
+  return "Opening in your default player";
+}
+
+/** Success toast for a playlist launch, by handed-off mode. */
+export function playlistPlaySuccessMessage(result: PlaylistPlayOut): string {
+  if (result.mode === "vlc") return "Playing season in VLC · progress tracked";
+  if (result.mode === "mpv") return "Playing season in mpv · progress tracked";
+  return "Opening in your default player";
+}
+
+export interface PlayPlaylistVariables {
+  titleId: number;
+  fromEpisodeId: number;
+}
+
+/**
+ * Start tracked playlist playback from an episode
+ * (POST /api/playlists/play). Callers toast by mode via
+ * {@link playlistPlaySuccessMessage}.
+ */
+export function usePlayPlaylist() {
+  const queryClient = useQueryClient();
+  return useMutation<PlaylistPlayOut, Error, PlayPlaylistVariables>({
+    mutationFn: ({ titleId, fromEpisodeId }) =>
+      api<PlaylistPlayOut>("/api/playlists/play", {
+        method: "POST",
+        body: JSON.stringify({
+          title_id: titleId,
+          from_episode_id: fromEpisodeId,
+        } satisfies PlaylistPlayRequest),
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: playbackActiveQueryKey,
+      });
+    },
+  });
+}
+
+export interface SetAutoDownloadNextVariables {
+  titleId: number;
+  autoDownloadNext: boolean;
+}
+
+/**
+ * Toggle keep-next-episode-ready for a title (PATCH /api/titles/{id}).
+ * Invalidates the title detail (plus home/titles lists) on success.
+ */
+export function useSetAutoDownloadNext() {
+  const queryClient = useQueryClient();
+  return useMutation<TitleOut, Error, SetAutoDownloadNextVariables>({
+    mutationFn: ({ titleId, autoDownloadNext }) =>
+      api<TitleOut>(`/api/titles/${titleId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          auto_download_next: autoDownloadNext,
+        } satisfies TitlePatchRequest),
+      }),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({
+        queryKey: titleQueryKey(variables.titleId),
+      });
+      void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+      void queryClient.invalidateQueries({ queryKey: ["titles"] });
+    },
+  });
+}
+
+/**
+ * Start tracked playback of a downloaded episode
+ * (POST /api/episodes/{id}/play). Callers toast by mode via
+ * {@link playSuccessMessage}; success invalidates the active-playback
+ * query so "Playing" pills appear without a page reload.
+ */
+export function usePlayEpisode() {
+  const queryClient = useQueryClient();
+  return useMutation<PlayResult, Error, number>({
     mutationFn: (episodeId) =>
-      api<OpenEpisodeOut>(`/api/episodes/${episodeId}/open`, {
+      api<PlayResult>(`/api/episodes/${episodeId}/play`, {
         method: "POST",
       }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: playbackActiveQueryKey,
+      });
+    },
+  });
+}
+
+/**
+ * Currently tracked playback session (GET /api/playback/active), or null
+ * when nothing is playing. Shared cache across every row (one fetch per
+ * 30s window, no polling interval).
+ */
+export function usePlaybackActive() {
+  return useQuery<PlaybackActiveOut>({
+    queryKey: playbackActiveQueryKey,
+    queryFn: () => api<PlaybackActiveOut>("/api/playback/active"),
+    staleTime: 30 * 1000,
+  });
+}
+
+export interface SetProgressVariables {
+  episodeId: number;
+  progressSeconds: number;
+}
+
+/** Write a manual resume marker (POST .../progress) and refresh title/home. */
+export function useSetProgress() {
+  const queryClient = useQueryClient();
+  return useMutation<EpisodeOut, Error, SetProgressVariables>({
+    mutationFn: ({ episodeId, progressSeconds }) =>
+      api<EpisodeOut>(`/api/episodes/${episodeId}/progress`, {
+        method: "POST",
+        body: JSON.stringify({
+          progress_seconds: progressSeconds,
+        } satisfies ProgressRequest),
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["title"] });
+      void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+    },
+  });
+}
+
+/**
+ * Downloads-page complete-job Play action (legacy name kept for that
+ * page's import). Runs the same tracked /play launch and owns the
+ * by-mode success toast for that surface, whose caller only handles
+ * errors.
+ */
+export function useOpenEpisodeJob() {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  return useMutation<PlayResult, Error, number>({
+    mutationFn: (episodeId) =>
+      api<PlayResult>(`/api/episodes/${episodeId}/play`, {
+        method: "POST",
+      }),
+    onSuccess: (result) => {
+      toast.success(playSuccessMessage(result));
+      void queryClient.invalidateQueries({
+        queryKey: playbackActiveQueryKey,
+      });
+    },
   });
 }
 

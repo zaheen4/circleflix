@@ -33,6 +33,13 @@ export interface TitleOut {
   // tolerates the pre-integration server, which omits them.
   genres?: string[];
   rating?: number | null;
+  // Queue+Streaming pinned aggregates (backend in parallel); optional so
+  // the UI tolerates the pre-integration server (treat as false/0/null).
+  auto_download_next?: boolean;
+  watched_episodes?: number;
+  total_episodes?: number;
+  downloaded_episodes?: number;
+  last_watched_at?: string | null;
   poster_relpath: string | null;
   backdrop_relpath: string | null;
   tvmaze_id: number | null;
@@ -109,6 +116,36 @@ export interface DownloadJobOut {
   // Server-resolved artwork (episode thumb ?? title poster ?? null);
   // absent only on a pre-integration server payload (transition fallback).
   thumb_relpath?: string | null;
+  // Queue+Streaming pinned fields (backend in parallel); optional so the
+  // UI tolerates the pre-integration server, which omits them.
+  priority?: number;
+  queue_position?: number | null;
+  attempts?: number;
+  retry_at?: string | null;
+}
+
+/** POST /api/downloads/pause-all outcome (Queue+Streaming pinned). */
+export interface PauseAllOut {
+  queue_paused: boolean;
+  paused: number;
+}
+
+/** POST /api/downloads/resume-all outcome (Queue+Streaming pinned). */
+export interface ResumeAllOut {
+  queue_paused: boolean;
+  resumed: number;
+}
+
+/** POST /api/downloads/{id}/priority body (Queue+Streaming pinned). */
+export type JobPriorityDirection = "up" | "down";
+
+export interface SetJobPriorityRequest {
+  direction: JobPriorityDirection;
+}
+
+/** PATCH /api/titles/{id} body (Queue+Streaming pinned). */
+export interface TitlePatchRequest {
+  auto_download_next?: boolean;
 }
 
 /** POST /api/downloads/clear-finished outcome (Downloads v2). */
@@ -124,6 +161,8 @@ export interface DownloadLimitsOut {
   max_overall_download_limit_kbps: number;
   max_concurrent_downloads: number;
   connections_per_file: number;
+  // Queue+Streaming pinned; absent on the pre-integration server.
+  queue_paused?: boolean;
 }
 
 export interface DownloadLimitsUpdate {
@@ -252,6 +291,43 @@ export interface WatchedRequest {
 
 export interface ProgressRequest {
   progress_seconds: number;
+}
+
+/** POST /api/episodes/{id}/play outcome: how playback was handed off. */
+export type PlayMode = "vlc" | "mpv" | "fallback";
+
+export interface PlayResult {
+  mode: PlayMode;
+  episode_id: number;
+  resumed_from: number;
+}
+
+/** POST /api/playlists/play body (Queue+Streaming pinned). */
+export interface PlaylistPlayRequest {
+  title_id: number;
+  from_episode_id: number;
+}
+
+/** POST /api/playlists/play outcome (Queue+Streaming pinned). */
+export interface PlaylistPlayOut {
+  mode: PlayMode;
+  episode_ids: number[];
+}
+
+/** GET /api/playback/active session: a tracked vlc/mpv playback. */
+export interface PlaybackSession {
+  episode_id: number;
+  player: "vlc" | "mpv";
+  position_seconds: number;
+  runtime_seconds: number | null;
+  started_at: string;
+  // Queue+Streaming pinned playlist fields; absent pre-integration.
+  playlist_episode_ids?: number[];
+  playlist_index?: number;
+}
+
+export interface PlaybackActiveOut {
+  session: PlaybackSession | null;
 }
 
 export interface EpisodePatchRequest {

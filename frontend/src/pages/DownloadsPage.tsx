@@ -1,6 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronDown,
   Copy,
@@ -14,7 +16,12 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { ApiError, type DownloadJobOut, type TitleDetailOut } from "../api/client";
+import {
+  ApiError,
+  type DownloadJobOut,
+  type JobPriorityDirection,
+  type TitleDetailOut,
+} from "../api/client";
 import {
   titleQueryKey,
   useCancelJob,
@@ -22,9 +29,12 @@ import {
   useDownloadLimits,
   useLibraryStats,
   useOpenEpisodeJob,
+  usePauseAll,
   usePauseJob,
+  useResumeAll,
   useResumeJob,
   useRetryJob,
+  useSetJobPriority,
   useTitles,
   useUpdateDownloadLimits,
 } from "../api/hooks";
@@ -101,6 +111,19 @@ function jobEta(job: DownloadJobOut): string | null {
   return `about ${formatDuration(remaining / job.download_speed_bps)} left`;
 }
 
+/** Static auto-retry label from payload (`Retry 2/3 · next try 14:05`);
+ * absolute HH:MM from retry_at — no ticking countdown timers. */
+function retryLabel(job: DownloadJobOut): string | null {
+  const attempts = job.attempts ?? 0;
+  if (attempts <= 0) return null;
+  if (!job.retry_at) return `Retry ${attempts}/3`;
+  const when = new Date(job.retry_at);
+  if (Number.isNaN(when.getTime())) return `Retry ${attempts}/3`;
+  const hh = String(when.getHours()).padStart(2, "0");
+  const mm = String(when.getMinutes()).padStart(2, "0");
+  return `Retry ${attempts}/3 · next try ${hh}:${mm}`;
+}
+
 /** Server-resolved heading `{title_name} — {episode_code} {episode_name}`,
  * trimmed sensibly; falls back to the filename basename when the payload
  * carries no labels (pre-integration server / orphan jobs). */
@@ -133,11 +156,12 @@ function normalizedStem(name: string | null | undefined): string {
 /**
  * Display-only Finished collapse (rows are untouched; Clear finished
  * still deletes every finished row). Input must be sorted newest-first
- * (finishedTime desc, then id desc): for an episode with any complete
- * job, its error jobs are hidden; otherwise only the latest error job
- * per episode shows. Complete jobs always show. Jobs with no episode
- * show all (no collapse key to trust — dest_path/id grouping would
- * invent identity the payload doesn't carry).
+ * (finishedTime desc, then id desc): per episode only the latest
+ * complete job shows (duplicate completes from e.g. import + download
+ * collapse to one card), and its error jobs are hidden; for an episode
+ * with no complete job, only the latest error job shows. Jobs with no
+ * episode show all (no collapse key to trust — dest_path/id grouping
+ * would invent identity the payload doesn't carry).
  */
 function dedupeFinishedJobs(jobs: DownloadJobOut[]): DownloadJobOut[] {
   const completeEpisodeIds = new Set<number>();
@@ -146,10 +170,15 @@ function dedupeFinishedJobs(jobs: DownloadJobOut[]): DownloadJobOut[] {
       completeEpisodeIds.add(job.episode_id);
     }
   }
+  const seenCompleteEpisodes = new Set<number>();
   const seenErrorEpisodes = new Set<number>();
   return jobs.filter((job) => {
     if (job.episode_id == null) return true;
-    if (job.status === "complete") return true;
+    if (job.status === "complete") {
+      if (seenCompleteEpisodes.has(job.episode_id)) return false;
+      seenCompleteEpisodes.add(job.episode_id);
+      return true;
+    }
     // error job for a known episode
     if (completeEpisodeIds.has(job.episode_id)) return false;
     if (seenErrorEpisodes.has(job.episode_id)) return false;
@@ -167,11 +196,16 @@ interface JobCardProps {
   hasLabels: boolean;
   busy: boolean;
   pendingAction: PendingAction;
+  /** Total reorderable (queued+paused) jobs, for queue-end disables. */
+  queueTotal?: number;
+  /** Direction being moved for this job while its mutation is pending. */
+  priorityDirection?: JobPriorityDirection | null;
   onPause: (job: DownloadJobOut) => void;
   onResume: (job: DownloadJobOut) => void;
   onCancel: (job: DownloadJobOut) => void;
   onRetry: (job: DownloadJobOut) => void;
   onPlay: (job: DownloadJobOut) => void;
+  onPriority: (job: DownloadJobOut, direction: JobPriorityDirection) => void;
 }
 
 function JobCard({
@@ -181,11 +215,14 @@ function JobCard({
   hasLabels,
   busy,
   pendingAction,
+  queueTotal,
+  priorityDirection = null,
   onPause,
   onResume,
   onCancel,
   onRetry,
   onPlay,
+  onPriority,
 }: JobCardProps) {
   const toast = useToast();
   const [thumbError, setThumbError] = useState(false);
@@ -231,11 +268,23 @@ function JobCard({
   const showDestFolder =
     destFolder !== "" && !/^Season \d+$/i.test(destFolder.trim());
 
+  const queuePosition = job.queue_position ?? null;
+  const isReorderable = job.status === "queued" || job.status === "paused";
+  const showQueueControls =
+    isReorderable && queuePosition != null && queuePosition > 0;
+  const queueText =
+    isReorderable && queuePosition != null && queuePosition > 0
+      ? `#${queuePosition} in queue`
+      : null;
+  const moveCode = job.episode_code?.trim() || heading;
+  const retryText = retryLabel(job);
+
   const metaParts = [
     job.status === "active" && job.download_speed_bps > 0
       ? formatSpeed(job.download_speed_bps)
       : null,
     eta,
+    queueText,
     `${formatBytes(job.bytes_downloaded)}${
       job.total_bytes != null ? ` of ${formatBytes(job.total_bytes)}` : ""
     }`,
@@ -322,7 +371,47 @@ function JobCard({
           <p className="text-sm text-danger">{job.error}</p>
         ) : null}
 
+        {retryText ? (
+          <p className="text-xs text-muted">{retryText}</p>
+        ) : null}
+
         <div className="flex flex-wrap justify-end gap-2">
+          {showQueueControls ? (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={priorityDirection === "up"}
+                disabled={
+                  busy ||
+                  priorityDirection != null ||
+                  queuePosition === 1 ||
+                  queueTotal == null
+                }
+                onClick={() => onPriority(job, "up")}
+                aria-label={`Move ${moveCode} up in queue`}
+                title="Move up in queue"
+                icon={<ArrowUp aria-hidden="true" className="size-3.5" />}
+                className="min-w-11 px-2"
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={priorityDirection === "down"}
+                disabled={
+                  busy ||
+                  priorityDirection != null ||
+                  queueTotal == null ||
+                  queuePosition >= queueTotal
+                }
+                onClick={() => onPriority(job, "down")}
+                aria-label={`Move ${moveCode} down in queue`}
+                title="Move down in queue"
+                icon={<ArrowDown aria-hidden="true" className="size-3.5" />}
+                className="min-w-11 px-2"
+              />
+            </>
+          ) : null}
           {job.status === "active" && (
             <Button
               variant="secondary"
@@ -641,6 +730,11 @@ export function DownloadsPage() {
   const retryJob = useRetryJob();
   const openEpisode = useOpenEpisodeJob();
   const clearFinished = useClearFinished();
+  const pauseAll = usePauseAll();
+  const resumeAll = useResumeAll();
+  const setPriority = useSetJobPriority();
+  const limitsQuery = useDownloadLimits();
+  const queuePaused = limitsQuery.data?.queue_paused ?? false;
 
   const handleControlError = (error: Error) =>
     setActionError(
@@ -675,7 +769,25 @@ export function DownloadsPage() {
     () =>
       liveJobs
         .filter((job) => job.status === "queued")
-        .sort((a, b) => a.id - b.id),
+        .sort((a, b) => {
+          const pa = a.queue_position ?? Number.MAX_SAFE_INTEGER;
+          const pb = b.queue_position ?? Number.MAX_SAFE_INTEGER;
+          return pa !== pb ? pa - pb : a.id - b.id;
+        }),
+    [liveJobs],
+  );
+  const queueTotal = useMemo(
+    () =>
+      liveJobs.filter(
+        (job) => job.status === "queued" || job.status === "paused",
+      ).length,
+    [liveJobs],
+  );
+  const aggregateSpeedBps = useMemo(
+    () =>
+      liveJobs
+        .filter((job) => job.status === "active")
+        .reduce((sum, job) => sum + (job.download_speed_bps || 0), 0),
     [liveJobs],
   );
   const finishedJobs = useMemo(
@@ -748,9 +860,62 @@ export function DownloadsPage() {
     });
   };
 
+  const handlePauseAll = () => {
+    setActionError(null);
+    pauseAll.mutate(undefined, {
+      onSuccess: () => toast.success("Queue paused"),
+      onError: handleControlError,
+    });
+  };
+
+  const handleResumeAll = () => {
+    setActionError(null);
+    resumeAll.mutate(undefined, {
+      onSuccess: (result) => {
+        const resumed = result.resumed ?? 0;
+        toast.success(
+          resumed > 0
+            ? `Queue resumed · ${resumed} resumed`
+            : "Queue resumed",
+        );
+      },
+      onError: handleControlError,
+    });
+  };
+
+  const handlePriority = (
+    job: DownloadJobOut,
+    direction: JobPriorityDirection,
+  ) => {
+    setPriority.mutate(
+      { jobId: job.id, direction },
+      {
+        onError: (error) =>
+          toast.error(
+            error instanceof ApiError
+              ? error.detail
+              : error.message || "Could not move this job in the queue.",
+          ),
+      },
+    );
+  };
+
+  const priorityDirectionFor = (
+    job: DownloadJobOut,
+  ): JobPriorityDirection | null => {
+    if (
+      setPriority.isPending &&
+      setPriority.variables?.jobId === job.id
+    ) {
+      return setPriority.variables.direction;
+    }
+    return null;
+  };
+
   const renderJob = (job: DownloadJobOut) => {
     const { heading, hasLabels } = serverHeading(job);
     const pendingAction = pendingActionFor(job);
+    const priorityDirection = priorityDirectionFor(job);
     return (
       <JobCard
         key={job.id}
@@ -758,8 +923,10 @@ export function DownloadsPage() {
         thumbSrc={thumbSrcFor(job)}
         heading={heading}
         hasLabels={hasLabels}
-        busy={pendingAction !== null}
+        busy={pendingAction !== null || priorityDirection !== null}
         pendingAction={pendingAction}
+        queueTotal={queueTotal}
+        priorityDirection={priorityDirection}
         onPause={(j) => pauseJob.mutate(j.id, { onError: handleControlError })}
         onResume={(j) =>
           resumeJob.mutate(j.id, { onError: handleControlError })
@@ -769,6 +936,7 @@ export function DownloadsPage() {
         }
         onRetry={(j) => retryJob.mutate(j.id, { onError: handleControlError })}
         onPlay={handlePlay}
+        onPriority={handlePriority}
       />
     );
   };
@@ -813,24 +981,68 @@ export function DownloadsPage() {
     downloadingJobs.length === 0 &&
     queuedJobs.length === 0 &&
     finishedJobs.length === 0;
+  const hasPausable = downloadingJobs.length + queuedJobs.length > 0;
+  const hasResumable =
+    queuePaused ||
+    downloadingJobs.some((job) => job.status === "paused");
 
   return (
     <section className="space-y-6">
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-lg font-semibold text-text">Downloads</h1>
-          {finishedJobs.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {aggregateSpeedBps > 0 ? (
+              <span className="text-xs text-muted tabular-nums">
+                {formatSpeed(aggregateSpeedBps)}
+              </span>
+            ) : null}
             <Button
-              variant="ghost"
+              variant="secondary"
               size="sm"
-              loading={clearFinished.isPending}
-              disabled={clearFinished.isPending}
-              onClick={handleClearFinished}
+              loading={pauseAll.isPending}
+              disabled={pauseAll.isPending || !hasPausable || queuePaused}
+              onClick={handlePauseAll}
+              icon={<Pause aria-hidden="true" className="size-3.5" />}
             >
-              Clear finished
+              Pause all
             </Button>
-          ) : null}
+            <Button
+              variant={queuePaused ? "primary" : "secondary"}
+              size="sm"
+              loading={resumeAll.isPending}
+              disabled={resumeAll.isPending || !hasResumable}
+              onClick={handleResumeAll}
+              icon={
+                <Play
+                  aria-hidden="true"
+                  className="size-3.5 shrink-0 fill-current"
+                />
+              }
+            >
+              Resume all
+            </Button>
+            {finishedJobs.length > 0 ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={clearFinished.isPending}
+                disabled={clearFinished.isPending}
+                onClick={handleClearFinished}
+              >
+                Clear finished
+              </Button>
+            ) : null}
+          </div>
         </div>
+        {queuePaused ? (
+          <p
+            role="status"
+            className="rounded-md border border-accent/40 bg-surface px-3 py-2 text-sm text-accent"
+          >
+            Queue paused — downloads resume when you press Resume all
+          </p>
+        ) : null}
         {stats ? (
           <>
             <p className="text-xs text-muted">

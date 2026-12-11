@@ -65,6 +65,7 @@ _TITLE_OUT_FIELDS = (
     "tvmaze_id",
     "tmdb_id",
     "source_url",
+    "auto_download_next",
     "created_at",
 )
 
@@ -89,6 +90,15 @@ class TitleOut(BaseModel):
     tvmaze_id: int | None = None
     tmdb_id: int | None = None
     source_url: str | None = None
+    auto_download_next: bool = False
+    # Episode aggregates. List/detail serializers compute these in one
+    # grouped pass (library.py); the before-validator below also derives
+    # them from a loaded ``episodes`` relation for direct ORM validates
+    # (e.g. unified search). Defaults keep partial payloads valid.
+    watched_episodes: int = 0
+    total_episodes: int = 0
+    downloaded_episodes: int = 0
+    last_watched_at: datetime | None = None
     created_at: datetime
     # Always present in serialized output. Callers that already know the
     # episode-runtime answer (list/home/detail in library.py) pass it
@@ -100,6 +110,11 @@ class TitleOut(BaseModel):
     @classmethod
     def _genres_never_null(cls, value) -> list[str]:
         return _coerce_genres(value)
+
+    @field_validator("auto_download_next", mode="before")
+    @classmethod
+    def _auto_download_next_never_null(cls, value) -> bool:
+        return bool(value)
 
     @model_validator(mode="before")
     @classmethod
@@ -124,6 +139,25 @@ class TitleOut(BaseModel):
         values["metadata_complete"] = metadata_complete_from(
             values.get("genres"), values.get("kind"), episodes
         )
+        if episodes is not None:
+            try:
+                watched_ats = [
+                    getattr(ep, "watched_at", None) for ep in episodes
+                ]
+                values["watched_episodes"] = sum(
+                    1 for watcheda in watched_ats if watcheda is not None
+                )
+                values["total_episodes"] = len(episodes)
+                values["downloaded_episodes"] = sum(
+                    1
+                    for ep in episodes
+                    if str(getattr(getattr(ep, "status", None), "value", getattr(ep, "status", None)))
+                    == "downloaded"
+                )
+                present = [w for w in watched_ats if w is not None]
+                values["last_watched_at"] = max(present) if present else None
+            except Exception:  # noqa: BLE001 - partial relation data: defaults stand
+                pass
         return values
 
 
@@ -190,6 +224,9 @@ _DOWNLOAD_JOB_OUT_FIELDS = (
     "total_bytes",
     "download_speed_bps",
     "error",
+    "priority",
+    "attempts",
+    "retry_at",
     "created_at",
     "updated_at",
 )
@@ -246,6 +283,13 @@ class DownloadJobOut(BaseModel):
     total_bytes: int | None = None
     download_speed_bps: int = 0
     error: str | None = None
+    priority: int = 0
+    # 1-based position among queued+paused jobs in scheduler order
+    # (priority DESC, created_at ASC, id ASC); null for other statuses.
+    # Computed by list/snapshot serializers (see download_job_to_out).
+    queue_position: int | None = None
+    attempts: int = 0
+    retry_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
     title_name: str | None = None
@@ -289,11 +333,17 @@ class DownloadJobOut(BaseModel):
         return values
 
 
-def download_job_to_out(job) -> DownloadJobOut:
+def download_job_to_out(job, *, queue_position: int | None = None) -> DownloadJobOut:
     """The single DownloadJob serializer: REST create/list, worker job
     controls, and the SSE snapshot all build ``DownloadJobOut`` through
-    here so every path emits the same shape (including label fields)."""
-    return DownloadJobOut.model_validate(job)
+    here so every path emits the same shape (including label fields).
+    Callers that know the full queued+paused ordering pass
+    ``queue_position`` (see ``compute_queue_positions`` in the worker);
+    single-job paths leave it null unless they compute it the same way."""
+    out = DownloadJobOut.model_validate(job)
+    if queue_position is not None:
+        out.queue_position = queue_position
+    return out
 
 
 class ClearFinishedRequest(BaseModel):
@@ -314,6 +364,21 @@ class DownloadLimitsOut(BaseModel):
     max_overall_download_limit_kbps: int = 0
     max_concurrent_downloads: int = 1
     connections_per_file: int = 8
+    queue_paused: bool = False
+
+
+class PauseAllOut(BaseModel):
+    queue_paused: bool = True
+    paused: int
+
+
+class ResumeAllOut(BaseModel):
+    queue_paused: bool = False
+    resumed: int
+
+
+class PriorityRequest(BaseModel):
+    direction: Literal["up", "down"]
 
 
 class DownloadLimitsUpdate(BaseModel):
@@ -503,8 +568,25 @@ class WatchedRequest(BaseModel):
     watched: bool
 
 
+class TitlePatchRequest(BaseModel):
+    """PATCH /api/titles/{id} body (currently only the auto-download-next
+    toggle). ``auto_download_next`` is required so a partial/empty body
+    cannot silently flip the setting."""
+
+    auto_download_next: bool
+
+
 class ProgressRequest(BaseModel):
     progress_seconds: int = Field(ge=0)
+
+
+class PlaylistPlayRequest(BaseModel):
+    """POST /api/playlists/play body: play the title's downloaded
+    episodes from ``from_episode_id`` (inclusive) in season/episode
+    order as one tracked player playlist."""
+
+    title_id: int
+    from_episode_id: int
 
 
 class EpisodePatchRequest(BaseModel):

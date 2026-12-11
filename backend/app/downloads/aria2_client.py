@@ -246,15 +246,30 @@ class Aria2Client:
     async def remove(self, gid: str) -> None:
         await self._rpc("aria2.remove", [gid])
 
+    async def pause_all(self) -> None:
+        """aria2.pauseAll: pause every download in the running engine."""
+        await self._rpc("aria2.pauseAll", [])
+
+    async def unpause_all(self) -> None:
+        """aria2.unpauseAll: unpause every paused download in the engine.
+
+        Exposed for completeness; the worker's resume-all deliberately
+        does NOT call this (it would ignore the concurrency gate) and
+        instead makes paused jobs eligible through the scheduler.
+        """
+        await self._rpc("aria2.unpauseAll", [])
+
     async def change_global_option(self, options: dict[str, str]) -> None:
         await self._rpc("aria2.changeGlobalOption", [dict(options)])
 
     async def status(self, gid: str) -> dict:
         """tellStatus, lightly normalized (aria2 types -> Python types).
 
-        Returns ``{status, completed, total, downloadSpeed, error}`` where
-        ``total`` is ``None`` when aria2 reports 0 (unknown). Translation
-        to DB/API field names happens in the worker.
+        Returns ``{status, completed, total, downloadSpeed, error,
+        error_code}`` where ``total`` is ``None`` when aria2 reports 0
+        (unknown) and ``error_code`` is the aria2 errorCode int or
+        ``None``. Translation to DB/API field names happens in the
+        worker (the code itself is never persisted or exposed).
         """
         result = await self._rpc(
             "aria2.tellStatus",
@@ -266,6 +281,7 @@ class Aria2Client:
                     "completedLength",
                     "downloadSpeed",
                     "errorMessage",
+                    "errorCode",
                 ],
             ],
         )
@@ -279,10 +295,12 @@ class Aria2Client:
                 return default
 
         total = _int(result.get("totalLength"), 0)
+        error_code = _int(result.get("errorCode"), 0)
         return {
             "status": str(result.get("status", "")),
             "completed": _int(result.get("completedLength"), 0),
             "total": total if total > 0 else None,
             "downloadSpeed": _int(result.get("downloadSpeed"), 0),
             "error": result.get("errorMessage") or None,
+            "error_code": error_code if error_code > 0 else None,
         }

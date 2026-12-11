@@ -83,9 +83,15 @@ def _ensure_metadata_columns(engine: Engine) -> None:
     existing tables, so add any missing column by guarded ALTER TABLE.
     Idempotent: columns already present are skipped."""
     additions: dict[str, dict[str, str]] = {
+        "download_jobs": {
+            "priority": "ALTER TABLE download_jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0",
+            "attempts": "ALTER TABLE download_jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
+            "retry_at": "ALTER TABLE download_jobs ADD COLUMN retry_at DATETIME",
+        },
         "titles": {
             "genres": "ALTER TABLE titles ADD COLUMN genres JSON NOT NULL DEFAULT '[]'",
             "rating": "ALTER TABLE titles ADD COLUMN rating FLOAT",
+            "auto_download_next": "ALTER TABLE titles ADD COLUMN auto_download_next BOOLEAN NOT NULL DEFAULT 0",
         },
         "episodes": {
             "runtime_seconds": "ALTER TABLE episodes ADD COLUMN runtime_seconds INTEGER",
