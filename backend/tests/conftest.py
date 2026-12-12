@@ -12,6 +12,9 @@ def _isolate_config_state_dirs(tmp_path, monkeypatch):
     the developer's real ~/.config / ~/.local/state (or a repo .env)."""
     monkeypatch.setenv("CIRCLEFLIX_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setenv("CIRCLEFLIX_STATE_DIR", str(tmp_path / "state"))
+    # Existing worker-completion tests must not pop real desktop
+    # notifications; notify tests override this explicitly per case.
+    monkeypatch.setenv("CIRCLEFLIX_NOTIFICATIONS", "0")
     yield
 
 

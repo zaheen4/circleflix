@@ -486,6 +486,7 @@ class DownloadWorker:
         poll_interval: float = 1.0,
         limits_path: str | Path | None = None,
         now_fn=None,
+        notify_fn=None,
     ):
         self.settings = settings
         self.client = client if client is not None else Aria2Client(settings.aria2c_path)
@@ -495,6 +496,9 @@ class DownloadWorker:
         # Injectable clock (tests monkeypatch it to drive retry_at
         # without real waits); defaults to aware UTC now.
         self._now_fn = now_fn
+        # Download-complete notification seam: None -> app.notify dispatch
+        # (lazy import at completion time); tests inject a recording sink.
+        self._notify_fn = notify_fn
         self.poll_interval = poll_interval
         self.limits_path = (
             Path(limits_path) if limits_path else settings.download_limits_path
@@ -1717,6 +1721,7 @@ class DownloadWorker:
                 return True  # user paused/cancelled while we fetched status
             terminal = False
             completed_title_id = None
+            completed_notify: tuple[str | None, str | None] | None = None
             # "waiting" = aria2-internal queueing (its slot count full).
             # Unreachable via our starts now: the scheduler admits at most
             # max_concurrent_downloads and aria2's limit mirrors ours
@@ -1759,11 +1764,22 @@ class DownloadWorker:
                 # cleared at start; clear attempts with it here).
                 job.attempts = 0
                 job.retry_at = None
+                episode_code = None
                 if job.episode_id:
                     episode = session.get(Episode, job.episode_id)
                     if episode is not None:
                         episode.status = EpisodeStatus.DOWNLOADED
+                        from app.schemas import episode_code_from
+
+                        episode_code = episode_code_from(
+                            episode.season_number, episode.number
+                        )
                 completed_title_id = job.title_id
+                title_obj = session.get(Title, job.title_id)
+                completed_notify = (
+                    title_obj.name if title_obj is not None else None,
+                    episode_code,
+                )
                 terminal = True
             elif aria_status == "removed":
                 self._apply_failure(session, job, "download removed")
@@ -1799,6 +1815,25 @@ class DownloadWorker:
                     logger.warning(
                         "auto-next enqueue after completion failed for title %s",
                         completed_title_id, exc_info=True,
+                    )
+            if completed_notify is not None:
+                # Fires exactly once per job: this branch is reachable only
+                # on the active -> complete transition (the status guard
+                # above returns terminal for any later poll).
+                try:
+                    if self._notify_fn is not None:
+                        self._notify_fn(completed_notify[0], completed_notify[1])
+                    else:
+                        from app.notify import notify_download_complete
+
+                        notify_download_complete(
+                            completed_notify[0], completed_notify[1]
+                        )
+                except Exception:  # noqa: BLE001 - notify failures are logged only
+                    logger.warning(
+                        "download-complete notification failed for title %s",
+                        completed_title_id,
+                        exc_info=True,
                     )
             return terminal
         finally:
