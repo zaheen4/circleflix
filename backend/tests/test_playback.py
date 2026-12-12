@@ -199,6 +199,9 @@ def test_explicit_vlc_resume_argv(tmp_path):
         assert argv[argv.index("--start-time") + 1] == "500"
         assert any(a.startswith("--http-port=") for a in argv)
         assert any(a.startswith("--http-password=") for a in argv)
+        # Independent instance: a spawn must not forward-and-exit into an
+        # already-running untracked VLC (one-instance default).
+        assert "--no-one-instance" in argv
         assert argv[-2:] == ["--", str(_media(tmp_path))]
         recorder.procs[0].exit()
         await _wait_stopped(service)
@@ -701,6 +704,7 @@ def test_vlc_playlist_argv_and_basename_advancement(tmp_path):
         assert result.mode == "vlc"
         assert result.player_episodes_started == 2
         argv = recorder.calls[0]
+        assert "--no-one-instance" in argv
         sep = argv.index("--")
         assert argv[sep + 1:] == [str(p1), str(p2)]
         # Wait for the poll loop to advance (fixed sleeps flake under

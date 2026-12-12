@@ -436,6 +436,11 @@ class PlaybackService:
                     # disable Qt continue-playback so VLC does not seek
                     # (next) files to positions from standalone-VLC history.
                     "--qt-continue=0",
+                    # Force an independent instance: with VLC's default
+                    # one-instance behaviour a second spawn forwards the
+                    # file to an already-running untracked VLC (no HTTP
+                    # interface) and exits 0 before the first poll.
+                    "--no-one-instance",
                     "--",
                     str(path),
                 ]
@@ -557,6 +562,9 @@ class PlaybackService:
                     # disable Qt continue-playback so VLC does not seek
                     # (next) files to positions from standalone-VLC history.
                     "--qt-continue=0",
+                    # Independent instance (see single-play note): avoids
+                    # forwarding-and-exiting into an untracked VLC.
+                    "--no-one-instance",
                     "--",
                     *paths,
                 ]
