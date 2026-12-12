@@ -618,3 +618,62 @@ def test_claim_heartbeat_touches_mtime_between_pieces(tmp_path, monkeypatch):
     assert len(seen) >= 2  # posters + thumb-cache tree pieces
     assert all(owner_present for owner_present, _mtime in seen)
     assert seen[1][1] > seen[0][1] - 25  # refreshed, not the backdated value
+
+
+# ------------------------------------------- pre-created empty dest dirs (real flow)
+
+
+def test_create_app_then_init_db_migrates_into_precreated_posters_dir(
+    tmp_path, monkeypatch
+):
+    # Real startup ordering (app.main lifespan): create_app mkdirs the
+    # posters dir empty at construction; init_db/migration runs after.
+    # The posters piece must still migrate into that empty dir.
+    from app.db import init_db, reset_engine
+    from app.main import create_app
+
+    _root, data, posters = _legacy_layout(tmp_path, monkeypatch)
+    settings = Settings()
+    app = create_app(settings)
+    assert settings.posters_dir.is_dir()
+    assert list(settings.posters_dir.iterdir()) == []  # pre-created, empty
+
+    try:
+        init_db(settings)
+
+        assert (settings.posters_dir / "ep-1.jpg").read_bytes() == b"poster-bytes"
+        assert (settings.thumb_cache_dir / "thumb-1.jpg").read_bytes() == (
+            b"thumb-bytes"
+        )
+        assert settings.download_limits_path.read_text() == (
+            '{"queue_paused": true}'
+        )
+        assert _marker_values(settings.db_path) == [("kept",)]
+        # Originals intact.
+        assert (posters / "ep-1.jpg").read_bytes() == b"poster-bytes"
+        assert _marker_values(data / "circleflix.db") == [("kept",)]
+        assert app is not None
+    finally:
+        reset_engine()
+
+
+def test_empty_dest_dir_migrates(tmp_path, monkeypatch):
+    _legacy_layout(tmp_path, monkeypatch)
+    settings = Settings()
+    settings.posters_dir.mkdir(parents=True)
+
+    assert migrate_legacy_state(settings) is True
+    assert (settings.posters_dir / "ep-1.jpg").read_bytes() == b"poster-bytes"
+
+
+def test_nonempty_dest_dir_is_skipped(tmp_path, monkeypatch):
+    _legacy_layout(tmp_path, monkeypatch)
+    settings = Settings()
+    settings.posters_dir.mkdir(parents=True)
+    sentinel = settings.posters_dir / "user-file.jpg"
+    sentinel.write_bytes(b"user-data")
+
+    assert migrate_legacy_state(settings) is True  # DB piece unaffected
+
+    assert sentinel.read_bytes() == b"user-data"
+    assert not (settings.posters_dir / "ep-1.jpg").exists()

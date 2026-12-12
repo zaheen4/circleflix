@@ -409,12 +409,25 @@ def _copy_file_atomic(src: Path, dest: Path) -> bool:
         tmp.unlink(missing_ok=True)
 
 
+def _is_empty_dir(path: Path) -> bool:
+    try:
+        return path.is_dir() and not any(path.iterdir())
+    except OSError:
+        return False
+
+
 def _copy_tree_atomic(src_dir: Path, dest_dir: Path, *, state_dir: Path) -> bool:
     """copytree into a temp sibling dir in the state dir, then rename.
 
     Same-file-system rename makes the finished tree appear atomically; a
     failure/interrupt leaves only the temp tree (cleaned here), and the
     dest stays absent so a later run retries the whole piece.
+
+    An EMPTY dest dir is migratable (replaced): `create_app` pre-creates
+    `<state>/posters` before `init_db`/migration runs at startup, so an
+    exists-check alone would skip the posters piece forever. The empty
+    dir is removed and the temp tree renamed into its place, all under
+    the claim. A non-empty dest is user data and is always skipped.
     """
     tmp = Path(
         tempfile.mkdtemp(prefix=f".{dest_dir.name}.tmp-", dir=state_dir)
@@ -427,11 +440,13 @@ def _copy_tree_atomic(src_dir: Path, dest_dir: Path, *, state_dir: Path) -> bool
                 _fsync_path(copied)
         _fsync_path(tmp, is_dir=True)
         if dest_dir.exists():
-            logger.info(
-                "Migration dest %s appeared during copy; skipping piece",
-                dest_dir,
-            )
-            return False
+            if not _is_empty_dir(dest_dir):
+                logger.info(
+                    "Migration dest %s appeared during copy; skipping piece",
+                    dest_dir,
+                )
+                return False
+            dest_dir.rmdir()
         os.rename(tmp, dest_dir)
         moved = True
         _fsync_path(state_dir, is_dir=True)
@@ -641,7 +656,8 @@ def migrate_legacy_state(
     database. Copies (never moves/deletes) the legacy database (via the
     SQLite backup API, so WAL content is snapshotted consistently), the
     posters and thumb-cache trees, and the download-limits file — only
-    pieces whose destination is still absent, each via a temp sibling +
+    pieces whose destination is still absent or (trees) an empty dir
+    pre-created by app construction, each via a temp sibling +
     atomic rename/replace under an exclusive, heartbeat-refreshed claim
     (see `_acquire_migration_claim`). A failed piece cleans its temp,
     logs, and does not block the others or startup; with the dest truly
@@ -727,7 +743,9 @@ def migrate_legacy_state(
             # Heartbeat between pieces (DB copy above counts as the first
             # piece boundary): a slow tree copy must not look stale.
             _touch_migration_claim(claim)
-            if dest_piece.exists():
+            # Empty dirs are migratable (pre-created by create_app before
+            # init_db); non-empty dests and existing files are skipped.
+            if dest_piece.exists() and not _is_empty_dir(dest_piece):
                 continue
             if kind == "tree" and not legacy_piece.is_dir():
                 continue
