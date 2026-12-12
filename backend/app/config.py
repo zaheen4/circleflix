@@ -248,6 +248,10 @@ class Settings(BaseSettings):
         with config_dir winning (pydantic-settings gives later dotenv
         files precedence, hence the list order): dev checkouts keep
         honoring the repo .env, installed layouts read config_dir/.env.
+        When frozen, the PROJECT_ROOT entry is skipped entirely: inside
+        a bundle PROJECT_ROOT is the bundle-internal directory, and a
+        `.env` shipped there by accident (dev secrets) must never be
+        read — config_dir/.env is the only frozen .env source.
         settings.json lives in config_dir; canonical keys are the env
         alias names (e.g. `CIRCLEFLIX_PORT`), field names also accepted.
         A malformed settings.json raises at startup (fail fast, no silent
@@ -261,9 +265,14 @@ class Settings(BaseSettings):
         if getattr(dotenv_settings, "env_file", None) is not None:
             dotenv_source: PydanticBaseSettingsSource = dotenv_settings
         else:
+            dotenv_files = (
+                [config_dir / ".env"]
+                if getattr(sys, "frozen", False)
+                else [PROJECT_ROOT / ".env", config_dir / ".env"]
+            )
             dotenv_source = DotEnvSettingsSource(
                 settings_cls,
-                env_file=[PROJECT_ROOT / ".env", config_dir / ".env"],
+                env_file=dotenv_files,
                 env_file_encoding="utf-8",
             )
         return (
