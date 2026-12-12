@@ -1,7 +1,13 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "circleflix"
 version = "0.1.0"
 description = "Personal local web app managing CircleFTP series downloads"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "beautifulsoup4",
@@ -12,6 +18,9 @@ dependencies = [
     "uvicorn",
 ]
 
+[project.scripts]
+circleflix = "app.main:serve"
+
 [dependency-groups]
 dev = [
     "pyright>=1.1.414",
@@ -19,8 +28,12 @@ dev = [
     "ruff>=0.17.7",
 ]
 
-[tool.uv]
-package = false
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["backend"]
+include = ["app*"]
 
 [tool.pytest.ini_options]
 testpaths = ["backend/tests"]

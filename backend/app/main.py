@@ -1,9 +1,12 @@
 import ipaddress
 import logging
+import os
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -15,7 +18,7 @@ from app.api.library import router as library_router
 from app.api.playback import router as playback_router
 from app.api.sources import router as sources_router
 from app.api.sources import search_router as unified_search_router
-from app.config import PROJECT_ROOT, Settings
+from app.config import PROJECT_ROOT, Settings, resolved_bind_address
 from app.db import init_db
 from app.downloads.worker import DownloadWorker
 from app.playback import PlaybackService
@@ -249,6 +252,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Not Found")
 
     return app
+
+
+def serve() -> None:
+    """Console-script entry point (`circleflix`).
+
+    Binds exactly as run.sh resolves it: Settings (shell env + project
+    .env) decides host/port, and `--lan` flips CIRCLEFLIX_LAN before
+    Settings is built, mirroring run.sh's argument handling.
+    """
+    if "--lan" in sys.argv[1:]:
+        os.environ["CIRCLEFLIX_LAN"] = "1"
+    settings = Settings()
+    host, port = resolved_bind_address(settings)
+    if host == "0.0.0.0":
+        print(LAN_WARNING, file=sys.stderr)
+    # Fresh app after any --lan env change: the module-level app below
+    # was created at import time with the pre-change Settings.
+    uvicorn.run(create_app(settings), host=host, port=port)
 
 
 app = create_app()
