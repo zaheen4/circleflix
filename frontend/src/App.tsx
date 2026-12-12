@@ -4,6 +4,7 @@ import {
   Home,
   Plus,
   Upload,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -15,7 +16,9 @@ import {
   useLocation,
 } from "react-router-dom";
 
+import { useUpdateCheck } from "./api/hooks";
 import { LiveJobsProvider, useLiveJobs } from "./api/liveJobs";
+import { Button } from "./components/Button";
 import { GlobalSearch } from "./components/GlobalSearch";
 import { ToastProvider } from "./components/Toast";
 
@@ -131,6 +134,67 @@ function MobileBottomNav() {
   );
 }
 
+function UpdateBanner() {
+  const updateQuery = useUpdateCheck();
+  const [dismissed, setDismissed] = useState(false);
+  const data = updateQuery.data;
+  const latest = data?.latest_version ?? null;
+
+  useEffect(() => {
+    setDismissed(false);
+  }, [latest]);
+
+  if (!data?.update_available || !latest) return null;
+  let storedDismissed = false;
+  try {
+    storedDismissed =
+      window.localStorage.getItem(`circleflix-dismissed-update=${latest}`) === "1";
+  } catch {
+    storedDismissed = false;
+  }
+  if (dismissed || storedDismissed) return null;
+
+  const handleDismiss = () => {
+    try {
+      window.localStorage.setItem(`circleflix-dismissed-update=${latest}`, "1");
+    } catch {
+      // Storage unavailable: in-memory dismissal still applies this session.
+    }
+    setDismissed(true);
+  };
+
+  return (
+    <div className="border-b border-border bg-surface2">
+      <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2">
+        <p className="min-w-0 flex-1 truncate text-sm text-text">
+          CircleFlix {latest} is available{" "}
+          <span className="text-muted">(you have {data.current_version})</span>
+        </p>
+        {data.release_url ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            href={data.release_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="shrink-0 text-accent hover:text-accent"
+          >
+            View release
+          </Button>
+        ) : null}
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={handleDismiss}
+          aria-label="Dismiss update notification"
+          className="min-w-11 shrink-0 px-2"
+          icon={<X aria-hidden="true" className="size-4" />}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   // Mount the bottom bar only below the md breakpoint. The single shared
   // downloads SSE subscription lives in LiveJobsProvider above.
@@ -206,6 +270,7 @@ export function App() {
             </nav>
           </div>
         </header>
+        <UpdateBanner />
         <main className="mx-auto max-w-6xl px-4 pt-6 pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] md:pb-6">
           <Outlet />
         </main>

@@ -22,6 +22,10 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon?: ReactNode;
   /** Router target; when set, renders a `Link` instead of a `<button>`. */
   to?: string;
+  /** External URL; when set, renders an anchor instead of a button (target/rel pass through). */
+  href?: string;
+  target?: string;
+  rel?: string;
 }
 
 const baseClasses =
@@ -49,6 +53,9 @@ export function Button({
   loading = false,
   icon,
   to,
+  href,
+  target,
+  rel,
   className,
   type = "button",
   disabled,
@@ -78,6 +85,22 @@ export function Button({
       {children}
     </>
   );
+
+  if (href) {
+    return (
+      <a
+        href={href}
+        target={target}
+        rel={rel}
+        className={classes}
+        aria-label={ariaLabel}
+        aria-busy={loading ? true : ariaBusy}
+        title={title}
+      >
+        {content}
+      </a>
+    );
+  }
 
   if (to) {
     return (
