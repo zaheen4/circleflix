@@ -14,7 +14,6 @@ from pydantic_settings import (
 )
 from pydantic_settings.sources import (
     DotEnvSettingsSource,
-    EnvSettingsSource,
     JsonConfigSettingsSource,
 )
 
@@ -246,16 +245,23 @@ class Settings(BaseSettings):
         A malformed settings.json raises at startup (fail fast, no silent
         ignore). Imported lazily-typed sources are rebuilt here so file
         locations reflect env at construction time, not import time.
+        An explicit `Settings(_env_file=...)` replaces the fallback chain
+        (standard pydantic-settings semantics), as does any other source
+        configuration the caller supplied via the passed-in sources.
         """
         config_dir = resolve_config_dir()
-        return (
-            init_settings,
-            EnvSettingsSource(settings_cls),
-            DotEnvSettingsSource(
+        if getattr(dotenv_settings, "env_file", None) is not None:
+            dotenv_source: PydanticBaseSettingsSource = dotenv_settings
+        else:
+            dotenv_source = DotEnvSettingsSource(
                 settings_cls,
                 env_file=[PROJECT_ROOT / ".env", config_dir / ".env"],
                 env_file_encoding="utf-8",
-            ),
+            )
+        return (
+            init_settings,
+            env_settings,
+            dotenv_source,
             JsonConfigSettingsSource(
                 settings_cls,
                 json_file=config_dir / "settings.json",
