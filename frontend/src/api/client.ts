@@ -381,6 +381,24 @@ export interface LibraryStatsOut {
   title_count: number;
   downloaded_episodes: number;
   watched_episodes: number;
+  // Delete-watched reclaimable pool (backend in parallel); optional so
+  // the UI tolerates the pre-integration server (treat undefined as 0).
+  watched_downloaded_bytes?: number;
+  watched_downloaded_count?: number;
+}
+
+/** POST /api/library/delete-watched-files body. */
+export interface DeleteWatchedRequest {
+  title_id?: number | null;
+  season?: number | null;
+}
+
+/** POST /api/library/delete-watched-files outcome. */
+export interface DeleteWatchedOut {
+  deleted_files: number;
+  freed_bytes: number;
+  skipped: number;
+  episode_ids: number[];
 }
 
 export interface DeleteTitleOut {

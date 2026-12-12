@@ -6,6 +6,8 @@ import {
   type ClearFinishedOut,
   type ClearFinishedRequest,
   type DeleteTitleOut,
+  type DeleteWatchedOut,
+  type DeleteWatchedRequest,
   type DownloadCreateOut,
   type DownloadJobOut,
   type DownloadLimitsOut,
@@ -656,6 +658,38 @@ export function useDeleteTitle() {
       void queryClient.removeQueries({
         queryKey: titleQueryKey(variables.titleId),
       });
+    },
+  });
+}
+
+export interface DeleteWatchedVariables {
+  titleId?: number | null;
+  season?: number | null;
+}
+
+/**
+ * Delete watched episodes' library files
+ * (POST /api/library/delete-watched-files). Invalidates downloads,
+ * library stats, titles lists, and title detail on success — episodes
+ * flip back to available server-side. Caller toasts the outcome.
+ */
+export function useDeleteWatchedFiles() {
+  const queryClient = useQueryClient();
+  return useMutation<DeleteWatchedOut, Error, DeleteWatchedVariables>({
+    mutationFn: (variables) =>
+      api<DeleteWatchedOut>("/api/library/delete-watched-files", {
+        method: "POST",
+        body: JSON.stringify({
+          title_id: variables.titleId ?? null,
+          season: variables.season ?? null,
+        } satisfies DeleteWatchedRequest),
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: downloadsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: libraryStatsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: ["titles"] });
+      void queryClient.invalidateQueries({ queryKey: ["title"] });
+      void queryClient.invalidateQueries({ queryKey: homeQueryKey });
     },
   });
 }

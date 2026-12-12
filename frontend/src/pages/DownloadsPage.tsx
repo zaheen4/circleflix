@@ -11,6 +11,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Trash2,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -27,6 +28,7 @@ import {
   titleQueryKey,
   useCancelJob,
   useClearFinished,
+  useDeleteWatchedFiles,
   useDownloadLimits,
   useLibraryStats,
   useOpenEpisodeJob,
@@ -41,6 +43,7 @@ import {
 } from "../api/hooks";
 import { useLiveJobs } from "../api/liveJobs";
 import { Button } from "../components/Button";
+import { DeleteWatchedDialog } from "../components/DeleteWatchedDialog";
 import { useToast } from "../components/Toast";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
@@ -738,6 +741,8 @@ export function DownloadsPage() {
   const retryJob = useRetryJob();
   const openEpisode = useOpenEpisodeJob();
   const clearFinished = useClearFinished();
+  const deleteWatched = useDeleteWatchedFiles();
+  const [deleteWatchedOpen, setDeleteWatchedOpen] = useState(false);
   const pauseAll = usePauseAll();
   const resumeAll = useResumeAll();
   const setPriority = useSetJobPriority();
@@ -868,6 +873,28 @@ export function DownloadsPage() {
     });
   };
 
+  const handleConfirmDeleteWatched = () => {
+    deleteWatched.mutate(
+      {},
+      {
+        onSuccess: (result) => {
+          setDeleteWatchedOpen(false);
+          toast.success(
+            `Deleted ${result.deleted_files} watched file${
+              result.deleted_files === 1 ? "" : "s"
+            } · freed ${formatBytes(result.freed_bytes)}`,
+          );
+        },
+        onError: (error) =>
+          toast.error(
+            error instanceof ApiError
+              ? error.detail
+              : error.message || "Could not delete watched files.",
+          ),
+      },
+    );
+  };
+
   const handlePauseAll = () => {
     setActionError(null);
     pauseAll.mutate(undefined, {
@@ -982,6 +1009,14 @@ export function DownloadsPage() {
   }
 
   const stats = statsQuery.data;
+  // Tolerate the pre-integration server (fields absent -> hidden).
+  const watchedDownloadedCount = stats?.watched_downloaded_count ?? 0;
+  const watchedDownloadedBytes = stats?.watched_downloaded_bytes ?? 0;
+  const deleteWatchedError = deleteWatched.error
+    ? deleteWatched.error instanceof ApiError
+      ? deleteWatched.error.detail
+      : deleteWatched.error.message
+    : null;
   const usagePercent = stats
     ? (() => {
         const denom =
@@ -1075,6 +1110,25 @@ export function DownloadsPage() {
                 style={{ width: `${usagePercent}%` }}
               />
             </div>
+            {watchedDownloadedCount > 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xs text-muted">
+                  Watched files take {formatBytes(watchedDownloadedBytes)}
+                </p>
+                <Button
+                  id="delete-watched-files-trigger"
+                  variant="ghost"
+                  size="sm"
+                  icon={<Trash2 aria-hidden="true" className="size-3.5" />}
+                  onClick={() => {
+                    deleteWatched.reset();
+                    setDeleteWatchedOpen(true);
+                  }}
+                >
+                  Delete watched files
+                </Button>
+              </div>
+            ) : null}
           </>
         ) : null}
       </div>
@@ -1131,6 +1185,17 @@ export function DownloadsPage() {
           <LimitsPanel onError={setActionError} />
         </>
       )}
+
+      <DeleteWatchedDialog
+        open={deleteWatchedOpen}
+        onClose={() => setDeleteWatchedOpen(false)}
+        count={watchedDownloadedCount}
+        bytes={watchedDownloadedBytes}
+        triggerId="delete-watched-files-trigger"
+        pending={deleteWatched.isPending}
+        error={deleteWatchedError}
+        onConfirm={handleConfirmDeleteWatched}
+      />
     </section>
   );
 }

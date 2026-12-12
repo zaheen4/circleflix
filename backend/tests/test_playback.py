@@ -703,7 +703,12 @@ def test_vlc_playlist_argv_and_basename_advancement(tmp_path):
         argv = recorder.calls[0]
         sep = argv.index("--")
         assert argv[sep + 1:] == [str(p1), str(p2)]
-        await asyncio.sleep(0.05)
+        # Wait for the poll loop to advance (fixed sleeps flake under
+        # full-suite load when the event loop is slow to schedule).
+        for _ in range(200):
+            if service.active()["playlist_index"] == 1:
+                break
+            await asyncio.sleep(0.01)
         assert service.active()["playlist_index"] == 1
         recorder.procs[0].exit()
         await _wait_stopped(service)

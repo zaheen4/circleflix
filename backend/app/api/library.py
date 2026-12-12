@@ -76,6 +76,8 @@ from app.schemas import (
     AddTitleRequest,
     ContinueWatchingOut,
     DeleteTitleOut,
+    DeleteWatchedOut,
+    DeleteWatchedRequest,
     EnrichOut,
     EpisodeOut,
     EpisodePatchRequest,
@@ -1127,6 +1129,328 @@ def _library_bytes_on_disk(library_root: Path) -> int:
     return total
 
 
+def _watched_downloaded_candidates(
+    session: Session, *, title_id: int | None = None, season: int | None = None
+) -> list[Episode]:
+    """Delete-watched candidate set: watched_at set AND status downloaded,
+    optionally scoped by title and/or season. A NULL ``season_number``
+    counts as season 1 (same convention as the season-watched endpoint
+    and the Title page season tabs)."""
+    query = session.query(Episode).filter(
+        Episode.watched_at.isnot(None),
+        Episode.status == EpisodeStatus.DOWNLOADED,
+    )
+    if title_id is not None:
+        query = query.filter_by(title_id=title_id)
+    candidates = query.order_by(Episode.id).all()
+    if season is not None:
+        candidates = [
+            ep
+            for ep in candidates
+            if (ep.season_number if ep.season_number is not None else 1) == season
+        ]
+    return candidates
+
+
+def _complete_jobs_by_episode(session: Session, episode_ids) -> dict[int, list]:
+    """Complete DownloadJob rows grouped by episode_id (candidates only)."""
+    ids = list(episode_ids)
+    if not ids:
+        return {}
+    grouped: dict[int, list] = {}
+    rows = (
+        session.query(DownloadJob)
+        .filter(
+            DownloadJob.episode_id.in_(ids),
+            DownloadJob.status == DownloadJobStatus.COMPLETE,
+        )
+        .all()
+    )
+    for job in rows:
+        grouped.setdefault(job.episode_id, []).append(job)
+    return grouped
+
+
+def _derived_library_dest(
+    session: Session, episode: Episode, library_root: Path
+) -> Path | None:
+    """Canonical library-layout dest for ``episode`` via the worker's
+    ``dest_path_for(library_path, title, episode)`` — the fallback when no
+    complete job resolves to an existing library file (e.g. the job rows
+    were cleared after download). Returned only when the resolved path
+    stays inside ``library_root`` and exists as a file."""
+    title = episode.title
+    if title is None:
+        title = session.get(Title, episode.title_id)
+    if title is None:
+        return None
+    try:
+        resolved = dest_path_for(library_root, title, episode).resolve()
+    except (OSError, RuntimeError):
+        return None
+    if resolved.is_relative_to(library_root) and resolved.is_file():
+        return resolved
+    # Manually imported files often carry a different release name than
+    # the canonical library filename (e.g. a Telly WEB-DL rip vs the
+    # BluRay filename recorded at add time). Fall back to a unique
+    # episode-tag match within the canonical season folder.
+    if episode.season_number is None or episode.number is None:
+        return None
+    season_dir = resolved.parent
+    if not season_dir.is_dir():
+        return None
+    tag_re = re.compile(
+        rf"(?<![a-z0-9])s0*{episode.season_number}e0*{episode.number}(?![0-9])"
+        rf"|(?<![a-z0-9]){episode.season_number}x0*{episode.number}(?![0-9])",
+        re.IGNORECASE,
+    )
+    matches: list[Path] = []
+    try:
+        entries = list(season_dir.iterdir())
+    except OSError:
+        return None
+    for entry in entries:
+        if not entry.is_file() or not tag_re.search(entry.name):
+            continue
+        try:
+            candidate = entry.resolve()
+        except OSError:
+            continue
+        if candidate.is_relative_to(library_root):
+            matches.append(candidate)
+    if len(matches) == 1:
+        return matches[0]
+    return None
+
+
+def _watched_downloaded_totals(session: Session, library_root: Path) -> tuple[int, int]:
+    """(count, bytes) for the delete-watched reclaimable pool.
+
+    Count = candidate episodes (watched + downloaded), including ones
+    whose file is missing, outside the library, or has no complete job.
+    Bytes = sum of st_size over EXISTING dest files, deduped by resolved
+    path, restricted to dests resolving inside the library (missing /
+    outside dests contribute 0). Dest resolution per episode: complete-
+    job dests first; only when none resolves to an existing inside-library
+    file, fall back to the derived canonical dest (``dest_path_for``) if
+    it is inside the library and exists — this rescues episodes whose
+    complete job rows were cleared while their files remain on disk."""
+    candidates = _watched_downloaded_candidates(session)
+    jobs_by_episode = _complete_jobs_by_episode(
+        session, [ep.id for ep in candidates]
+    )
+    sizes: dict[str, int] = {}
+    for episode in candidates:
+        has_usable_job_dest = False
+        for job in jobs_by_episode.get(episode.id, []):
+            if not job.dest_path:
+                continue
+            try:
+                resolved = Path(job.dest_path).resolve()
+                if not resolved.is_relative_to(library_root):
+                    continue
+                if not resolved.is_file():
+                    continue
+                has_usable_job_dest = True
+                if str(resolved) in sizes:
+                    continue
+                sizes[str(resolved)] = resolved.stat().st_size
+            except (OSError, RuntimeError):
+                continue
+        if not has_usable_job_dest:
+            derived = _derived_library_dest(session, episode, library_root)
+            if derived is not None and str(derived) not in sizes:
+                try:
+                    sizes[str(derived)] = derived.stat().st_size
+                except OSError:
+                    continue
+    return len(candidates), sum(sizes.values())
+
+
+def delete_watched_files(
+    session: Session,
+    *,
+    title_id: int | None = None,
+    season: int | None = None,
+    library_path=None,
+) -> dict:
+    """Delete files of watched+downloaded episodes in scope.
+
+    Dest resolution per candidate: complete-job dests first; only when
+    none resolves to an existing inside-library file, fall back to the
+    derived canonical dest (``dest_path_for``) if it is inside the
+    library and exists. This rescues libraries whose complete job rows
+    were cleared (Clear-finished) while files remain at the layout path;
+    a usable job dest always wins over the derived file.
+
+    Ordering mirrors title-delete (commit FIRST, unlink after): dests
+    and their sizes are captured, every candidate flips to ``available``
+    (``watched_at`` untouched) and its complete DownloadJob rows are
+    deleted, then the DB is committed; only then are files unlinked.
+    Only successful unlinks count in ``deleted_files`` / ``freed_bytes``;
+    failures are logged and counted in ``skipped`` (as are candidates
+    with no usable complete job and no existing derived file, dests
+    resolving outside the library, missing files, and dests also
+    referenced by a non-candidate episode's complete job — those files
+    are never touched). Error/queued/active job rows for candidate
+    episodes are left alone. Shared dests (two candidates pointing at
+    one file) are unlinked and counted once; both episodes still flip.
+
+    Flip rule (re-examined): EVERY candidate flips to ``available`` and
+    loses its complete rows (``episode_ids`` = all candidates). With the
+    derived fallback, an episode whose file exists at the layout path is
+    deleted rather than skipped, so flipping it is honest. A candidate
+    with no usable job dest and no file at the derived path also flips:
+    nothing exists at either location to lose, and ``available`` lets it
+    be re-downloaded (prior decision retained). Outside-library /
+    protected / unlink-failed dests likewise flip per the prior
+    decision — the candidate no longer claims a file we refused or
+    failed to delete, mirroring the commit-first ordering (unlink
+    success is only known after the commit).
+    """
+    library_root = Path(
+        library_path if library_path is not None else Settings().library_path
+    ).resolve()
+    candidates = _watched_downloaded_candidates(
+        session, title_id=title_id, season=season
+    )
+    candidate_ids = [ep.id for ep in candidates]
+    if not candidate_ids:
+        return {
+            "deleted_files": 0,
+            "freed_bytes": 0,
+            "skipped": 0,
+            "episode_ids": [],
+        }
+    candidate_id_set = set(candidate_ids)
+    jobs_by_episode = _complete_jobs_by_episode(session, candidate_ids)
+
+    skipped = 0
+    # resolved-path key -> {"path": Path|None, "bytes": int}
+    dests: dict[str, dict] = {}
+    for episode in candidates:
+        jobs = [
+            job
+            for job in jobs_by_episode.get(episode.id, [])
+            if job.dest_path
+        ]
+        has_usable_job_dest = False
+        for job in jobs:
+            try:
+                resolved = Path(job.dest_path).resolve()
+                key = str(resolved)
+                path: Path | None = resolved
+            except (OSError, RuntimeError):
+                key = f"unresolvable:{job.dest_path}"
+                path = None
+            if (
+                path is not None
+                and path.is_relative_to(library_root)
+                and path.is_file()
+            ):
+                has_usable_job_dest = True
+            dests.setdefault(key, {"path": path, "bytes": 0})
+        if not has_usable_job_dest:
+            derived = _derived_library_dest(session, episode, library_root)
+            if derived is not None:
+                dests.setdefault(str(derived), {"path": derived, "bytes": 0})
+            elif not jobs:
+                skipped += 1  # no complete job/dest and no derived file
+            # else: unusable job dests are counted skipped in the
+            # deletable pass below (once per dest entry, as before).
+
+    # Protect dests referenced by complete jobs of non-candidate episodes
+    # (incl. orphan rows): unlinking would strand that episode's file.
+    protected: set[str] = set()
+    if dests:
+        all_complete = (
+            session.query(DownloadJob)
+            .filter(DownloadJob.status == DownloadJobStatus.COMPLETE)
+            .all()
+        )
+        for job in all_complete:
+            if job.episode_id in candidate_id_set or not job.dest_path:
+                continue
+            try:
+                key = str(Path(job.dest_path).resolve())
+            except (OSError, RuntimeError):
+                continue
+            if key in dests:
+                protected.add(key)
+
+    deletable: list[dict] = []
+    for key, entry in dests.items():
+        path = entry["path"]
+        if path is None or key in protected or not path.is_relative_to(library_root):
+            skipped += 1
+            continue
+        try:
+            if not path.is_file():
+                skipped += 1
+                continue
+            entry["bytes"] = path.stat().st_size
+        except OSError:
+            skipped += 1
+            continue
+        deletable.append(entry)
+
+    # Mutate + commit DB FIRST (title-delete ordering): candidates flip
+    # to available keeping watched_at; only their COMPLETE job rows go.
+    for episode in candidates:
+        episode.status = EpisodeStatus.AVAILABLE
+    session.query(DownloadJob).filter(
+        DownloadJob.episode_id.in_(candidate_ids),
+        DownloadJob.status == DownloadJobStatus.COMPLETE,
+    ).delete(synchronize_session=False)
+    session.commit()
+
+    deleted_files = 0
+    freed_bytes = 0
+    for entry in deletable:
+        try:
+            entry["path"].unlink()
+        except OSError:
+            logger.warning(
+                "failed to delete watched file %s", entry["path"], exc_info=True
+            )
+            skipped += 1
+            continue
+        deleted_files += 1
+        freed_bytes += int(entry["bytes"])
+
+    return {
+        "deleted_files": deleted_files,
+        "freed_bytes": freed_bytes,
+        "skipped": skipped,
+        "episode_ids": candidate_ids,
+    }
+
+
+@router.post("/api/library/delete-watched-files", response_model=DeleteWatchedOut)
+def delete_watched(
+    payload: DeleteWatchedRequest,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> DeleteWatchedOut:
+    """Delete watched episodes' library files (scope: title and/or
+    season; global when both are omitted). Unknown title_id -> 404."""
+    if payload.title_id is not None:
+        _get_title(session, payload.title_id)
+    result = delete_watched_files(
+        session,
+        title_id=payload.title_id,
+        season=payload.season,
+        library_path=_library_root(request),
+    )
+    worker = getattr(request.app.state, "download_worker", None)
+    if worker is not None:
+        try:
+            worker.broadcast()
+        except Exception:  # noqa: BLE001 - best-effort SSE refresh
+            logger.warning("delete-watched broadcast failed", exc_info=True)
+    return DeleteWatchedOut(**result)
+
+
 @router.get("/api/library/stats", response_model=LibraryStatsOut)
 def get_library_stats(
     request: Request, session: Session = Depends(get_session)
@@ -1135,6 +1459,9 @@ def get_library_stats(
     usage = shutil.disk_usage(_existing_ancestor(library_path))
     library_root = library_path.resolve()
     library_bytes = _library_bytes_on_disk(library_root)
+    watched_downloaded_count, watched_downloaded_bytes = (
+        _watched_downloaded_totals(session, library_root)
+    )
     return LibraryStatsOut(
         library_bytes=library_bytes,
         free_bytes=int(usage.free),
@@ -1146,6 +1473,8 @@ def get_library_stats(
         watched_episodes=session.query(Episode)
         .filter(Episode.watched_at.isnot(None))
         .count(),
+        watched_downloaded_bytes=watched_downloaded_bytes,
+        watched_downloaded_count=watched_downloaded_count,
     )
 
 

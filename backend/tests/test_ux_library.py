@@ -117,6 +117,9 @@ def test_library_stats_sums_existing_complete_files(client, tmp_path, monkeypatc
         "title_count": 1,
         "downloaded_episodes": 2,
         "watched_episodes": 1,
+        # ep1 watched+downloaded with the existing 100-byte inside file.
+        "watched_downloaded_bytes": 100,
+        "watched_downloaded_count": 1,
     }
 
 

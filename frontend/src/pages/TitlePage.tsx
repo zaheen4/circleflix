@@ -32,6 +32,7 @@ import {
   resumeSuccessMessage,
   titleQueryKey,
   useDeleteTitle,
+  useDeleteWatchedFiles,
   useEnrichTitle,
   useLibraryStats,
   usePauseJob,
@@ -48,6 +49,7 @@ import {
 import { useLiveJobs } from "../api/liveJobs";
 import { useToast } from "../components/Toast";
 import { Button } from "../components/Button";
+import { DeleteWatchedDialog } from "../components/DeleteWatchedDialog";
 import { DownloadButton } from "../components/DownloadButton";
 import { EmptyState } from "../components/EmptyState";
 import { EpisodeRow } from "../components/EpisodeRow";
@@ -706,6 +708,8 @@ export function TitlePage() {
   const { data, isPending, isError, error, refetch } = useTitle(titleId);
   const allTitles = useTitles();
   const setSeasonWatched = useSetSeasonWatched();
+  const deleteWatched = useDeleteWatchedFiles();
+  const [deleteWatchedOpen, setDeleteWatchedOpen] = useState(false);
   const playEpisode = usePlayEpisode();
   const playPlaylist = usePlayPlaylist();
   const setAutoDownloadNext = useSetAutoDownloadNext();
@@ -888,6 +892,12 @@ export function TitlePage() {
     return <EmptyState title="Title not found" />;
   }
 
+  const titleWatchedDownloaded = data.episodes.filter(
+    (e) => e.watched_at != null && e.status === "downloaded",
+  );
+  const titleWatchedSize = summarizeSizes(
+    titleWatchedDownloaded.map((e) => e.size_bytes),
+  );
   const matchedEpisodes = data.episodes.filter((e) => e.status !== "unmatched");
   const unmatchedEpisodes = data.episodes.filter((e) => e.status === "unmatched");
   const seasonEpisodes = matchedEpisodes.filter(
@@ -1064,6 +1074,7 @@ export function TitlePage() {
   const autoDownloadNext = data.auto_download_next ?? false;
   const menuItemClass =
     "flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
+  const dangerMenuItemClass = menuItemClass.replace("text-text", "text-danger");
 
   const currentGenres = new Set(
     (data.genres ?? [])
@@ -1195,6 +1206,36 @@ export function TitlePage() {
       },
     );
   };
+
+  const handleConfirmDeleteWatched = () => {
+    deleteWatched.mutate(
+      { titleId: data.id },
+      {
+        onSuccess: (result) => {
+          setDeleteWatchedOpen(false);
+          toast.success(
+            `Deleted ${result.deleted_files} watched file${
+              result.deleted_files === 1 ? "" : "s"
+            } · freed ${formatBytes(result.freed_bytes)}`,
+          );
+        },
+        onError: (err) =>
+          toast.error(
+            err instanceof ApiError
+              ? err.detail
+              : err instanceof Error
+                ? err.message
+                : "Could not delete watched files.",
+          ),
+      },
+    );
+  };
+
+  const deleteWatchedError = deleteWatched.error
+    ? deleteWatched.error instanceof ApiError
+      ? deleteWatched.error.detail
+      : deleteWatched.error.message
+    : null;
 
   const handleToggleAutoDownload = () => {
     const next = !autoDownloadNext;
@@ -1437,6 +1478,23 @@ export function TitlePage() {
                       : "Fetch poster from CircleFTP"}
                   </button>
                 ) : null}
+                {titleWatchedDownloaded.length > 0 ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-label={`Delete watched files in ${data.name} (${titleWatchedDownloaded.length} files · ${titleWatchedSize.label})`}
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      deleteWatched.reset();
+                      setDeleteWatchedOpen(true);
+                    }}
+                    className={dangerMenuItemClass}
+                  >
+                    <Trash2 aria-hidden="true" className="size-4 shrink-0" />
+                    Delete watched files in this title (
+                    {titleWatchedDownloaded.length} · {titleWatchedSize.label})
+                  </button>
+                ) : null}
                 <RemoveTitleButton
                   title={data}
                   inMenu
@@ -1619,6 +1677,19 @@ export function TitlePage() {
           </div>
         </div>
       ) : null}
+
+      <DeleteWatchedDialog
+        open={deleteWatchedOpen}
+        onClose={() => setDeleteWatchedOpen(false)}
+        count={titleWatchedDownloaded.length}
+        bytes={titleWatchedSize.knownBytes}
+        sizeLabel={titleWatchedSize.label}
+        titleLabel={data.name}
+        triggerId={actionsMenuTriggerId}
+        pending={deleteWatched.isPending}
+        error={deleteWatchedError}
+        onConfirm={handleConfirmDeleteWatched}
+      />
     </section>
   );
 }

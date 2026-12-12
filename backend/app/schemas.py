@@ -709,6 +709,27 @@ class LibraryStatsOut(BaseModel):
     title_count: int
     downloaded_episodes: int
     watched_episodes: int
+    # Watched+downloaded candidates (delete-watched reclaimable pool):
+    # count = candidate episodes; bytes = existing inside-library dest
+    # file sizes deduped by resolved path (missing files count 0).
+    watched_downloaded_bytes: int = 0
+    watched_downloaded_count: int = 0
+
+
+class DeleteWatchedRequest(BaseModel):
+    """POST /api/library/delete-watched-files body. Both fields optional:
+    omit title_id for a global sweep; season scopes within the title
+    (NULL season_number counts as season 1)."""
+
+    title_id: int | None = None
+    season: int | None = None
+
+
+class DeleteWatchedOut(BaseModel):
+    deleted_files: int
+    freed_bytes: int
+    skipped: int
+    episode_ids: list[int] = []
 
 
 class DeleteTitleOut(BaseModel):
