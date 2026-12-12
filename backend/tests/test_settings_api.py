@@ -1,4 +1,4 @@
-"""Settings API: settings.json round-trip through the Task 2 layering,
+"""Settings API: settings.json round-trip through the settings layering,
 library-change 409 guard, TMDB write-only behavior, player test probe."""
 
 import json

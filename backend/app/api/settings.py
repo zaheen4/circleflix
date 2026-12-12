@@ -2,7 +2,7 @@
 
 Reads come from the startup ``Settings`` singleton on ``app.state``;
 writes persist to ``<config_dir>/settings.json`` under the canonical
-env-alias keys the Task 2 layering reads
+env-alias keys the settings layering reads
 (``CIRCLEFLIX_PLAYER``/``CIRCLEFLIX_PLAYER_PATH``/``CIRCLEFLIX_LIBRARY``/
 ``CIRCLEFLIX_TMDB_API_KEY``), so a fresh ``Settings()`` construction
 picks them up whenever no OS env/.env value overrides the json layer.
