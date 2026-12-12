@@ -512,7 +512,9 @@ def detect_player(preference, *, player_path=None, **kwargs):
     ``none``, an untracked OS default, or no usable player found).
     """
     detected = detect_player_detailed(preference, player_path=player_path, **kwargs)
-    return detected.mode, detected.binary
+    # Backward-compatible sentinel: untracked detections (whose binary
+    # is informational for the settings surface) read as (None, None).
+    return detected.mode, detected.binary if detected.mode else None
 
 
 def _free_loopback_port() -> int:
