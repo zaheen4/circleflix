@@ -2,7 +2,11 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import sys
+import tempfile
+import time
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -26,6 +30,10 @@ logger = logging.getLogger(__name__)
 
 _DB_PATH_ENV_VARS = ("CIRCLEFLIX_DB_PATH", "CIRCLEFLIX_DATABASE_PATH", "CIRCLEFLIX_DB")
 _PORTABLE_TRUTHY = {"1", "true", "yes", "on"}
+_MIGRATION_CLAIM_NAME = ".migration-claim"
+_MIGRATION_CLAIM_WAIT_SECONDS = 10.0
+_MIGRATION_CLAIM_POLL_SECONDS = 0.1
+_MIGRATION_CLAIM_STALE_SECONDS = 120.0
 
 
 def _portable_base_dir() -> Path:
@@ -313,65 +321,273 @@ class Settings(BaseSettings):
         return sqlite_database_url(self.db_path)
 
 
+def _fsync_path(path: Path, *, is_dir: bool = False) -> None:
+    """Best-effort fsync of a file or directory (never raises)."""
+    try:
+        fd = os.open(path, os.O_RDONLY if is_dir else os.O_RDWR)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _unique_tmp_path(dest: Path) -> Path:
+    return dest.parent / f".{dest.name}.tmp-{os.getpid()}-{uuid.uuid4().hex[:12]}"
+
+
+def _backup_db_atomic(legacy_db: Path, dest_db: Path) -> bool:
+    """Snapshot-migrate the legacy DB via the SQLite backup API.
+
+    The source is opened read-only and snapshotted with `backup()`, which
+    yields a consistent copy including any committed-but-uncheckpointed
+    WAL content (a raw file copy would lose it or tear). The snapshot
+    lands in a unique temp file in the dest dir, is fsynced best-effort,
+    then atomically `os.replace`d into place — a crash mid-copy leaves
+    either the old state (nothing) or the complete snapshot, never a
+    partial file at the dest path. Temp is always cleaned on failure.
+    Returns False (no exception) only when dest appeared concurrently.
+    """
+    tmp = _unique_tmp_path(dest_db)
+    try:
+        src = sqlite3.connect(f"{legacy_db.as_uri()}?mode=ro", uri=True)
+        try:
+            dst = sqlite3.connect(tmp)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+        finally:
+            src.close()
+        _fsync_path(tmp)
+        if dest_db.exists():
+            logger.info(
+                "Migration dest %s appeared during copy; skipping DB piece",
+                dest_db,
+            )
+            return False
+        os.replace(tmp, dest_db)
+        _fsync_path(dest_db.parent, is_dir=True)
+        return True
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _copy_file_atomic(src: Path, dest: Path) -> bool:
+    """copy2 to a unique temp sibling, fsync best-effort, atomic replace."""
+    tmp = _unique_tmp_path(dest)
+    try:
+        shutil.copy2(src, tmp)
+        _fsync_path(tmp)
+        if dest.exists():
+            logger.info(
+                "Migration dest %s appeared during copy; skipping piece", dest
+            )
+            return False
+        os.replace(tmp, dest)
+        _fsync_path(dest.parent, is_dir=True)
+        return True
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _copy_tree_atomic(src_dir: Path, dest_dir: Path, *, state_dir: Path) -> bool:
+    """copytree into a temp sibling dir in the state dir, then rename.
+
+    Same-file-system rename makes the finished tree appear atomically; a
+    failure/interrupt leaves only the temp tree (cleaned here), and the
+    dest stays absent so a later run retries the whole piece.
+    """
+    tmp = Path(
+        tempfile.mkdtemp(prefix=f".{dest_dir.name}.tmp-", dir=state_dir)
+    )
+    moved = False
+    try:
+        shutil.copytree(src_dir, tmp, dirs_exist_ok=True)
+        for copied in tmp.rglob("*"):
+            if copied.is_file():
+                _fsync_path(copied)
+        _fsync_path(tmp, is_dir=True)
+        if dest_dir.exists():
+            logger.info(
+                "Migration dest %s appeared during copy; skipping piece",
+                dest_dir,
+            )
+            return False
+        os.rename(tmp, dest_dir)
+        moved = True
+        _fsync_path(state_dir, is_dir=True)
+        return True
+    finally:
+        if not moved:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _acquire_migration_claim(state_dir: Path) -> Path | None:
+    """Claim exclusive migration rights via atomic `os.mkdir`.
+
+    Two first-launches racing (e.g. systemd unit + manual launch during
+    upgrade) must not interleave dest writes, and a second process must
+    not open the destination DB while the migrator is still copying it —
+    SQLite locking only engages after `get_engine`, past the racy window.
+    `os.mkdir` is atomic, so exactly one racer wins. Losers poll briefly
+    (bounded ~10s) for the winner to finish, then recheck destinations
+    under their own claim and skip pieces that now exist. A claim older
+    than 120s (by mtime) is treated as stale — its holder died without
+    releasing — and broken with a warning. Returns the claim dir when
+    acquired (caller must release it), or None if migration should be
+    skipped this launch (claim held past the wait, or mkdir failed).
+    """
+    claim = state_dir / _MIGRATION_CLAIM_NAME
+    deadline = time.monotonic() + _MIGRATION_CLAIM_WAIT_SECONDS
+    while True:
+        try:
+            os.mkdir(claim)
+            return claim
+        except FileExistsError:
+            try:
+                age = time.time() - claim.stat().st_mtime
+            except OSError:
+                age = 0.0  # raced with a release; retry the mkdir
+                continue
+            if age > _MIGRATION_CLAIM_STALE_SECONDS:
+                logger.warning(
+                    "Breaking stale migration claim %s (age %.0fs)",
+                    claim,
+                    age,
+                )
+                shutil.rmtree(claim, ignore_errors=True)
+                continue
+            if time.monotonic() >= deadline:
+                logger.warning(
+                    "Migration claim %s held by another migrator; "
+                    "skipping migration this launch",
+                    claim,
+                )
+                return None
+            time.sleep(_MIGRATION_CLAIM_POLL_SECONDS)
+        except OSError:
+            logger.warning(
+                "Could not create migration claim %s; skipping migration",
+                claim,
+                exc_info=True,
+            )
+            return None
+
+
 def migrate_legacy_state(settings: Settings) -> bool:
     """One-time copy of legacy `PROJECT_ROOT/data` state into the state dir.
 
     Runs at startup (`db.init_db`) before the engine opens the destination
-    database. Copies (never moves/deletes) the legacy database, posters
-    tree, and download-limits file — only artifacts whose destination is
-    still absent, so an existing state database always wins and a second
-    run is a no-op. Skipped entirely for `:memory:`, when any
+    database. Copies (never moves/deletes) the legacy database (via the
+    SQLite backup API, so WAL content is snapshotted consistently), the
+    posters and thumb-cache trees, and the download-limits file — only
+    pieces whose destination is still absent, each via a temp sibling +
+    atomic rename/replace under an exclusive claim (see
+    `_acquire_migration_claim`). A failed piece cleans its temp, logs,
+    and does not block the others or startup; with the dest truly absent
+    a later launch retries it. Skipped entirely for `:memory:`, when any
     `CIRCLEFLIX_DB_PATH*` env var is set, or when `db_path` is not the
     default state-dir database (an explicit/custom location). Returns
-    True only when the database itself was copied. Copy failures are
-    logged and swallowed so startup proceeds on a fresh database.
+    True only when the database itself was migrated by this call.
     """
     dest_db = Path(settings.db_path)
     if str(dest_db) == ":memory:":
         return False
     if any(name in os.environ for name in _DB_PATH_ENV_VARS):
         return False
-    if dest_db != Path(settings.state_dir) / "circleflix.db":
+    state_dir = Path(settings.state_dir)
+    if dest_db != state_dir / "circleflix.db":
         return False
-    legacy_db = PROJECT_ROOT / "data" / "circleflix.db"
+    legacy_data = PROJECT_ROOT / "data"
+    legacy_db = legacy_data / "circleflix.db"
     if dest_db.exists() or not legacy_db.is_file():
         return False
+    if dest_db.resolve() == legacy_db.resolve():
+        return False
     try:
-        if dest_db.resolve() == legacy_db.resolve():
-            return False
-        dest_db.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(legacy_db, dest_db)
-        logger.info(
-            "Migrated legacy database %s -> %s (original left in place)",
-            legacy_db,
-            dest_db,
-        )
-        legacy_posters = PROJECT_ROOT / "data" / "posters"
-        dest_posters = Path(settings.posters_dir)
-        if legacy_posters.is_dir() and not dest_posters.exists():
-            shutil.copytree(legacy_posters, dest_posters)
-            logger.info(
-                "Migrated legacy posters %s -> %s (original left in place)",
-                legacy_posters,
-                dest_posters,
-            )
-        legacy_limits = PROJECT_ROOT / "data" / "download-limits.json"
-        dest_limits = Path(settings.download_limits_path)
-        if legacy_limits.is_file() and not dest_limits.exists():
-            shutil.copy2(legacy_limits, dest_limits)
-            logger.info(
-                "Migrated legacy download limits %s -> %s "
-                "(original left in place)",
-                legacy_limits,
-                dest_limits,
-            )
+        state_dir.mkdir(parents=True, exist_ok=True)
     except OSError:
         logger.warning(
             "Legacy state migration failed; continuing with a fresh database",
             exc_info=True,
         )
         return False
-    return True
+    claim = _acquire_migration_claim(state_dir)
+    if claim is None:
+        return False
+    migrated_db = False
+    try:
+        pieces: list[tuple[str, Path, Path, str]] = [
+            (
+                "posters",
+                legacy_data / "posters",
+                Path(settings.posters_dir),
+                "tree",
+            ),
+            (
+                "thumb-cache",
+                legacy_data / "thumb-cache",
+                Path(settings.thumb_cache_dir),
+                "tree",
+            ),
+            (
+                "download limits",
+                legacy_data / "download-limits.json",
+                Path(settings.download_limits_path),
+                "file",
+            ),
+        ]
+        if not dest_db.exists():
+            try:
+                if _backup_db_atomic(legacy_db, dest_db):
+                    migrated_db = True
+                    logger.info(
+                        "Migrated legacy database %s -> %s "
+                        "(original left in place)",
+                        legacy_db,
+                        dest_db,
+                    )
+            except Exception:  # noqa: BLE001 - piece failure must not block startup
+                logger.warning(
+                    "Legacy database migration failed; dest left absent "
+                    "for a later retry",
+                    exc_info=True,
+                )
+        for label, legacy_piece, dest_piece, kind in pieces:
+            if dest_piece.exists():
+                continue
+            if kind == "tree" and not legacy_piece.is_dir():
+                continue
+            if kind == "file" and not legacy_piece.is_file():
+                continue
+            try:
+                copied = (
+                    _copy_tree_atomic(legacy_piece, dest_piece, state_dir=state_dir)
+                    if kind == "tree"
+                    else _copy_file_atomic(legacy_piece, dest_piece)
+                )
+            except Exception:  # noqa: BLE001 - piece failure must not block startup
+                logger.warning(
+                    "Legacy %s migration failed; dest left absent for a "
+                    "later retry",
+                    label,
+                    exc_info=True,
+                )
+                continue
+            if copied:
+                logger.info(
+                    "Migrated legacy %s %s -> %s (original left in place)",
+                    label,
+                    legacy_piece,
+                    dest_piece,
+                )
+    finally:
+        shutil.rmtree(claim, ignore_errors=True)
+    return migrated_db
 
 
 def resolved_bind_address(

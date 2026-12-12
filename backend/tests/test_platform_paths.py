@@ -208,7 +208,19 @@ def _legacy_layout(tmp_path, monkeypatch):
     data = legacy_root / "data"
     posters = data / "posters"
     posters.mkdir(parents=True)
-    (data / "circleflix.db").write_bytes(b"legacy-db-bytes")
+    # A real sqlite database: migration snapshots via the backup API now,
+    # so arbitrary bytes are (correctly) rejected as not-a-database.
+    legacy_db = data / "circleflix.db"
+    conn = sqlite3.connect(legacy_db)
+    try:
+        conn.execute("CREATE TABLE legacy_marker (value TEXT)")
+        conn.execute("INSERT INTO legacy_marker VALUES ('kept')")
+        conn.commit()
+    finally:
+        conn.close()
+    thumb_cache = data / "thumb-cache"
+    thumb_cache.mkdir()
+    (thumb_cache / "thumb-1.jpg").write_bytes(b"thumb-bytes")
     (posters / "ep-1.jpg").write_bytes(b"poster-bytes")
     (data / "download-limits.json").write_text('{"queue_paused": true}')
     monkeypatch.setattr("app.config.PROJECT_ROOT", legacy_root)
@@ -218,17 +230,26 @@ def _legacy_layout(tmp_path, monkeypatch):
     return legacy_root, data, posters
 
 
+def _marker_values(db_path):
+    conn = sqlite3.connect(db_path)
+    try:
+        return conn.execute("SELECT value FROM legacy_marker").fetchall()
+    finally:
+        conn.close()
+
+
 def test_migration_copies_db_posters_limits_and_keeps_originals(tmp_path, monkeypatch):
     _root, _data, _posters = _legacy_layout(tmp_path, monkeypatch)
     settings = Settings()
 
     assert migrate_legacy_state(settings) is True
 
-    assert settings.db_path.read_bytes() == b"legacy-db-bytes"
+    assert _marker_values(settings.db_path) == [("kept",)]
     assert (settings.posters_dir / "ep-1.jpg").read_bytes() == b"poster-bytes"
+    assert (settings.thumb_cache_dir / "thumb-1.jpg").read_bytes() == b"thumb-bytes"
     assert settings.download_limits_path.read_text() == '{"queue_paused": true}'
     # Originals untouched (copy, never move).
-    assert (_data / "circleflix.db").read_bytes() == b"legacy-db-bytes"
+    assert _marker_values(_data / "circleflix.db") == [("kept",)]
     assert (_posters / "ep-1.jpg").read_bytes() == b"poster-bytes"
 
 
