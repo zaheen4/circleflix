@@ -18,6 +18,8 @@ import logging
 import os
 import shutil
 import subprocess
+import threading
+import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
@@ -36,6 +38,11 @@ router = APIRouter(tags=["settings"])
 logger = logging.getLogger(__name__)
 
 _ALLOWED_MODES = {"auto", "vlc", "mpv", "mpc", "none"}
+
+# Serializes the load-merge-replace cycle in _write_settings_json:
+# concurrent PATCHes (FastAPI runs sync endpoints in a threadpool) must
+# not read the same base document and clobber each other's keys.
+_SETTINGS_WRITE_LOCK = threading.Lock()
 
 
 def _normalize_mode(value: str) -> str:
@@ -69,24 +76,35 @@ def _load_settings_json(path: Path) -> dict:
 
 
 def _write_settings_json(path: Path, updates: dict) -> None:
-    """Merge `updates` into settings.json atomically (same-dir temp +
-    replace). A None value deletes the key (clears the setting)."""
-    data = _load_settings_json(path)
-    for key, value in updates.items():
-        if value is None:
-            data.pop(key, None)
-        else:
-            data[key] = value
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-    try:
-        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
-    finally:
+    """Merge `updates` into settings.json atomically (same-dir unique
+    temp + fsync + replace), serialized across threads so concurrent
+    PATCHes cannot lose each other's keys. A None value deletes the
+    key (clears the setting)."""
+    with _SETTINGS_WRITE_LOCK:
+        data = _load_settings_json(path)
+        for key, value in updates.items():
+            if value is None:
+                data.pop(key, None)
+            else:
+                data[key] = value
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(
+            f".{path.name}.tmp-{os.getpid()}-{uuid.uuid4().hex}"
+        )
         try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
+            with open(tmp, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(data, indent=2) + "\n")
+                handle.flush()
+                try:
+                    os.fsync(handle.fileno())
+                except OSError:
+                    pass  # best-effort durability; replace stays atomic
+            os.replace(tmp, path)
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _worker_for(request: Request):
