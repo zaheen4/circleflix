@@ -1011,31 +1011,34 @@ export function DownloadsPage() {
                 {formatSpeed(aggregateSpeedBps)}
               </span>
             ) : null}
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={pauseAll.isPending}
-              disabled={pauseAll.isPending || !hasPausable || queuePaused}
-              onClick={handlePauseAll}
-              icon={<Pause aria-hidden="true" className="size-3.5" />}
-            >
-              Pause all
-            </Button>
-            <Button
-              variant={queuePaused ? "primary" : "secondary"}
-              size="sm"
-              loading={resumeAll.isPending}
-              disabled={resumeAll.isPending || !hasResumable}
-              onClick={handleResumeAll}
-              icon={
-                <Play
-                  aria-hidden="true"
-                  className="size-3.5 shrink-0 fill-current"
-                />
-              }
-            >
-              Resume all
-            </Button>
+            {queuePaused ? (
+              <Button
+                variant="primary"
+                size="sm"
+                loading={resumeAll.isPending}
+                disabled={resumeAll.isPending || !hasResumable}
+                onClick={handleResumeAll}
+                icon={
+                  <Play
+                    aria-hidden="true"
+                    className="size-3.5 shrink-0 fill-current"
+                  />
+                }
+              >
+                Resume all
+              </Button>
+            ) : (
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={pauseAll.isPending}
+                disabled={pauseAll.isPending || !hasPausable}
+                onClick={handlePauseAll}
+                icon={<Pause aria-hidden="true" className="size-3.5" />}
+              >
+                Pause all
+              </Button>
+            )}
             {finishedJobs.length > 0 ? (
               <Button
                 variant="ghost"

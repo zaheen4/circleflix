@@ -9,6 +9,7 @@ imports the clients lazily).
 
 from __future__ import annotations
 
+import asyncio
 import html
 import inspect
 import logging
@@ -214,6 +215,10 @@ async def find_candidates(
     )
 
     merged = _dedupe([*primary, *tmdb_candidates])
+    if year is not None:
+        # Exact-year matches rank first; the sort is stable, so relative
+        # order within each group (TVmaze order, then TMDB) is preserved.
+        merged.sort(key=lambda candidate: 0 if candidate.year == year else 1)
     if tvmaze_error is not None and not merged:
         raise tvmaze_error
     if tvmaze_error is not None:
@@ -223,58 +228,138 @@ async def find_candidates(
     return merged
 
 
+def _write_image_file(dest: Path, data: bytes) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+
+
 async def _download_image(
     url: str, dest: Path, client: httpx.AsyncClient | httpx.Client | None
 ) -> Path | None:
-    """Download ``url`` to ``dest``; return dest or None on any failure."""
+    """Download ``url`` to ``dest``; return dest or None on any failure.
+
+    Streamed: the body is accumulated chunk-by-chunk and discarded as
+    soon as it exceeds the 5MB cap, instead of being buffered whole and
+    measured afterwards. The status/content-type gates run before any
+    body bytes are consumed; every failure is logged and swallowed.
+    """
     try:
+        # Gate shared by every path: HTTP 200 first, then the image
+        # content-type (absent header tolerated, as MockTransport
+        # responses omit it). Returns True when the download must stop.
+        def _rejected(response) -> bool:
+            if getattr(response, "status_code", None) != 200:
+                logger.warning(
+                    "Image download failed for %s (HTTP %s)",
+                    url,
+                    getattr(response, "status_code", None),
+                )
+                return True
+            content_type = ""
+            try:
+                content_type = (response.headers.get("content-type") or "")
+            except Exception:  # noqa: BLE001 - header access must never fail apply
+                content_type = ""
+            if content_type.strip() and not content_type.strip().lower().startswith(
+                "image/"
+            ):
+                logger.warning(
+                    "Image download rejected for %s (content-type %s)",
+                    url,
+                    content_type,
+                )
+                return True
+            return False
+
+        def _oversize(size: int) -> None:
+            logger.warning(
+                "Image download rejected for %s (%s bytes > %s cap)",
+                url,
+                size,
+                MAX_IMAGE_BYTES,
+            )
+
+        async def _collect_async(response) -> bytes | None:
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > MAX_IMAGE_BYTES:
+                    _oversize(len(body))
+                    return None
+            return bytes(body)
+
+        def _collect_sync(response) -> bytes | None:
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                body.extend(chunk)
+                if len(body) > MAX_IMAGE_BYTES:
+                    _oversize(len(body))
+                    return None
+            return bytes(body)
+
+        async def _finish(data: bytes | None, *, empty_status=None) -> Path | None:
+            if data is None:
+                return None
+            if not data:
+                logger.warning(
+                    "Image download failed for %s (HTTP %s)", url, empty_status
+                )
+                return None
+            await asyncio.to_thread(_write_image_file, dest, data)
+            return dest
+
         if client is None:
             import httpx  # lazy: see TYPE_CHECKING note above
 
             async with httpx.AsyncClient(
                 timeout=10.0, follow_redirects=True
             ) as http:
-                response = await http.get(url, follow_redirects=True, timeout=10.0)
+                async with http.stream(
+                    "GET", url, follow_redirects=True, timeout=10.0
+                ) as response:
+                    if _rejected(response):
+                        return None
+                    data = await _collect_async(response)
+                    return await _finish(
+                        data, empty_status=response.status_code
+                    )
         elif inspect.iscoroutinefunction(getattr(client, "get", None)):
-            response = await client.get(url, follow_redirects=True, timeout=10.0)
+            if hasattr(client, "stream"):
+                async with client.stream(  # type: ignore[attr-defined]
+                    "GET", url, follow_redirects=True, timeout=10.0
+                ) as response:
+                    if _rejected(response):
+                        return None
+                    data = await _collect_async(response)
+                    return await _finish(
+                        data, empty_status=response.status_code
+                    )
+            response = await client.get(url, follow_redirects=True, timeout=10.0)  # type: ignore[attr-defined]
+            if _rejected(response):
+                return None
+            content = response.content
+            if len(content) > MAX_IMAGE_BYTES:
+                _oversize(len(content))
+                return None
+            return await _finish(content, empty_status=response.status_code)
         else:
             # A synchronous httpx.Client (e.g. a sync MockTransport client).
+            if hasattr(client, "stream"):
+                with client.stream(  # type: ignore[attr-defined]
+                    "GET", url, follow_redirects=True, timeout=10.0
+                ) as response:
+                    if _rejected(response):
+                        return None
+                    data = _collect_sync(response)
+                return await _finish(data, empty_status=response.status_code)
             response = client.get(url, follow_redirects=True, timeout=10.0)  # type: ignore[attr-defined]
-        if getattr(response, "status_code", None) != 200 or not response.content:
-            logger.warning(
-                "Image download failed for %s (HTTP %s)",
-                url,
-                getattr(response, "status_code", None),
-            )
-            return None
-        # Same guards as the CircleFTP poster fetch: image content-type
-        # (absent header tolerated, as MockTransport responses omit it)
-        # and a 5MB cap. Failures are swallowed like every download here.
-        content_type = ""
-        try:
-            content_type = (response.headers.get("content-type") or "")
-        except Exception:  # noqa: BLE001 - header access must never fail apply
-            content_type = ""
-        if content_type.strip() and not content_type.strip().lower().startswith(
-            "image/"
-        ):
-            logger.warning(
-                "Image download rejected for %s (content-type %s)",
-                url,
-                content_type,
-            )
-            return None
-        if len(response.content) > MAX_IMAGE_BYTES:
-            logger.warning(
-                "Image download rejected for %s (%s bytes > %s cap)",
-                url,
-                len(response.content),
-                MAX_IMAGE_BYTES,
-            )
-            return None
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(response.content)
-        return dest
+            if _rejected(response):
+                return None
+            content = response.content
+            if len(content) > MAX_IMAGE_BYTES:
+                _oversize(len(content))
+                return None
+            return await _finish(content, empty_status=response.status_code)
     except Exception as exc:  # noqa: BLE001 - poster failure must never fail apply
         logger.warning("Image download failed for %s: %s", url, exc)
         return None
@@ -476,8 +561,9 @@ async def apply_metadata(
     ``<project_root>/data/posters/<external_source>-<id>.jpg`` (backdrop:
     ``...-<id>-backdrop.jpg``), storing the project-relative path in
     ``poster_relpath``/``backdrop_relpath``. A failed image download is
-    logged and ignored — the relpath stays ``None`` and the rest of the
-    apply still commits. ``client`` is injectable for offline tests.
+    logged and ignored — any existing relpath is preserved (only a
+    successful download replaces it) and the rest of the apply still
+    commits. ``client`` is injectable for offline tests.
     """
     root = Path(project_root) if project_root is not None else PROJECT_ROOT
     images_dir = (
@@ -518,18 +604,16 @@ async def apply_metadata(
         downloaded = await _download_image(
             candidate.poster_url, poster_path, client
         )
-        title.poster_relpath = (
-            _relative_path(downloaded, root) if downloaded is not None else None
-        )
+        if downloaded is not None:
+            title.poster_relpath = _relative_path(downloaded, root)
 
     if candidate.backdrop_url:
         backdrop_path = images_dir / f"{source}-{external_id}-backdrop.jpg"
         downloaded = await _download_image(
             candidate.backdrop_url, backdrop_path, client
         )
-        title.backdrop_relpath = (
-            _relative_path(downloaded, root) if downloaded is not None else None
-        )
+        if downloaded is not None:
+            title.backdrop_relpath = _relative_path(downloaded, root)
 
     # TV titles matched via TVmaze carry no backdrop; backfill from TMDB
     # when a key was explicitly supplied (library passes app settings).

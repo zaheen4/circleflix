@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
   ApiError,
@@ -54,6 +54,7 @@ import { EpisodeRow } from "../components/EpisodeRow";
 import { ErrorState } from "../components/ErrorState";
 import { PosterArtwork, PosterCard } from "../components/PosterCard";
 import { SeasonTabs } from "../components/SeasonTabs";
+import { SegmentedControl } from "../components/SegmentedControl";
 import { Skeleton } from "../components/Skeleton";
 import {
   artworkUrl,
@@ -312,7 +313,15 @@ function MatchMetadataSection({ title }: { title: TitleDetailOut }) {
   );
 }
 
-function RemoveTitleButton({ title }: { title: TitleDetailOut }) {
+function RemoveTitleButton({
+  title,
+  inMenu = false,
+  onTrigger,
+}: {
+  title: TitleDetailOut;
+  inMenu?: boolean;
+  onTrigger?: () => void;
+}) {
   const navigate = useNavigate();
   const toast = useToast();
   const deleteTitle = useDeleteTitle();
@@ -393,20 +402,38 @@ function RemoveTitleButton({ title }: { title: TitleDetailOut }) {
 
   return (
     <>
-      <Button
-        id={removeTriggerId}
-        variant="danger"
-        aria-label={`Remove ${title.name} from library`}
-        title="Remove from library"
-        onClick={() => {
-          setDeleteError(null);
-          setConfirmOpen(true);
-        }}
-        icon={<Trash2 aria-hidden="true" className="size-4" />}
-        className="order-last w-full shrink-0 sm:order-none sm:ml-auto sm:w-auto sm:justify-start"
-      >
-        Remove
-      </Button>
+      {inMenu ? (
+        <button
+          id={removeTriggerId}
+          type="button"
+          role="menuitem"
+          aria-label={`Remove ${title.name} from library`}
+          onClick={() => {
+            onTrigger?.();
+            setDeleteError(null);
+            setConfirmOpen(true);
+          }}
+          className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-danger hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          <Trash2 aria-hidden="true" className="size-4 shrink-0" />
+          Remove from library
+        </button>
+      ) : (
+        <Button
+          id={removeTriggerId}
+          variant="danger"
+          aria-label={`Remove ${title.name} from library`}
+          title="Remove from library"
+          onClick={() => {
+            setDeleteError(null);
+            setConfirmOpen(true);
+          }}
+          icon={<Trash2 aria-hidden="true" className="size-4" />}
+          className="order-last w-full shrink-0 sm:order-none sm:ml-auto sm:w-auto sm:justify-start"
+        >
+          Remove
+        </Button>
+      )}
 
       <dialog
         ref={dialogRef}
@@ -482,6 +509,8 @@ interface UpNextCardProps {
   onView: () => void;
   onActionError: (detail: string) => void;
   onDownloadSuccess: (jobCount: number) => void;
+  /** Hero already offers Play for this exact episode — don't duplicate it. */
+  hidePlay?: boolean;
 }
 
 function UpNextCard({
@@ -490,6 +519,7 @@ function UpNextCard({
   onView,
   onActionError,
   onDownloadSuccess,
+  hidePlay = false,
 }: UpNextCardProps) {
   const toast = useToast();
   const { byEpisodeId } = useLiveJobs();
@@ -633,7 +663,7 @@ function UpNextCard({
           >
             Pause
           </Button>
-        ) : isDownloaded ? (
+        ) : isDownloaded && !hidePlay ? (
           <Button
             variant="primary"
             loading={playEpisode.isPending}
@@ -646,7 +676,7 @@ function UpNextCard({
           >
             {playEpisode.isPending ? "Starting…" : "Play"}
           </Button>
-        ) : isAvailable ? (
+        ) : isAvailable && !isDownloaded ? (
           <DownloadButton
             label="Download"
             episodeIds={[episode.id]}
@@ -682,6 +712,7 @@ export function TitlePage() {
   const posterFallback = usePosterFallback();
   const enrichTitle = useEnrichTitle();
   const statsQuery = useLibraryStats();
+  const { byEpisodeId } = useLiveJobs();
   const queryClient = useQueryClient();
   const toast = useToast();
 
@@ -730,6 +761,9 @@ export function TitlePage() {
       ? Number(requestedSeason)
       : null,
   );
+  const [episodeFilter, setEpisodeFilter] = useState<
+    "all" | "downloaded" | "unwatched"
+  >("all");
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [viewedEpisodeId, setViewedEpisodeId] = useState<number | null>(null);
@@ -859,6 +893,12 @@ export function TitlePage() {
   const seasonEpisodes = matchedEpisodes.filter(
     (e) => (e.season_number ?? 1) === activeSeason,
   );
+  const displayEpisodes =
+    episodeFilter === "downloaded"
+      ? seasonEpisodes.filter((e) => e.status === "downloaded")
+      : episodeFilter === "unwatched"
+        ? seasonEpisodes.filter((e) => e.watched_at == null)
+        : seasonEpisodes;
   const seasonCounts: Record<number, number> = {};
   for (const ep of matchedEpisodes) {
     const season = ep.season_number ?? 1;
@@ -884,6 +924,26 @@ export function TitlePage() {
     data.kind === "movie"
       ? `Download movie · ${seasonSize.label}`
       : `Download season ${activeSeason} · ${seasonSize.label}`;
+  // Status text for the zero-downloadable branch: derive from real
+  // episode/job states instead of always claiming "downloaded".
+  const seasonStatusText = ((): string | null => {
+    if (seasonEpisodes.length === 0) return null;
+    if (seasonEpisodes.every((e) => e.status === "downloaded")) {
+      return data.kind === "movie"
+        ? "Downloaded"
+        : `Season ${activeSeason} downloaded`;
+    }
+    const jobs = seasonEpisodes.map((e) => byEpisodeId.get(e.id));
+    if (jobs.some((j) => j?.status === "active"))
+      return data.kind === "movie"
+        ? "Downloading…"
+        : `Season ${activeSeason} downloading…`;
+    if (jobs.some((j) => j?.status === "queued" || j?.status === "paused"))
+      return data.kind === "movie"
+        ? "Download pending"
+        : `Season ${activeSeason} download pending`;
+    return null;
+  })();
   const missingButtonLabel = `Download missing · ${allDownloadable.length} ${
     allDownloadable.length === 1 ? "ep" : "eps"
   } · ${missingSize.label}`;
@@ -1232,6 +1292,20 @@ export function TitlePage() {
                 {sourceLine}
               </p>
             ) : null}
+            {data.kind === "movie" &&
+            matchedEpisodes[0]?.watched_at != null &&
+            matchedEpisodes[0]?.status !== "downloaded" ? (
+              <p className="text-xs text-muted">
+                Watched, but the file isn&apos;t in your library yet —{" "}
+                <Link
+                  to="/import"
+                  className="text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  import it from Downloads/Videos
+                </Link>
+                .
+              </p>
+            ) : null}
           </div>
         </div>
       </div>
@@ -1256,12 +1330,12 @@ export function TitlePage() {
             </Button>
           ) : null}
           {seasonDownloadable.length === 0 ? (
-            <p className="flex min-h-11 items-center gap-1.5 text-sm text-muted">
-              <Check aria-hidden="true" className="size-4 shrink-0" />
-              {data.kind === "movie"
-                ? "Downloaded"
-                : `Season ${activeSeason} downloaded`}
-            </p>
+            seasonStatusText ? (
+              <p className="flex min-h-11 items-center gap-1.5 text-sm text-muted">
+                <Check aria-hidden="true" className="size-4 shrink-0" />
+                {seasonStatusText}
+              </p>
+            ) : null
           ) : (
             <DownloadButton
               label={seasonButtonLabel}
@@ -1363,10 +1437,14 @@ export function TitlePage() {
                       : "Fetch poster from CircleFTP"}
                   </button>
                 ) : null}
+                <RemoveTitleButton
+                  title={data}
+                  inMenu
+                  onTrigger={() => setActionsMenuOpen(false)}
+                />
               </div>
             ) : null}
           </div>
-          <RemoveTitleButton title={data} />
         </div>
         {showSpaceWarning && preflightNeedsBytes != null && freeBytes != null ? (
           <p
@@ -1435,6 +1513,7 @@ export function TitlePage() {
           key={upNextEpisode.id}
           title={data}
           episode={upNextEpisode}
+          hidePlay={playNextEpisode?.id === upNextEpisode.id}
           onView={handleViewUpNext}
           onActionError={(detail) => {
             setActionMessage(null);
@@ -1461,8 +1540,28 @@ export function TitlePage() {
           message="Episodes for this season will appear here once added."
         />
       ) : (
-        <ul className="space-y-2">
-          {seasonEpisodes.map((episode) => (
+        <>
+          {data.kind === "tv" ? (
+            <SegmentedControl
+              ariaLabel="Filter episodes"
+              value={episodeFilter}
+              onChange={setEpisodeFilter}
+              options={[
+                { value: "all", label: "All" },
+                { value: "downloaded", label: "Downloaded" },
+                { value: "unwatched", label: "Unwatched" },
+              ]}
+            />
+          ) : null}
+          {displayEpisodes.length === 0 ? (
+            <p className="text-sm text-muted">
+              {episodeFilter === "downloaded"
+                ? "No downloaded episodes in this season."
+                : "No unwatched episodes in this season."}
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {displayEpisodes.map((episode) => (
             <EpisodeRow
               key={episode.id}
               episode={episode}
@@ -1476,8 +1575,10 @@ export function TitlePage() {
                 setActionError(detail);
               }}
             />
-          ))}
-        </ul>
+              ))}
+            </ul>
+          )}
+        </>
       )}
 
       {unmatchedEpisodes.length > 0 ? (

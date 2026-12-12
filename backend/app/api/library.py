@@ -93,10 +93,9 @@ from app.schemas import (
     TitlePatchRequest,
     WatchedRequest,
     _coerce_genres,
+    metadata_complete_value,
     watch_progress_fraction,
 )
-
-POSTERS_DIR = PROJECT_ROOT / "data" / "posters"
 
 # Episode-still downloads during enrichment run bounded-parallel (one
 # shared client, at most this many in flight) inside the add/match
@@ -176,17 +175,23 @@ def _has_runtime_episode(session: Session, title_id: int) -> bool:
 
 
 def _metadata_complete_for(title, has_runtime: bool) -> bool:
-    if not _coerce_genres(getattr(title, "genres", None)):
-        return False
-    return _kind_text(title) == "movie" or bool(has_runtime)
+    """Thin delegate to the single-source schemas rule."""
+    return metadata_complete_value(
+        getattr(title, "genres", None),
+        getattr(title, "kind", None),
+        has_runtime,
+    )
 
 
 def _is_metadata_complete(session: Session, title: Title) -> bool:
-    if not _coerce_genres(getattr(title, "genres", None)):
+    genres = getattr(title, "genres", None)
+    if not _coerce_genres(genres):
         return False
     if _kind_text(title) == "movie":
         return True
-    return _has_runtime_episode(session, title.id)
+    return _metadata_complete_for(
+        title, _has_runtime_episode(session, title.id)
+    )
 
 
 def _aggregates_from_episodes(episodes) -> dict:
@@ -766,7 +771,7 @@ async def add_title(
         )
 
     try:
-        folders = await resolve_source_url(payload.source_url)
+        folders = await resolve_source_url(source_url)
     except UnresolvableSourceError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -903,7 +908,9 @@ async def add_title(
 
     # CircleFTP poster fallback: no-op unless poster still missing and the
     # source is a new.circleftp.net/content/<id> post (never fails add).
-    await ensure_circleftp_poster(session, title)
+    await ensure_circleftp_poster(
+        session, title, posters_dir=_settings_for(request).posters_dir
+    )
     session.refresh(title)
 
     # Name-search poster fallback at add time is MOVIES ONLY (best-effort,
@@ -912,7 +919,7 @@ async def add_title(
     # auto-searched here — they use the explicit poster-fallback endpoint.
     if not title.poster_relpath and _kind_text(title) == "movie":
         await ensure_poster_from_posts_search(
-            session, title, posters_dir=POSTERS_DIR
+            session, title, posters_dir=_settings_for(request).posters_dir
         )
         session.refresh(title)
 
@@ -1070,11 +1077,13 @@ def _existing_ancestor(path: Path) -> Path:
     return candidate
 
 
-def _unlink_artwork(relpath: str | None) -> None:
+def _unlink_artwork(relpath: str | None, posters_dir=None) -> None:
     """Unlink a poster/backdrop file from data/posters (basename-scoped)."""
     if not relpath:
         return
-    posters_root = Path(POSTERS_DIR).resolve()
+    posters_root = Path(
+        posters_dir if posters_dir is not None else Settings().posters_dir
+    ).resolve()
     candidates = [
         (posters_root / Path(relpath).name).resolve(),
         (PROJECT_ROOT / relpath).resolve(),
@@ -1224,8 +1233,9 @@ async def delete_title(
                     "failed to delete library file %s", dest, exc_info=True
                 )
 
-    _unlink_artwork(poster_relpath)
-    _unlink_artwork(backdrop_relpath)
+    _settings_posters = _settings_for(request).posters_dir
+    _unlink_artwork(poster_relpath, posters_dir=_settings_posters)
+    _unlink_artwork(backdrop_relpath, posters_dir=_settings_posters)
 
     logger.info(
         "deleted title %s (jobs=%s files_deleted=%s)",
@@ -1339,6 +1349,32 @@ async def match_title(
 ) -> TitleDetailOut:
     title = _get_title(session, title_id)
     candidate = _candidate_to_dataclass(payload.candidate)
+    # Collision guard: the external id may belong to only one title.
+    # Re-matching THIS title to the id it already holds is fine.
+    _ext_column = (
+        Title.tvmaze_id
+        if candidate.external_source == "tvmaze"
+        else Title.tmdb_id
+        if candidate.external_source == "tmdb"
+        else None
+    )
+    if _ext_column is not None:
+        _holder = (
+            session.query(Title)
+            .filter(
+                _ext_column == int(candidate.external_id),
+                Title.id != title.id,
+            )
+            .first()
+        )
+        if _holder is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"This {candidate.external_source} title is already "
+                    f"in your library as {_holder.name}"
+                ),
+            )
     await apply_metadata(session, title, candidate)
     # Canonical name/year from the chosen candidate (apply_metadata owns
     # the external ids, synopsis, and artwork).
@@ -1360,14 +1396,16 @@ async def match_title(
         session.add(title)
         session.commit()
         session.refresh(title)
-    await ensure_circleftp_poster(session, title)
+    await ensure_circleftp_poster(
+        session, title, posters_dir=_settings_for(request).posters_dir
+    )
     session.refresh(title)
     # Name-search poster fallback on match is user-triggered, so it runs
     # for BOTH kinds when the poster is still missing (add-time is
     # movie-only; see add_title). Best-effort/swallowed in the helper.
     if not title.poster_relpath:
         await ensure_poster_from_posts_search(
-            session, title, posters_dir=POSTERS_DIR
+            session, title, posters_dir=_settings_for(request).posters_dir
         )
         session.refresh(title)
     return _title_detail(session, title)
@@ -1378,6 +1416,7 @@ async def match_title(
 )
 async def poster_fallback(
     title_id: int,
+    request: Request,
     session: Session = Depends(get_session),
 ) -> PosterFallbackOut:
     """Exact-match poster lookup via CircleFTP posts name-search.
@@ -1391,7 +1430,7 @@ async def poster_fallback(
             poster_relpath=title.poster_relpath, source_post_id=None
         )
     poster_relpath, source_post_id = await ensure_poster_from_posts_search(
-        session, title, posters_dir=POSTERS_DIR
+        session, title, posters_dir=_settings_for(request).posters_dir
     )
     return PosterFallbackOut(
         poster_relpath=poster_relpath, source_post_id=source_post_id

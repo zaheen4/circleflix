@@ -825,7 +825,12 @@ def test_add_title_content_source_gets_poster_fallback(client, monkeypatch, tmp_
         return _movie_folders()
 
     monkeypatch.setattr(library_api, "resolve_source_url", fake_resolve)
-    monkeypatch.setattr(posts_module, "POSTERS_DIR", tmp_path / "posters")
+    from app.config import Settings
+
+    _posters_target = tmp_path / "posters"
+    monkeypatch.setattr(
+        Settings, "posters_dir", property(lambda self, p=_posters_target: p)
+    )
     counts = {"detail": 0, "bytes": 0}
 
     async def fake_detail(post_id, client=None):
@@ -924,7 +929,12 @@ def test_match_title_poster_fallback_when_candidate_has_none(client, monkeypatch
     finally:
         session.close()
 
-    monkeypatch.setattr(posts_module, "POSTERS_DIR", tmp_path / "posters")
+    from app.config import Settings
+
+    _posters_target = tmp_path / "posters"
+    monkeypatch.setattr(
+        Settings, "posters_dir", property(lambda self, p=_posters_target: p)
+    )
 
     async def fake_detail(post_id, client=None):
         return {"image": "dragon.jpeg"}

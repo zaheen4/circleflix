@@ -267,7 +267,7 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
           </p>
           {dlJob ? (
             <p className="truncate text-xs text-text/80">{dlStatus}</p>
-          ) : clampedFraction == null ? (
+          ) : clampedFraction == null || clampedFraction === 0 ? (
             <p className="truncate text-xs text-text/80">{statusLine}</p>
           ) : null}
           {dlJob ? (
@@ -276,7 +276,7 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
               label={`Download progress for ${entry.title.name}`}
               className="h-1.5 w-full max-w-md"
             />
-          ) : clampedFraction != null ? (
+          ) : clampedFraction != null && clampedFraction > 0 ? (
             <ProgressBar
               percent={clampedFraction * 100}
               label={`Watched progress for ${entry.title.name}`}

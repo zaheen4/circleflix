@@ -92,6 +92,11 @@ class Settings(BaseSettings):
         return str(Path(value).expanduser()) if value else None
 
     @property
+    def posters_dir(self) -> Path:
+        """Single source of truth for downloaded artwork on disk."""
+        return PROJECT_ROOT / "data" / "posters"
+
+    @property
     def host(self) -> str:
         return "0.0.0.0" if self.lan else "127.0.0.1"
 

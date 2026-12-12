@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   ChevronDown,
   ChevronUp,
@@ -19,7 +20,12 @@ import {
   type PostSummaryOut,
   type ResolveOut,
 } from "../api/client";
-import { useAddTitle, usePostSearch, useResolveSource } from "../api/hooks";
+import {
+  useAddTitle,
+  useLibraryStats,
+  usePostSearch,
+  useResolveSource,
+} from "../api/hooks";
 import { Button } from "../components/Button";
 import { ErrorState } from "../components/ErrorState";
 import { SegmentedControl } from "../components/SegmentedControl";
@@ -138,6 +144,30 @@ function scrollBehavior(): ScrollBehavior {
     : "smooth";
 }
 
+function SpacePreflightWarning({
+  neededBytes,
+  freeBytes,
+}: {
+  neededBytes: number | null;
+  freeBytes: number | null;
+}) {
+  if (neededBytes == null || freeBytes == null || neededBytes <= freeBytes) {
+    return null;
+  }
+  return (
+    <div
+      role="alert"
+      className="flex items-start gap-2 rounded-md border border-accent/60 bg-surface2 px-3 py-2 text-sm text-text"
+    >
+      <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent" />
+      <span>
+        Needs {formatBytes(neededBytes)} · {formatBytes(freeBytes)} free on
+        this machine. The server will refuse downloads that don&apos;t fit.
+      </span>
+    </div>
+  );
+}
+
 export function AddPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -167,6 +197,7 @@ export function AddPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const postSearch = usePostSearch(debouncedQuery);
+  const statsQuery = useLibraryStats();
   const [url, setUrl] = useState(initialUrl);
   const [preview, setPreview] = useState<ResolveOut | null>(null);
   const [resolveError, setResolveError] = useState<string | null>(null);
@@ -342,6 +373,12 @@ export function AddPage() {
     preview && qualityIndex >= 0 && qualityIndex < preview.qualities.length
       ? (preview.qualities[qualityIndex]?.quality ?? null)
       : null;
+  const selectedQualityTotalBytes: number | null = preview
+    ? qualityIndex >= 0
+      ? (preview.qualities[qualityIndex]?.total_bytes ??
+        preview.total_bytes)
+      : preview.total_bytes
+    : null;
 
   const handleAdd = () => {
     if (!preview || preview.episode_count === 0) return;
@@ -535,6 +572,11 @@ export function AddPage() {
             </p>
           </div>
 
+          <SpacePreflightWarning
+            neededBytes={selectedQualityTotalBytes}
+            freeBytes={statsQuery.data?.free_bytes ?? null}
+          />
+
           {preview.possible_duplicate ? (
             <div
               role="alert"
@@ -566,7 +608,7 @@ export function AddPage() {
           <div className="space-y-3">
             <h3 className="text-sm font-medium text-text">Folders</h3>
             <ul className="space-y-2">
-              {preview.folders.map((folder) => (
+              {preview.folders.map((folder, idx) => (
                 <li
                   key={folder.base_url}
                   className="rounded-md border border-border bg-surface2 px-3 py-2"
@@ -577,11 +619,18 @@ export function AddPage() {
                       className="size-4 shrink-0 text-muted"
                     />
                     <span className="truncate" title={folder.base_url}>
-                      {folder.host}
-                      {folder.season_number != null
-                        ? ` · Season ${folder.season_number}`
-                        : ""}
-                      {` · ${folder.kind_guess}`}
+                      {[
+                        idx === 0 ||
+                        folder.host !== preview.folders[idx - 1]?.host
+                          ? folder.host
+                          : null,
+                        folder.season_number != null
+                          ? `Season ${folder.season_number}`
+                          : null,
+                        folder.kind_guess,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                   </p>
                   <p className="mt-1 text-xs text-muted">
@@ -820,6 +869,11 @@ export function AddPage() {
                     </p>
                   </div>
 
+                  <SpacePreflightWarning
+                    neededBytes={selectedQualityTotalBytes}
+                    freeBytes={statsQuery.data?.free_bytes ?? null}
+                  />
+
                   {collectionOnly ? (
                     <div
                       role="alert"
@@ -837,7 +891,7 @@ export function AddPage() {
                   <div className="space-y-3">
                     <h3 className="text-sm font-medium text-text">Folders</h3>
                     <ul className="space-y-2">
-                      {preview.folders.map((folder) => (
+                      {preview.folders.map((folder, idx) => (
                         <li
                           key={folder.base_url}
                           className="rounded-md border border-border bg-surface2 px-3 py-2"
@@ -848,11 +902,18 @@ export function AddPage() {
                               className="size-4 shrink-0 text-muted"
                             />
                             <span className="truncate" title={folder.base_url}>
-                              {folder.host}
-                              {folder.season_number != null
-                                ? ` · Season ${folder.season_number}`
-                                : ""}
-                              {` · ${folder.kind_guess}`}
+                              {[
+                                idx === 0 ||
+                                folder.host !== preview.folders[idx - 1]?.host
+                                  ? folder.host
+                                  : null,
+                                folder.season_number != null
+                                  ? `Season ${folder.season_number}`
+                                  : null,
+                                folder.kind_guess,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
                             </span>
                           </p>
                           <p className="mt-1 text-xs text-muted">

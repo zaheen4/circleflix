@@ -22,7 +22,6 @@ from app.playback import PlaybackService
 from app.schemas import HealthResponse
 
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
-POSTERS_DIR = PROJECT_ROOT / "data" / "posters"
 
 logger = logging.getLogger(__name__)
 
@@ -215,7 +214,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Poster/backdrop artwork downloaded by the metadata matcher lives in
     # <project>/data/posters and is referenced from TitleOut relpaths such
     # as "data/posters/tvmaze-1871.jpg" (frontend serves /posters/<basename>).
-    posters_dir = Path(POSTERS_DIR)
+    posters_dir = Path(resolved.posters_dir)
     posters_dir.mkdir(parents=True, exist_ok=True)
     app.mount("/posters", StaticFiles(directory=str(posters_dir)), name="posters")
 

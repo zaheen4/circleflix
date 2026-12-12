@@ -361,7 +361,7 @@ export function ImportPage() {
         </div>
         <p className="text-xs text-muted">
           {resolvedPath
-            ? `Scanned ${resolvedPath}`
+            ? `Scanned ${resolvedPath.replace(/^\/home\/[^/]+/, "~")}`
             : "Default: ~/Downloads/Videos (paths must stay inside your home folder)"}
         </p>
       </form>

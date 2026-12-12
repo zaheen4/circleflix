@@ -168,9 +168,9 @@ export function PosterCard({ title, to, children, className = "" }: PosterCardPr
         {showDownloadedDisc ? (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute bottom-2 left-2 flex size-6 items-center justify-center rounded-full bg-black/60 text-accent"
+            className="pointer-events-none absolute top-2 left-2 flex size-5 items-center justify-center rounded-full bg-black/60 text-accent"
           >
-            <ArrowDownToLine aria-hidden="true" className="size-3.5" />
+            <ArrowDownToLine aria-hidden="true" className="size-3" />
           </span>
         ) : null}
       </div>

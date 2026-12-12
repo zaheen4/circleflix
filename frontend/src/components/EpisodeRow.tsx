@@ -702,7 +702,7 @@ export function EpisodeRow({
           >
             {episode.status === "downloading" ? "Downloading" : "Queued"}
           </Button>
-        ) : episode.status === "available" ? (
+        ) : episode.status === "available" && kind !== "movie" ? (
           <DownloadButton
             label="Download"
             episodeIds={[episode.id]}

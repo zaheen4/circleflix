@@ -41,6 +41,7 @@ All tests run offline against captured fixtures / ``httpx.MockTransport``.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 from collections import OrderedDict
@@ -75,6 +76,7 @@ __all__ = [
     "fetch_index_roots",
     "fetch_index_tree",
     "get_with_guarded_redirects",
+    "stream_with_guarded_redirects",
     "parse_index_tree",
     "parse_post_payload",
     "parse_season_folders",
@@ -107,6 +109,23 @@ _monotonic = time.monotonic
 # live fetch never populates the cache.
 INDEX_CACHE_TTL_SECONDS = 3600.0
 _index_links_cache: tuple[float, object] | None = None
+
+logger = logging.getLogger(__name__)
+
+# Single-flight guard for the TTL cache below: concurrent misses share one
+# upstream fetch. The lock is created lazily per running loop (tests use
+# ``asyncio.run`` per case, and a lock must not bind to a dead loop).
+_index_links_lock: asyncio.Lock | None = None
+_index_links_lock_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _get_index_links_lock() -> asyncio.Lock:
+    global _index_links_lock, _index_links_lock_loop
+    loop = asyncio.get_running_loop()
+    if _index_links_lock is None or _index_links_lock_loop is not loop:
+        _index_links_lock = asyncio.Lock()
+        _index_links_lock_loop = loop
+    return _index_links_lock
 
 
 def _clear_index_cache() -> None:
@@ -225,6 +244,69 @@ async def get_with_guarded_redirects(
         next_url = urljoin(current, location)
         validate_circleftp_url(next_url)
         current = next_url
+
+
+@asynccontextmanager
+async def stream_with_guarded_redirects(
+    client: "httpx.AsyncClient",
+    url: str,
+    *,
+    max_redirects: int = MAX_REDIRECTS,
+    retry_delay: float = RETRY_DELAY_SECONDS,
+):
+    """Streaming twin of :func:`get_with_guarded_redirects`.
+
+    Yields the final response inside ``client.stream(...)`` so callers can
+    consume (and abandon) the body chunk-by-chunk — used by the poster
+    fetch, which must abort as soon as the 5MB cap is exceeded instead of
+    buffering the whole body first. Redirect re-validation, the hop bound,
+    and the once-per-hop 429/5xx retry match the non-streaming helper.
+    """
+    current = url
+    redirects = 0
+    retried = False
+    while True:
+        validate_circleftp_url(current)
+        advance = False
+        pause = False
+        async with client.stream(
+            "GET",
+            current,
+            follow_redirects=False,
+            headers={"User-Agent": _HEADER_UA},
+            timeout=30,
+        ) as response:
+            if response.status_code == 429 or response.status_code >= 500:
+                if not retried:
+                    retried = True
+                    advance = True
+                    pause = True
+                else:
+                    yield response
+                    return
+            elif response.status_code in _REDIRECT_STATUSES:
+                location = response.headers.get("location")
+                if not location:
+                    yield response
+                    return
+                redirects += 1
+                if redirects > max_redirects:
+                    raise TooManyRedirectsError(
+                        f"Too many redirects (>{max_redirects}) fetching {url}"
+                    )
+                next_url = urljoin(current, location)
+                validate_circleftp_url(next_url)
+                current = next_url
+                retried = False
+                advance = True
+            else:
+                yield response
+                return
+        if pause:
+            validate_circleftp_url(current)
+            await _sleep(retry_delay)
+        if advance:
+            continue
 
 
 @dataclass(frozen=True)
@@ -354,28 +436,50 @@ async def _fetch_index_links_payload(
         if _monotonic() - cached_at < INDEX_CACHE_TTL_SECONDS:
             return payload
         _index_links_cache = None
-    async with _client_or_new(client) as http:
-        response = await get_with_guarded_redirects(http, INDEX_LINKS_URL)
-        if response.status_code != 200:
-            return None
-        payload = response.json()
-        if not _flatten_index_links(payload):
-            return None
-        _index_links_cache = (_monotonic(), payload)
-        return payload
+    # Single-flight: concurrent misses queue on the lock; waiters re-check
+    # the cache inside and share the one upstream fetch.
+    async with _get_index_links_lock():
+        if _index_links_cache is not None:
+            cached_at, payload = _index_links_cache
+            if _monotonic() - cached_at < INDEX_CACHE_TTL_SECONDS:
+                return payload
+            _index_links_cache = None
+        async with _client_or_new(client) as http:
+            response = await get_with_guarded_redirects(http, INDEX_LINKS_URL)
+            if response.status_code != 200:
+                return None
+            payload = response.json()
+            if not _flatten_index_links(payload):
+                return None
+            _index_links_cache = (_monotonic(), payload)
+            return payload
 
 
 async def fetch_index_roots(
     client: httpx.AsyncClient | None = None,
 ) -> list[IndexRoot]:
     """Fetch index roots live; degrade to the embedded INDEX_ROOTS offline."""
+    import httpx  # lazy: for the HTTPError clause below
+
     try:
         payload = await _fetch_index_links_payload(client)
         if payload is None:
             return list(INDEX_ROOTS)
         roots = _flatten_index_links(payload)
         return roots or list(INDEX_ROOTS)
-    except Exception:
+    except (httpx.HTTPError, ValueError) as exc:
+        # Expected fetch/parse failures (transport, bad JSON, unsafe
+        # redirects — the latter two are ValueErrors): quiet fallback.
+        logger.warning(
+            "index roots live fetch failed, using embedded fallback: %s", exc
+        )
+        return list(INDEX_ROOTS)
+    except Exception:  # noqa: BLE001 - fallback stands, but programming
+        # errors must not vanish silently: surface with a traceback.
+        logger.warning(
+            "index roots live fetch failed unexpectedly, using embedded fallback",
+            exc_info=True,
+        )
         return list(INDEX_ROOTS)
 
 
@@ -501,6 +605,19 @@ def _guess_kind(
     if any(not e.is_dir and is_video_file(e.name) for e in entries):
         return "movie"
     return "unknown"
+
+
+def _ensure_trailing_slash(url: str) -> str:
+    """Folder URL with exactly one trailing ``/`` on the path.
+
+    Query and fragment are stripped first, so a base URL carrying ``?x=1``
+    never degenerates into ``.../?x=1/...``.
+    """
+    split = urlsplit(url)
+    path = split.path or ""
+    if not path.endswith("/"):
+        path += "/"
+    return urlunsplit((split.scheme, split.netloc, path, "", ""))
 
 
 def _parent_folder_url(file_url: str) -> str:
@@ -695,7 +812,7 @@ async def _resolve_source_url(
             )
         ]
 
-    folder_url = url if split.path.endswith("/") else url + "/"
+    folder_url = _ensure_trailing_slash(url)
     try:
         entries = await _fetch_listing(folder_url, client)
     except httpx.HTTPError as exc:
@@ -711,11 +828,7 @@ async def _resolve_source_url(
     if seasons:
         folders: list[SourceFolder] = []
         for _number, season_entry in seasons:
-            season_url = (
-                season_entry.url
-                if season_entry.url.endswith("/")
-                else season_entry.url + "/"
-            )
+            season_url = _ensure_trailing_slash(season_entry.url)
             try:
                 season_entries = await _fetch_listing(season_url, client)
             except (httpx.HTTPError, UnresolvableSourceError):

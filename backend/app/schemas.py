@@ -34,22 +34,33 @@ def _kind_value(kind) -> str:
     return str(getattr(kind, "value", kind) or "").strip().lower()
 
 
-def metadata_complete_from(genres, kind, episodes) -> bool:
-    """True iff genres non-empty AND (movie OR an episode has runtime)."""
+def metadata_complete_value(genres, kind, has_runtime: bool) -> bool:
+    """Single-source completeness rule: genres non-empty AND (movie OR
+    any episode runtime known). ``api/library.py`` delegates here with a
+    precomputed ``has_runtime`` (grouped aggregate or one EXISTS query)
+    instead of duplicating the genre/kind logic."""
     if not _coerce_genres(genres):
         return False
     kind_text = _kind_value(kind)
     if kind_text == "movie" or kind_text.endswith(".movie"):
         return True
+    return bool(has_runtime)
+
+
+def metadata_complete_from(genres, kind, episodes) -> bool:
+    """True iff genres non-empty AND (movie OR an episode has runtime)."""
     if episodes is None:
-        return False
+        return metadata_complete_value(genres, kind, False)
+    has_runtime = False
     for episode in episodes:
         if isinstance(episode, dict):
             if episode.get("runtime_seconds") is not None:
-                return True
+                has_runtime = True
+                break
         elif getattr(episode, "runtime_seconds", None) is not None:
-            return True
-    return False
+            has_runtime = True
+            break
+    return metadata_complete_value(genres, kind, has_runtime)
 
 
 def _episode_value(episode, attr):

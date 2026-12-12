@@ -9,7 +9,9 @@ from app.main import create_app
 
 def _make_client(tmp_path, monkeypatch, *, posters_dir=None, dist_dir=None, lan=False):
     if posters_dir is not None:
-        monkeypatch.setattr("app.main.POSTERS_DIR", posters_dir)
+        monkeypatch.setattr(
+            Settings, "posters_dir", property(lambda self, p=posters_dir: p)
+        )
     if dist_dir is not None:
         monkeypatch.setattr("app.main.FRONTEND_DIST", dist_dir)
     settings = Settings(

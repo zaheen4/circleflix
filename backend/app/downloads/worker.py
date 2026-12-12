@@ -302,6 +302,70 @@ def _classify_retryable(text, error_code=None) -> bool:
     return False
 
 
+# Exception types whose mere raising signals a transient transport/engine
+# failure even when ``str(exc)`` is empty (httpx transport errors frequently
+# carry no message). Matched by type NAME so httpx need not be imported here.
+# ``Aria2Error`` covers a dead/unready RPC engine at start time; the poll
+# path never passes an exception, so poll classification stays text-only.
+_RETRYABLE_EXCEPTION_NAMES = {
+    "ConnectError",
+    "ConnectTimeout",
+    "ReadTimeout",
+    "WriteTimeout",
+    "PoolTimeout",
+    "TimeoutException",
+    "NetworkError",
+    "ReadError",
+    "WriteError",
+    "RemoteProtocolError",
+    "Aria2Error",
+}
+
+
+def _exception_status_code(exc) -> int | None:
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int):
+        return status
+    code = getattr(getattr(exc, "response", None), "status_code", None)
+    return code if isinstance(code, int) else None
+
+
+def _classify_failure(message, error_code=None, exc=None, _depth: int = 0) -> bool:
+    """Classification for start failures: text rules first (explicit
+    non-retryable text/codes win), then the exception's status code,
+    then its type (empty-message transport errors), then chained causes,
+    finally the plain text classification."""
+    lowered = str(message or "").lower()
+    if _NON_RETRYABLE_CODES.search(lowered):
+        return False
+    if any(phrase in lowered for phrase in _NON_RETRYABLE_PHRASES):
+        return False
+    if exc is not None:
+        if type(exc).__name__ == "Aria2Unavailable":
+            return False  # missing binary is permanent, not transient
+        status = _exception_status_code(exc)
+        if status is not None:
+            if status == 429 or status >= 500:
+                return True
+            if 400 <= status < 500:
+                return False
+        if isinstance(exc, (ConnectionError, TimeoutError)):
+            return True
+        if type(exc).__name__ in _RETRYABLE_EXCEPTION_NAMES:
+            return True
+        if _depth < 5:
+            cause = exc.__cause__ if exc.__cause__ is not None else exc.__context__
+            if cause is not None and cause is not exc:
+                if _classify_failure(message, None, cause, _depth + 1):
+                    return True
+    return _classify_retryable(message, error_code)
+
+
+def _start_failure_message(exc, prefix: str = "failed to start download") -> str:
+    detail = str(exc).strip() or type(exc).__name__
+    return f"{prefix}: {detail}"
+
+
 def is_retryable_error(job) -> bool:
     """True when ``job``'s persisted failure looks transient and worth an
     automatic retry: timeout/connection/network/HTTP 429+5xx patterns in
@@ -1358,7 +1422,7 @@ class DownloadWorker:
                         raise
                     logger.warning("failed to start job %s", job_id, exc_info=True)
                     try:
-                        self._fail_job(job_id, "failed to start download")
+                        self._fail_job(job_id, _start_failure_message(exc), exc=exc)
                     except Exception:  # noqa: BLE001
                         logger.warning("failed to mark job %s error", job_id, exc_info=True)
                     started = False
@@ -1384,7 +1448,7 @@ class DownloadWorker:
             except Exception:  # noqa: BLE001
                 logger.warning("failed to stop aria2 when idle", exc_info=True)
 
-    def _apply_failure(self, session: Session, job: DownloadJob, message: str, error_code=None) -> None:
+    def _apply_failure(self, session: Session, job: DownloadJob, message: str, error_code=None, exc=None) -> None:
         """Terminal-failure bookkeeping shared by the poll/status and
         start-failure paths: transient failures (see
         :func:`is_retryable_error`) with attempts left are rescheduled
@@ -1395,7 +1459,12 @@ class DownloadWorker:
         job.error = message
         job.download_speed_bps = 0
         attempts = int(getattr(job, "attempts", 0) or 0)
-        if attempts < MAX_RETRY_ATTEMPTS and _classify_retryable(message, error_code):
+        retryable = (
+            _classify_failure(message, error_code, exc)
+            if exc is not None
+            else _classify_retryable(message, error_code)
+        )
+        if attempts < MAX_RETRY_ATTEMPTS and retryable:
             job.attempts = attempts + 1
             job.retry_at = self._now() + timedelta(
                 seconds=RETRY_BACKOFF_SECONDS[attempts]
@@ -1417,13 +1486,13 @@ class DownloadWorker:
                 self._retry_waiting.discard(job.id)
         self._episode_available(session, job)
 
-    def _fail_job(self, job_id: int, message: str) -> None:
+    def _fail_job(self, job_id: int, message: str, exc=None) -> None:
         session = self._open()
         try:
             job = session.get(DownloadJob, job_id)
             if job is None:
                 return
-            self._apply_failure(session, job, message)
+            self._apply_failure(session, job, message, exc=exc)
             session.commit()
         finally:
             session.close()
@@ -1498,11 +1567,15 @@ class DownloadWorker:
         try:
             await self.ensure_client_started()
         except Aria2Unavailable as exc:
-            self._fail_job(job_id, str(exc))
+            self._fail_job(job_id, str(exc), exc=exc)
             await self._maybe_stop_when_idle()
             return False
         except Exception as exc:  # noqa: BLE001
-            self._fail_job(job_id, f"failed to start download engine: {exc}")
+            self._fail_job(
+                job_id,
+                _start_failure_message(exc, "failed to start download engine"),
+                exc=exc,
+            )
             await self._maybe_stop_when_idle()
             return False
 
@@ -1532,7 +1605,7 @@ class DownloadWorker:
                     },
                 )
         except Exception as exc:  # noqa: BLE001
-            self._fail_job(job_id, f"failed to start download: {exc}")
+            self._fail_job(job_id, _start_failure_message(exc), exc=exc)
             await self._maybe_stop_when_idle()
             return False
 

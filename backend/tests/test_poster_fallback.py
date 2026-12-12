@@ -40,8 +40,6 @@ def _seed_title(kind=TitleKind.MOVIE, name="How to Train Your Dragon", year=2010
 
 def _patch_fallback(client, monkeypatch, tmp_path, *, results, poster_bytes=b"\xff\xd8poster"):
     """Patch posts-module collaborators; return call-recording lists."""
-    from app.api import library as library_api
-
     calls = {"search": [], "bytes": [], "detail": []}
 
     async def fake_search(query, client=None, **kwargs):
@@ -59,7 +57,12 @@ def _patch_fallback(client, monkeypatch, tmp_path, *, results, poster_bytes=b"\x
     monkeypatch.setattr(posts_module, "search_posts", fake_search)
     monkeypatch.setattr(posts_module, "fetch_poster_bytes", fake_bytes)
     monkeypatch.setattr(posts_module, "fetch_post_detail", fake_detail)
-    monkeypatch.setattr(library_api, "POSTERS_DIR", tmp_path / "posters")
+    from app.config import Settings
+
+    posters_target = tmp_path / "posters"
+    monkeypatch.setattr(
+        Settings, "posters_dir", property(lambda self, p=posters_target: p)
+    )
     return calls
 
 

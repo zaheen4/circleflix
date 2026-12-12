@@ -126,7 +126,18 @@ export function episodeCode(episode: Pick<EpisodeOut, "season_number" | "number"
 }
 
 export function episodeDisplayName(episode: EpisodeOut): string {
-  return episode.name || episode.filename || "Untitled episode";
+  if (episode.name) return episode.name;
+  const filename = episode.filename;
+  if (!filename) return "Untitled episode";
+  // Filename fallback only (no metadata name): strip extension, bracketed
+  // release groups and separators so it reads as a title, not a path.
+  const cleaned = filename
+    .replace(/\.[a-z0-9]{2,4}$/i, "")
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/[._]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || filename;
 }
 
 export function errorDetail(error: unknown, fallback: string): string {

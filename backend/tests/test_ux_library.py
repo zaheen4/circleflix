@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from app.api import library as library_api
+from app.config import Settings
 from app.db import get_session_factory
 from app.models import (
     DownloadJob,
@@ -167,7 +168,9 @@ def test_delete_title_keeps_files_by_default_and_unlinks_poster(
 ):
     posters = tmp_path / "posters"
     poster_file = _write(posters / "tvmaze-1.jpg", b"img")
-    monkeypatch.setattr(library_api, "POSTERS_DIR", posters)
+    monkeypatch.setattr(
+        Settings, "posters_dir", property(lambda self, p=posters: p)
+    )
     title_id = _seed_title(poster="data/posters/tvmaze-1.jpg")
     ep = _seed_episode(title_id, 1, 1, EpisodeStatus.DOWNLOADED)
     dest = _write(tmp_path / "library" / "TV" / "Show" / "a.mkv")
@@ -185,7 +188,11 @@ def test_delete_title_keeps_files_by_default_and_unlinks_poster(
 def test_delete_title_with_files_removes_library_file_only(
     client, tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(library_api, "POSTERS_DIR", tmp_path / "posters")
+    monkeypatch.setattr(
+        Settings,
+        "posters_dir",
+        property(lambda self, p=tmp_path / "posters": p),
+    )
     title_id = _seed_title()
     ep = _seed_episode(title_id, 1, 1, EpisodeStatus.DOWNLOADED)
     inside = _write(tmp_path / "library" / "TV" / "Show" / "a.mkv")

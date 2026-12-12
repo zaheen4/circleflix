@@ -18,6 +18,7 @@ helpers from the resolver — one direction at module load, no cycle).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -29,11 +30,12 @@ from urllib.parse import unquote, urlencode, urlsplit
 if TYPE_CHECKING:
     import httpx
 
-from app.config import PROJECT_ROOT
+from app.config import Settings
 from app.metadata.matcher import normalize_name
 from app.scraper.resolver import (
     _client_or_new,
     get_with_guarded_redirects,
+    stream_with_guarded_redirects,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,7 +43,6 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "POSTS_API",
     "UPLOADS_BASE",
-    "POSTERS_DIR",
     "PostsApiError",
     "PostSummary",
     "search_posts",
@@ -55,19 +56,54 @@ __all__ = [
 
 POSTS_API = "http://new.circleftp.net:5000/api"
 UPLOADS_BASE = "http://new.circleftp.net:5000/uploads"
-POSTERS_DIR = PROJECT_ROOT / "data" / "posters"
 
 SEARCH_CACHE_TTL_SECONDS = 300.0
+SEARCH_CACHE_MAX_ENTRIES = 256
 MAX_POSTER_BYTES = 5_000_000
 
 # Module-level clock + cache; monkeypatchable in tests (see resolver note).
 _monotonic = time.monotonic
 _search_cache: dict[str, tuple[float, list["PostSummary"]]] = {}
 
+# Single-flight guard: concurrent misses for the same query share one
+# upstream fetch (fetches here are sequential by design anyway). Created
+# lazily per running loop, like the resolver's index lock.
+_search_lock: asyncio.Lock | None = None
+_search_lock_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _get_search_lock() -> asyncio.Lock:
+    global _search_lock, _search_lock_loop
+    loop = asyncio.get_running_loop()
+    if _search_lock is None or _search_lock_loop is not loop:
+        _search_lock = asyncio.Lock()
+        _search_lock_loop = loop
+    return _search_lock
+
 
 def _clear_search_cache() -> None:
     """Drop cached search results (used by tests)."""
     _search_cache.clear()
+
+
+def _cached_search_results(cache_key: str) -> list["PostSummary"] | None:
+    cached = _search_cache.get(cache_key)
+    if cached is None:
+        return None
+    cached_at, results = cached
+    if _monotonic() - cached_at < SEARCH_CACHE_TTL_SECONDS:
+        return list(results)
+    del _search_cache[cache_key]
+    return None
+
+
+def _store_search_results(
+    cache_key: str, results: list["PostSummary"]
+) -> None:
+    _search_cache[cache_key] = (_monotonic(), list(results))
+    while len(_search_cache) > SEARCH_CACHE_MAX_ENTRIES:
+        oldest_key = min(_search_cache, key=lambda key: _search_cache[key][0])
+        del _search_cache[oldest_key]
 
 
 class PostsApiError(Exception):
@@ -153,46 +189,50 @@ async def search_posts(
     """
     cleaned = (query or "").strip()
     cache_key = cleaned.lower()
-    cached = _search_cache.get(cache_key)
+    cached = _cached_search_results(cache_key)
     if cached is not None:
-        cached_at, results = cached
-        if _monotonic() - cached_at < SEARCH_CACHE_TTL_SECONDS:
-            return list(results)
-        del _search_cache[cache_key]
+        return cached
 
-    url = f"{POSTS_API}/posts?" + urlencode({"searchTerm": cleaned, "order": "desc"})
-    try:
-        async with _client_or_new(client) as http:
-            response = await get_with_guarded_redirects(http, url)
-    except PostsApiError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - surfaced as PostsApiError
-        raise PostsApiError(f"search failed: {exc}") from exc
-    if response.status_code != 200:
-        raise PostsApiError(
-            f"search failed (HTTP {response.status_code} from {url})"
-        )
-    try:
-        payload = response.json()
-    except ValueError as exc:
-        raise PostsApiError("search failed (unexpected response)") from exc
+    async with _get_search_lock():
+        # Single-flight: a concurrent same-query search may have filled
+        # the cache while we waited on the lock.
+        cached = _cached_search_results(cache_key)
+        if cached is not None:
+            return cached
 
-    if isinstance(payload, dict):
-        raw_posts = payload.get("posts")
-        if not isinstance(raw_posts, list):
+        url = f"{POSTS_API}/posts?" + urlencode({"searchTerm": cleaned, "order": "desc"})
+        try:
+            async with _client_or_new(client) as http:
+                response = await get_with_guarded_redirects(http, url)
+        except PostsApiError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - surfaced as PostsApiError
+            raise PostsApiError(f"search failed: {exc}") from exc
+        if response.status_code != 200:
+            raise PostsApiError(
+                f"search failed (HTTP {response.status_code} from {url})"
+            )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise PostsApiError("search failed (unexpected response)") from exc
+
+        if isinstance(payload, dict):
+            raw_posts = payload.get("posts")
+            if not isinstance(raw_posts, list):
+                raw_posts = []
+        elif isinstance(payload, list):
+            raw_posts = payload
+        else:
             raw_posts = []
-    elif isinstance(payload, list):
-        raw_posts = payload
-    else:
-        raw_posts = []
 
-    results = [
-        summary
-        for summary in (_summary_from_post(post) for post in raw_posts)
-        if summary is not None
-    ]
-    _search_cache[cache_key] = (_monotonic(), list(results))
-    return results
+        results = [
+            summary
+            for summary in (_summary_from_post(post) for post in raw_posts)
+            if summary is not None
+        ]
+        _store_search_results(cache_key, results)
+        return results
 
 
 async def fetch_post_detail(
@@ -235,19 +275,25 @@ async def fetch_poster_bytes(
     url = f"{UPLOADS_BASE}/{image}"
     try:
         async with _client_or_new(client) as http:
-            response = await get_with_guarded_redirects(http, url)
+            async with stream_with_guarded_redirects(http, url) as response:
+                if response.status_code != 200:
+                    return None
+                content_type = (
+                    response.headers.get("content-type") or ""
+                ).strip().lower()
+                if content_type and not content_type.startswith("image/"):
+                    return None
+                # Streamed cap: abort and discard as soon as the body
+                # exceeds the limit instead of buffering it whole first.
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > MAX_POSTER_BYTES:
+                        return None
+                return bytes(body)
     except Exception as exc:  # noqa: BLE001 - poster failure is never fatal
         logger.warning("CircleFTP poster fetch failed for %s: %s", image, exc)
         return None
-    if response.status_code != 200:
-        return None
-    content_type = (response.headers.get("content-type") or "").strip().lower()
-    if content_type and not content_type.startswith("image/"):
-        return None
-    content = response.content
-    if len(content) > MAX_POSTER_BYTES:
-        return None
-    return content
 
 
 _CONTENT_ID_RE = re.compile(r"^/content/(\d+)/?$")
@@ -290,7 +336,9 @@ async def ensure_circleftp_poster(
             data = await fetch_poster_bytes(image, client=http)
             if data is None:
                 return None
-            dest_dir = Path(posters_dir) if posters_dir is not None else POSTERS_DIR
+            dest_dir = (
+                Path(posters_dir) if posters_dir is not None else Settings().posters_dir
+            )
             dest_dir.mkdir(parents=True, exist_ok=True)
             dest = dest_dir / f"circleftp-{post_id}.jpg"
             dest.write_bytes(data)
@@ -448,7 +496,9 @@ async def ensure_poster_from_posts_search(
         data = await fetch_poster_bytes(image, client=client)
         if data is None:
             return None, None
-        dest_dir = Path(posters_dir) if posters_dir is not None else POSTERS_DIR
+        dest_dir = (
+            Path(posters_dir) if posters_dir is not None else Settings().posters_dir
+        )
         dest_dir.mkdir(parents=True, exist_ok=True)
         dest = dest_dir / f"circleftp-{post_id}.jpg"
         tmp_path = dest_dir / f".circleftp-{post_id}.jpg.tmp"

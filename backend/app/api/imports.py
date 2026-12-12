@@ -146,7 +146,7 @@ def _movie_suggestions(session: Session, path: Path) -> list[ImportSuggestionOut
     (``|intersection| / |title tokens|``, +0.1 when the title's year token
     appears in the file tokens). Top 3 with score >= 0.5; the stored int
     ``score`` is the capped fraction as a percentage (0-100)."""
-    file_tokens = tokens_of(f"{path.name} {path.parent}")
+    file_tokens = tokens_of(f"{path.name} {path.parent.name}")
     movies = session.query(Title).filter_by(kind=TitleKind.MOVIE).all()
     scored: list[tuple[float, str, int, ImportSuggestionOut]] = []
     for title in movies:
@@ -175,8 +175,9 @@ def _movie_suggestions(session: Session, path: Path) -> list[ImportSuggestionOut
                     episode_id=episode.id,
                     title_id=title.id,
                     title_name=title.name,
-                    season_number=episode.season_number,
-                    number=episode.number,
+                    # Movies carry no episode code in suggestion labels.
+                    season_number=None,
+                    number=None,
                     file_url_filename=_file_url_filename(episode),
                     score=int(round(min(fraction, 1.0) * 100)),
                 ),
@@ -197,7 +198,7 @@ def _suggestions(
         .filter_by(season_number=season, number=episode_number)
         .all()
     )
-    file_tokens = tokens_of(f"{path.name} {path.parent}")
+    file_tokens = tokens_of(f"{path.name} {path.parent.name}")
     scored: list[tuple[int, str, int, ImportSuggestionOut]] = []
     for episode in episodes:
         title = session.get(Title, episode.title_id)
