@@ -365,6 +365,31 @@ top links; the top bar keeps the wordmark and search. At 768px and up
 the desktop top nav is unchanged. Content gets bottom padding so
 nothing hides behind the bar.
 
+## Navigation & links
+
+View state lives in the URL, so Back/Forward, refresh, and copied
+links all reproduce the same view at any viewport width:
+
+- **Home library:** `/?q=<search>&kind=tv|movie&filter=unwatched|downloaded&sort=az|year_desc|year_asc`
+  (defaults omitted from the URL). Filter/search state survives a
+  trip to a title page and back, scroll position included.
+- **Title pages:** `/title/<id>?season=<n>&episode=<episodeId>&filter=downloaded|unwatched`.
+  Switching season tab is a real history entry (Back returns to the
+  previous season); an `episode=` deep link without a matching
+  season derives the season from the episode itself and rewrites the
+  param, so copied links always land on the highlighted row.
+- **Add:** `/add?tab=url&url=<folderUrl>` auto-resolves the folder;
+  `/add?post=<postId>` (global-search hits) opens the preview modal.
+  The preview modal is a history entry: Back closes it in place
+  (your search/results stay put), Forward reopens it, and Esc/Cancel
+  dismisses it for good (no Forward resurrection). The resume-position
+  and delete/remove confirm dialogs behave the same way — Back
+  closes the dialog instead of leaving the page.
+- **Browse:** `/browse?url=<folderUrl>` restores the exact folder on
+  refresh/share; browser Back/Forward walk the folder depth.
+- Unknown URLs render an in-app "Page not found" page inside the
+  normal navigation chrome (never a bare framework error page).
+
 ## Downloads page
 
 The Downloads page groups jobs into **Downloading** (active and

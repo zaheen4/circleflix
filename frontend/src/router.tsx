@@ -6,6 +6,7 @@ import { BrowsePage } from "./pages/BrowsePage";
 import { DownloadsPage } from "./pages/DownloadsPage";
 import { HomePage } from "./pages/HomePage";
 import { ImportPage } from "./pages/ImportPage";
+import { NotFoundPage } from "./pages/NotFoundPage";
 import { TitlePage } from "./pages/TitlePage";
 
 export const router = createBrowserRouter([
@@ -18,6 +19,7 @@ export const router = createBrowserRouter([
       { path: "browse", element: <BrowsePage /> },
       { path: "import", element: <ImportPage /> },
       { path: "add", element: <AddPage /> },
+      { path: "*", element: <NotFoundPage /> },
     ],
   },
 ]);

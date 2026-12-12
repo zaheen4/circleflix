@@ -3,6 +3,7 @@ import { Trash2, X } from "lucide-react";
 
 import { Button } from "./Button";
 import { formatBytes } from "../lib/format";
+import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 
 export interface DeleteWatchedDialogProps {
   open: boolean;
@@ -43,6 +44,9 @@ export function DeleteWatchedDialog({
   error = null,
   onConfirm,
 }: DeleteWatchedDialogProps) {
+  // Back closes this confirm in place (guard entry); while a delete is
+  // pending the Back-close is swallowed (guard consumed, dialog stays).
+  useDialogHistoryGuard(open, onClose, { disabled: pending });
   const dialogRef = useRef<HTMLDialogElement>(null);
   const lastFocusedRef = useRef<Element | null>(null);
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");

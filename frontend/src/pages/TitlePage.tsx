@@ -69,6 +69,7 @@ import {
   posterUrl,
   summarizeSizes,
 } from "../lib/format";
+import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 
 function isDownloadable(episode: EpisodeOut): boolean {
   // Fix round 1: only "available" episodes are downloadable — regardless of
@@ -329,6 +330,9 @@ function RemoveTitleButton({
   const deleteTitle = useDeleteTitle();
   const { jobs: liveJobs } = useLiveJobs();
   const [confirmOpen, setConfirmOpen] = useState(false);
+  // Back closes the remove confirm in place (guard entry) instead of
+  // leaving the title page.
+  useDialogHistoryGuard(confirmOpen, () => setConfirmOpen(false));
   const [deleteFiles, setDeleteFiles] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -703,7 +707,7 @@ function UpNextCard({
 
 export function TitlePage() {
   const { id } = useParams<{ id: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const titleId = id ? Number(id) : null;
   const { data, isPending, isError, error, refetch } = useTitle(titleId);
   const allTitles = useTitles();
@@ -767,7 +771,10 @@ export function TitlePage() {
   );
   const [episodeFilter, setEpisodeFilter] = useState<
     "all" | "downloaded" | "unwatched"
-  >("all");
+  >(() => {
+    const value = searchParams.get("filter");
+    return value === "downloaded" || value === "unwatched" ? value : "all";
+  });
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [viewedEpisodeId, setViewedEpisodeId] = useState<number | null>(null);
@@ -780,6 +787,79 @@ export function TitlePage() {
     }
   }, [requestedSeason]);
 
+  // Episode-filter chips are URL-backed (?filter=) replace-mode: Back /
+  // Forward across season entries restores the filter that entry carried.
+  const requestedFilter = searchParams.get("filter");
+  useEffect(() => {
+    setEpisodeFilter(
+      requestedFilter === "downloaded" || requestedFilter === "unwatched"
+        ? requestedFilter
+        : "all",
+    );
+  }, [requestedFilter]);
+
+  // Season is a discrete choice: PUSH a new entry (Back returns to the
+  // previous season) without scroll reset, and drop any stale episode
+  // deep-link param that belonged to the season being left.
+  const handleSeasonChange = (season: number) => {
+    setSelectedSeason(season);
+    setActionError(null);
+    setActionMessage(null);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set("season", String(season));
+        next.delete("episode");
+        return next;
+      },
+      { preventScrollReset: true },
+    );
+  };
+
+  const handleEpisodeFilterChange = (
+    value: "all" | "downloaded" | "unwatched",
+  ) => {
+    setEpisodeFilter(value);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value === "all") next.delete("filter");
+        else next.set("filter", value);
+        return next;
+      },
+      { replace: true, preventScrollReset: true },
+    );
+  };
+
+  // Episode deep links must not silently miss: when ?episode=<id> points
+  // at an episode in a different season than ?season= says (or season is
+  // absent/garbage), derive the season from the episode record itself —
+  // switch the tab and rewrite the season param (replace) so the copied
+  // URL is truthful. Unknown episode ids simply get no highlight.
+  useEffect(() => {
+    if (!data || highlightedEpisodeId == null || !Number.isFinite(highlightedEpisodeId)) {
+      return;
+    }
+    const episode = data.episodes.find((e) => e.id === highlightedEpisodeId);
+    if (!episode) return;
+    const derivedSeason = episode.season_number ?? 1;
+    setSelectedSeason(derivedSeason);
+    if (searchParams.get("season") !== String(derivedSeason)) {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set("season", String(derivedSeason));
+          return next;
+        },
+        { replace: true, preventScrollReset: true },
+      );
+    }
+    // searchParams intentionally read at effect time only; re-running on
+    // param churn would fight manual season-tab clicks (those delete
+    // ?episode=, after which highlightedEpisodeId is null anyway).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, highlightedEpisodeId]);
+
   useEffect(() => {
     if (highlightedEpisodeId != null && Number.isFinite(highlightedEpisodeId)) {
       const timer = window.setTimeout(() => {
@@ -789,7 +869,10 @@ export function TitlePage() {
       }, 100);
       return () => window.clearTimeout(timer);
     }
-  }, [highlightedEpisodeId, data]);
+    // selectedSeason in deps: after deep-link season derivation (or a
+    // Back/Forward season change) the row mounts in its season list and
+    // the scroll/highlight must be re-attempted against the new season.
+  }, [highlightedEpisodeId, data, selectedSeason]);
 
   // Taste Task 4b: lazy enrichment, exactly once per mount per title.
   // Ref guard absorbs StrictMode's double effect; the backend also
@@ -1094,7 +1177,7 @@ export function TitlePage() {
 
   const handleViewUpNext = () => {
     if (!upNextEpisode) return;
-    setSelectedSeason(upNextEpisode.season_number ?? 1);
+    handleSeasonChange(upNextEpisode.season_number ?? 1);
     setViewedEpisodeId(upNextEpisode.id);
     const targetId = upNextEpisode.id;
     window.setTimeout(() => {
@@ -1584,11 +1667,7 @@ export function TitlePage() {
       <SeasonTabs
         seasons={seasons}
         active={activeSeason}
-        onChange={(season) => {
-          setSelectedSeason(season);
-          setActionError(null);
-          setActionMessage(null);
-        }}
+        onChange={handleSeasonChange}
         counts={seasonCounts}
       />
 
@@ -1603,7 +1682,7 @@ export function TitlePage() {
             <SegmentedControl
               ariaLabel="Filter episodes"
               value={episodeFilter}
-              onChange={setEpisodeFilter}
+              onChange={handleEpisodeFilterChange}
               options={[
                 { value: "all", label: "All" },
                 { value: "downloaded", label: "Downloaded" },

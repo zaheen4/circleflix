@@ -157,7 +157,18 @@ export function BrowsePage() {
       existing.push(root);
       groups.set(root.group, existing);
     }
-    return [...groups.entries()];
+    // TV first, then Movies, then the rest (stable within each rank):
+    // the index lists a dozen movie roots before the TV ones, and
+    // series hunting is the common Browse job.
+    const rank = (group: string) => {
+      const name = group.toLowerCase();
+      if (name.includes("tv")) return 0;
+      if (name.includes("movie")) return 1;
+      return 2;
+    };
+    return [...groups.entries()].sort(
+      (a, b) => rank(a[0]) - rank(b[0]),
+    );
   }, [rootsQuery.data]);
 
   const crumbs = useMemo(
@@ -312,7 +323,7 @@ export function BrowsePage() {
         ) : sortedEntries.length === 0 ? (
           <EmptyState
             title="This folder is empty"
-            message="No files or subfolders were listed here."
+            message="No files or subfolders were listed here. Head back to All roots and try another one — series folders sit under the TV Series roots."
           />
         ) : (
           <>
@@ -397,7 +408,9 @@ export function BrowsePage() {
         <h1 className="text-xl font-semibold text-text">Browse CircleFTP</h1>
         <p className="text-sm text-muted">
           Pick a root folder, drill down to a series or movie folder, then add
-          it to your library.
+          it to your library. TV series live under the TV Series roots —
+          several servers mirror the same folders, so any one works. Open a
+          root and use Filter to find a series quickly instead of scrolling.
         </p>
       </div>
 

@@ -123,7 +123,19 @@ function SearchResultRow({
           <span className="block truncate text-sm font-medium text-text">
             {post.name || `Post ${post.post_id}`}
           </span>
-          <span className="block text-xs text-muted">{postMeta(post)}</span>
+          <span className="block text-xs text-muted">
+            {[post.year, typeLabel(post.type)].filter(Boolean).join(" · ") ||
+              "Unknown"}
+          </span>
+          {/* Quality on its own line: near-identical duplicates (e.g. two
+              "Dark" posts) often differ only inside the quality string
+              ("1080p TV Series" vs "... Eng Dubbed"), which was buried
+              at the end of a combined meta line. */}
+          {post.quality ? (
+            <span className="block truncate text-xs text-text/80">
+              {post.quality}
+            </span>
+          ) : null}
           {post.categories.length > 0 ? (
             <span
               className="block truncate text-xs text-muted"
@@ -191,9 +203,31 @@ export function AddPage() {
       ? navPost
       : null;
   const handledPostIdRef = useRef<number | null>(null);
-  const [tab, setTab] = useState<"search" | "url">(
-    initialUrl ? "url" : "search",
-  );
+  // Last picked post, kept so Forward (Back-close then Forward) reopens
+  // the modal with its real name/thumb instead of the minimal deep-link
+  // placeholder summary.
+  const lastPickedPostRef = useRef<PostSummaryOut | null>(null);
+  // Tab is URL-backed (?tab=url; search is the default and omitted) so a
+  // copied /add link lands on the same tab. ?post= still wins: its mount
+  // effect below switches to Search regardless of the tab param.
+  const [tab, setTab] = useState<"search" | "url">(() => {
+    const tabParam = searchParams.get("tab");
+    if (tabParam === "url" || tabParam === "search") return tabParam;
+    return initialUrl ? "url" : "search";
+  });
+
+  const handleTabChange = (value: "search" | "url") => {
+    setTab(value);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value === "search") next.delete("tab");
+        else next.set("tab", value);
+        return next;
+      },
+      { replace: true, preventScrollReset: true },
+    );
+  };
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const postSearch = usePostSearch(debouncedQuery);
@@ -294,11 +328,33 @@ export function AddPage() {
     resolveUrl(url);
   };
 
-  const handlePickResult = (post: PostSummaryOut) => {
+  // Picker opens the preview modal AND pushes ?post=<id> as a real
+  // history entry (preventScrollReset: results stay put behind the
+  // modal). Back then lands on the previous entry without the param —
+  // the param-absent effect below clears the pick and the layout effect
+  // closes the dialog; Forward returns to the ?post= entry and the
+  // deep-link effect reopens it. Deep-link arrivals pass
+  // pushParam: false because their entry already carries the param.
+  const handlePickResult = (
+    post: PostSummaryOut,
+    options: { pushParam?: boolean } = {},
+  ) => {
     const contentUrl = `http://new.circleftp.net/content/${post.post_id}`;
+    handledPostIdRef.current = post.post_id;
+    lastPickedPostRef.current = post;
     setSelectedPost(post);
     setUrl(contentUrl);
     resolveUrl(contentUrl);
+    if (options.pushParam !== false) {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set("post", String(post.post_id));
+          return next;
+        },
+        { preventScrollReset: true },
+      );
+    }
   };
 
   // Arriving from global search (?post=): switch to Search and open the
@@ -309,17 +365,30 @@ export function AddPage() {
     if (handledPostIdRef.current === requestedPostId) return;
     handledPostIdRef.current = requestedPostId;
     setTab("search");
-    const post: PostSummaryOut = statePost ?? {
-      post_id: requestedPostId,
-      name: `Post ${requestedPostId}`,
-      year: null,
-      quality: null,
-      type: "",
-      image_url: null,
-      image_filename: null,
-      categories: [],
-    };
-    handlePickResult(post);
+    // ?post= wins over ?tab=: drop a stale tab param (replace) so the URL
+    // truthfully describes the Search view the modal sits on.
+    setSearchParams(
+      (prev) => {
+        if (!prev.has("tab")) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete("tab");
+        return next;
+      },
+      { replace: true, preventScrollReset: true },
+    );
+    const lastPicked = lastPickedPostRef.current;
+    const post: PostSummaryOut = statePost ??
+      (lastPicked && lastPicked.post_id === requestedPostId ? lastPicked : null) ?? {
+        post_id: requestedPostId,
+        name: `Post ${requestedPostId}`,
+        year: null,
+        quality: null,
+        type: "",
+        image_url: null,
+        image_filename: null,
+        categories: [],
+      };
+    handlePickResult(post, { pushParam: false });
     // handlePickResult is the existing pick flow (set post + resolve URL).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedPostId]);
@@ -340,6 +409,50 @@ export function AddPage() {
     setQualityIndex(-1);
   }, []);
 
+  // Back from a ?post= entry: the param disappears while this page (and
+  // its search query/results state) stays mounted — clear the pick so
+  // the dialog layout effect closes the modal in place instead of the
+  // browser leaving the page. Resetting handledPostIdRef lets Forward
+  // (param returns) reopen via the deep-link effect above.
+  const prevRequestedPostIdRef = useRef<number | null>(requestedPostId);
+  useEffect(() => {
+    const prev = prevRequestedPostIdRef.current;
+    prevRequestedPostIdRef.current = requestedPostId;
+    if (prev != null && requestedPostId == null) {
+      handledPostIdRef.current = null;
+      clearSearchSelection();
+    }
+  }, [requestedPostId, clearSearchSelection]);
+
+  // Single funnel for every modal dismissal that reaches the DOM dialog
+  // "close" event (Esc, backdrop via handleCloseModal, Cancel). Unlike
+  // the old onClose it also deletes ?post= from the CURRENT entry
+  // (replace), so Esc-dismissing never leaves a stale param behind for
+  // Forward to resurrect — the explicit-close semantics differ from
+  // Back-close, which leaves the ?post= entry intact in the forward
+  // stack. Idempotent when handleCloseModal already deleted it, and a
+  // no-op when the close was programmatic after Back (param already
+  // absent on the entry we landed on).
+  const handleDialogClose = useCallback(() => {
+    handledPostIdRef.current = null;
+    // Only touch the URL when this entry actually carries ?post= (Esc on
+    // a live modal). Programmatic closes after Back land on an entry
+    // without it, and handleCloseModal already deleted it on the
+    // explicit-close path — skip the setter entirely in both cases so
+    // no stray replace navigation is issued.
+    if (searchParams.has("post")) {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete("post");
+          return next;
+        },
+        { replace: true, preventScrollReset: true },
+      );
+    }
+    clearSearchSelection();
+  }, [clearSearchSelection, setSearchParams, searchParams]);
+
   const handleCloseModal = () => {
     // Drop ?post= so the same deep link can be followed again later.
     handledPostIdRef.current = null;
@@ -350,7 +463,7 @@ export function AddPage() {
         next.delete("post");
         return next;
       },
-      { replace: true },
+      { replace: true, preventScrollReset: true },
     );
     if (dialogRef.current?.open) {
       // The dialog "close" handler clears the pick state.
@@ -420,7 +533,7 @@ export function AddPage() {
       <SegmentedControl
         ariaLabel="Add source"
         value={tab}
-        onChange={setTab}
+        onChange={handleTabChange}
         options={[
           { value: "search", label: "Search CircleFTP" },
           { value: "url", label: "Paste URL" },
@@ -754,7 +867,7 @@ export function AddPage() {
         ref={dialogRef}
         aria-labelledby="search-preview-title"
         aria-describedby="search-preview-summary"
-        onClose={() => clearSearchSelection()}
+        onClose={handleDialogClose}
         onClick={(event) => {
           if (event.target === event.currentTarget) handleCloseModal();
         }}
@@ -888,6 +1001,47 @@ export function AddPage() {
                     </div>
                   ) : null}
 
+                  <fieldset className="space-y-2">
+                    <legend className="text-sm font-medium text-text">Quality</legend>
+                    <div className="space-y-2">
+                      <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text">
+                        <QualityRadio
+                          name="search-quality"
+                          checked={qualityIndex === -1}
+                          onChange={() => setQualityIndex(-1)}
+                        />
+                        <span className="flex-1">Any quality (best available per episode)</span>
+                        <span className="text-xs text-muted">
+                          {preview.episode_count}{" "}
+                          {preview.episode_count === 1 ? "file" : "files"}
+                        </span>
+                      </label>
+                      {preview.qualities.map((quality, index) => (
+                        <label
+                          key={`${quality.quality ?? "unknown"}-${index}`}
+                          className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text"
+                        >
+                          <QualityRadio
+                            name="search-quality"
+                            checked={qualityIndex === index}
+                            onChange={() => setQualityIndex(index)}
+                          />
+                          <span className="flex-1">
+                            {quality.quality ?? "Unknown quality"}
+                          </span>
+                          <span className="text-xs text-muted">
+                            {quality.episode_count}{" "}
+                            {quality.episode_count === 1 ? "file" : "files"}
+                            {" · "}
+                            {quality.total_bytes != null
+                              ? formatBytes(quality.total_bytes)
+                              : "size unknown"}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+
                   <div className="space-y-3">
                     <h3 className="text-sm font-medium text-text">Folders</h3>
                     <ul className="space-y-2">
@@ -953,46 +1107,7 @@ export function AddPage() {
                     </div>
                   ) : null}
 
-                  <fieldset className="space-y-2">
-                    <legend className="text-sm font-medium text-text">Quality</legend>
-                    <div className="space-y-2">
-                      <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text">
-                        <QualityRadio
-                          name="search-quality"
-                          checked={qualityIndex === -1}
-                          onChange={() => setQualityIndex(-1)}
-                        />
-                        <span className="flex-1">Any quality (best available per episode)</span>
-                        <span className="text-xs text-muted">
-                          {preview.episode_count}{" "}
-                          {preview.episode_count === 1 ? "file" : "files"}
-                        </span>
-                      </label>
-                      {preview.qualities.map((quality, index) => (
-                        <label
-                          key={`${quality.quality ?? "unknown"}-${index}`}
-                          className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text"
-                        >
-                          <QualityRadio
-                            name="search-quality"
-                            checked={qualityIndex === index}
-                            onChange={() => setQualityIndex(index)}
-                          />
-                          <span className="flex-1">
-                            {quality.quality ?? "Unknown quality"}
-                          </span>
-                          <span className="text-xs text-muted">
-                            {quality.episode_count}{" "}
-                            {quality.episode_count === 1 ? "file" : "files"}
-                            {" · "}
-                            {quality.total_bytes != null
-                              ? formatBytes(quality.total_bytes)
-                              : "size unknown"}
-                          </span>
-                        </label>
-                      ))}
-                    </div>
-                  </fieldset>
+                  
 
                   {addError ? (
                     <div

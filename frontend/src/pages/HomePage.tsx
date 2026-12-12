@@ -1,6 +1,6 @@
 import { Pause, Play, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import {
   ApiError,
@@ -41,6 +41,23 @@ import {
 } from "../lib/format";
 
 type KindFilter = "all" | TitleKind;
+
+// Library view state lives in the URL (?q=&kind=&filter=&sort=) so Back /
+// Forward / refresh / copied links reproduce the same filtered grid.
+// Defaults are omitted from the URL; invalid values fall back to defaults.
+function kindFromParam(value: string | null): KindFilter {
+  return value === "tv" || value === "movie" ? value : "all";
+}
+
+function libraryFilterFromParam(value: string | null): TitleFilter {
+  return value === "unwatched" || value === "downloaded" ? value : "all";
+}
+
+function sortFromParam(value: string | null): TitleSort {
+  return value === "az" || value === "year_desc" || value === "year_asc"
+    ? value
+    : "recent";
+}
 
 const LIBRARY_FILTER_OPTIONS: Array<{ value: TitleFilter; label: string }> = [
   { value: "all", label: "All" },
@@ -372,6 +389,13 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
     useEpisodeDownloadJob(entry);
   const dlPct = dlJob ? downloadPercent(dlJob) : null;
   const dlStatus = dlJob ? downloadStatusLine(dlJob) : null;
+  // Watch progress only when there is some to show (billboard parity):
+  // a 0% track would just be an empty line under "Up next" rows.
+  const rawFraction = entry.progress_fraction ?? null;
+  const watchFraction =
+    rawFraction != null && Number.isFinite(rawFraction)
+      ? Math.max(0, Math.min(1, rawFraction))
+      : null;
 
   return (
     <li className="group flex items-center gap-4 rounded-lg border border-border bg-surface p-3 transition-[border-color,background-color,transform] duration-200 ease-out hover:-translate-y-0.5 hover:border-accent/60 hover:bg-surface2 motion-reduce:transition-none motion-reduce:hover:translate-y-0">
@@ -404,6 +428,12 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
           <ProgressBar
             percent={dlPct}
             label={`Download progress for ${entry.title.name}`}
+            className="h-1"
+          />
+        ) : watchFraction != null && watchFraction > 0 ? (
+          <ProgressBar
+            percent={watchFraction * 100}
+            label={`Watched progress for ${entry.title.name}`}
             className="h-1"
           />
         ) : null}
@@ -465,16 +495,75 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
 export function HomePage() {
   const home = useHome();
   const stats = useLibraryStats();
-  const [query, setQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [kindFilter, setKindFilter] = useState<KindFilter>("all");
-  const [libraryFilter, setLibraryFilter] = useState<TitleFilter>("all");
-  const [sort, setSort] = useState<TitleSort>("recent");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
+  const [debouncedQuery, setDebouncedQuery] = useState(
+    () => (searchParams.get("q") ?? "").trim(),
+  );
+  const [kindFilter, setKindFilter] = useState<KindFilter>(() =>
+    kindFromParam(searchParams.get("kind")),
+  );
+  const [libraryFilter, setLibraryFilter] = useState<TitleFilter>(() =>
+    libraryFilterFromParam(searchParams.get("filter")),
+  );
+  const [sort, setSort] = useState<TitleSort>(() =>
+    sortFromParam(searchParams.get("sort")),
+  );
 
+  // Mirror view state into the URL with replace-mode writes (never one
+  // history entry per keystroke or filter click). Defaults delete the
+  // param so the bare "/" URL stays clean.
+  const writeParams = (patch: Record<string, string | null>) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [key, value] of Object.entries(patch)) {
+          if (value == null) next.delete(key);
+          else next.set(key, value);
+        }
+        return next;
+      },
+      { replace: true, preventScrollReset: true },
+    );
+  };
+
+  const updateKindFilter = (value: KindFilter) => {
+    setKindFilter(value);
+    writeParams({ kind: value === "all" ? null : value });
+  };
+
+  const updateLibraryFilter = (value: TitleFilter) => {
+    setLibraryFilter(value);
+    writeParams({ filter: value === "all" ? null : value });
+  };
+
+  const updateSort = (value: TitleSort) => {
+    setSort(value);
+    writeParams({ sort: value === "recent" ? null : value });
+  };
+
+  const qParam = searchParams.get("q") ?? "";
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 300);
+    const trimmed = query.trim();
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(trimmed);
+      // Skip the write entirely when the URL already carries this value
+      // (e.g. seeding from a Back/Forward entry on mount): even a
+      // same-URL replace would churn the entry key and disturb scroll
+      // restoration.
+      if (qParam === trimmed) return;
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (trimmed === "") next.delete("q");
+          else next.set("q", trimmed);
+          return next;
+        },
+        { replace: true, preventScrollReset: true },
+      );
+    }, 300);
     return () => window.clearTimeout(timer);
-  }, [query]);
+  }, [query, qParam, setSearchParams]);
 
   const titles = useTitles({
     kind: kindFilter === "all" ? undefined : kindFilter,
@@ -677,7 +766,7 @@ export function HomePage() {
           <SegmentedControl
             options={LIBRARY_FILTER_OPTIONS}
             value={libraryFilter}
-            onChange={(value) => setLibraryFilter(value)}
+            onChange={(value) => updateLibraryFilter(value)}
             ariaLabel="Filter library"
             className="shrink-0"
           />
@@ -686,7 +775,7 @@ export function HomePage() {
             Sort
             <select
               value={sort}
-              onChange={(event) => setSort(event.target.value as TitleSort)}
+              onChange={(event) => updateSort(event.target.value as TitleSort)}
               aria-label="Sort library"
               className="min-h-11 rounded-md border border-border bg-surface px-2 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent"
             >
@@ -707,7 +796,7 @@ export function HomePage() {
           <SegmentedControl
             options={KIND_OPTIONS}
             value={kindFilter}
-            onChange={(value) => setKindFilter(value)}
+            onChange={(value) => updateKindFilter(value)}
             ariaLabel="Filter by kind"
             className="ml-auto shrink-0"
           />

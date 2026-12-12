@@ -43,6 +43,7 @@ import {
   formatRuntime,
   formatSpeed,
 } from "../lib/format";
+import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 import { Button } from "./Button";
 import { DownloadButton } from "./DownloadButton";
 import { ProgressBar } from "./ProgressBar";
@@ -98,6 +99,9 @@ export function EpisodeRow({
   const setProgress = useSetProgress();
   const playbackActive = usePlaybackActive();
   const [resumeOpen, setResumeOpen] = useState(false);
+  // Back closes the resume dialog in place (guard entry) instead of
+  // leaving the title page; see useDialogHistoryGuard.
+  useDialogHistoryGuard(resumeOpen, () => setResumeOpen(false));
   const [resumeInput, setResumeInput] = useState("");
   const [resumeError, setResumeError] = useState<string | null>(null);
   const resumeDialogRef = useRef<HTMLDialogElement>(null);
@@ -125,6 +129,12 @@ export function EpisodeRow({
     activeSession?.player === "vlc" ? "VLC" : activeSession?.player === "mpv" ? "mpv" : null;
 
   const metaParts = [
+    // Watched rows whose file is gone (e.g. after Delete watched files)
+    // read as available + Download: say so in words instead of leaving a
+    // bare check + Download button to imply it can be played.
+    watched && episode.status === "available"
+      ? "Watched · not downloaded — download to rewatch"
+      : null,
     episode.quality,
     formatBytes(episode.size_bytes),
     formatRuntime(episode.runtime_seconds),

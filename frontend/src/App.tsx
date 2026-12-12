@@ -7,7 +7,13 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import {
+  Link,
+  NavLink,
+  Outlet,
+  ScrollRestoration,
+  useLocation,
+} from "react-router-dom";
 
 import { LiveJobsProvider, useLiveJobs } from "./api/liveJobs";
 import { GlobalSearch } from "./components/GlobalSearch";
@@ -144,6 +150,10 @@ export function App() {
 
   return (
     <ToastProvider>
+      {/* Back/Forward (POP) restores the scroll position saved for that
+          history entry; in-page pushes that must not jump (season tab,
+          dialog guards, Add preview) opt out with preventScrollReset. */}
+      <ScrollRestoration />
       <LiveJobsProvider>
       <div className="min-h-screen bg-bg text-text">
         <header className="border-b border-border bg-surface">
