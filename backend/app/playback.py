@@ -27,6 +27,7 @@ import socket
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,6 +50,15 @@ PERSIST_MIN_DELTA_SECONDS = 5
 # progress) or the previous episode is essentially finished; otherwise the
 # poll is treated as a shutdown/next-item artifact and discarded.
 ADVANCE_NEW_POSITION_SLACK_SECONDS = 60
+# I1 sustained-change rule: a mapped poll to a different episode that
+# fails the plausibility gates above does not advance on its own (it may
+# be a shutdown/next-item artifact), but that rejection must not deadlock
+# the session. After this many CONSECUTIVE mapped polls to the same
+# different episode, the change is accepted as genuine advancement
+# regardless of the plausibility gates. Polls attributed to the current
+# episode reset the count; unmapped/keyless-unattributable polls neither
+# count nor reset (they carry no episode evidence).
+ADVANCE_SUSTAINED_POLLS = 2
 # Positions beyond the player-reported length (plus this tolerance) are
 # stale/transitional readings (e.g. the previous item's clock right after
 # a track switch) and are never attributed.
@@ -291,6 +301,11 @@ class PlaybackSession:
     playlist_episode_ids: list[int] = field(default_factory=list)
     playlist_paths: list[str] = field(default_factory=list)
     playlist_index: int = 0
+    # Sustained-change advancement tracking (see ADVANCE_SUSTAINED_POLLS):
+    # playlist index of a plausible-rejected mapped poll, and how many
+    # consecutive mapped polls have named that same different episode.
+    pending_advance_index: int | None = None
+    pending_advance_count: int = 0
 
 
 class PlaybackService:
@@ -308,6 +323,7 @@ class PlaybackService:
         mime_query_fn=None,
         poll_interval: float = 5.0,
         terminate_timeout: float = 5.0,
+        on_episode_watched: Callable[[int], None] | None = None,
     ) -> None:
         self.settings = settings
         if session_factory is not None:
@@ -323,6 +339,10 @@ class PlaybackService:
         self.mime_query_fn = mime_query_fn or _default_mime_query
         self.poll_interval = poll_interval
         self.terminate_timeout = terminate_timeout
+        # Optional keep-next hook: invoked (best-effort, after commit)
+        # with the episode id exactly when finalization transitions an
+        # episode to watched. Injected at app creation in main.py.
+        self.on_episode_watched = on_episode_watched
         self._session: PlaybackSession | None = None
         self._lock: asyncio.Lock | None = None
         self._lock_loop: asyncio.AbstractEventLoop | None = None
@@ -687,6 +707,7 @@ class PlaybackService:
         position/runtime: >=92% watched, >=30s keeps progress, else
         cleared) and reset progress tracking for the new current item."""
         new_episode_id = session.playlist_episode_ids[new_index]
+        self._clear_pending_advance(session)
         if new_episode_id == session.episode_id:
             session.playlist_index = new_index
             return
@@ -708,6 +729,11 @@ class PlaybackService:
         session.runtime_seconds = runtime_seconds
         session.last_db_position = float(progress_seconds)
         session.last_db_runtime = runtime_seconds
+
+    @staticmethod
+    def _clear_pending_advance(session: PlaybackSession) -> None:
+        session.pending_advance_index = None
+        session.pending_advance_count = 0
 
     def _note_position(self, session: PlaybackSession, position, runtime) -> None:
         if position is not None:
@@ -740,7 +766,9 @@ class PlaybackService:
         (within slack of that episode's saved DB progress). A mid-episode
         jump to a foreign position (e.g. the next item's position read
         while the player is shutting down) is rejected and discarded, so
-        it can never be persisted against either episode.
+        it can never be persisted against either episode — temporarily:
+        the sustained-change rule in ``_apply_poll`` accepts a rejection
+        that persists across consecutive mapped polls.
         """
         if position is None or session.last_position is None:
             return True
@@ -770,14 +798,26 @@ class PlaybackService:
 
         Rules:
         - A present current-item key must map to a playlist path/index.
-          Unmapped keys are discarded. A key mapping to the current
-          episode attributes normally (same-episode decreases are a
-          legitimate user seek backwards). A key mapping elsewhere is
-          genuine advancement only when plausible (see
-          ``_advance_plausible``): the previous episode is finalized from
-          its own last attributed position first, then the poll is noted
-          against the new episode. On the final (process-exit) fetch a
-          different-item reading is always discarded — never advance.
+          Unmapped keys are discarded (neither counting toward nor
+          resetting sustained advancement, below). A key mapping to the
+          current episode attributes normally (same-episode decreases
+          are a legitimate user seek backwards) and resets any pending
+          sustained advancement. A key mapping elsewhere is genuine
+          advancement when plausible (see ``_advance_plausible``): the
+          previous episode is finalized from its own last attributed
+          position first, then the poll is noted against the new
+          episode. Sustained-change rule (I1): a mapped poll that fails
+          plausibility is discarded only temporarily — after
+          ``ADVANCE_SUSTAINED_POLLS`` consecutive mapped polls to the
+          same different episode the advancement is accepted regardless
+          of the plausibility gates (the user seeked to the next file
+          and pressed next within one poll window, or polls were lost),
+          finalized the same way, and the triggering poll is noted
+          against the new episode. Without this a mid-episode
+          seek+next deadlocks: every later poll on the new file is
+          implausible against the previous episode forever. On the
+          final (process-exit) fetch a different-item reading is always
+          discarded — never advance.
         - Keyless polls in a multi-episode session use the mapping-by-
           order fallback: attributed to the current episode only until
           its known length elapses, and only while non-decreasing
@@ -821,6 +861,11 @@ class PlaybackService:
                         session.episode_id,
                     )
                     return False
+            # A keyless poll that attributes to the current episode is
+            # evidence playback is still on it: reset sustained pending.
+            # (Keyless polls discarded above carry no episode evidence
+            # and neither count nor reset.)
+            self._clear_pending_advance(session)
         elif paths:
             mapped = self._map_playlist_index(session, current_key)
             if mapped is None:
@@ -829,22 +874,49 @@ class PlaybackService:
                     current_key,
                 )
                 return False
-            if mapped != session.playlist_index:
+            if mapped == session.playlist_index:
+                # Still on the current episode: any pending sustained
+                # advancement towards another episode is abandoned.
+                self._clear_pending_advance(session)
+            else:
                 if final:
                     logger.debug(
                         "final playback poll mapped to a different item discarded"
                     )
                     return False
                 if not self._advance_plausible(session, mapped, position):
-                    logger.debug(
-                        "playback poll mapped to episode %s rejected as "
-                        "unattributable to current episode %s",
+                    # Implausible vs the previous episode right now, but
+                    # track it: ADVANCE_SUSTAINED_POLLS consecutive mapped
+                    # polls to this same episode accept the advancement
+                    # regardless (I1 deadlock fix). This poll is not
+                    # noted against either episode yet.
+                    if session.pending_advance_index == mapped:
+                        session.pending_advance_count += 1
+                    else:
+                        session.pending_advance_index = mapped
+                        session.pending_advance_count = 1
+                    if session.pending_advance_count < ADVANCE_SUSTAINED_POLLS:
+                        logger.debug(
+                            "playback poll mapped to episode %s rejected as "
+                            "unattributable to current episode %s "
+                            "(sustained advancement %s/%s)",
+                            episode_ids[mapped] if mapped < len(episode_ids) else mapped,
+                            session.episode_id,
+                            session.pending_advance_count,
+                            ADVANCE_SUSTAINED_POLLS,
+                        )
+                        return False
+                    logger.info(
+                        "playback sustained advancement accepted: episode %s "
+                        "after %s consecutive mapped polls (was implausible "
+                        "vs current episode %s)",
                         episode_ids[mapped] if mapped < len(episode_ids) else mapped,
+                        session.pending_advance_count,
                         session.episode_id,
                     )
-                    return False
                 # Advancement BEFORE noting: finalize the previous episode
                 # from its own values, then note this poll against the new.
+                # (_advance_to_index also clears the sustained pending.)
                 self._advance_to_index(session, mapped)
         self._note_position(session, position, runtime)
         return True
@@ -1041,6 +1113,7 @@ class PlaybackService:
         self._finalize_current_episode(session)
 
     def _finalize_current_episode(self, session: PlaybackSession) -> None:
+        newly_watched = False
         db_session = self._session_factory()
         try:
             episode = db_session.get(Episode, session.episode_id)
@@ -1061,13 +1134,32 @@ class PlaybackService:
                     and effective_runtime > 0
                     and position >= WATCHED_FRACTION * effective_runtime
                 ):
-                    episode.watched_at = datetime.now(timezone.utc)
+                    # Only a None -> watched transition counts as newly
+                    # watched (and preserves the original timestamp);
+                    # the keep-next callback fires for the transition
+                    # only, never for an already-watched episode.
+                    if episode.watched_at is None:
+                        episode.watched_at = datetime.now(timezone.utc)
+                        newly_watched = True
                     episode.progress_seconds = position
                 elif position < RESUME_MIN_SECONDS:
                     episode.progress_seconds = 0
                 else:
                     episode.progress_seconds = position
             db_session.commit()
+            if newly_watched and self.on_episode_watched is not None:
+                # Keep-next hook, after commit: best-effort only, a
+                # callback failure must never fail finalization. The
+                # callback runs with the finalize session still open
+                # but committed; app wiring opens its own session.
+                try:
+                    self.on_episode_watched(session.episode_id)
+                except Exception:  # noqa: BLE001 - hook failures logged only
+                    logger.warning(
+                        "on_episode_watched callback failed for episode %s",
+                        session.episode_id,
+                        exc_info=True,
+                    )
         except Exception:  # noqa: BLE001 - finalize failure is logged only
             logger.warning("playback finalize failed", exc_info=True)
             try:

@@ -46,6 +46,7 @@ from app.metadata.matcher import (
     MetadataUnavailable,
     apply_metadata,
     download_episode_thumb,
+    ensure_tmdb_backdrop,
     find_candidates,
 )
 from app.metadata.tvmaze import tvmaze_episodes, tvmaze_show
@@ -92,6 +93,7 @@ from app.schemas import (
     TitlePatchRequest,
     WatchedRequest,
     _coerce_genres,
+    watch_progress_fraction,
 )
 
 POSTERS_DIR = PROJECT_ROOT / "data" / "posters"
@@ -198,6 +200,7 @@ def _aggregates_from_episodes(episodes) -> dict:
         ),
         "last_watched_at": max(watched_ats) if watched_ats else None,
         "has_runtime": any(ep.runtime_seconds is not None for ep in episodes),
+        "watch_progress_fraction": watch_progress_fraction(episodes),
     }
 
 
@@ -213,6 +216,21 @@ def _title_aggregates(session: Session, title_ids) -> dict[int, dict]:
         (Episode.status == EpisodeStatus.DOWNLOADED, 1), else_=0
     )
     runtime_case = case((Episode.runtime_seconds.isnot(None), 1), else_=0)
+    # Mirrors schemas.watch_progress_fraction exactly: watched = 1.0,
+    # else clamp(progress/runtime, 0, 1) when runtime known, else 0.
+    # SQLite two-arg min()/max() are scalar functions. progress is
+    # cast to float (``* 1.0``) before dividing.
+    progress_case = case(
+        (Episode.watched_at.isnot(None), 1.0),
+        (
+            Episode.runtime_seconds > 0,
+            func.min(
+                func.max(Episode.progress_seconds * 1.0 / Episode.runtime_seconds, 0.0),
+                1.0,
+            ),
+        ),
+        else_=0.0,
+    )
     rows = (
         session.query(
             Episode.title_id,
@@ -221,19 +239,26 @@ def _title_aggregates(session: Session, title_ids) -> dict[int, dict]:
             func.coalesce(func.sum(downloaded_case), 0),
             func.max(Episode.watched_at),
             func.coalesce(func.max(runtime_case), 0),
+            func.coalesce(func.sum(progress_case), 0),
         )
         .filter(Episode.title_id.in_(ids))
         .group_by(Episode.title_id)
         .all()
     )
     aggregates: dict[int, dict] = {}
-    for title_id, total, watched, downloaded, last_watched, has_runtime in rows:
+    for title_id, total, watched, downloaded, last_watched, has_runtime, progress_sum in rows:
+        total_count = int(total or 0)
         aggregates[title_id] = {
             "watched_episodes": int(watched or 0),
-            "total_episodes": int(total or 0),
+            "total_episodes": total_count,
             "downloaded_episodes": int(downloaded or 0),
             "last_watched_at": last_watched,
             "has_runtime": bool(has_runtime),
+            "watch_progress_fraction": (
+                max(0.0, min(1.0, float(progress_sum or 0) / total_count))
+                if total_count
+                else 0.0
+            ),
         }
     return aggregates
 
@@ -244,6 +269,7 @@ _EMPTY_AGGREGATES = {
     "downloaded_episodes": 0,
     "last_watched_at": None,
     "has_runtime": False,
+    "watch_progress_fraction": 0.0,
 }
 
 
@@ -258,6 +284,7 @@ def _title_out(title: Title, *, complete: bool, aggregates: dict | None = None) 
     data["total_episodes"] = int(agg.get("total_episodes") or 0)
     data["downloaded_episodes"] = int(agg.get("downloaded_episodes") or 0)
     data["last_watched_at"] = agg.get("last_watched_at")
+    data["watch_progress_fraction"] = float(agg.get("watch_progress_fraction") or 0.0)
     return TitleOut.model_validate(data)
 
 
@@ -544,6 +571,7 @@ async def _run_lazy_enrichment(
                 )
                 return "skipped_battery"
 
+            lazy_imdb_id = None
             if not _coerce_genres(getattr(title, "genres", None)) or title.rating is None:
                 try:
                     show = await tvmaze_show(title.tvmaze_id)
@@ -555,6 +583,7 @@ async def _run_lazy_enrichment(
                     )
                     show = None
                 if show is not None:
+                    lazy_imdb_id = getattr(show, "imdb_id", None)
                     changed = False
                     show_genres = _coerce_genres(getattr(show, "genres", None))
                     if show_genres and not _coerce_genres(
@@ -576,6 +605,14 @@ async def _run_lazy_enrichment(
                 thumb_guard=lambda: _downloads_busy(worker)
                 or _battery_low_now(settings),
             )
+            # TMDB backdrop backfill (TV, key-gated inside the helper;
+            # no-op offline / without a key). ensure never commits.
+            backdrop_relpath = await ensure_tmdb_backdrop(
+                title, settings=settings, imdb_id=lazy_imdb_id
+            )
+            if backdrop_relpath is not None:
+                session.add(title)
+                session.commit()
             return "done"
         except Exception as exc:  # noqa: BLE001 - background run never raises
             logger.warning(
@@ -707,7 +744,9 @@ def _dedupe_tv_episodes(selected: list[tuple], kind: str) -> list[tuple]:
 
 @router.post("/api/titles", response_model=TitleDetailOut, status_code=201)
 async def add_title(
-    payload: AddTitleRequest, session: Session = Depends(get_session)
+    payload: AddTitleRequest,
+    request: Request,
+    session: Session = Depends(get_session),
 ):
     source_url = payload.source_url.strip()
     quality = payload.quality.strip().lower() if payload.quality else None
@@ -850,6 +889,17 @@ async def add_title(
         session.refresh(title)
         if candidate.external_source == "tvmaze":
             await _enrich_episodes_with_tvmaze(session, title)
+        # TMDB backdrop backfill for TV (app settings carry the key;
+        # no-op without one). ensure never commits.
+        backdrop_relpath = await ensure_tmdb_backdrop(
+            title,
+            settings=_settings_for(request),
+            imdb_id=getattr(candidate, "imdb_id", None),
+        )
+        if backdrop_relpath is not None:
+            session.add(title)
+            session.commit()
+            session.refresh(title)
 
     # CircleFTP poster fallback: no-op unless poster still missing and the
     # source is a new.circleftp.net/content/<id> post (never fails add).
@@ -1284,6 +1334,7 @@ async def get_candidates(
 async def match_title(
     title_id: int,
     payload: MatchRequest,
+    request: Request,
     session: Session = Depends(get_session),
 ) -> TitleDetailOut:
     title = _get_title(session, title_id)
@@ -1298,6 +1349,17 @@ async def match_title(
     session.refresh(title)
     if candidate.external_source == "tvmaze":
         await _enrich_episodes_with_tvmaze(session, title)
+    # TMDB backdrop backfill for TV (app settings carry the key;
+    # no-op without one). ensure never commits.
+    backdrop_relpath = await ensure_tmdb_backdrop(
+        title,
+        settings=_settings_for(request),
+        imdb_id=getattr(candidate, "imdb_id", None),
+    )
+    if backdrop_relpath is not None:
+        session.add(title)
+        session.commit()
+        session.refresh(title)
     await ensure_circleftp_poster(session, title)
     session.refresh(title)
     # Name-search poster fallback on match is user-triggered, so it runs

@@ -826,6 +826,80 @@ def test_api_resume_unpauses_live_gid_without_new_adduri(tmp_path):
         assert resumed["bytes_downloaded"] == 400
 
 
+def test_api_resume_with_no_free_slot_queues_until_active_completes(tmp_path):
+    """Resume gate: with max_concurrent=1 and the slot taken, resuming a
+    paused job whose gid is still live must NOT direct-unpause it — aria2
+    would internally queue the gid ("waiting") while the DB row says
+    active (speed 0 forever: the dead-Resume limbo). The job must land in
+    QUEUED and start only after the active job completes, via the
+    scheduler's live-gid unpause (still no second addUri)."""
+    server = FakeAria2(default_script=ACTIVE_SCRIPT)
+    with _harness(tmp_path, server=server) as h:
+        r = h.client.put("/api/downloads/limits", json={"max_concurrent_downloads": 2})
+        assert r.status_code == 200, r.text
+        _t1, ep1 = _seed(h.settings, filename="one.mkv")
+        _t2, ep2 = _seed(h.settings, filename="two.mkv")
+        created = h.client.post("/api/downloads", json={"episode_ids": [ep1, ep2]})
+        assert created.status_code == 201, created.text
+        job1, job2 = created.json()["jobs"][0]["id"], created.json()["jobs"][1]["id"]
+
+        def both_active():
+            jobs = {j["id"]: j for j in h.client.get("/api/downloads").json()}
+            if jobs[job1]["status"] == jobs[job2]["status"] == "active":
+                return jobs
+            return None
+
+        _wait_for(both_active)
+        with open_session(h.settings) as s:
+            gid1 = s.get(DownloadJob, job1).aria2_gid
+            gid2 = s.get(DownloadJob, job2).aria2_gid
+        assert gid1 and gid2
+
+        r = h.client.post(f"/api/downloads/{job2}/pause")
+        assert r.status_code == 200 and r.json()["status"] == "paused", r.text
+        time.sleep(0.2)  # job2's poller exits; job1 keeps aria2 alive
+        assert h.rpc.running
+
+        # Shrink to a single slot, now held by job1.
+        r = h.client.put("/api/downloads/limits", json={"max_concurrent_downloads": 1})
+        assert r.status_code == 200, r.text
+
+        server.unpause_calls.clear()
+        added_before = len(server.added)
+        r = h.client.post(f"/api/downloads/{job2}/resume")
+        assert r.status_code == 200, r.text
+        assert r.json()["status"] == "queued", r.text
+        assert r.json()["queue_position"] == 1, r.text
+        assert server.unpause_calls == []  # fast-path NOT taken
+        assert len(server.added) == added_before
+        assert server.downloads[gid2]["paused"]  # gid still paused in aria2
+
+        # Stays queued (never DB-active/aria2-waiting) while job1 holds the slot.
+        time.sleep(0.3)
+        assert _job_via_api(h.client, job2)["status"] == "queued"
+        assert server.unpause_calls == []
+
+        # Drive job1 to completion; the scheduler then starts job2 by
+        # unpausing its still-live gid — no second addUri, same gid.
+        server.downloads[gid1]["script"] = [
+            _entry("complete", completed=1000, total=1000)
+        ]
+        server.downloads[gid1]["index"] = 0
+        _wait_job_status(h.client, job1, "complete")
+        started = _wait_for(
+            lambda: (
+                j if (j := _job_via_api(h.client, job2))["status"] == "active"
+                and j["download_speed_bps"] == 123
+                and j["bytes_downloaded"] == 400 else None
+            )
+        )
+        assert started["status"] == "active"
+        assert server.unpause_calls == [gid2]
+        assert len(server.added) == added_before
+        with open_session(h.settings) as s:
+            assert s.get(DownloadJob, job2).aria2_gid == gid2
+
+
 def test_api_retry_resets_same_job_row_and_completes(tmp_path):
     server = FakeAria2(default_script=[
         _entry("error", completed=10, total=1000, error="boom")
@@ -1887,19 +1961,26 @@ def test_retryable_failure_reschedules_with_backoff_and_starts_after_due(tmp_pat
                     assert "503" in job.error
                     assert s.get(Episode, episode_id).status == EpisodeStatus.AVAILABLE
                 assert len(server.added) == 1
+                # C1 fix: the failure path itself parked the job (no
+                # enqueue() rescue involved at any point below).
+                assert job_id in worker._retry_waiting
 
                 # Not started before due even after a scheduler wake.
                 await asyncio.sleep(0.2)
-                await worker.enqueue([])
+                worker._wake_up()
                 await asyncio.sleep(0.2)
                 assert len(server.added) == 1
 
-                # Advance the fake clock past retry_at; the retry start
-                # now completes (next addUri uses the complete script).
+                # Advance the fake clock past retry_at. With a real clock
+                # the scheduler's wait_for(retry timeout) would fire by
+                # itself here; _wake_up() simulates exactly that expiry
+                # (this is the test's only scheduler nudge — crucially
+                # NO enqueue() call, which previously rescued promotion
+                # via _promote_due_retries on the enqueue path). The
+                # loop top must restart the job DB-driven on its own.
                 clock["now"] = clock["now"] + timedelta(seconds=31)
-                server.downloads[next(iter(server.added))]["script"] = COMPLETE_SCRIPT
                 server.next_script = COMPLETE_SCRIPT
-                await worker.enqueue([])  # promotes due retries + wakes
+                worker._wake_up()
                 ok = await _async_wait_for(
                     lambda: _job_status_value(settings, job_id) == "complete",
                     timeout=5.0,
@@ -1914,6 +1995,7 @@ def test_retryable_failure_reschedules_with_backoff_and_starts_after_due(tmp_pat
             job = s.get(DownloadJob, job_id)
             assert job.status == DownloadJobStatus.COMPLETE
             assert job.retry_at is None
+            assert job.attempts == 0  # MINOR: no stale Retry n/3 on complete
     finally:
         reset_engine()
 
@@ -1971,3 +2053,312 @@ def test_manual_retry_resets_attempts_and_clears_retry_at(tmp_path):
         assert r.json()["retry_at"] is None
         done = _wait_job_status(h.client, job_id, "complete")
         assert done["attempts"] == 0
+
+
+# --------------------------------------- C1 fix-round: retry promotion
+
+def test_retry_promotes_without_enqueue_and_scheduler_does_not_spin(tmp_path, monkeypatch):
+    """C1 regression (real clock, short backoff): a transient failure
+    must restart on its own when retry_at comes due — NO enqueue()
+    call and NO manual wake after the initial enqueue. The scheduler
+    timeout fires by itself, loop-top DB promotion requeues the job.
+    Spin bound: worker._scheduler_iterations (documented test seam,
+    incremented once per scheduler loop pass) stays bounded both
+    while the retry is future-dated and across the whole run; the
+    old max(0.0, ...) timeout busy-spun thousands of passes here."""
+    import app.downloads.worker as worker_module
+
+    monkeypatch.setattr(worker_module, "RETRY_BACKOFF_SECONDS", (0.5, 120, 600))
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        title_id, episode_id = _seed(settings)
+        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        job_id = _seed_job(settings, episode_id, title_id, dest_path=dest)
+        server = FakeAria2(default_script=[
+            _entry("error", completed=10, total=1000, error="HTTP 503 Service Unavailable")
+        ])
+        worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
+
+        async def run():
+            try:
+                await worker.start()
+                await worker.enqueue([job_id])
+
+                def _scheduled():
+                    with open_session(settings) as s:
+                        job = s.get(DownloadJob, job_id)
+                        return (
+                            job.status == DownloadJobStatus.QUEUED and job.attempts == 1
+                        )
+
+                ok = await _async_wait_for(_scheduled, timeout=5.0)
+                assert ok, "job never rescheduled with attempts=1"
+                assert job_id in worker._retry_waiting
+                server.next_script = COMPLETE_SCRIPT  # retry attempt completes
+
+                # Future-retry window: scheduler must be blocked in its
+                # timed wait, not spinning (due is ~0.5s out).
+                before = worker._scheduler_iterations
+                await asyncio.sleep(0.15)
+                assert worker._scheduler_iterations - before <= 2, (
+                    "scheduler busy-spun while retry was future-dated"
+                )
+
+                # No enqueue(), no _wake_up(): the wait timeout fires,
+                # DB-driven promotion restarts the job by itself.
+                ok = await _async_wait_for(
+                    lambda: _job_status_value(settings, job_id) == "complete",
+                    timeout=5.0,
+                )
+                assert ok, "retry never restarted without an enqueue() rescue"
+                assert len(server.added) == 2
+                assert worker._scheduler_iterations - before <= 20, (
+                    "scheduler loop iterations unbounded across retry promotion"
+                )
+            finally:
+                await worker.stop()
+
+        asyncio.run(run())
+        with open_session(settings) as s:
+            job = s.get(DownloadJob, job_id)
+            assert job.status == DownloadJobStatus.COMPLETE
+            assert job.attempts == 0
+            assert job.retry_at is None
+    finally:
+        reset_engine()
+
+
+def test_next_retry_timeout_never_zero_and_due_is_none(tmp_path):
+    """C1 unit bound: _next_retry_timeout returns None (never 0.0)
+    when nothing is pending AND when the earliest retry is already
+    due; a future retry yields its positive remaining seconds."""
+    from datetime import datetime, timedelta, timezone
+
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        _t, episode_id = _seed(settings)
+        job_id = _seed_job(settings, episode_id, _t)
+        worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, FakeAria2())
+        clock = {"now": datetime(2026, 12, 12, 12, 0, 0, tzinfo=timezone.utc)}
+        worker._now_fn = lambda: clock["now"]
+
+        assert worker._next_retry_timeout() is None  # no retry pending
+
+        _set_job_fields(settings, job_id, retry_at=clock["now"] + timedelta(seconds=30))
+        timeout = worker._next_retry_timeout()
+        assert timeout is not None and timeout > 0
+        assert timeout == pytest.approx(30.0)
+
+        _set_job_fields(settings, job_id, retry_at=clock["now"] - timedelta(seconds=5))
+        assert worker._next_retry_timeout() is None  # due -> None, not 0.0
+
+        _set_job_fields(settings, job_id, retry_at=clock["now"])
+        assert worker._next_retry_timeout() is None  # exactly due -> None
+    finally:
+        reset_engine()
+
+
+def test_due_retry_with_full_concurrency_does_not_spin(tmp_path):
+    """C1 spin state: a due retry waiting behind a full concurrency
+    slot must block on the wake event (timeout None), not loop. It is
+    promoted onto the internal queue exactly once."""
+    from datetime import datetime, timedelta, timezone
+
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        _t1, ep1 = _seed(settings, filename="busy.mkv")
+        _t2, ep2 = _seed(settings, filename="retry.mkv")
+        base = tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01"
+        busy_id = _seed_job(settings, ep1, _t1, dest_path=str(base / "busy.mkv"))
+        retry_id = _seed_job(settings, ep2, _t2, dest_path=str(base / "retry.mkv"))
+        _set_job_fields(
+            settings, retry_id, attempts=1,
+            retry_at=datetime.now(timezone.utc) - timedelta(seconds=5),
+        )
+        server = FakeAria2(default_script=ACTIVE_SCRIPT)  # busy job never finishes
+        worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
+
+        async def run():
+            try:
+                await worker.start()  # reconcile enqueues both; no enqueue() here
+                ok = await _async_wait_for(
+                    lambda: _job_status_value(settings, busy_id) == "active"
+                )
+                assert ok
+                before = worker._scheduler_iterations
+                await asyncio.sleep(0.3)
+                assert worker._scheduler_iterations - before <= 3, (
+                    "scheduler busy-spun on a due retry behind full concurrency"
+                )
+                assert len(server.added) == 1  # retry not started (slot full)
+                assert worker._next_retry_timeout() is None
+                assert list(worker._queue._queue).count(retry_id) == 1
+            finally:
+                await worker.stop()
+
+        asyncio.run(run())
+    finally:
+        reset_engine()
+
+
+def test_queue_paused_due_retry_does_not_spin_then_starts_on_resume_all(tmp_path):
+    """C1 spin state: queue_paused blocks indefinitely (bounded loop
+    iterations, retry queued exactly once, nothing started); resume-all
+    then starts the due retry through the normal gates."""
+    from datetime import datetime, timedelta, timezone
+
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        _t, episode_id = _seed(settings)
+        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        job_id = _seed_job(settings, episode_id, _t, dest_path=dest)
+        _set_job_fields(
+            settings, job_id, attempts=1,
+            retry_at=datetime.now(timezone.utc) - timedelta(seconds=5),
+        )
+        server = FakeAria2(default_script=COMPLETE_SCRIPT)
+        worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
+        worker._set_queue_paused(True)
+
+        async def run():
+            try:
+                await worker.start()
+                before = worker._scheduler_iterations
+                await asyncio.sleep(0.3)
+                assert worker._scheduler_iterations - before <= 2, (
+                    "scheduler busy-spun while queue_paused"
+                )
+                assert len(server.added) == 0
+                assert list(worker._queue._queue).count(job_id) == 1
+                await worker.resume_all()
+                ok = await _async_wait_for(
+                    lambda: _job_status_value(settings, job_id) == "complete",
+                    timeout=5.0,
+                )
+                assert ok, "due retry never started after resume-all"
+                assert len(server.added) == 1
+            finally:
+                await worker.stop()
+
+        asyncio.run(run())
+        with open_session(settings) as s:
+            job = s.get(DownloadJob, job_id)
+            assert job.attempts == 0 and job.retry_at is None
+    finally:
+        reset_engine()
+
+
+def test_battery_deferred_due_retry_does_not_spin(tmp_path):
+    """C1 spin state: a due retry parked by the battery guard stays
+    deferred (DB-driven promotion must skip deferred jobs, not
+    re-enqueue them every loop pass) and the scheduler blocks; the
+    next job event after AC restarts it."""
+    from datetime import datetime, timedelta, timezone
+
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        _t, episode_id = _seed(settings)
+        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        job_id = _seed_job(settings, episode_id, _t, dest_path=dest)
+        _set_job_fields(
+            settings, job_id, attempts=1,
+            retry_at=datetime.now(timezone.utc) - timedelta(seconds=5),
+        )
+        server = FakeAria2(default_script=COMPLETE_SCRIPT)
+        worker, _rpc, battery = _make_direct_worker(
+            settings, tmp_path, server, battery=(10, True)
+        )
+
+        async def run():
+            try:
+                await worker.start()
+                ok = await _async_wait_for(lambda: job_id in worker._deferred)
+                assert ok, "due retry never battery-parked"
+                before = worker._scheduler_iterations
+                await asyncio.sleep(0.3)
+                assert worker._scheduler_iterations - before <= 2, (
+                    "scheduler busy-spun on a battery-deferred due retry"
+                )
+                assert len(server.added) == 0
+                assert worker._next_retry_timeout() is None
+                battery["value"] = (90, False)  # AC again
+                await worker.enqueue([])  # next job event re-checks deferred
+                ok = await _async_wait_for(
+                    lambda: _job_status_value(settings, job_id) == "complete",
+                    timeout=5.0,
+                )
+                assert ok, "deferred retry never started after AC"
+                assert len(server.added) == 1
+            finally:
+                await worker.stop()
+
+        asyncio.run(run())
+    finally:
+        reset_engine()
+
+
+def test_reconcile_after_restart_starts_due_retry_without_enqueue(tmp_path):
+    """Explicit reconcile-path test (kept): a queued job left in the DB
+    with a past retry_at (server died after the failure was persisted)
+    is started by start()'s reconcile + scheduler alone — no
+    enqueue() call. Fresh worker: _retry_waiting starts empty, so
+    this exercises the DB/recconcile path, not the in-memory set."""
+    from datetime import datetime, timedelta, timezone
+
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        _t, episode_id = _seed(settings)
+        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        job_id = _seed_job(settings, episode_id, _t, dest_path=dest)
+        _set_job_fields(
+            settings, job_id, attempts=2,
+            retry_at=datetime.now(timezone.utc) - timedelta(seconds=10),
+        )
+        server = FakeAria2(default_script=COMPLETE_SCRIPT)
+        worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
+
+        async def run():
+            try:
+                await worker.start()  # reconcile only; deliberately no enqueue()
+                ok = await _async_wait_for(
+                    lambda: _job_status_value(settings, job_id) == "complete",
+                    timeout=5.0,
+                )
+                assert ok, "reconciled due retry never started"
+                assert len(server.added) == 1
+            finally:
+                await worker.stop()
+
+        asyncio.run(run())
+        with open_session(settings) as s:
+            job = s.get(DownloadJob, job_id)
+            assert job.attempts == 0 and job.retry_at is None
+    finally:
+        reset_engine()
+
+
+def test_reconcile_skips_retry_waiting_ids(tmp_path):
+    """Restart sweep on a running worker must not double-enqueue jobs
+    the scheduler is already parking in _retry_waiting."""
+    from datetime import datetime, timedelta, timezone
+
+    settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
+    init_db(settings)
+    try:
+        _t, episode_id = _seed(settings)
+        job_id = _seed_job(settings, episode_id, _t)
+        _set_job_fields(
+            settings, job_id, attempts=1,
+            retry_at=datetime.now(timezone.utc) + timedelta(seconds=600),
+        )
+        worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, FakeAria2())
+        worker._retry_waiting.add(job_id)
+        assert worker._reconcile_on_start() == []
+    finally:
+        reset_engine()

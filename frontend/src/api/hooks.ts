@@ -391,6 +391,21 @@ export function playSuccessMessage(result: PlayResult): string {
   return "Opening in your default player";
 }
 
+/** Success toast for a resume, by the status the server landed on: a
+ * "queued" result means no concurrency slot was free, so say that (with
+ * the queue position when known) instead of claiming it resumed. */
+export function resumeSuccessMessage(
+  result: DownloadJobOut,
+  label: string,
+): string {
+  if (result.status === "queued") {
+    return result.queue_position != null
+      ? `Queued #${result.queue_position} — will start when a slot frees`
+      : "Queued — will start when a slot frees";
+  }
+  return `Resumed download of ${label}`;
+}
+
 /** Success toast for a playlist launch, by handed-off mode. */
 export function playlistPlaySuccessMessage(result: PlaylistPlayOut): string {
   if (result.mode === "vlc") return "Playing season in VLC · progress tracked";

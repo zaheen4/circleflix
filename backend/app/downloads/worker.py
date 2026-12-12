@@ -52,7 +52,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import PROJECT_ROOT, Settings
@@ -445,6 +445,12 @@ class DownloadWorker:
         self._subscribers: set[asyncio.Queue] = set()
         self._subscriber_dropped: dict[asyncio.Queue, asyncio.Event] = {}
         self._stopping = False
+        # Test seam (documented): incremented once per scheduler-loop
+        # iteration so tests can prove the loop blocks instead of
+        # busy-spinning in any parked state (future/due retry, full
+        # concurrency, battery-deferred, queue_paused). Production
+        # code never reads it.
+        self._scheduler_iterations = 0
 
     # ------------------------------------------------------------- guardrail
 
@@ -561,7 +567,9 @@ class DownloadWorker:
         with a live poller) are skipped, so calling start() on a running
         worker only sweeps up orphans. A DB failure here must never
         prevent the worker from starting."""
-        skip_queued = set(self._deferred)
+        # Retry-waiting jobs are owned by the scheduler's timed retry
+        # wait; the restart sweep must not double-enqueue them.
+        skip_queued = set(self._deferred) | set(self._retry_waiting)
         if self._queue is not None:
             try:
                 skip_queued.update(self._queue._queue)  # asyncio.Queue deque
@@ -769,46 +777,97 @@ class DownloadWorker:
         self._deferred.clear()
 
     def _promote_due_retries(self) -> None:
-        """Move retry-parked jobs whose retry_at is due (or cleared) back
-        onto the internal queue. Future-dated jobs stay parked; the
-        scheduler's wait timeout (see _next_retry_timeout) wakes us when
-        the earliest one comes due — never busy polling."""
-        if not self._retry_waiting or self._queue is None:
+        """Move due auto-retries back onto the internal queue.
+
+        DB-driven (C1 fix): the DB is the source of truth, so promotion
+        works for every failure path — poll-status terminal failures,
+        ``_fail_job``, start failures, and jobs seeded/left queued
+        across a restart — regardless of whether the in-memory
+        ``_retry_waiting`` set was ever populated. (``_apply_failure``
+        also registers there at failure time as a fast path, and
+        ``_try_start`` still parks already-enqueued future retries.)
+        A job is promoted when its DB row is ``queued`` and either
+        its ``retry_at`` is set and due, or its ``retry_at`` was
+        cleared while it sat in ``_retry_waiting``. Jobs already on
+        the internal queue or battery-deferred are never duplicated
+        (a due retry parked by the battery guard stays deferred
+        until the next job event re-checks it). Future-dated jobs
+        stay parked; the scheduler's wait timeout (see
+        ``_next_retry_timeout``) wakes us when the earliest one
+        comes due — never busy polling.
+        """
+        if self._queue is None:
             return
         now = self._now()
+        already_queued: set[int] = set()
+        try:
+            already_queued.update(self._queue._queue)  # asyncio.Queue deque
+        except Exception:  # noqa: BLE001 - membership is an optimization
+            pass
+        waiting_snapshot = set(self._retry_waiting)
+        retry_condition = DownloadJob.retry_at.isnot(None)
+        if waiting_snapshot:
+            retry_condition = or_(
+                retry_condition,
+                DownloadJob.id.in_(list(waiting_snapshot)),
+            )
         due: list[int] = []
         try:
             session = self._open()
             try:
                 rows = (
                     session.query(DownloadJob.id, DownloadJob.status, DownloadJob.retry_at)
-                    .filter(DownloadJob.id.in_(list(self._retry_waiting)))
+                    .filter(
+                        DownloadJob.status == DownloadJobStatus.QUEUED,
+                        retry_condition,
+                    )
                     .all()
                 )
+                waiting_status: dict[int, str] = {}
+                if waiting_snapshot:
+                    waiting_status = {
+                        row[0]: _status_value(row[1])
+                        for row in session.query(DownloadJob.id, DownloadJob.status)
+                        .filter(DownloadJob.id.in_(list(waiting_snapshot)))
+                        .all()
+                    }
             finally:
                 session.close()
         except Exception:  # noqa: BLE001 - a failed sweep retries next wake
             logger.debug("failed to promote due retries", exc_info=True)
             return
-        seen: set[int] = set()
-        for job_id, status, retry_at in rows:
-            seen.add(job_id)
-            if _status_value(status) != "queued":
-                continue
-            retry_at = _normalize_dt(retry_at)
-            if retry_at is None or retry_at <= now:
-                due.append(job_id)
-        # Rows gone from the DB are dropped from the parked set silently.
-        for job_id in list(self._retry_waiting):
-            if job_id not in seen:
+        # Drop stale parked ids: row gone, or no longer queued.
+        for job_id in waiting_snapshot:
+            if waiting_status.get(job_id) != "queued":
                 self._retry_waiting.discard(job_id)
+        for job_id, _status, retry_at in rows:
+            retry_at = _normalize_dt(retry_at)
+            if retry_at is not None and retry_at > now:
+                continue  # not due yet; stays parked
+            # Due now (or retry_at cleared while parked in the set).
+            if job_id in self._deferred or job_id in already_queued:
+                self._retry_waiting.discard(job_id)
+                continue
+            due.append(job_id)
         for job_id in due:
             self._retry_waiting.discard(job_id)
+            already_queued.add(job_id)
             self._queue.put_nowait(job_id)
 
     def _next_retry_timeout(self) -> float | None:
         """Seconds until the earliest future retry_at among queued jobs,
-        or None when nothing is awaiting a timed retry."""
+        or None when nothing is awaiting a timed retry.
+
+        C1 fix: when the earliest ``retry_at`` is already due this
+        returns None, NEVER 0.0. Due jobs are promoted by the
+        scheduler loop top (``_promote_due_retries``) on the current
+        iteration; a 0-second ``wait_for`` timeout would instead
+        expire instantly and busy-spin the loop whenever a due retry
+        cannot start yet (full concurrency, battery-deferred,
+        queue_paused) or was not yet enqueued. Blocking on the wake
+        event is correct in those states: poll completion, resume,
+        and the next job event all set it.
+        """
         try:
             session = self._open()
             try:
@@ -828,7 +887,10 @@ class DownloadWorker:
         earliest = _normalize_dt(row[0]) if row else None
         if earliest is None:
             return None
-        return max(0.0, (earliest - self._now()).total_seconds())
+        remaining = (earliest - self._now()).total_seconds()
+        if remaining <= 0:
+            return None  # already due: promoted at loop top, never timed
+        return remaining
 
     async def enqueue(self, job_ids) -> None:
         await self.start()
@@ -942,11 +1004,19 @@ class DownloadWorker:
         # While the master queue is paused the fast path is skipped: the
         # job falls through to queued/enqueue and the scheduler gate keeps
         # it from starting until resume-all.
+        # Concurrency gate: direct-unpause only when a slot is actually
+        # free. Otherwise aria2 (whose max-concurrent-downloads mirrors
+        # our limit) internally queues the unpaused gid ("waiting") while
+        # the DB row says active — speed 0 forever, indistinguishable from
+        # a dead Resume button. Falling through to queued lets scheduler
+        # order decide the start; _try_start's live-gid safety net still
+        # unpauses this same gid once a slot frees.
         if (
             gid
             and getattr(self.client, "running", False)
             and not self._battery_low_now()
             and not self._limits.queue_paused
+            and len(self._active) < self._limits.max_concurrent_downloads
         ):
             try:
                 await self.client.unpause(gid)
@@ -1269,6 +1339,7 @@ class DownloadWorker:
         self._ensure_primitives()
         assert self._queue is not None and self._wake is not None
         while not self._stopping:
+            self._scheduler_iterations += 1
             self._wake.clear()
             self._promote_due_retries()
             while (
@@ -1331,9 +1402,19 @@ class DownloadWorker:
             )
             job.status = DownloadJobStatus.QUEUED
             job.aria2_gid = None
+            # Register at failure time (C1 fix): the normal failure
+            # paths never re-enqueue the job, so without this the
+            # parked set stayed empty and promotion depended on a
+            # later enqueue() rescue. The caller commits; DB-driven
+            # _promote_due_retries is authoritative regardless, so a
+            # lost registration (e.g. restart) still promotes.
+            if job.id is not None:
+                self._retry_waiting.add(job.id)
         else:
             job.status = DownloadJobStatus.ERROR
             job.retry_at = None
+            if job.id is not None:
+                self._retry_waiting.discard(job.id)
         self._episode_available(session, job)
 
     def _fail_job(self, job_id: int, message: str) -> None:
@@ -1389,6 +1470,8 @@ class DownloadWorker:
         if retry_at is not None and retry_at > self._now():
             self._retry_waiting.add(job_id)
             return False
+        # Due (or no retry pending): this start attempt owns the job now.
+        self._retry_waiting.discard(job_id)
 
         # Battery guard: park (DB stays queued), re-check at next job event.
         if self._battery_low_now():
@@ -1559,6 +1642,15 @@ class DownloadWorker:
                 return True  # user paused/cancelled while we fetched status
             terminal = False
             completed_title_id = None
+            # "waiting" = aria2-internal queueing (its slot count full).
+            # Unreachable via our starts now: the scheduler admits at most
+            # max_concurrent_downloads and aria2's limit mirrors ours
+            # (_apply_limits_live), and resume's fast-path unpause is
+            # gated on a free slot. If it ever appears (e.g. a failed live
+            # limit apply left aria2's limit lower), keeping the DB row
+            # active with aria2's counters (speed 0 while waiting) is
+            # correct: aria2 promotes waiting->active itself when a slot
+            # frees, whereas demoting to queued here would double-start.
             if aria_status in ("active", "waiting", "error", ""):
                 job.bytes_downloaded = int(st.get("completed") or 0)
                 if st.get("total") is not None:
@@ -1587,6 +1679,11 @@ class DownloadWorker:
                 job.download_speed_bps = 0
                 job.status = DownloadJobStatus.COMPLETE
                 job.error = None
+                # MINOR: a completed job must not leak a stale
+                # "Retry n/3" label via the API (retry_at is already
+                # cleared at start; clear attempts with it here).
+                job.attempts = 0
+                job.retry_at = None
                 if job.episode_id:
                     episode = session.get(Episode, job.episode_id)
                     if episode is not None:

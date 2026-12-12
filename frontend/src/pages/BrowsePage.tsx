@@ -1,17 +1,21 @@
 import {
   AppWindow,
+  Check,
   ChevronRight,
+  Copy,
   Film,
   Folder,
   FolderOpen,
   Gamepad2,
   Music,
   Plus,
+  Search,
   Sparkles,
   Tv,
+  X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { ApiError, type IndexRootOut } from "../api/client";
@@ -47,7 +51,10 @@ const VIDEO_EXTENSION_RE =
   /\.(mkv|mp4|avi|mov|wmv|flv|webm|m4v|mpg|mpeg|ts|m2ts|3gp)$/i;
 
 function isSeasonLikeFolder(name: string): boolean {
-  return /season\s*\d+/i.test(name) || /^S\d{1,2}([ ._-]|$)/i.test(name);
+  return (
+    /(^|[^a-z0-9])s\d{1,2}([ ._-]|$)/i.test(name) ||
+    /season\s*\d+/i.test(name)
+  );
 }
 
 function groupIcon(group: string): LucideIcon {
@@ -170,6 +177,49 @@ export function BrowsePage() {
     return entries;
   }, [folderQuery.data]);
 
+  const [filterQuery, setFilterQuery] = useState("");
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setFilterQuery("");
+    setCopied(false);
+  }, [currentUrl]);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current != null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const trimmedFilter = filterQuery.trim().toLowerCase();
+  const filteredEntries = useMemo(
+    () =>
+      trimmedFilter
+        ? sortedEntries.filter((entry) =>
+            entry.name.toLowerCase().includes(trimmedFilter),
+          )
+        : sortedEntries,
+    [sortedEntries, trimmedFilter],
+  );
+
+  const handleCopyUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(currentUrl);
+    } catch {
+      return;
+    }
+    setCopied(true);
+    if (copyTimerRef.current != null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
+  };
+
   // "Add this folder" only makes sense for a title folder: one holding
   // video files directly, or season-like subfolders. Category roots (e.g.
   // year folders) get a muted hint instead.
@@ -183,9 +233,10 @@ export function BrowsePage() {
     return (
       <section className="space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 space-y-2">
+          <div className="min-w-0">
             <h1 className="sr-only">Browse folder</h1>
-            <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-sm">
+            <div className="flex flex-wrap items-center gap-1">
+            <nav aria-label="Breadcrumb" className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
               {crumbs.map((crumb, index) => {
                 const isLast = index === crumbs.length - 1;
                 return (
@@ -209,9 +260,23 @@ export function BrowsePage() {
                 );
               })}
             </nav>
-            <p className="truncate text-xs text-muted" title={currentUrl}>
-              {currentUrl}
-            </p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => void handleCopyUrl()}
+              aria-label="Copy folder URL"
+              title={currentUrl}
+              className="shrink-0 px-2"
+              icon={
+                copied ? (
+                  <Check aria-hidden="true" className="size-4 text-success" />
+                ) : (
+                  <Copy aria-hidden="true" className="size-4" />
+                )
+              }
+            />
+            </div>
           </div>
           {canAddFolder ? (
             <Button
@@ -250,8 +315,50 @@ export function BrowsePage() {
             message="No files or subfolders were listed here."
           />
         ) : (
+          <>
+            {sortedEntries.length > 50 ? (
+              <div className="sticky top-0 z-10 space-y-1.5 bg-bg py-2">
+                <div className="relative">
+                  <Search
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
+                  />
+                  <input
+                    ref={filterInputRef}
+                    type="text"
+                    value={filterQuery}
+                    onChange={(event) => setFilterQuery(event.target.value)}
+                    placeholder="Filter this folder…"
+                    aria-label="Filter folder entries"
+                    className="min-h-11 w-full rounded-md border border-border bg-surface py-2.5 pr-12 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+                  />
+                  {filterQuery !== "" ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setFilterQuery("");
+                        filterInputRef.current?.focus();
+                      }}
+                      aria-label="Clear filter"
+                      className="absolute top-1/2 right-1 min-w-11 -translate-y-1/2 px-2"
+                      icon={<X aria-hidden="true" className="size-4" />}
+                    />
+                  ) : null}
+                </div>
+                <p aria-live="polite" className="text-xs text-muted">
+                  Showing {filteredEntries.length} of {sortedEntries.length}
+                </p>
+              </div>
+            ) : null}
+            {filteredEntries.length === 0 ? (
+              <p className="text-sm text-muted">
+                No entries match &ldquo;{filterQuery.trim()}&rdquo;.
+              </p>
+            ) : (
           <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
-            {sortedEntries.map((entry) =>
+            {filteredEntries.map((entry) =>
               entry.is_dir ? (
                 <li key={entry.url}>
                   <Link
@@ -277,6 +384,8 @@ export function BrowsePage() {
               ),
             )}
           </ul>
+            )}
+          </>
         )}
       </section>
     );
@@ -334,10 +443,10 @@ export function BrowsePage() {
                       <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-surface2 text-accent">
                         <GroupIcon aria-hidden="true" className="size-4" />
                       </span>
-                      <span className="min-w-0 flex-1 truncate text-sm text-text" title={root.name}>
+                      <span className="min-w-0 flex-1 text-sm text-text line-clamp-2" title={root.name}>
                         {root.name}
                       </span>
-                      <span className="shrink-0 text-xs text-muted">{hostOf(root.url)}</span>
+                      <span className="hidden shrink-0 text-xs text-muted sm:block">{hostOf(root.url)}</span>
                     </Link>
                   </li>
                 );

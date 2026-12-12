@@ -36,6 +36,7 @@ __all__ = [
     "MetadataUnavailable",
     "apply_metadata",
     "download_episode_thumb",
+    "ensure_tmdb_backdrop",
     "find_candidates",
     "normalize_kind",
     "normalize_name",
@@ -68,6 +69,9 @@ class MetadataCandidate:
     backdrop_url: str | None = None
     genres: list[str] = field(default_factory=list)
     rating: float | None = None
+    # TVmaze ``externals.imdb`` when the show payload carries one; used to
+    # resolve the TMDB id for backdrop backfill. Not stored on Title.
+    imdb_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -340,6 +344,120 @@ def _clean_rating(value) -> float | None:
         return None
 
 
+def _resolve_tmdb_key(settings=None, api_key: str | None = None) -> str | None:
+    """Explicit key resolution for backdrop backfill: ``api_key`` when
+    given (empty = no key), else ``settings.tmdb_api_key``, else None.
+    Deliberately no implicit ``Settings()`` fallback here — unit paths
+    that pass neither stay fully offline; the library API passes the
+    app-state settings explicitly."""
+    if api_key is not None:
+        return api_key or None
+    if settings is not None:
+        return getattr(settings, "tmdb_api_key", None) or None
+    return None
+
+
+async def ensure_tmdb_backdrop(
+    title: "Title",
+    *,
+    client: httpx.AsyncClient | httpx.Client | None = None,
+    posters_dir: Path | None = None,
+    project_root: Path | None = None,
+    settings=None,
+    api_key: str | None = None,
+    imdb_id: str | None = None,
+) -> str | None:
+    """Backfill ``title.backdrop_relpath`` from TMDB for TV titles.
+
+    No-op (None, zero network) unless the title is TV, has no backdrop
+    yet, and a TMDB key is resolved (see :func:`_resolve_tmdb_key`).
+    Resolves the TMDB id from ``title.tmdb_id`` when set, else via the
+    IMDb id (``imdb_id`` argument, else the TVmaze show's
+    ``externals.imdb`` fetched by ``title.tvmaze_id``) through TMDB
+    ``/find``; takes ``backdrop_path`` from the find result when present,
+    else the detail fetch. Downloads to
+    ``data/posters/tmdb-<id>-backdrop.jpg`` via :func:`_download_image`
+    and sets ``backdrop_relpath`` (and ``tmdb_id`` when newly resolved).
+    Never commits — callers persist. Every failure is logged and
+    swallowed (returns None)."""
+    if getattr(title, "backdrop_relpath", None):
+        return title.backdrop_relpath
+    kind_text = str(getattr(getattr(title, "kind", None), "value", getattr(title, "kind", None)) or "").strip().lower()
+    if kind_text != "tv" and not kind_text.endswith(".tv"):
+        return None
+    key = _resolve_tmdb_key(settings=settings, api_key=api_key)
+    if not key:
+        return None
+    try:
+        from app.metadata.tmdb import fetch_backdrop_path, find_tmdb_result, tmdb_image_url
+
+        tmdb_id = getattr(title, "tmdb_id", None)
+        backdrop_path: str | None = None
+        if tmdb_id:
+            backdrop_path = await fetch_backdrop_path(
+                "tv", tmdb_id, client=client, api_key=key
+            )
+        else:
+            resolved_imdb = str(imdb_id).strip() if imdb_id else None
+            if not resolved_imdb and getattr(title, "tvmaze_id", None):
+                try:
+                    from app.metadata.tvmaze import tvmaze_show
+
+                    show = await tvmaze_show(title.tvmaze_id, client=client)
+                    if show is not None:
+                        show_imdb = getattr(show, "imdb_id", None)
+                        resolved_imdb = str(show_imdb).strip() if show_imdb else None
+                except Exception as exc:  # noqa: BLE001 - backfill never fails apply
+                    logger.warning(
+                        "TMDB backdrop: TVmaze show fetch failed for title %s: %s",
+                        getattr(title, "id", None),
+                        exc,
+                    )
+            if not resolved_imdb:
+                return None
+            result = await find_tmdb_result(
+                "tv", resolved_imdb, client=client, api_key=key
+            )
+            if not result:
+                return None
+            try:
+                tmdb_id = int(result["id"])
+            except (KeyError, TypeError, ValueError):
+                return None
+            title.tmdb_id = tmdb_id  # type: ignore[assignment]
+            raw_backdrop = result.get("backdrop_path")
+            if isinstance(raw_backdrop, str) and raw_backdrop.strip():
+                backdrop_path = raw_backdrop.strip()
+            else:
+                backdrop_path = await fetch_backdrop_path(
+                    "tv", tmdb_id, client=client, api_key=key
+                )
+        if not tmdb_id or not backdrop_path:
+            return None
+        url = tmdb_image_url(backdrop_path)
+        if not url:
+            return None
+        root = Path(project_root) if project_root is not None else PROJECT_ROOT
+        images_dir = (
+            Path(posters_dir)
+            if posters_dir is not None
+            else root / "data" / "posters"
+        )
+        dest = images_dir / f"tmdb-{tmdb_id}-backdrop.jpg"
+        downloaded = await _download_image(url, dest, client)
+        if downloaded is None:
+            return None
+        title.backdrop_relpath = _relative_path(downloaded, root)
+        return title.backdrop_relpath
+    except Exception as exc:  # noqa: BLE001 - backfill must never fail callers
+        logger.warning(
+            "TMDB backdrop backfill failed for title %s: %s",
+            getattr(title, "id", None),
+            exc,
+        )
+        return None
+
+
 async def apply_metadata(
     session: Session,
     title: "Title",
@@ -347,6 +465,8 @@ async def apply_metadata(
     client: httpx.AsyncClient | httpx.Client | None = None,
     posters_dir: Path | None = None,
     project_root: Path | None = None,
+    settings=None,
+    api_key: str | None = None,
 ) -> "Title":
     """Apply a chosen candidate to ``title`` and persist it (sync session).
 
@@ -410,6 +530,18 @@ async def apply_metadata(
         title.backdrop_relpath = (
             _relative_path(downloaded, root) if downloaded is not None else None
         )
+
+    # TV titles matched via TVmaze carry no backdrop; backfill from TMDB
+    # when a key was explicitly supplied (library passes app settings).
+    await ensure_tmdb_backdrop(
+        title,
+        client=client,
+        posters_dir=posters_dir,
+        project_root=project_root,
+        settings=settings,
+        api_key=api_key,
+        imdb_id=getattr(candidate, "imdb_id", None),
+    )
 
     session.add(title)
     session.commit()

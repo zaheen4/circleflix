@@ -118,7 +118,7 @@ def _episode_row(episode_id):
         session.close()
 
 
-def _service(settings, spawn, *, vlc_fetcher=None, mpv_fetcher=None, mime=None, which=_which):
+def _service(settings, spawn, *, vlc_fetcher=None, mpv_fetcher=None, mime=None, which=_which, on_episode_watched=None):
     return PlaybackService(
         settings,
         session_factory=lambda: get_session_factory(settings)(),
@@ -129,6 +129,7 @@ def _service(settings, spawn, *, vlc_fetcher=None, mpv_fetcher=None, mime=None, 
         mime_query_fn=mime or (lambda mimetype: ""),
         poll_interval=0.01,
         terminate_timeout=1.0,
+        on_episode_watched=on_episode_watched,
     )
 
 
@@ -802,9 +803,11 @@ def _seed_ep2_ep3(tmp_path):
 
 
 def test_playlist_wrong_episode_poll_never_regresses_previous_episode(tmp_path):
-    """Regression: ep2 pos1700 (file=ep2), then pos1138 with filename=ep3
-    (wrong-episode/shutdown poll), then exit. ep2 stays 1700 (not 1138);
-    ep3 is untouched by that poll."""
+    """Regression: ep2 pos1700 (file=ep2), then a SINGLE pos1138 poll
+    with filename=ep3 (wrong-episode/shutdown artifact), then ep2 again.
+    ep2 stays 1700 (not 1138); ep3 is untouched by that poll. (A single
+    implausible poll must not advance — see the sustained-change tests
+    below for the two-consecutive-polls acceptance rule.)"""
     settings = _init(tmp_path, player="vlc")
     ep2, ep3, p2, p3 = _seed_ep2_ep3(tmp_path)
     recorder = SpawnRecorder()
@@ -812,7 +815,7 @@ def test_playlist_wrong_episode_poll_never_regresses_previous_episode(tmp_path):
         settings,
         recorder,
         vlc_fetcher=sequence_fetcher(
-            [(1700, 2823, str(p2)), (1138, 2702, str(p3))]
+            [(1700, 2823, str(p2)), (1138, 2702, str(p3)), (1700, 2823, str(p2))]
         ),
     )
 
@@ -867,6 +870,139 @@ def test_exit_final_fetch_for_next_episode_is_discarded(tmp_path):
     row3 = _episode_row(ep3)
     assert row3["progress"] == 0
     assert row3["watched_at"] is None
+
+
+def test_playlist_sustained_implausible_advancement_accepted(tmp_path):
+    """I1 deadlock regression: ep2 at 1700/2823 (<92%), then ep3 polls at
+    pos900/905. ep3's DB progress is 0, so 900 > 0+60 is implausible vs
+    ep3 and ep2 is not finished — the old plausibility gate discarded
+    every ep3 poll forever and the session stuck on ep2. Two consecutive
+    mapped ep3 polls must now advance: ep2 finalized NOT watched with
+    progress 1700 preserved, ep3 tracked at 905."""
+    settings = _init(tmp_path, player="vlc")
+    ep2, ep3, p2, p3 = _seed_ep2_ep3(tmp_path)
+    recorder = SpawnRecorder()
+    service = _service(
+        settings,
+        recorder,
+        vlc_fetcher=sequence_fetcher(
+            [(1700, 2823, str(p2)), (900, 2702, str(p3)), (905, 2702, str(p3))]
+        ),
+    )
+
+    async def main():
+        await service.play_playlist([(ep2, p2), (ep3, p3)])
+        await asyncio.sleep(0.05)
+        active = service.active()
+        assert active["episode_id"] == ep3
+        assert active["playlist_index"] == 1
+        assert active["position_seconds"] == 905
+        assert _episode_row(ep3)["progress"] == 905
+        recorder.procs[0].exit()
+        await _wait_stopped(service)
+        await service.shutdown()
+
+    asyncio.run(main())
+    row2 = _episode_row(ep2)
+    assert row2["watched_at"] is None  # 1700/2823 < 92%: finalized unwatched
+    assert row2["progress"] == 1700  # prev progress preserved, not 900/905
+    row3 = _episode_row(ep3)
+    assert row3["progress"] == 905
+    assert row3["watched_at"] is None
+
+
+def test_playlist_single_implausible_poll_then_back_does_not_advance(tmp_path):
+    """I1 guardrail: ONE implausible ep3 poll, then ep2 file again (twice,
+    so a non-resetting counter would wrongly combine the two singles and
+    advance on the second) must NOT advance. ep3 stays untouched."""
+    settings = _init(tmp_path, player="vlc")
+    ep2, ep3, p2, p3 = _seed_ep2_ep3(tmp_path)
+    recorder = SpawnRecorder()
+    service = _service(
+        settings,
+        recorder,
+        vlc_fetcher=sequence_fetcher(
+            [
+                (1700, 2823, str(p2)),
+                (900, 2702, str(p3)),  # single implausible poll
+                (1700, 2823, str(p2)),  # back on ep2: resets the pending count
+                (900, 2702, str(p3)),  # another single, must not combine
+                (1705, 2823, str(p2)),
+            ]
+        ),
+    )
+
+    async def main():
+        await service.play_playlist([(ep2, p2), (ep3, p3)])
+        await asyncio.sleep(0.05)
+        active = service.active()
+        assert active["episode_id"] == ep2
+        assert active["playlist_index"] == 0
+        recorder.procs[0].exit()
+        await _wait_stopped(service)
+        await service.shutdown()
+
+    asyncio.run(main())
+    assert _episode_row(ep3)["progress"] == 0
+    assert _episode_row(ep3)["watched_at"] is None
+    row2 = _episode_row(ep2)
+    assert row2["progress"] == 1705
+    assert row2["watched_at"] is None
+
+
+def test_on_episode_watched_callback_fires_only_on_watched_finalize(tmp_path):
+    """MINOR keep-next wiring: the on_episode_watched callback fires
+    exactly once when finalization transitions an episode to watched
+    (>=92%), and does NOT fire on a non-watched finalize or when the
+    episode was already watched."""
+    from datetime import datetime, timezone
+
+    settings = _init(tmp_path, player="vlc")
+    watched_calls: list[int] = []
+
+    async def run_one(fetcher, episode_id):
+        recorder = SpawnRecorder()
+        service = _service(
+            settings,
+            recorder,
+            vlc_fetcher=fetcher,
+            on_episode_watched=lambda ep_id: watched_calls.append(ep_id),
+        )
+        await service.play(episode_id, _media(tmp_path, f"cb-{episode_id}.mkv"))
+        await asyncio.sleep(0.05)
+        recorder.procs[0].exit()
+        await _wait_stopped(service)
+        await service.shutdown()
+
+    ep_watched = _seed_episode(progress=0, runtime=1000, number=11)
+    ep_plain = _seed_episode(progress=0, runtime=1000, number=12)
+    ep_already = _seed_episode(progress=0, runtime=1000, number=13)
+    already_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    session = get_session_factory()()
+    try:
+        session.get(Episode, ep_already).watched_at = already_at
+        session.commit()
+    finally:
+        session.close()
+
+    async def main():
+        # >=92% finalize: watched transition -> callback exactly once.
+        await run_one(sequence_fetcher([(950, 1000)]), ep_watched)
+        assert watched_calls == [ep_watched]
+        # Mid-progress finalize: not watched -> no callback.
+        await run_one(sequence_fetcher([(500, 1000)]), ep_plain)
+        assert watched_calls == [ep_watched]
+        # Already watched before finalize: no second callback, and the
+        # original watched_at timestamp is preserved.
+        await run_one(sequence_fetcher([(950, 1000)]), ep_already)
+        assert watched_calls == [ep_watched]
+
+    asyncio.run(main())
+    assert _episode_row(ep_watched)["watched_at"] is not None
+    assert _episode_row(ep_plain)["watched_at"] is None
+    assert _episode_row(ep_plain)["progress"] == 500
+    # SQLite drops tzinfo on read; compare naive UTC values.
+    assert _episode_row(ep_already)["watched_at"].replace(tzinfo=None) == already_at.replace(tzinfo=None)
 
 
 def test_playlist_advancement_finalizes_finished_and_tracks_next(tmp_path):
@@ -1012,6 +1148,8 @@ def test_playlist_keyless_polls_stop_at_current_length(tmp_path):
 
 
 def test_mpv_playlist_wrong_path_poll_never_regresses_previous_episode(tmp_path):
+    """mpv twin of the VLC wrong-episode test: a single implausible ep3
+    poll between ep2 polls is discarded and never regresses ep2."""
     settings = _init(tmp_path, player="mpv")
     ep2, ep3, p2, p3 = _seed_ep2_ep3(tmp_path)
     recorder = SpawnRecorder()
@@ -1019,7 +1157,7 @@ def test_mpv_playlist_wrong_path_poll_never_regresses_previous_episode(tmp_path)
         settings,
         recorder,
         mpv_fetcher=sequence_fetcher(
-            [(1700, 2823, str(p2)), (1138, 2702, str(p3))]
+            [(1700, 2823, str(p2)), (1138, 2702, str(p3)), (1700, 2823, str(p2))]
         ),
     )
 

@@ -6,6 +6,7 @@ from app.metadata.matcher import (
     MetadataUnavailable,
     apply_metadata,
     download_episode_thumb,
+    ensure_tmdb_backdrop,
     find_candidates,
 )
 from app.metadata.tmdb import tmdb_image_url, tmdb_search

@@ -52,6 +52,46 @@ def metadata_complete_from(genres, kind, episodes) -> bool:
     return False
 
 
+def _episode_value(episode, attr):
+    if isinstance(episode, dict):
+        return episode.get(attr)
+    try:
+        return getattr(episode, attr, None)
+    except Exception:  # noqa: BLE001 - detached/partial episode objects
+        return None
+
+
+def watch_progress_fraction(episodes) -> float:
+    """Single-source watch progress: per episode 1.0 when watched, else
+    clamp(progress/runtime, 0, 1) when both are known and progress > 0,
+    else 0.0; summed over total episodes (0.0 when there are none).
+    Accepts ORM episodes or plain dicts. The grouped SQL aggregate in
+    ``api/library.py`` mirrors this formula exactly."""
+    if episodes is None:
+        return 0.0
+    try:
+        episode_list = list(episodes)
+    except TypeError:
+        return 0.0
+    total = len(episode_list)
+    if total == 0:
+        return 0.0
+    contributions = 0.0
+    for episode in episode_list:
+        if _episode_value(episode, "watched_at") is not None:
+            contributions += 1.0
+            continue
+        try:
+            runtime = float(_episode_value(episode, "runtime_seconds") or 0)
+            progress = float(_episode_value(episode, "progress_seconds") or 0)
+        except (TypeError, ValueError):
+            continue
+        if runtime > 0 and progress > 0:
+            contributions += max(0.0, min(1.0, progress / runtime))
+    fraction = contributions / total
+    return max(0.0, min(1.0, fraction))
+
+
 _TITLE_OUT_FIELDS = (
     "id",
     "kind",
@@ -99,6 +139,10 @@ class TitleOut(BaseModel):
     total_episodes: int = 0
     downloaded_episodes: int = 0
     last_watched_at: datetime | None = None
+    # Always present; computed by list/detail serializers via the shared
+    # ``watch_progress_fraction`` helper (SQL aggregate mirrors it), and
+    # derived by the before-validator from a loaded episodes relation.
+    watch_progress_fraction: float = 0.0
     created_at: datetime
     # Always present in serialized output. Callers that already know the
     # episode-runtime answer (list/home/detail in library.py) pass it
@@ -120,12 +164,17 @@ class TitleOut(BaseModel):
     @classmethod
     def _fill_metadata_complete(cls, data):
         if isinstance(data, dict):
-            if data.get("metadata_complete") is not None:
-                return data
             filled = dict(data)
-            filled["metadata_complete"] = metadata_complete_from(
-                filled.get("genres"), filled.get("kind"), filled.get("episodes")
-            )
+            if filled.get("metadata_complete") is None:
+                filled["metadata_complete"] = metadata_complete_from(
+                    filled.get("genres"), filled.get("kind"), filled.get("episodes")
+                )
+            if filled.get("watch_progress_fraction") is None and (
+                filled.get("episodes") is not None
+            ):
+                filled["watch_progress_fraction"] = watch_progress_fraction(
+                    filled.get("episodes")
+                )
             return filled
         if isinstance(data, BaseModel):
             # Already validated (e.g. a TitleOut built with an explicit
@@ -156,6 +205,7 @@ class TitleOut(BaseModel):
                 )
                 present = [w for w in watched_ats if w is not None]
                 values["last_watched_at"] = max(present) if present else None
+                values["watch_progress_fraction"] = watch_progress_fraction(episodes)
             except Exception:  # noqa: BLE001 - partial relation data: defaults stand
                 pass
         return values

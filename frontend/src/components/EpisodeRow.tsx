@@ -22,6 +22,7 @@ import { ApiError, type EpisodeOut, type TitleKind } from "../api/client";
 import {
   playlistPlaySuccessMessage,
   playSuccessMessage,
+  resumeSuccessMessage,
   usePauseJob,
   usePlaybackActive,
   usePlayEpisode,
@@ -44,6 +45,7 @@ import {
 } from "../lib/format";
 import { Button } from "./Button";
 import { DownloadButton } from "./DownloadButton";
+import { ProgressBar } from "./ProgressBar";
 import { useToast } from "./Toast";
 
 interface EpisodeRowProps {
@@ -127,7 +129,9 @@ export function EpisodeRow({
     formatBytes(episode.size_bytes),
     formatRuntime(episode.runtime_seconds),
     episode.airdate,
-    episode.progress_seconds > 0 && !watched
+    episode.progress_seconds > 0 &&
+    !watched &&
+    (episode.runtime_seconds == null || episode.runtime_seconds <= 0)
       ? `started (${formatDuration(episode.progress_seconds)} watched)`
       : null,
   ].filter((part): part is string => Boolean(part));
@@ -170,6 +174,19 @@ export function EpisodeRow({
   }
   const metaTitle = [metaLine, jobMeta].filter(Boolean).join(" · ");
   const showJobBar = isActiveJob || isPausedJob;
+  // Watch-progress bar: only when runtime is known (else the "started"
+  // meta text above carries the info) and never alongside a download bar.
+  const watchFraction =
+    !watched &&
+    episode.progress_seconds > 0 &&
+    episode.runtime_seconds != null &&
+    episode.runtime_seconds > 0
+      ? Math.max(
+          0,
+          Math.min(1, episode.progress_seconds / episode.runtime_seconds),
+        )
+      : null;
+  const showWatchBar = !showJobBar && watchFraction != null;
 
   const handleJobControlError = (error: Error) => {
     const detail =
@@ -191,7 +208,8 @@ export function EpisodeRow({
   const handleResume = () => {
     if (!job) return;
     resumeJob.mutate(job.id, {
-      onSuccess: () => toast.success(`Resumed download of ${episodeAriaLabel}`),
+      onSuccess: (result) =>
+        toast.success(resumeSuccessMessage(result, episodeAriaLabel)),
       onError: handleJobControlError,
     });
   };
@@ -315,31 +333,62 @@ export function EpisodeRow({
     <li
       id={`episode-${episode.id}`}
       data-episode-id={episode.id}
-      className={`grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-md border px-3 py-3 sm:grid-cols-[auto_auto_minmax(0,1fr)_auto] ${
+      className={`grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3 rounded-md border px-3 py-3 sm:grid-cols-[auto_auto_minmax(0,1fr)_auto] sm:gap-3 ${
         highlighted
           ? "border-accent bg-surface2"
           : "border-border bg-surface"
       }`}
     >
-      <div
-        aria-hidden="true"
-        className={`col-1 row-1 aspect-video w-24 shrink-0 self-center overflow-hidden rounded-md bg-surface2 sm:w-28 ${
-          watched ? "opacity-70" : ""
-        }`}
-      >
-        {thumbSrc && !thumbError ? (
-          <img
-            src={thumbSrc}
-            alt=""
-            loading="lazy"
-            onError={() => setThumbError(true)}
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <span className="flex h-full w-full items-center justify-center text-muted">
-            <Film className="size-5" />
+      <div className="relative col-1 row-1 aspect-video w-20 shrink-0 self-center sm:w-28">
+        <div
+          aria-hidden="true"
+          className={`absolute inset-0 overflow-hidden rounded-md bg-surface2 ${
+            watched ? "opacity-70" : ""
+          }`}
+        >
+          {thumbSrc && !thumbError ? (
+            <img
+              src={thumbSrc}
+              alt=""
+              loading="lazy"
+              onError={() => setThumbError(true)}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <span className="flex h-full w-full items-center justify-center text-muted">
+              <Film className="size-5" />
+            </span>
+          )}
+        </div>
+        {/* Mobile: watched switch overlaid on the thumb corner. Desktop
+            keeps its own switch column below (hidden <sm). */}
+        <Button
+          variant="ghost"
+          size="sm"
+          role="switch"
+          aria-checked={watched}
+          aria-label={
+            watched
+              ? `Mark ${episodeAriaLabel} unwatched`
+              : `Mark ${episodeAriaLabel} watched`
+          }
+          disabled={setWatched.isPending}
+          onClick={() => handleWatched(!watched)}
+          className="group absolute top-0 left-0 z-10 min-h-11 min-w-11 p-2 hover:bg-transparent sm:hidden"
+        >
+          <span
+            className={`inline-flex size-6 items-center justify-center rounded-full border transition duration-200 ease-out ${
+              watched
+                ? "border-accent bg-accent text-bg"
+                : "border-white/70 bg-black/50 text-white group-hover:border-white"
+            }`}
+          >
+            <Check
+              aria-hidden="true"
+              className={`size-3.5 ${watched ? "opacity-100" : "opacity-0"}`}
+            />
           </span>
-        )}
+        </Button>
       </div>
 
       <Button
@@ -354,7 +403,7 @@ export function EpisodeRow({
         }
         disabled={setWatched.isPending}
         onClick={() => handleWatched(!watched)}
-        className="group col-3 row-1 min-h-11 min-w-11 shrink-0 justify-self-end self-center p-0 sm:col-2 sm:min-h-9 sm:min-w-9 sm:justify-self-center"
+        className="group hidden min-h-11 min-w-11 shrink-0 justify-self-center self-center p-0 sm:col-2 sm:row-1 sm:inline-flex sm:min-h-9 sm:min-w-9"
       >
         <span
           className={`inline-flex size-6 items-center justify-center rounded-full border transition duration-200 ease-out ${
@@ -370,9 +419,9 @@ export function EpisodeRow({
         </span>
       </Button>
 
-      <div className="col-2 row-1 min-w-0 sm:col-3">
+      <div className="col-2 row-1 min-w-0 sm:col-3 sm:row-1">
         <p
-          className={`truncate text-sm font-medium ${
+          className={`line-clamp-2 text-sm font-medium break-words sm:truncate ${
             watched ? "text-muted opacity-70" : "text-text"
           }`}
           title={code ? `${code} · ${label}${packedSuffix}` : `${label}${packedSuffix}`}
@@ -383,7 +432,10 @@ export function EpisodeRow({
             <span className="font-normal text-muted">{packedSuffix}</span>
           ) : null}
         </p>
-        <p className="truncate text-xs text-muted" title={metaTitle || undefined}>
+        <p
+          className="text-xs text-muted break-words sm:truncate"
+          title={metaTitle || undefined}
+        >
           {hasLiveJob && jobMeta ? (
             <span className="sm:hidden">{jobMeta}</span>
           ) : null}
@@ -443,10 +495,17 @@ export function EpisodeRow({
               style={jobPct != null ? { width: `${jobPct}%` } : undefined}
             />
           </div>
+        ) : showWatchBar && watchFraction != null ? (
+          <ProgressBar
+            value={watchFraction}
+            tone="accent"
+            label={`Watch progress for ${episodeAriaLabel}`}
+            className="mt-1.5"
+          />
         ) : null}
       </div>
 
-      <div className="col-3 row-2 flex w-auto min-w-24 shrink-0 items-center justify-end gap-2 justify-self-end sm:col-4 sm:row-1 sm:justify-self-auto">
+      <div className="col-span-2 row-2 flex w-full items-center gap-2 sm:col-span-1 sm:col-start-4 sm:row-start-1 sm:w-auto sm:min-w-24 sm:shrink-0 sm:justify-end sm:justify-self-auto">
         {isActiveJob && job ? (
           <Button
             variant="secondary"
@@ -456,7 +515,7 @@ export function EpisodeRow({
             onClick={handlePause}
             aria-label={`Pause download of ${episodeAriaLabel}`}
             icon={<Pause aria-hidden="true" className="size-4 shrink-0" />}
-            className="shrink-0 whitespace-nowrap"
+            className="flex-1 whitespace-nowrap sm:flex-none sm:shrink-0"
           >
             Pause
           </Button>
@@ -466,7 +525,7 @@ export function EpisodeRow({
             size="sm"
             disabled
             icon={<Clock aria-hidden="true" className="size-4 shrink-0" />}
-            className="shrink-0 whitespace-nowrap"
+            className="flex-1 whitespace-nowrap sm:flex-none sm:shrink-0"
           >
             Queued
           </Button>
@@ -479,7 +538,7 @@ export function EpisodeRow({
             onClick={handleResume}
             aria-label={`Resume download of ${episodeAriaLabel}`}
             icon={<Play aria-hidden="true" className="size-4 shrink-0" />}
-            className="shrink-0 whitespace-nowrap"
+            className="flex-1 whitespace-nowrap sm:flex-none sm:shrink-0"
           >
             Resume
           </Button>
@@ -492,7 +551,7 @@ export function EpisodeRow({
             onClick={handleRetry}
             aria-label={`Retry download of ${episodeAriaLabel}`}
             icon={<RotateCcw aria-hidden="true" className="size-4 shrink-0" />}
-            className="shrink-0 whitespace-nowrap"
+            className="flex-1 whitespace-nowrap sm:flex-none sm:shrink-0"
           >
             Retry
           </Button>
@@ -528,7 +587,7 @@ export function EpisodeRow({
               }
               onClick={handlePlay}
               aria-label={`Play ${episodeAriaLabel} in your player`}
-              className="shrink-0 whitespace-nowrap"
+              className="order-first flex-1 whitespace-nowrap sm:order-none sm:flex-none sm:shrink-0"
             >
               {playEpisode.isPending ? "Starting…" : "Play"}
             </Button>
@@ -639,7 +698,7 @@ export function EpisodeRow({
             icon={
               <Download aria-hidden="true" className="size-4 shrink-0 animate-pulse" />
             }
-            className="shrink-0 whitespace-nowrap"
+            className="flex-1 whitespace-nowrap sm:flex-none sm:shrink-0"
           >
             {episode.status === "downloading" ? "Downloading" : "Queued"}
           </Button>
@@ -649,7 +708,7 @@ export function EpisodeRow({
             episodeIds={[episode.id]}
             onError={onActionError}
             compact
-            className="w-full shrink-0 justify-center"
+            className="flex-1 justify-center sm:flex-none sm:shrink-0 sm:justify-start"
           />
         ) : null}
       </div>

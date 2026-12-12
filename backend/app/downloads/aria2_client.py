@@ -146,7 +146,9 @@ class Aria2Client:
         self._proc = await self._spawn(self.argv)
         import httpx  # lazy: see TYPE_CHECKING note above
 
-        self._http = httpx.AsyncClient(transport=self._transport) if self._transport else httpx.AsyncClient()
+        # Explicit 5s request timeout (httpx's implicit default made
+        # explicit): bounds every RPC, including the startup probe.
+        self._http = httpx.AsyncClient(transport=self._transport, timeout=5.0) if self._transport else httpx.AsyncClient(timeout=5.0)
         try:
             await self._wait_until_ready()
         except Exception:

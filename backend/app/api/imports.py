@@ -140,11 +140,57 @@ def _file_url_filename(episode: Episode) -> str:
     return ""
 
 
+def _movie_suggestions(session: Session, path: Path) -> list[ImportSuggestionOut]:
+    """Suggestions for files with no SxxExx tag: library MOVIE titles scored
+    by title-token containment in the filename/parent tokens
+    (``|intersection| / |title tokens|``, +0.1 when the title's year token
+    appears in the file tokens). Top 3 with score >= 0.5; the stored int
+    ``score`` is the capped fraction as a percentage (0-100)."""
+    file_tokens = tokens_of(f"{path.name} {path.parent}")
+    movies = session.query(Title).filter_by(kind=TitleKind.MOVIE).all()
+    scored: list[tuple[float, str, int, ImportSuggestionOut]] = []
+    for title in movies:
+        title_tokens = tokens_of(title.name)
+        if not title_tokens:
+            continue
+        fraction = len(title_tokens & file_tokens) / len(title_tokens)
+        if title.year is not None and str(title.year) in file_tokens:
+            fraction += 0.1
+        if fraction < 0.5:
+            continue
+        episode = (
+            session.query(Episode)
+            .filter_by(title_id=title.id)
+            .order_by(Episode.id)
+            .first()
+        )
+        if episode is None:
+            continue
+        scored.append(
+            (
+                -fraction,
+                title.name.lower(),
+                episode.id or 0,
+                ImportSuggestionOut(
+                    episode_id=episode.id,
+                    title_id=title.id,
+                    title_name=title.name,
+                    season_number=episode.season_number,
+                    number=episode.number,
+                    file_url_filename=_file_url_filename(episode),
+                    score=int(round(min(fraction, 1.0) * 100)),
+                ),
+            )
+        )
+    scored.sort(key=lambda item: item[:3])
+    return [item[3] for item in scored[:3]]
+
+
 def _suggestions(
     session: Session, path: Path, parsed: tuple[int, int] | None
 ) -> list[ImportSuggestionOut]:
     if parsed is None:
-        return []
+        return _movie_suggestions(session, path)
     season, episode_number = parsed
     episodes = (
         session.query(Episode)

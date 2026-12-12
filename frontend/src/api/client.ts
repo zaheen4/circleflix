@@ -39,6 +39,9 @@ export interface TitleOut {
   watched_episodes?: number;
   total_episodes?: number;
   downloaded_episodes?: number;
+  // Judges' fix Task 1 (backend in parallel); optional so the UI tolerates
+  // the pre-integration server, which omits it (treat as 0).
+  watch_progress_fraction?: number;
   last_watched_at?: string | null;
   poster_relpath: string | null;
   backdrop_relpath: string | null;

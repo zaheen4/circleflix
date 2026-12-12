@@ -24,6 +24,9 @@ def client(tmp_path):
     settings = Settings(
         db_path=tmp_path / "test.db",
         library_path=tmp_path / "library",
+        # Hermetic: never resolve the developer .env TMDB key in tests
+        # (TMDB-touching tests pass an explicit key + MockTransport).
+        tmdb_api_key=None,
     )
     init_db(settings)
 

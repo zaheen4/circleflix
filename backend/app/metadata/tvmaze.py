@@ -161,6 +161,9 @@ def _candidate_from_show(show) -> MetadataCandidate | None:
         return None
     poster_url = _image_url_from(show)
     summary = show.get("summary")
+    externals = show.get("externals") if isinstance(show.get("externals"), dict) else {}
+    imdb_raw = externals.get("imdb")
+    imdb_id = str(imdb_raw).strip() or None if imdb_raw else None
     return MetadataCandidate(
         external_source="tvmaze",
         external_id=external_id,
@@ -171,6 +174,7 @@ def _candidate_from_show(show) -> MetadataCandidate | None:
         backdrop_url=None,
         genres=_genres_from_show(show),
         rating=_rating_from_show(show),
+        imdb_id=imdb_id,
     )
 
 

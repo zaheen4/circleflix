@@ -132,9 +132,51 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # and aria2c itself is lazily spawned on the first job (the app boots
     # fine when aria2c is not installed).
     app.state.download_worker = DownloadWorker(resolved)
+
+    def _playback_episode_watched(episode_id: int) -> None:
+        """Keep-next hook for playback finalization: when a tracked
+        session marks an episode watched (>=92%), best-effort enqueue
+        the next episode via the shared auto-next service. The worker
+        is looked up on app.state at call time (same convention as
+        lifespan) so a swapped-in worker is honored. Never raises —
+        PlaybackService also guards the callback, this is belt-and-
+        braces for direct callers."""
+        try:
+            from app.db import get_session_factory
+            from app.downloads.auto_next import maybe_enqueue_next_episode
+
+            worker = app.state.download_worker
+            hook_session = get_session_factory(resolved)()
+            try:
+                episode = hook_session.get(models.Episode, episode_id)
+                title = (
+                    hook_session.get(models.Title, episode.title_id)
+                    if episode is not None
+                    else None
+                )
+                new_job_id = (
+                    maybe_enqueue_next_episode(
+                        hook_session, title, worker=worker, settings=resolved
+                    )
+                    if title is not None
+                    else None
+                )
+            finally:
+                hook_session.close()
+            if new_job_id is not None:
+                worker.schedule_job_ids_sync([new_job_id])
+        except Exception:  # noqa: BLE001 - keep-next is best-effort
+            logger.warning(
+                "playback keep-next enqueue failed for episode %s",
+                episode_id,
+                exc_info=True,
+            )
+
     # Constructed but not started here: playback sessions are spawned
     # per-request by the playback routes; shutdown happens in lifespan.
-    app.state.playback = PlaybackService(resolved)
+    app.state.playback = PlaybackService(
+        resolved, on_episode_watched=_playback_episode_watched
+    )
 
     @app.middleware("http")
     async def validate_mutating_origin(request: Request, call_next):

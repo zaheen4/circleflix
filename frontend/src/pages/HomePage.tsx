@@ -11,6 +11,7 @@ import {
 } from "../api/client";
 import {
   playSuccessMessage,
+  resumeSuccessMessage,
   useHome,
   useLibraryStats,
   usePauseJob,
@@ -25,6 +26,7 @@ import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { PosterArtwork, PosterCard } from "../components/PosterCard";
+import { ProgressBar } from "../components/ProgressBar";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { Skeleton } from "../components/Skeleton";
 import { useToast } from "../components/Toast";
@@ -35,6 +37,7 @@ import {
   formatBytes,
   formatResumeAt,
   formatSpeed,
+  posterUrl,
 } from "../lib/format";
 
 type KindFilter = "all" | TitleKind;
@@ -158,7 +161,8 @@ function useEpisodeDownloadJob(entry: ContinueWatchingOut) {
   const handleResume = () => {
     if (!dlJob) return;
     resumeJob.mutate(dlJob.id, {
-      onSuccess: () => toast.success(`Resumed download of ${entry.title.name}`),
+      onSuccess: (result) =>
+        toast.success(resumeSuccessMessage(result, entry.title.name)),
       onError: handleControlError,
     });
   };
@@ -208,6 +212,9 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
     ? `${code} · ${episodeDisplayName(ep)}`
     : episodeDisplayName(ep);
   const cover = backdropUrl(entry.title);
+  // No backdrop: blurred poster fill as the ground (never the crisp poster
+  // as a cover). backdropUrl is null unless backdrop_relpath is set.
+  const poster = cover ? null : posterUrl(entry.title);
   // Additive Task 2 payload fields; absent on the pre-integration server.
   const fraction = entry.progress_fraction ?? null;
   const clampedFraction =
@@ -224,14 +231,21 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
   return (
     <div className="group relative overflow-hidden rounded-xl border border-border bg-surface">
       {cover ? (
-        <>
-          <img
-            src={cover}
-            alt=""
-            className="absolute inset-0 h-full w-full object-cover"
-          />
-          <div className="absolute inset-0 bg-black/55" aria-hidden="true" />
-        </>
+        <img
+          src={cover}
+          alt=""
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      ) : poster ? (
+        <img
+          src={poster}
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 h-full w-full scale-110 object-cover blur-xl brightness-[.35]"
+        />
+      ) : null}
+      {cover || poster ? (
+        <div className="absolute inset-0 bg-black/55" aria-hidden="true" />
       ) : null}
       <Link
         to={href}
@@ -239,7 +253,7 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
         className="absolute inset-0 z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
       />
       <div className="pointer-events-none relative z-20 flex items-center gap-5 p-5 sm:p-6">
-        <div className="hidden w-28 shrink-0 overflow-hidden rounded-md sm:block lg:w-32">
+        <div className="w-20 shrink-0 overflow-hidden rounded-md sm:w-28 lg:w-32">
           <div className="aspect-[2/3] w-full">
             <PosterArtwork title={entry.title} className="h-full w-full" />
           </div>
@@ -257,43 +271,17 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
             <p className="truncate text-xs text-text/80">{statusLine}</p>
           ) : null}
           {dlJob ? (
-            <div
-              role="progressbar"
-              aria-label={`Download progress for ${entry.title.name}`}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={dlPct ?? undefined}
-              aria-valuetext={
-                dlPct != null ? `${dlPct}% downloaded` : "Download in progress"
-              }
-              className="h-1.5 w-full max-w-md overflow-hidden rounded-full bg-surface2"
-            >
-              <div
-                className={
-                  dlPct != null
-                    ? "h-full rounded-full bg-accent"
-                    : dlJob.status === "paused"
-                      ? "h-full w-full rounded-full bg-accent/40"
-                      : "h-full w-full animate-pulse rounded-full bg-accent opacity-60 motion-reduce:animate-none"
-                }
-                style={dlPct != null ? { width: `${dlPct}%` } : undefined}
-              />
-            </div>
+            <ProgressBar
+              percent={dlPct}
+              label={`Download progress for ${entry.title.name}`}
+              className="h-1.5 w-full max-w-md"
+            />
           ) : clampedFraction != null ? (
-            <div
-              role="progressbar"
-              aria-label={`Watched progress for ${entry.title.name}`}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(clampedFraction * 100)}
-              aria-valuetext={`${Math.round(clampedFraction * 100)}% watched`}
-              className="h-1.5 w-full max-w-md overflow-hidden rounded-full bg-surface2"
-            >
-              <div
-                className="h-full rounded-full bg-accent"
-                style={{ width: `${clampedFraction * 100}%` }}
-              />
-            </div>
+            <ProgressBar
+              percent={clampedFraction * 100}
+              label={`Watched progress for ${entry.title.name}`}
+              className="h-1.5 w-full max-w-md"
+            />
           ) : null}
           {playError ? (
             <p role="alert" className="truncate text-xs text-danger" title={playError}>
@@ -413,28 +401,11 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
         </p>
         <p className="truncate text-xs text-muted">{dlJob ? dlStatus : statusLine}</p>
         {dlJob ? (
-          <div
-            role="progressbar"
-            aria-label={`Download progress for ${entry.title.name}`}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={dlPct ?? undefined}
-            aria-valuetext={
-              dlPct != null ? `${dlPct}% downloaded` : "Download in progress"
-            }
-            className="h-1 w-full overflow-hidden rounded-full bg-surface2"
-          >
-            <div
-              className={
-                dlPct != null
-                  ? "h-full rounded-full bg-accent"
-                  : dlJob.status === "paused"
-                    ? "h-full w-full rounded-full bg-accent/40"
-                    : "h-full w-full animate-pulse rounded-full bg-accent opacity-60 motion-reduce:animate-none"
-              }
-              style={dlPct != null ? { width: `${dlPct}%` } : undefined}
-            />
-          </div>
+          <ProgressBar
+            percent={dlPct}
+            label={`Download progress for ${entry.title.name}`}
+            className="h-1"
+          />
         ) : null}
         {playError ? (
           <p role="alert" className="truncate text-xs text-danger" title={playError}>
@@ -623,6 +594,14 @@ export function HomePage() {
   }
 
   const homeData = home.data;
+  const diskPct =
+    stats.data && stats.data.total_bytes > 0
+      ? Math.max(
+          0,
+          Math.min(100, (stats.data.library_bytes / stats.data.total_bytes) * 100),
+        )
+      : 0;
+  const diskPctLabel = diskPct < 10 ? diskPct.toFixed(1) : String(Math.round(diskPct));
 
   return (
     <section className="space-y-10">
@@ -658,8 +637,8 @@ export function HomePage() {
             <p className="text-xs text-muted">
               {stats.data.title_count}{" "}
               {stats.data.title_count === 1 ? "title" : "titles"} ·{" "}
-              {formatBytes(stats.data.library_bytes)} in library ·{" "}
-              {formatBytes(stats.data.free_bytes)} free
+              {formatBytes(stats.data.library_bytes)} in library · {diskPctLabel}% of
+              disk · {formatBytes(stats.data.free_bytes)} free
             </p>
             <div
               aria-hidden="true"
@@ -667,20 +646,7 @@ export function HomePage() {
             >
               <div
                 className="h-full rounded-full bg-accent"
-                style={{
-                  width: `${(() => {
-                    const denom =
-                      stats.data.total_bytes -
-                      stats.data.free_bytes +
-                      stats.data.library_bytes;
-                    return denom > 0
-                      ? Math.min(
-                          100,
-                          (stats.data.library_bytes / denom) * 100,
-                        )
-                      : 0;
-                  })()}%`,
-                }}
+                style={{ width: `${diskPct}%` }}
               />
             </div>
           </div>
@@ -696,12 +662,18 @@ export function HomePage() {
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search titles..."
-              aria-label="Search titles"
+              placeholder="Filter library"
+              aria-label="Filter library"
               className="min-h-11 w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
             />
           </div>
 
+          <span
+            aria-hidden="true"
+            className="text-[11px] tracking-wide text-muted uppercase"
+          >
+            Show
+          </span>
           <SegmentedControl
             options={LIBRARY_FILTER_OPTIONS}
             value={libraryFilter}
@@ -726,6 +698,12 @@ export function HomePage() {
             </select>
           </label>
 
+          <span
+            aria-hidden="true"
+            className="text-[11px] tracking-wide text-muted uppercase"
+          >
+            Type
+          </span>
           <SegmentedControl
             options={KIND_OPTIONS}
             value={kindFilter}

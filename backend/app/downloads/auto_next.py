@@ -1,12 +1,24 @@
 """Keep-next-episode-ready automation (buffer fixed at 1 in v1).
 
-When a title's ``auto_download_next`` toggle is on, the first unwatched
-episode that is not already downloaded and has no queued/active/paused/
-complete job is enqueued automatically. Movies use the same uniform
-first-unwatched logic (the movie itself is the next item). Enqueue
-always goes through ``worker.create_download_job`` — the SAME creation
-path as POST /api/downloads — so dest layout, status transitions and
-SSE snapshots stay identical. Battery parking and queue_paused still
+When a title's ``auto_download_next`` toggle is on, the candidate is
+the FIRST unwatched episode overall (in (season, number) order with
+season NULL treated as 1). The buffer is satisfied by that candidate,
+not by later episodes:
+
+- candidate already downloaded (episode status ``downloaded`` or a
+  complete job exists) -> noop: the next unwatched episode is ready,
+  do NOT look further (looking further cascaded: a completed buffer
+  download made the completion hook enqueue the following episode,
+  and so on through the whole season);
+- candidate has a queued/active/paused job (or a queued/downloading
+  episode status) -> noop: already in flight, do NOT look further;
+- otherwise the candidate is enqueued automatically.
+
+Movies use the same uniform first-unwatched logic (the movie itself
+is the candidate; downloaded -> noop). Enqueue always goes through
+``worker.create_download_job`` — the SAME creation path as
+POST /api/downloads — so dest layout, status transitions and SSE
+snapshots stay identical. Battery parking and queue_paused still
 apply at start time (the job is enqueued regardless); the known-size
 storage guardrail is checked up front and silently skips (manual paths
 still surface their 409s).
@@ -36,7 +48,9 @@ _BLOCKING_JOB_STATUSES = (
     DownloadJobStatus.PAUSED,
     DownloadJobStatus.COMPLETE,
 )
-_SKIP_EPISODE_STATUSES = {"downloaded", "queued", "downloading"}
+# Episode statuses that mirror an in-flight job even if no job row is
+# visible: the candidate is already on its way, so this is a noop too.
+_IN_FLIGHT_EPISODE_STATUSES = {"queued", "downloading"}
 
 
 def _status_value(obj) -> str:
@@ -55,11 +69,14 @@ def _next_episode_sort_key(episode: Episode):
 
 
 def find_next_episode(session: Session, title) -> Episode | None:
-    """First unwatched episode lacking a downloaded status and any
-    queued/active/paused/complete job, in (season, number) order with
-    season NULL treated as 1. Episodes with nothing downloadable known
-    (no file_url and no filename) are skipped, mirroring POST
-    /api/downloads eligibility."""
+    """Candidate episode: the first unwatched episode overall, in
+    (season, number) order with season NULL treated as 1. The
+    candidate is returned regardless of downloaded status or jobs —
+    ``maybe_enqueue_next_episode`` treats a downloaded or in-flight
+    candidate as buffer-satisfied and never looks past it. Episodes
+    with nothing downloadable known (no file_url and no filename) are
+    still skipped, mirroring POST /api/downloads eligibility (an empty
+    job could never be created for them)."""
     episodes = (
         session.query(Episode)
         .filter_by(title_id=title.id)
@@ -67,19 +84,7 @@ def find_next_episode(session: Session, title) -> Episode | None:
         .all()
     )
     for episode in sorted(episodes, key=_next_episode_sort_key):
-        if _status_value(episode.status) in _SKIP_EPISODE_STATUSES:
-            continue
         if not episode.file_url and not episode.filename:
-            continue
-        blocking = (
-            session.query(DownloadJob.id)
-            .filter(
-                DownloadJob.episode_id == episode.id,
-                DownloadJob.status.in_(_BLOCKING_JOB_STATUSES),
-            )
-            .first()
-        )
-        if blocking is not None:
             continue
         return episode
     return None
@@ -97,6 +102,26 @@ def maybe_enqueue_next_episode(session: Session, title, worker=None, settings=No
         return None
     episode = find_next_episode(session, title)
     if episode is None:
+        return None
+    # Buffer=1 barrier: the candidate is the first unwatched episode.
+    # If it is already downloaded, the buffer is satisfied — never
+    # look further (that cascade downloaded the whole season). If it
+    # is already queued/active/paused, it is in flight — also noop.
+    if _status_value(episode.status) == "downloaded":
+        return None
+    if _status_value(episode.status) in _IN_FLIGHT_EPISODE_STATUSES:
+        return None
+    blocking = (
+        session.query(DownloadJob.id)
+        .filter(
+            DownloadJob.episode_id == episode.id,
+            DownloadJob.status.in_(_BLOCKING_JOB_STATUSES),
+        )
+        .first()
+    )
+    if blocking is not None:
+        # A complete job (buffer satisfied) or a queued/active/paused
+        # job (in flight) for the candidate: noop, do not look further.
         return None
     if episode.size_bytes is not None:
         try:

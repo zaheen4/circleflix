@@ -48,6 +48,22 @@ cd frontend && npm install && npm run build && cd ..
 ./run.sh            # http://localhost:18765
 ```
 
+On this machine the server normally runs as a systemd **user**
+service (`~/.config/systemd/user/circleflix.service`, linger enabled
+so it starts at boot before login):
+
+```sh
+systemctl --user status circleflix      # state + recent log lines
+systemctl --user restart circleflix     # restart (queue state preserved)
+systemctl --user stop circleflix        # stop (then ./run.sh works again)
+journalctl --user -u circleflix -f      # live logs
+```
+
+While the service is running, a manual `./run.sh` fails fast on the
+busy port by design — stop the service first if you want the manual
+process. Idle cost under the service measures the same ~0.1–0.2% CPU
+as the manual launch.
+
 `./run.sh` binds per Settings (shell env + project `.env`), default
 `127.0.0.1:18765`, port **18765**. Copy `.env.example` to `.env` to
 override port/library/limits/TMDB key; all settings use `CIRCLEFLIX_*`
@@ -203,7 +219,8 @@ steering, not babysitting:
 - **Keep next episode ready:** the per-title *Auto-download next
   episode* switch (title page) keeps one unwatched episode buffered:
   marking an episode watched, finishing a download, or flipping the
-  switch on automatically queues the next unwatched episode —
+  switch on automatically queues the next unwatched episode (also
+  after tracked playback marks an episode watched) —
   respecting the space guardrail, battery pause, and your limits.
   Off by default; movies count as their own single episode.
 

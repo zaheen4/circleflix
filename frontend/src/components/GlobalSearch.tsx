@@ -273,7 +273,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
           className="min-h-11 w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
         />
         {desktopOpen ? (
-          <div aria-label="Search results" className="absolute top-full right-0 z-50 mt-2 w-[min(26rem,calc(100vw-2rem))]">
+          <div aria-label="Search results" className="absolute top-full left-0 z-50 mt-2 w-full">
             <div className={panelClass}>{results}</div>
           </div>
         ) : null}

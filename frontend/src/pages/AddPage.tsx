@@ -56,16 +56,42 @@ function ThumbImage({ post }: { post: PostSummaryOut }) {
         src={`/api/sources/thumb?file=${encodeURIComponent(post.image_filename)}`}
         alt=""
         width={48}
-        height={48}
+        height={72}
         loading="lazy"
         onError={() => setThumbError(true)}
-        className="h-12 w-12 shrink-0 rounded-md object-cover"
+        className="aspect-[2/3] h-18 w-12 shrink-0 rounded-md object-cover"
       />
     );
   }
   return (
-    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-surface2 text-muted">
+    <span className="flex aspect-[2/3] h-18 w-12 shrink-0 items-center justify-center rounded-md bg-surface2 text-muted">
       <ImageIcon aria-hidden="true" className="size-5" />
+    </span>
+  );
+}
+
+function QualityRadio({
+  name,
+  checked,
+  onChange,
+}: {
+  name: string;
+  checked: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
+      <input
+        type="radio"
+        name={name}
+        checked={checked}
+        onChange={onChange}
+        className="peer size-4 cursor-pointer appearance-none rounded-full border border-muted bg-transparent checked:border-accent checked:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      />
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute size-1.5 rounded-full bg-bg opacity-0 peer-checked:opacity-100"
+      />
     </span>
   );
 }
@@ -452,7 +478,7 @@ export function AddPage() {
             type="url"
             value={url}
             onChange={(event) => setUrl(event.target.value)}
-            placeholder="https://ftp6.circleftp.net/FILE/..."
+            placeholder="https://…/FILE/…"
             required
             className="w-full rounded-md border border-border bg-surface px-3 py-2.5 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
           />
@@ -599,16 +625,15 @@ export function AddPage() {
             <legend className="text-sm font-medium text-text">Quality</legend>
             <div className="space-y-2">
               <label className="flex cursor-pointer items-center gap-3 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text">
-                <input
-                  type="radio"
+                <QualityRadio
                   name="quality"
                   checked={qualityIndex === -1}
                   onChange={() => setQualityIndex(-1)}
-                  className="size-4 accent-accent"
                 />
                 <span className="flex-1">Any quality (best available per episode)</span>
                 <span className="text-xs text-muted">
-                  {preview.episode_count} files
+                  {preview.episode_count}{" "}
+                  {preview.episode_count === 1 ? "file" : "files"}
                 </span>
               </label>
               {preview.qualities.map((quality, index) => (
@@ -616,12 +641,10 @@ export function AddPage() {
                   key={`${quality.quality ?? "unknown"}-${index}`}
                   className="flex cursor-pointer items-center gap-3 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text"
                 >
-                  <input
-                    type="radio"
+                  <QualityRadio
                     name="quality"
                     checked={qualityIndex === index}
                     onChange={() => setQualityIndex(index)}
-                    className="size-4 accent-accent"
                   />
                   <span className="flex-1">
                     {quality.quality ?? "Unknown quality"}
@@ -873,16 +896,15 @@ export function AddPage() {
                     <legend className="text-sm font-medium text-text">Quality</legend>
                     <div className="space-y-2">
                       <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text">
-                        <input
-                          type="radio"
+                        <QualityRadio
                           name="search-quality"
                           checked={qualityIndex === -1}
                           onChange={() => setQualityIndex(-1)}
-                          className="size-4 shrink-0 accent-accent"
                         />
                         <span className="flex-1">Any quality (best available per episode)</span>
                         <span className="text-xs text-muted">
-                          {preview.episode_count} files
+                          {preview.episode_count}{" "}
+                          {preview.episode_count === 1 ? "file" : "files"}
                         </span>
                       </label>
                       {preview.qualities.map((quality, index) => (
@@ -890,12 +912,10 @@ export function AddPage() {
                           key={`${quality.quality ?? "unknown"}-${index}`}
                           className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text"
                         >
-                          <input
-                            type="radio"
+                          <QualityRadio
                             name="search-quality"
                             checked={qualityIndex === index}
                             onChange={() => setQualityIndex(index)}
-                            className="size-4 shrink-0 accent-accent"
                           />
                           <span className="flex-1">
                             {quality.quality ?? "Unknown quality"}

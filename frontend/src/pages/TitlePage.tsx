@@ -1,14 +1,17 @@
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   Eye,
   Film,
   Gauge,
   ImageDown,
   ListVideo,
+  MoreHorizontal,
   Pause,
   Play,
   Search,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -26,9 +29,11 @@ import {
 import {
   playlistPlaySuccessMessage,
   playSuccessMessage,
+  resumeSuccessMessage,
   titleQueryKey,
   useDeleteTitle,
   useEnrichTitle,
+  useLibraryStats,
   usePauseJob,
   usePlaybackActive,
   usePlayEpisode,
@@ -539,7 +544,8 @@ function UpNextCard({
   const handleResume = () => {
     if (!dlJob) return;
     resumeJob.mutate(dlJob.id, {
-      onSuccess: () => toast.success(`Resumed download of ${episodeAriaLabel}`),
+      onSuccess: (result) =>
+        toast.success(resumeSuccessMessage(result, episodeAriaLabel)),
       onError: handleJobControlError,
     });
   };
@@ -675,8 +681,45 @@ export function TitlePage() {
   const setAutoDownloadNext = useSetAutoDownloadNext();
   const posterFallback = usePosterFallback();
   const enrichTitle = useEnrichTitle();
+  const statsQuery = useLibraryStats();
   const queryClient = useQueryClient();
   const toast = useToast();
+
+  // Overflow ("More actions") menu for secondary title actions.
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
+  const actionsMenuRef = useRef<HTMLDivElement>(null);
+  const actionsMenuTriggerId = `title-actions-trigger-${titleId ?? "none"}`;
+
+  useEffect(() => {
+    setActionsMenuOpen(false);
+  }, [titleId]);
+
+  useEffect(() => {
+    if (!actionsMenuOpen) return;
+    const focusTrigger = () =>
+      document.getElementById(actionsMenuTriggerId)?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setActionsMenuOpen(false);
+        focusTrigger();
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        actionsMenuRef.current &&
+        !actionsMenuRef.current.contains(event.target as Node)
+      ) {
+        setActionsMenuOpen(false);
+        focusTrigger();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [actionsMenuOpen, actionsMenuTriggerId]);
 
   const requestedSeason = searchParams.get("season");
   const requestedEpisode = searchParams.get("episode");
@@ -827,6 +870,7 @@ export function TitlePage() {
   const seasonSize = summarizeSizes(seasonDownloadable.map((e) => e.size_bytes));
   const missingSize = summarizeSizes(allDownloadable.map((e) => e.size_bytes));
   const backdrop = backdropUrl(data);
+  const heroPoster = posterUrl(data);
   const needsMatch = data.tvmaze_id == null && data.tmdb_id == null;
   const sourceLine = [
     ...new Set(
@@ -843,6 +887,69 @@ export function TitlePage() {
   const missingButtonLabel = `Download missing · ${allDownloadable.length} ${
     allDownloadable.length === 1 ? "ep" : "eps"
   } · ${missingSize.label}`;
+
+  // Movie hero facts: runtime + size of the movie episode when known,
+  // instead of episode/season counts.
+  const movieRuntimeLabel =
+    data.kind === "movie"
+      ? formatRuntime(
+          matchedEpisodes.find((e) => e.runtime_seconds != null)
+            ?.runtime_seconds,
+        )
+      : null;
+  const movieSizeSummary = summarizeSizes(
+    matchedEpisodes.map((e) => e.size_bytes),
+  );
+  const movieFactsLine = [
+    movieRuntimeLabel,
+    data.kind === "movie" && movieSizeSummary.knownCount > 0
+      ? formatBytes(movieSizeSummary.knownBytes)
+      : null,
+  ]
+    .filter((part): part is string => Boolean(part))
+    .join(" · ");
+  const heroMetaLine = [
+    data.kind === "tv"
+      ? `${matchedEpisodes.length} ${matchedEpisodes.length === 1 ? "episode" : "episodes"} · ${seasonCount} ${seasonCount === 1 ? "season" : "seasons"}`
+      : movieFactsLine || null,
+    unmatchedEpisodes.length > 0
+      ? `${unmatchedEpisodes.length} unmatched`
+      : null,
+  ]
+    .filter((part): part is string => Boolean(part))
+    .join(" · ");
+
+  // Hero fact chips: deduped (case-insensitive) genres, original casing.
+  const heroGenres: string[] = [];
+  const seenGenreKeys = new Set<string>();
+  for (const genre of data.genres ?? []) {
+    const trimmed = genre.trim();
+    const key = trimmed.toLowerCase();
+    if (!trimmed || seenGenreKeys.has(key)) continue;
+    seenGenreKeys.add(key);
+    heroGenres.push(trimmed);
+  }
+
+  // Space preflight: largest known single-action total vs. free bytes.
+  // Advisory only — the buttons stay clickable and the server guardrail
+  // remains the final check.
+  const freeBytes = statsQuery.data?.free_bytes ?? null;
+  const preflightTotals = [
+    seasonDownloadable.length > 0 && seasonSize.knownCount > 0
+      ? seasonSize.knownBytes
+      : null,
+    data.kind !== "movie" &&
+    allDownloadable.length > 0 &&
+    missingSize.knownCount > 0
+      ? missingSize.knownBytes
+      : null,
+  ].filter((n): n is number => n != null);
+  const preflightNeedsBytes =
+    preflightTotals.length > 0 ? Math.max(...preflightTotals) : null;
+  const showSpaceWarning =
+    freeBytes != null &&
+    preflightNeedsBytes != null &&
+    preflightNeedsBytes > freeBytes;
 
   // Up Next: first unwatched by season/episode, preferring a downloaded one.
   const sortedMatched = [...matchedEpisodes].sort((a, b) => {
@@ -895,6 +1002,8 @@ export function TitlePage() {
       : episodeDisplayName(playlistStartEpisode)
     : "";
   const autoDownloadNext = data.auto_download_next ?? false;
+  const menuItemClass =
+    "flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
 
   const currentGenres = new Set(
     (data.genres ?? [])
@@ -934,6 +1043,14 @@ export function TitlePage() {
   const allSeasonWatched =
     seasonEpisodes.length > 0 &&
     seasonEpisodes.every((episode) => episode.watched_at != null);
+  const markWatchedLabel =
+    data.kind === "movie"
+      ? allSeasonWatched
+        ? "Mark unwatched"
+        : "Mark watched"
+      : allSeasonWatched
+        ? `Mark season ${activeSeason} unwatched`
+        : `Mark season ${activeSeason} watched`;
 
   const markSeasonWatched = () => {
     setActionError(null);
@@ -1026,7 +1143,7 @@ export function TitlePage() {
       {
         onSuccess: () =>
           toast.success(
-            next ? "We'll keep the next episode ready" : "Auto-download off",
+            next ? "Auto-download next episode is on" : "Auto-download off",
           ),
         onError: (err) =>
           toast.error(
@@ -1053,9 +1170,19 @@ export function TitlePage() {
             />
             <div className="absolute inset-0 bg-bg/70 sm:bg-bg/60" aria-hidden="true" />
           </>
+        ) : heroPoster ? (
+          <>
+            <img
+              src={heroPoster}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 h-full w-full scale-110 object-cover blur-xl brightness-[.35]"
+            />
+            <div className="absolute inset-0 bg-black/55" aria-hidden="true" />
+          </>
         ) : null}
         <div className="relative flex gap-5 p-5 sm:p-6">
-          <div className="hidden w-32 shrink-0 overflow-hidden rounded-md sm:block lg:w-36">
+          <div className="w-16 shrink-0 overflow-hidden rounded-md sm:w-32 lg:w-36">
             <div className="aspect-[2/3] w-full">
               <PosterArtwork title={data} className="h-full w-full" />
             </div>
@@ -1071,14 +1198,35 @@ export function TitlePage() {
             {data.synopsis ? (
               <p className="max-w-2xl text-sm text-text/90">{data.synopsis}</p>
             ) : null}
-            <p className="text-sm text-muted">
-              {data.kind === "tv"
-                ? `${matchedEpisodes.length} ${matchedEpisodes.length === 1 ? "episode" : "episodes"} · ${seasonCount} ${seasonCount === 1 ? "season" : "seasons"}`
-                : ""}
-              {unmatchedEpisodes.length > 0
-                ? `${data.kind === "tv" ? " · " : ""}${unmatchedEpisodes.length} unmatched`
-                : ""}
-            </p>
+            {heroMetaLine ? (
+              <p className="text-sm text-muted">{heroMetaLine}</p>
+            ) : null}
+            {data.rating != null || heroGenres.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {data.rating != null ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface2 px-2 py-0.5 text-xs font-medium text-text">
+                    <Star
+                      aria-hidden="true"
+                      className="size-3.5 fill-accent text-accent"
+                    />
+                    {data.rating.toFixed(1)}
+                  </span>
+                ) : null}
+                {heroGenres.slice(0, 3).map((genre) => (
+                  <span
+                    key={genre}
+                    className="inline-flex items-center rounded-full border border-border bg-surface2 px-2 py-0.5 text-xs text-muted"
+                  >
+                    {genre}
+                  </span>
+                ))}
+                {heroGenres.length > 3 ? (
+                  <span className="inline-flex items-center rounded-full border border-border bg-surface2 px-2 py-0.5 text-xs text-muted">
+                    +{heroGenres.length - 3}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
             {sourceLine ? (
               <p className="truncate text-xs text-muted" title={sourceLine}>
                 {sourceLine}
@@ -1107,78 +1255,132 @@ export function TitlePage() {
               {playEpisode.isPending ? "Starting…" : playNextLabel}
             </Button>
           ) : null}
-          <DownloadButton
-            label={seasonButtonLabel}
-            episodeIds={seasonDownloadable.map((e) => e.id)}
-            disabled={seasonDownloadable.length === 0}
-            className="w-full justify-center sm:w-auto"
-            variant={playNextEpisode ? "secondary" : "primary"}
-            onError={(detail) => {
-              setActionMessage(null);
-              setActionError(detail);
-            }}
-            onSuccess={handleDownloadSuccess}
-          />
-          <DownloadButton
-            label={missingButtonLabel}
-            episodeIds={allDownloadable.map((e) => e.id)}
-            disabled={allDownloadable.length === 0}
-            className="w-full justify-center sm:w-auto"
-            onError={(detail) => {
-              setActionMessage(null);
-              setActionError(detail);
-            }}
-            onSuccess={handleDownloadSuccess}
-          />
-          {seasonDownloadedSorted.length > 0 ? (
-            <Button
-              variant="secondary"
-              loading={playPlaylist.isPending}
-              onClick={handlePlaySeason}
-              icon={<ListVideo aria-hidden="true" className="size-4 shrink-0" />}
-              aria-label={
-                playlistStartLabel
-                  ? `Play season starting at ${playlistStartLabel}`
-                  : "Play season"
-              }
+          {seasonDownloadable.length === 0 ? (
+            <p className="flex min-h-11 items-center gap-1.5 text-sm text-muted">
+              <Check aria-hidden="true" className="size-4 shrink-0" />
+              {data.kind === "movie"
+                ? "Downloaded"
+                : `Season ${activeSeason} downloaded`}
+            </p>
+          ) : (
+            <DownloadButton
+              label={seasonButtonLabel}
+              episodeIds={seasonDownloadable.map((e) => e.id)}
               className="w-full justify-center sm:w-auto"
-            >
-              {playPlaylist.isPending ? "Starting…" : "Play season"}
-            </Button>
+              variant={playNextEpisode ? "secondary" : "primary"}
+              onError={(detail) => {
+                setActionMessage(null);
+                setActionError(detail);
+              }}
+              onSuccess={handleDownloadSuccess}
+            />
+          )}
+          {data.kind !== "movie" && allDownloadable.length > 0 ? (
+            <DownloadButton
+              label={missingButtonLabel}
+              episodeIds={allDownloadable.map((e) => e.id)}
+              className="w-full justify-center sm:w-auto"
+              onError={(detail) => {
+                setActionMessage(null);
+                setActionError(detail);
+              }}
+              onSuccess={handleDownloadSuccess}
+            />
           ) : null}
-          <Button
-            variant="secondary"
-            loading={setSeasonWatched.isPending}
-            disabled={seasonEpisodes.length === 0}
-            onClick={() => markSeasonWatched()}
-            icon={<Check aria-hidden="true" className="size-4 shrink-0" />}
-            className="w-full sm:w-auto"
+          <div
+            ref={actionsMenuRef}
+            className="relative w-full shrink-0 sm:w-auto"
           >
-            {setSeasonWatched.isPending
-              ? "Updating watched..."
-              : data.kind === "movie"
-                ? allSeasonWatched
-                  ? "Mark unwatched"
-                  : "Mark watched"
-                : allSeasonWatched
-                  ? `Mark season ${activeSeason} unwatched`
-                  : `Mark season ${activeSeason} watched`}
-          </Button>
-          {!data.poster_relpath ? (
             <Button
-              variant="secondary"
-              loading={posterFallback.isPending}
-              onClick={handleFetchPoster}
-              icon={<ImageDown aria-hidden="true" className="size-4 shrink-0" />}
-              className="w-full sm:w-auto"
-            >
-              {posterFallback.isPending
-                ? "Fetching poster…"
-                : "Fetch poster from CircleFTP"}
-            </Button>
-          ) : null}
+              id={actionsMenuTriggerId}
+              variant="ghost"
+              aria-label={`More actions for ${data.name}`}
+              aria-haspopup="menu"
+              aria-expanded={actionsMenuOpen}
+              onClick={() => setActionsMenuOpen((open) => !open)}
+              icon={
+                <MoreHorizontal aria-hidden="true" className="size-5 shrink-0" />
+              }
+              className="min-w-11 w-full justify-center px-2 sm:w-auto"
+            />
+            {actionsMenuOpen ? (
+              <div
+                role="menu"
+                aria-label={`More actions for ${data.name}`}
+                className="absolute top-full right-0 left-0 z-30 mt-1 w-full rounded-md border border-border bg-surface p-1 shadow-xl sm:left-auto sm:w-64"
+              >
+                {seasonDownloadedSorted.length > 0 ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={playPlaylist.isPending}
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      handlePlaySeason();
+                    }}
+                    aria-label={
+                      playlistStartLabel
+                        ? `Play season starting at ${playlistStartLabel}`
+                        : "Play season"
+                    }
+                    className={menuItemClass}
+                  >
+                    <ListVideo aria-hidden="true" className="size-4 shrink-0" />
+                    {playPlaylist.isPending ? "Starting…" : "Play season"}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={
+                    seasonEpisodes.length === 0 || setSeasonWatched.isPending
+                  }
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    markSeasonWatched();
+                  }}
+                  className={menuItemClass}
+                >
+                  <Check aria-hidden="true" className="size-4 shrink-0" />
+                  {setSeasonWatched.isPending
+                    ? "Updating watched..."
+                    : markWatchedLabel}
+                </button>
+                {!data.poster_relpath ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={posterFallback.isPending}
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      handleFetchPoster();
+                    }}
+                    className={menuItemClass}
+                  >
+                    <ImageDown aria-hidden="true" className="size-4 shrink-0" />
+                    {posterFallback.isPending
+                      ? "Fetching poster…"
+                      : "Fetch poster from CircleFTP"}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
           <RemoveTitleButton title={data} />
         </div>
+        {showSpaceWarning && preflightNeedsBytes != null && freeBytes != null ? (
+          <p
+            role="status"
+            className="flex items-center gap-2 text-xs text-accent"
+          >
+            <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
+            <span>
+              Needs {formatBytes(preflightNeedsBytes)} ·{" "}
+              {formatBytes(freeBytes)} free
+            </span>
+          </p>
+        ) : null}
+        {data.kind !== "movie" ? (
         <div className="flex items-center gap-3">
           <Button
             variant="ghost"
@@ -1214,6 +1416,7 @@ export function TitlePage() {
             </p>
           </div>
         </div>
+        ) : null}
         <p className="flex items-center gap-2 text-xs text-muted">
           <Gauge aria-hidden="true" className="size-4" />
           Downloads are checked against free space on the host before they

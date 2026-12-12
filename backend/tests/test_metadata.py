@@ -13,6 +13,7 @@ from app.metadata.matcher import (
     find_candidates,
 )
 from app.metadata.matcher import MetadataUnavailable as MatcherUnavailable
+from app.metadata import tmdb as tmdb_module
 from app.metadata.tmdb import tmdb_image_url, tmdb_search
 from app.metadata.tvmaze import (
     MetadataUnavailable as TVMazeUnavailable,
@@ -325,6 +326,92 @@ def test_tmdb_search_movie_uses_title_and_release_date():
     assert candidates[0].name == "Some Movie"
     assert candidates[0].year == 2021
     assert candidates[0].external_id == 42
+
+
+TMDB_MOVIE_GENRE_PAYLOAD = {
+    "results": [
+        {
+            "id": 180,
+            "title": "Minority Report",
+            "release_date": "2002-06-20",
+            "genre_ids": [28, 878, 9999],
+            "overview": "A cop accused of a future crime.",
+            "vote_average": 7.362,
+        }
+    ]
+}
+TMDB_GENRE_LIST_PAYLOAD = {
+    "genres": [
+        {"id": 28, "name": "Action"},
+        {"id": 878, "name": "Science Fiction"},
+    ]
+}
+
+
+def test_tmdb_search_maps_genre_ids_via_genre_list():
+    tmdb_module._genre_map_cache.clear()
+    calls = {"genre": 0, "search": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/3/genre/movie/list":
+            calls["genre"] += 1
+            return httpx.Response(200, json=TMDB_GENRE_LIST_PAYLOAD)
+        calls["search"] += 1
+        return httpx.Response(200, json=TMDB_MOVIE_GENRE_PAYLOAD)
+
+    async def run():
+        async with _client(handler) as client:
+            return await tmdb_search(
+                "Minority Report", "movie", client=client, api_key="k"
+            )
+
+    candidates = asyncio.run(run())
+    assert calls == {"genre": 1, "search": 1}
+    assert candidates[0].genres == ["Action", "Science Fiction"]
+
+
+def test_tmdb_genre_map_cached_across_searches():
+    tmdb_module._genre_map_cache.clear()
+    calls = {"genre": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/3/genre/movie/list":
+            calls["genre"] += 1
+            return httpx.Response(200, json=TMDB_GENRE_LIST_PAYLOAD)
+        return httpx.Response(200, json=TMDB_MOVIE_GENRE_PAYLOAD)
+
+    async def run():
+        async with _client(handler) as client:
+            first = await tmdb_search(
+                "Minority Report", "movie", client=client, api_key="k"
+            )
+            second = await tmdb_search(
+                "Minority Report", "movie", client=client, api_key="k"
+            )
+            return first, second
+
+    first, second = asyncio.run(run())
+    assert calls["genre"] == 1
+    assert second[0].genres == ["Action", "Science Fiction"]
+
+
+def test_tmdb_genre_list_failure_degrades_to_empty_genres():
+    tmdb_module._genre_map_cache.clear()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/3/genre/movie/list":
+            return httpx.Response(500, json={"status_message": "boom"})
+        return httpx.Response(200, json=TMDB_MOVIE_GENRE_PAYLOAD)
+
+    async def run():
+        async with _client(handler) as client:
+            return await tmdb_search(
+                "Minority Report", "movie", client=client, api_key="k"
+            )
+
+    candidates = asyncio.run(run())
+    assert len(candidates) == 1
+    assert candidates[0].genres == []
 
 
 def test_tmdb_image_url():

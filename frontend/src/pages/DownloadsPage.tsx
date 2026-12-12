@@ -23,6 +23,7 @@ import {
   type TitleDetailOut,
 } from "../api/client";
 import {
+  resumeSuccessMessage,
   titleQueryKey,
   useCancelJob,
   useClearFinished,
@@ -112,10 +113,17 @@ function jobEta(job: DownloadJobOut): string | null {
 }
 
 /** Static auto-retry label from payload (`Retry 2/3 · next try 14:05`);
- * absolute HH:MM from retry_at — no ticking countdown timers. */
+ * absolute HH:MM from retry_at — no ticking countdown timers. Gated to
+ * error jobs, or queued jobs waiting for a scheduled retry — a stray
+ * attempts count on a running/complete card must not show the label. */
 function retryLabel(job: DownloadJobOut): string | null {
   const attempts = job.attempts ?? 0;
   if (attempts <= 0) return null;
+  if (
+    job.status !== "error" &&
+    !(job.status === "queued" && job.retry_at != null)
+  )
+    return null;
   if (!job.retry_at) return `Retry ${attempts}/3`;
   const when = new Date(job.retry_at);
   if (Number.isNaN(when.getTime())) return `Retry ${attempts}/3`;
@@ -929,7 +937,13 @@ export function DownloadsPage() {
         priorityDirection={priorityDirection}
         onPause={(j) => pauseJob.mutate(j.id, { onError: handleControlError })}
         onResume={(j) =>
-          resumeJob.mutate(j.id, { onError: handleControlError })
+          resumeJob.mutate(j.id, {
+            onSuccess: (result) =>
+              toast.success(
+                resumeSuccessMessage(result, serverHeading(result).heading),
+              ),
+            onError: handleControlError,
+          })
         }
         onCancel={(j) =>
           cancelJob.mutate(j.id, { onError: handleControlError })

@@ -1,4 +1,4 @@
-import { AlertCircle, Check, Search, Upload } from "lucide-react";
+import { AlertCircle, Check, FolderSearch, Search, Upload } from "lucide-react";
 import { useState } from "react";
 
 import { ApiError, type ImportScanItemOut } from "../api/client";
@@ -56,6 +56,10 @@ function guessMovie(filename: string): { name: string; year: string } {
 }
 
 function episodeLabel(suggestion: ImportScanItemOut["suggestions"][number]): string {
+  // Movie suggestions (backend Task 7) carry no season/episode numbers.
+  if (suggestion.season_number == null && suggestion.number == null) {
+    return suggestion.title_name;
+  }
   const code =
     suggestion.season_number != null && suggestion.number != null
       ? `S${String(suggestion.season_number).padStart(2, "0")}E${String(
@@ -63,6 +67,42 @@ function episodeLabel(suggestion: ImportScanItemOut["suggestions"][number]): str
         ).padStart(2, "0")}`
       : "Episode";
   return `${suggestion.title_name} — ${code}`;
+}
+
+const DISPLAY_YEAR_RE = /\b((?:19|20)\d{2})\b/;
+const DISPLAY_QUALITY_RE = /\b(480p|540p|576p|720p|1080p|1440p|2160p)\b/i;
+
+/**
+ * Clean display name for a scanned file: extension stripped, and token
+ * walk stops at the year / quality token / episode tag / "season", so
+ * release noise ("1080p x264 [BluRay]") never leads the row. The full
+ * filename still shows as the muted secondary line below.
+ */
+function parseDisplayName(path: string): {
+  display: string;
+  year: string | null;
+  quality: string | null;
+} {
+  const file = basename(path);
+  const stem = file.replace(/\.[^.]+$/, "");
+  const year = DISPLAY_YEAR_RE.exec(stem)?.[1] ?? null;
+  const qualityMatch = DISPLAY_QUALITY_RE.exec(stem);
+  const quality = qualityMatch ? qualityMatch[1].toLowerCase() : null;
+  let head = stem;
+  const tagMatch = head.search(/(?<![a-z0-9])s\d{1,3}[.\-_ ]*e\d{1,3}/i);
+  if (tagMatch >= 0) head = head.slice(0, tagMatch);
+  const words: string[] = [];
+  for (const token of head.split(/[._\-\s]+/)) {
+    const clean = token.trim().replace(/^[\[(]+|[\])]+$/g, "");
+    if (!clean) continue;
+    const low = clean.toLowerCase();
+    if (/^(?:19|20)\d{2}$/.test(low)) break;
+    if (QUALITY_TOKENS.has(low) || low === "season") break;
+    words.push(clean);
+  }
+  const display =
+    words.join(" ").trim() || stem.replace(/[._\-\s]+/g, " ").trim() || file;
+  return { display, year, quality };
 }
 
 interface ImportRowProps {
@@ -130,6 +170,7 @@ function ImportRow({ item }: ImportRowProps) {
         item.parsed_episode.episode,
       ).padStart(2, "0")}`
     : null;
+  const parsedDisplay = parseDisplayName(item.path);
 
   const inputClass =
     "mt-1 min-h-11 w-full rounded-md border border-border bg-surface2 px-2.5 py-2 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
@@ -138,18 +179,30 @@ function ImportRow({ item }: ImportRowProps) {
     <li className="space-y-3 rounded-lg border border-border bg-surface p-4">
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1 space-y-1">
-          <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-text">
-            <span className="truncate" title={basename(item.path)}>
-              {basename(item.path)}
-            </span>
-            {parsedBadge ? (
-              <span className="shrink-0 rounded-full border border-accent px-2 py-0.5 text-xs font-medium text-accent">
-                {parsedBadge}
-              </span>
-            ) : null}
+          <p className="truncate text-sm font-medium text-text" title={basename(item.path)}>
+            {parsedDisplay.display}
           </p>
+          {parsedBadge || parsedDisplay.year || parsedDisplay.quality ? (
+            <p className="flex flex-wrap items-center gap-1.5">
+              {parsedBadge ? (
+                <span className="rounded-full border border-accent px-2 py-0.5 text-xs font-medium text-accent">
+                  {parsedBadge}
+                </span>
+              ) : null}
+              {parsedDisplay.year ? (
+                <span className="rounded-full border border-border bg-surface2 px-2 py-0.5 text-xs text-muted">
+                  {parsedDisplay.year}
+                </span>
+              ) : null}
+              {parsedDisplay.quality ? (
+                <span className="rounded-full border border-border bg-surface2 px-2 py-0.5 text-xs text-muted">
+                  {parsedDisplay.quality}
+                </span>
+              ) : null}
+            </p>
+          ) : null}
           <p className="truncate text-xs text-muted" title={item.path}>
-            {item.parent_name} · {formatBytes(item.size_bytes)}
+            {basename(item.path)} · {item.parent_name} · {formatBytes(item.size_bytes)}
           </p>
         </div>
         {imported ? (
@@ -233,6 +286,9 @@ function ImportRow({ item }: ImportRowProps) {
           >
             {commit.isPending ? "Importing…" : "Import"}
           </Button>
+          {!isNewMovie && selection === "" ? (
+            <p className="text-xs text-muted">Choose a match or New movie.</p>
+          ) : null}
         </div>
       ) : null}
     </li>
@@ -246,12 +302,11 @@ export function ImportPage() {
   const [resolvedPath, setResolvedPath] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
 
-  const handleScan = (event: React.FormEvent) => {
-    event.preventDefault();
+  const runScan = (rawPath: string) => {
     setScanError(null);
     setItems(null);
     setResolvedPath(null);
-    const trimmed = pathInput.trim();
+    const trimmed = rawPath.trim();
     scan.mutate(
       { path: trimmed === "" ? null : trimmed },
       {
@@ -265,6 +320,11 @@ export function ImportPage() {
     );
   };
 
+  const handleScan = (event: React.FormEvent) => {
+    event.preventDefault();
+    runScan(pathInput);
+  };
+
   return (
     <section className="space-y-6">
       <div className="space-y-1">
@@ -276,6 +336,7 @@ export function ImportPage() {
         </p>
       </div>
 
+      <div className="space-y-5 rounded-lg border border-border bg-surface p-4">
       <form onSubmit={handleScan} className="space-y-2">
         <div className="flex flex-wrap gap-3">
           <label className="min-w-0 flex-1 basis-72">
@@ -305,6 +366,19 @@ export function ImportPage() {
         </p>
       </form>
 
+      {!scan.isPending && items == null && !scanError ? (
+        <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+          <FolderSearch aria-hidden="true" className="size-10 text-muted" />
+          <h2 className="text-lg font-semibold text-text">
+            No folder scanned yet
+          </h2>
+          <p className="max-w-md text-sm text-muted">
+            Scan ~/Downloads/Videos to match files you already have to your
+            library.
+          </p>
+        </div>
+      ) : null}
+
       {scan.isPending ? (
         <div aria-busy="true" aria-label="Scanning folder" className="space-y-3">
           <Skeleton className="h-28 w-full" />
@@ -316,11 +390,7 @@ export function ImportPage() {
       {scanError ? (
         <ErrorState
           message={scanError}
-          onRetry={() => {
-            setScanError(null);
-            const trimmed = pathInput.trim();
-            scan.mutate({ path: trimmed === "" ? null : trimmed });
-          }}
+          onRetry={() => runScan(pathInput)}
         />
       ) : null}
 
@@ -338,6 +408,7 @@ export function ImportPage() {
           ))}
         </ul>
       ) : null}
+      </div>
     </section>
   );
 }
