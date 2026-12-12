@@ -68,39 +68,44 @@ def _serve_env(monkeypatch, tmp_path):
     monkeypatch.setenv("CIRCLEFLIX_PORT", "18799")
     monkeypatch.setenv("CIRCLEFLIX_DB_PATH", str(tmp_path / "serve.db"))
     monkeypatch.setenv("CIRCLEFLIX_LIBRARY", str(tmp_path / "library"))
+    # setenv (not delenv) so monkeypatch registers an undo entry even when
+    # the variable starts absent; serve() overwriting it directly must not
+    # leak LAN mode into later tests.
+    monkeypatch.setenv("CIRCLEFLIX_LAN", "0")
 
 
 def test_serve_lan_flips_env_binds_all_interfaces_and_warns(
     tmp_path, monkeypatch, capsys
 ):
     _serve_env(monkeypatch, tmp_path)
-    monkeypatch.delenv("CIRCLEFLIX_LAN", raising=False)
     monkeypatch.setattr(sys, "argv", ["circleflix", "--lan"])
     captured = _capture_serve_run(monkeypatch)
 
-    main_module.serve()
+    try:
+        main_module.serve()
 
-    assert os.environ["CIRCLEFLIX_LAN"] == "1"
-    assert captured["host"] == "0.0.0.0"
-    assert captured["port"] == 18799
-    assert LAN_WARNING in capsys.readouterr().err
-    # Fresh app from post-flip settings, not the import-time module app.
-    assert captured["app"] is not main_module.app
-    assert captured["app"].state.settings.lan is True
-    assert captured["app"].state.settings.port == 18799
+        assert os.environ["CIRCLEFLIX_LAN"] == "1"
+        assert captured["host"] == "0.0.0.0"
+        assert captured["port"] == 18799
+        assert LAN_WARNING in capsys.readouterr().err
+        # Fresh app from post-flip settings, not the import-time module app.
+        assert captured["app"] is not main_module.app
+        assert captured["app"].state.settings.lan is True
+        assert captured["app"].state.settings.port == 18799
+    finally:
+        os.environ.pop("CIRCLEFLIX_LAN", None)
 
 
 def test_serve_without_lan_binds_loopback_without_warning(
     tmp_path, monkeypatch, capsys
 ):
     _serve_env(monkeypatch, tmp_path)
-    monkeypatch.delenv("CIRCLEFLIX_LAN", raising=False)
     monkeypatch.setattr(sys, "argv", ["circleflix"])
     captured = _capture_serve_run(monkeypatch)
 
     main_module.serve()
 
-    assert "CIRCLEFLIX_LAN" not in os.environ
+    assert os.environ["CIRCLEFLIX_LAN"] == "0"
     assert captured["host"] == "127.0.0.1"
     assert captured["port"] == 18799
     assert LAN_WARNING not in capsys.readouterr().err
