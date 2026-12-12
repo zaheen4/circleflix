@@ -9,3 +9,6 @@ frontend/dist/
 .superpowers/
 *.egg-info/
 backend/app/_static/
+build/
+/dist/
+.worktrees/
