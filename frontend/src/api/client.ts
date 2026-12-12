@@ -469,6 +469,79 @@ export interface ImportCommitOut {
   results: ImportCommitResultOut[];
 }
 
+/** In-app settings (backend api/settings.py). `restart_required` PATCHes
+ * take effect on next server restart; the update-check toggle applies
+ * immediately (restart_required=false). */
+export type PlayerMode = "auto" | "vlc" | "mpv" | "mpc" | "none";
+
+export interface DetectedPlayerOut {
+  default_player: string | null;
+  tracked: boolean;
+  binary: string | null;
+  source: string | null;
+}
+
+export interface SettingsOut {
+  player_mode: string;
+  player_path: string | null;
+  detected: DetectedPlayerOut;
+  library_path: string;
+  tmdb_configured: boolean;
+  queue_paused: boolean;
+}
+
+export interface PlayerSettingsUpdate {
+  mode?: string | null;
+  player_path?: string | null;
+}
+
+export interface PlayerSettingsPatchOut {
+  ok: boolean;
+  restart_required: boolean;
+  player_mode: string | null;
+  player_path: string | null;
+}
+
+export interface PlayerTestRequest {
+  mode?: string | null;
+  player_path?: string | null;
+}
+
+export interface PlayerTestOut {
+  ok: boolean;
+  binary: string | null;
+  version_first_line: string | null;
+  error: string | null;
+}
+
+export interface LibrarySettingsPatchOut {
+  ok: boolean;
+  restart_required: boolean;
+  library_path: string;
+}
+
+export interface TmdbSettingsPatchOut {
+  ok: boolean;
+  restart_required: boolean;
+  configured: boolean;
+}
+
+export interface UpdateCheckOut {
+  enabled: boolean;
+  current_version: string;
+  latest_version: string | null;
+  update_available: boolean;
+  checked_at: string | null;
+  release_url: string | null;
+  error?: string;
+}
+
+export interface UpdateCheckPatchOut {
+  ok: boolean;
+  enabled: boolean;
+  restart_required: boolean;
+}
+
 // Short aliases matching the brief's naming.
 export type Title = TitleOut;
 export type Season = SeasonOut;

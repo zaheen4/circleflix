@@ -22,12 +22,17 @@ import {
   type ImportScanOut,
   type ImportScanRequest,
   type JobPriorityDirection,
+  type LibrarySettingsPatchOut,
   type LibraryStatsOut,
   type PauseAllOut,
   type PlayResult,
   type PlaylistPlayOut,
   type PlaylistPlayRequest,
   type PlaybackActiveOut,
+  type PlayerSettingsPatchOut,
+  type PlayerSettingsUpdate,
+  type PlayerTestOut,
+  type PlayerTestRequest,
   type PosterFallbackResult,
   type PostSearchOut,
   type ProgressRequest,
@@ -35,12 +40,16 @@ import {
   type ResolveOut,
   type ResolveRequest,
   type SeasonWatchedOut,
+  type SettingsOut,
   type SetJobPriorityRequest,
   type SourceRootsOut,
   type TitleDetailOut,
   type TitleKind,
   type TitlePatchRequest,
   type TitleOut,
+  type TmdbSettingsPatchOut,
+  type UpdateCheckOut,
+  type UpdateCheckPatchOut,
   type WatchedRequest,
 } from "./client";
 import { useToast } from "../components/Toast";
@@ -769,6 +778,124 @@ export function useUpdateDownloadLimits() {
       }),
     onSuccess: (limits) => {
       queryClient.setQueryData(downloadLimitsQueryKey, limits);
+    },
+  });
+}
+
+export const settingsQueryKey = ["settings"] as const;
+export const updateCheckQueryKey = ["update-check"] as const;
+
+export function useSettings() {
+  return useQuery<SettingsOut>({
+    queryKey: settingsQueryKey,
+    queryFn: () => api<SettingsOut>("/api/settings"),
+  });
+}
+
+export function useUpdateCheck() {
+  return useQuery<UpdateCheckOut>({
+    queryKey: updateCheckQueryKey,
+    queryFn: () => api<UpdateCheckOut>("/api/settings/update-check"),
+  });
+}
+
+/**
+ * Settings PATCHes persist for the next restart (server reads its startup
+ * singleton), so a refetch would snap the UI back to pre-save values.
+ * Merge the returned fields into the settings cache instead (same pattern
+ * as useUpdateDownloadLimits); `detected` refreshes on restart.
+ */
+export function useUpdatePlayer() {
+  const queryClient = useQueryClient();
+  return useMutation<PlayerSettingsPatchOut, Error, PlayerSettingsUpdate>({
+    mutationFn: (update) =>
+      api<PlayerSettingsPatchOut>("/api/settings/player", {
+        method: "PATCH",
+        body: JSON.stringify(update),
+      }),
+    onSuccess: (result, variables) => {
+      queryClient.setQueryData<SettingsOut>(settingsQueryKey, (old) =>
+        old
+          ? {
+              ...old,
+              player_mode:
+                variables.mode != null ? result.player_mode ?? old.player_mode : old.player_mode,
+              player_path:
+                "player_path" in variables ? result.player_path : old.player_path,
+            }
+          : old,
+      );
+    },
+  });
+}
+
+export function useTestPlayer() {
+  return useMutation<PlayerTestOut, Error, PlayerTestRequest>({
+    mutationFn: (request) =>
+      api<PlayerTestOut>("/api/settings/player/test", {
+        method: "POST",
+        body: JSON.stringify(request),
+      }),
+  });
+}
+
+export function useUpdateLibrary() {
+  const queryClient = useQueryClient();
+  return useMutation<LibrarySettingsPatchOut, Error, { path: string }>({
+    mutationFn: (update) =>
+      api<LibrarySettingsPatchOut>("/api/settings/library", {
+        method: "PATCH",
+        body: JSON.stringify(update),
+      }),
+    onSuccess: (result) => {
+      queryClient.setQueryData<SettingsOut>(settingsQueryKey, (old) =>
+        old ? { ...old, library_path: result.library_path } : old,
+      );
+    },
+  });
+}
+
+export function useTmdbKey() {
+  const queryClient = useQueryClient();
+  return useMutation<TmdbSettingsPatchOut, Error, { api_key: string }>({
+    mutationFn: (update) =>
+      api<TmdbSettingsPatchOut>("/api/settings/tmdb", {
+        method: "PATCH",
+        body: JSON.stringify(update),
+      }),
+    onSuccess: (result) => {
+      queryClient.setQueryData<SettingsOut>(settingsQueryKey, (old) =>
+        old ? { ...old, tmdb_configured: result.configured } : old,
+      );
+    },
+  });
+}
+
+/** Manual update check; the result becomes the update-check cache (the
+ * banner and settings row share it). Fetch failures arrive as a 200 with
+ * an `error` field — callers surface it inline. */
+export function useUpdateCheckNow() {
+  const queryClient = useQueryClient();
+  return useMutation<UpdateCheckOut, Error, void>({
+    mutationFn: () => api<UpdateCheckOut>("/api/settings/update-check/now", { method: "POST" }),
+    onSuccess: (result) => {
+      queryClient.setQueryData(updateCheckQueryKey, result);
+    },
+  });
+}
+
+export function useSetUpdateCheckEnabled() {
+  const queryClient = useQueryClient();
+  return useMutation<UpdateCheckPatchOut, Error, { enabled: boolean }>({
+    mutationFn: (update) =>
+      api<UpdateCheckPatchOut>("/api/settings/update-check", {
+        method: "PATCH",
+        body: JSON.stringify(update),
+      }),
+    onSuccess: (result) => {
+      queryClient.setQueryData<UpdateCheckOut>(updateCheckQueryKey, (old) =>
+        old ? { ...old, enabled: result.enabled } : old,
+      );
     },
   });
 }
