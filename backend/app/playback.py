@@ -19,15 +19,19 @@ logged and swallowed: playback bookkeeping never crashes the server.
 """
 
 import asyncio
+import glob
 import json
 import logging
+import os
+import re
 import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -88,38 +92,425 @@ def _default_mime_query(mimetype: str) -> str:
     return (out.stdout or "").strip()
 
 
-def detect_player(preference, *, which_fn=None, mime_query_fn=None):
-    """Resolve the configured preference to ``(mode, binary)``.
+TRACKED_PLAYER_MODES = ("vlc", "mpv", "mpc")
+# MPC-HC/MPC-BE binary names (never bare "mpc": that is the MPD client
+# on Linux and unrelated software).
+_MPC_PATH_CANDIDATES = ("mpc-hc64", "mpc-hc", "mpc-be64", "mpc-be")
+_PATH_CANDIDATES = {
+    "vlc": ("vlc",),
+    "mpv": ("mpv",),
+    "mpc": _MPC_PATH_CANDIDATES,
+}
 
-    ``mode`` is ``"vlc"``/``"mpv"`` with a ``which``-resolved binary, or
-    ``(None, None)`` for fallback mode (preference ``none``, auto-detection
-    miss, or the named binary missing from PATH).
+
+@dataclass(frozen=True)
+class PlayerDetection:
+    """Richer discovery result behind :func:`detect_player`.
+
+    ``mode``/``binary`` are the tracked protocol + executable to spawn
+    (both None for the untracked fallback launch). ``source`` records
+    which discovery stage produced the binary. ``default_player`` is the
+    OS-association classification (``vlc``/``mpv``/``mpc``/``potplayer``/
+    ``smplayer``/``wmplayer``/``other``) when one was identified.
+    ``tracked`` is True exactly when mode/binary name a player we can
+    poll for progress.
     """
+
+    mode: str | None = None
+    binary: str | None = None
+    source: str | None = None
+    default_player: str | None = None
+    tracked: bool = False
+
+
+def _classify_player_hint(text: str | None) -> str | None:
+    """Classify a player from a ProgId / exe path / desktop-file hint."""
+    if not text:
+        return None
+    hint = str(text).lower().replace("_", "-")
+    if "potplayer" in hint:
+        return "potplayer"
+    if "smplayer" in hint:
+        return "smplayer"
+    if "wmplayer" in hint or "windows media player" in hint:
+        return "wmplayer"
+    if (
+        "mediaplayerclassic" in hint
+        or "mpc-hc" in hint
+        or "mpc-be" in hint
+        or "mpchc" in hint
+        or "mpcbe" in hint
+        or "mpc.exe" in hint
+    ):
+        return "mpc"
+    if "vlc" in hint:
+        return "vlc"
+    if "mpv" in hint:
+        return "mpv"
+    return None
+
+
+def _parse_open_command(command: str | None, env: Mapping[str, str] | None = None) -> str | None:
+    """Executable from a shell\\open\\command value: strip quotes and any
+    arguments (`%1`, flags) and expand %VAR% references."""
+    raw = (command or "").strip()
+    if not raw:
+        return None
+    if raw.startswith('"'):
+        end = raw.find('"', 1)
+        exe = raw[1:end] if end > 0 else raw[1:]
+    else:
+        exe_end = raw.lower().find(".exe")
+        exe = raw[: exe_end + 4] if exe_end != -1 else raw.split()[0]
+    exe = exe.strip().strip('"')
+    env_map = os.environ if env is None else env
+    exe = re.sub(r"%([^%]+)%", lambda m: env_map.get(m.group(1), m.group(0)), exe)
+    return exe or None
+
+
+def _default_windows_association(
+    env: Mapping[str, str] | None = None,
+) -> tuple[str | None, str | None, str | None]:
+    """(classification, exe, progid) for the Windows default video player.
+
+    Reads HKCU FileExts UserChoice ProgId (.mkv, then .mp4), then the
+    HKCR shell\\open\\command for that ProgId. winreg is imported here
+    (platform-guarded) so this module imports cleanly elsewhere.
+    """
+    if not sys.platform.startswith("win"):
+        return None, None, None
+    try:
+        import winreg
+    except Exception:  # noqa: BLE001 - detection must never raise
+        logger.debug("winreg unavailable", exc_info=True)
+        return None, None, None
+    # getattr bindings: the winreg stub is incomplete when pyright
+    # analyses from a non-Windows platform, and detection must not gain
+    # phantom attribute errors there.
+    open_key = getattr(winreg, "OpenKey", None)
+    query_value = getattr(winreg, "QueryValueEx", None)
+    if open_key is None or query_value is None:
+        return None, None, None
+    progid = None
+    for ext in (".mkv", ".mp4"):
+        try:
+            key_path = (
+                rf"Software\Microsoft\Windows\CurrentVersion\Explorer"
+                rf"\FileExts\{ext}\UserChoice"
+            )
+            with open_key(getattr(winreg, "HKEY_CURRENT_USER"), key_path) as key:
+                value, _kind = query_value(key, "ProgId")
+            progid = str(value) if value else None
+        except Exception:  # noqa: BLE001 - missing keys are normal here
+            logger.debug("no UserChoice ProgId for %s", ext, exc_info=True)
+            progid = None
+        if progid:
+            break
+    if not progid:
+        return None, None, None
+    command = None
+    try:
+        with open_key(
+            getattr(winreg, "HKEY_CLASSES_ROOT"), rf"{progid}\shell\open\command"
+        ) as key:
+            value, _kind = query_value(key, "")
+        command = str(value) if value else None
+    except Exception:  # noqa: BLE001 - classification can use the ProgId alone
+        logger.debug("no open command for ProgId %s", progid, exc_info=True)
+    exe = _parse_open_command(command, env) if command else None
+    classification = _classify_player_hint(f"{progid} {exe or ''}") or "other"
+    return classification, exe, progid
+
+
+def _windows_probe_candidates(
+    env: Mapping[str, str],
+) -> list[tuple[str, str]]:
+    """Environment-derived candidate exe paths (glob patterns kept as-is).
+
+    Roots come only from env vars (ProgramFiles, ProgramFiles(x86),
+    LOCALAPPDATA, USERPROFILE for scoop) — never literal absolute dirs.
+    """
+    candidates: list[tuple[str, str]] = []
+
+    def add(mode: str, path: Path) -> None:
+        candidates.append((mode, str(path)))
+
+    roots = [
+        Path(env[var])
+        for var in ("ProgramFiles", "ProgramFiles(x86)")
+        if env.get(var)
+    ]
+    for root in roots:
+        add("vlc", root / "VideoLAN" / "VLC" / "vlc.exe")
+        add("mpv", root / "mpv" / "mpv.exe")
+        add("mpc", root / "MPC-HC" / "mpc-hc64.exe")
+        add("mpc", root / "MPC-HC" / "mpc-hc.exe")
+        add("mpc", root / "MPC-BE" / "mpc-be64.exe")
+        add("mpc", root / "MPC-BE" / "mpc-be.exe")
+    localappdata = env.get("LOCALAPPDATA")
+    if localappdata:
+        local = Path(localappdata)
+        add("vlc", local / "Programs" / "VideoLAN" / "VLC" / "vlc.exe")
+        add("mpv", local / "Programs" / "mpv" / "mpv.exe")
+        add("mpc", local / "Programs" / "MPC-HC" / "mpc-hc64.exe")
+        add("mpc", local / "Programs" / "mpc-be" / "mpc-be64.exe")
+        winget = local / "Microsoft" / "WinGet" / "Packages"
+        candidates.append(("vlc", str(winget / "VideoLAN.VLC_*" / "vlc.exe")))
+        candidates.append(("mpv", str(winget / "*mpv*" / "mpv.exe")))
+        candidates.append(("mpc", str(winget / "*MPC*" / "mpc-hc64.exe")))
+    profile = env.get("USERPROFILE")
+    if profile:
+        scoop = Path(profile) / "scoop" / "apps"
+        add("vlc", scoop / "vlc" / "current" / "vlc.exe")
+        add("mpv", scoop / "mpv" / "current" / "mpv.exe")
+        add("mpc", scoop / "mpc-hc" / "current" / "mpc-hc64.exe")
+    return candidates
+
+
+def _which_first(mode: str, which_fn) -> str | None:
+    for name in _PATH_CANDIDATES.get(mode, (mode,)):
+        try:
+            found = which_fn(name)
+        except Exception:  # noqa: BLE001 - detection seams must not raise
+            logger.debug("which(%s) failed", name, exc_info=True)
+            continue
+        if found:
+            return str(found)
+    return None
+
+
+def _resolve_player_path(player_path, which_fn, exists_fn) -> str | None:
+    """Verify an explicit player_path: as-is when it is an existing file,
+    else (bare names only) via PATH lookup."""
+    raw = str(player_path or "").strip()
+    if not raw:
+        return None
+    try:
+        if exists_fn(raw):
+            return raw
+    except Exception:  # noqa: BLE001 - treated as invalid below
+        logger.debug("player_path existence check failed for %r", raw, exc_info=True)
+    if "/" not in raw and "\\" not in raw:
+        try:
+            found = which_fn(raw)
+        except Exception:  # noqa: BLE001 - treated as invalid below
+            logger.debug("player_path which(%s) failed", raw, exc_info=True)
+            return None
+        return str(found) if found else None
+    return None
+
+
+def detect_player_detailed(
+    preference,
+    *,
+    player_path=None,
+    which_fn=None,
+    mime_query_fn=None,
+    registry_reader=None,
+    platform_name=None,
+    env=None,
+    frozen_exe_dir=None,
+    exists_fn=None,
+) -> PlayerDetection:
+    """Layered discovery; never raises.
+
+    Order (auto): explicit `player_path` (verified to exist; tracked
+    classification only) → OS default association → PATH → env-derived
+    probes (Windows) → bundled mpv beside a frozen exe. An untracked OS
+    default (PotPlayer etc.) short-circuits to the fallback launch and
+    is reported via `default_player`/`tracked=False`, as is a verified
+    but unclassifiable explicit path when nothing tracked is found. A
+    named preference skips association and tries the explicit path
+    (protocol from the named mode), then that mode's PATH names, probes,
+    and (mpv) the bundled candidate. `none` always means fallback.
+    """
+    try:
+        return _detect_player_detailed(
+            preference,
+            player_path=player_path,
+            which_fn=which_fn,
+            mime_query_fn=mime_query_fn,
+            registry_reader=registry_reader,
+            platform_name=platform_name,
+            env=env,
+            frozen_exe_dir=frozen_exe_dir,
+            exists_fn=exists_fn,
+        )
+    except Exception:  # noqa: BLE001 - detection must never block playback
+        logger.warning("player detection failed unexpectedly", exc_info=True)
+        return PlayerDetection()
+
+
+def _detect_player_detailed(
+    preference,
+    *,
+    player_path=None,
+    which_fn=None,
+    mime_query_fn=None,
+    registry_reader=None,
+    platform_name=None,
+    env=None,
+    frozen_exe_dir=None,
+    exists_fn=None,
+) -> PlayerDetection:
     which_fn = which_fn or shutil.which
+    exists_fn = exists_fn or os.path.isfile
+    env_map: Mapping[str, str] = os.environ if env is None else env
+    plat = (platform_name or sys.platform).lower()
+    is_windows = plat.startswith("win")
     pref = str(preference or "auto").strip().lower()
     if pref == "none":
-        return None, None
-    if pref in ("vlc", "mpv"):
-        binary = which_fn(pref)
-        return (pref, binary) if binary else (None, None)
-    mime_query_fn = mime_query_fn or _default_mime_query
-    detected = None
-    for mimetype in ("video/x-matroska", "video/mp4"):
+        return PlayerDetection()
+
+    resolved_path = None
+    path_classification = None
+    if player_path:
+        resolved_path = _resolve_player_path(player_path, which_fn, exists_fn)
+        if resolved_path:
+            path_classification = _classify_player_hint(resolved_path)
+        else:
+            logger.info(
+                "Configured player_path %r not found; falling through "
+                "to discovery",
+                player_path,
+            )
+
+    def probe_hit(mode_filter: str | None) -> tuple[str, str] | None:
+        if not is_windows:
+            return None
+        for mode, pattern in _windows_probe_candidates(env_map):
+            if mode_filter is not None and mode != mode_filter:
+                continue
+            if "*" in pattern:
+                for hit in sorted(glob.glob(pattern)):
+                    try:
+                        if exists_fn(hit):
+                            return mode, hit
+                    except Exception:  # noqa: BLE001 - probe must not raise
+                        continue
+            elif exists_fn(pattern):
+                return mode, pattern
+        return None
+
+    def bundled_hit(mode_filter: str | None) -> tuple[str, str] | None:
+        if mode_filter not in (None, "mpv"):
+            return None
+        exe_dir = frozen_exe_dir
+        if exe_dir is None and getattr(sys, "frozen", False):
+            exe_dir = Path(sys.executable).resolve().parent
+        if exe_dir is None:
+            return None
+        name = "mpv.exe" if is_windows else "mpv"
+        candidate = Path(exe_dir) / "mpv" / name
+        return ("mpv", str(candidate)) if exists_fn(str(candidate)) else None
+
+    if pref in TRACKED_PLAYER_MODES:
+        if resolved_path:
+            return PlayerDetection(pref, resolved_path, "player_path", None, True)
+        found = _which_first(pref, which_fn)
+        if found:
+            return PlayerDetection(pref, found, "path", None, True)
+        probed = probe_hit(pref)
+        if probed:
+            return PlayerDetection(probed[0], probed[1], "probe", None, True)
+        bundled = bundled_hit(pref)
+        if bundled:
+            return PlayerDetection(bundled[0], bundled[1], "bundled", None, True)
+        return PlayerDetection()
+
+    # auto: explicit path first (tracked classifications only)
+    untracked_fallback: PlayerDetection | None = None
+    if resolved_path:
+        if path_classification in TRACKED_PLAYER_MODES:
+            return PlayerDetection(
+                path_classification,
+                resolved_path,
+                "player_path",
+                path_classification,
+                True,
+            )
+        untracked_fallback = PlayerDetection(
+            None,
+            resolved_path,
+            "player_path",
+            path_classification or "other",
+            False,
+        )
+
+    # OS default association
+    assoc_classification: str | None = None
+    assoc_binary: str | None = None
+    if is_windows:
+        reader = registry_reader or _default_windows_association
         try:
-            value = (mime_query_fn(mimetype) or "").lower()
-        except Exception:  # noqa: BLE001 - detection never blocks playback
-            logger.debug("xdg-mime query failed for %s", mimetype, exc_info=True)
-            value = ""
-        if "vlc" in value:
-            detected = "vlc"
-            break
-        if "mpv" in value:
-            detected = "mpv"
-            break
-    if detected is None:
-        return None, None
-    binary = which_fn(detected)
-    return (detected, binary) if binary else (None, None)
+            assoc_classification, assoc_binary, _progid = reader(env_map)
+        except Exception:  # noqa: BLE001 - detection must never raise
+            logger.debug("windows association reader failed", exc_info=True)
+            assoc_classification, assoc_binary = None, None
+    else:
+        mime_query_fn = mime_query_fn or _default_mime_query
+        first_untracked = None
+        for mimetype in ("video/x-matroska", "video/mp4"):
+            try:
+                value = (mime_query_fn(mimetype) or "").lower()
+            except Exception:  # noqa: BLE001 - detection never blocks playback
+                logger.debug("xdg-mime query failed for %s", mimetype, exc_info=True)
+                value = ""
+            classified = _classify_player_hint(value)
+            if classified in TRACKED_PLAYER_MODES:
+                assoc_classification = classified
+                break
+            if value and first_untracked is None:
+                first_untracked = classified or "other"
+        if assoc_classification is None:
+            assoc_classification = first_untracked
+
+    if assoc_classification in TRACKED_PLAYER_MODES:
+        binary = None
+        if assoc_binary:
+            try:
+                if exists_fn(assoc_binary):
+                    binary = assoc_binary
+            except Exception:  # noqa: BLE001 - fall through to PATH/probes
+                logger.debug("association exe check failed", exc_info=True)
+        if not binary:
+            binary = _which_first(assoc_classification, which_fn)
+        if binary:
+            return PlayerDetection(
+                assoc_classification, binary, "association", assoc_classification, True
+            )
+    elif assoc_classification is not None:
+        # Untracked OS default (PotPlayer, Totem, ...): respect it via
+        # the fallback launch instead of overriding with a tracked PATH hit.
+        return PlayerDetection(
+            None, assoc_binary, "association", assoc_classification, False
+        )
+
+    for mode in TRACKED_PLAYER_MODES:
+        found = _which_first(mode, which_fn)
+        if found:
+            return PlayerDetection(mode, found, "path", None, True)
+    probed = probe_hit(None)
+    if probed:
+        return PlayerDetection(probed[0], probed[1], "probe", None, True)
+    bundled = bundled_hit(None)
+    if bundled:
+        return PlayerDetection(bundled[0], bundled[1], "bundled", None, True)
+    if untracked_fallback is not None:
+        return untracked_fallback
+    return PlayerDetection()
+
+
+def detect_player(preference, *, player_path=None, **kwargs):
+    """Resolve the configured preference to ``(mode, binary)``.
+
+    Thin wrapper over :func:`detect_player_detailed` (all keyword seams
+    pass through). ``mode`` is ``"vlc"``/``"mpv"``/``"mpc"`` with a
+    resolved binary, or ``(None, None)`` for fallback mode (preference
+    ``none``, an untracked OS default, or no usable player found).
+    """
+    detected = detect_player_detailed(preference, player_path=player_path, **kwargs)
+    return detected.mode, detected.binary
 
 
 def _free_loopback_port() -> int:
@@ -384,6 +775,20 @@ class PlaybackService:
     def _player_preference(self) -> str:
         return str(getattr(self.settings, "player", "auto") or "auto")
 
+    def _player_path(self) -> str | None:
+        path = getattr(self.settings, "player_path", None)
+        return str(path) if path else None
+
+    async def _launch_fallback(self, path) -> None:
+        """Untracked launch: Windows default association via startfile,
+        xdg-open elsewhere (byte-identical to the previous Linux path)."""
+        if sys.platform.startswith("win"):
+            starter = getattr(os, "startfile", None)
+            if starter is not None:
+                starter(str(path))
+                return
+        await self.spawn_fn(["xdg-open", str(path)])
+
     # ------------------------------------------------------------------ play
 
     async def play(self, episode_id: int, path) -> PlayResult:
@@ -411,12 +816,13 @@ class PlaybackService:
             resume = compute_resume_seconds(progress_seconds, runtime_seconds)
             mode, binary = detect_player(
                 self._player_preference(),
+                player_path=self._player_path(),
                 which_fn=self.which_fn,
                 mime_query_fn=self.mime_query_fn,
             )
 
             if mode is None:
-                await self.spawn_fn(["xdg-open", str(path)])
+                await self._launch_fallback(path)
                 return PlayResult(
                     mode="fallback", episode_id=episode_id, resumed_from=resume
                 )
@@ -523,12 +929,13 @@ class PlaybackService:
             resume = compute_resume_seconds(progress_seconds, runtime_seconds)
             mode, binary = detect_player(
                 self._player_preference(),
+                player_path=self._player_path(),
                 which_fn=self.which_fn,
                 mime_query_fn=self.mime_query_fn,
             )
 
             if mode is None:
-                await self.spawn_fn(["xdg-open", paths[0]])
+                await self._launch_fallback(paths[0])
                 return PlaylistPlayResult(
                     mode="fallback",
                     episode_ids=episode_ids,

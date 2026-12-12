@@ -203,7 +203,7 @@ class Settings(BaseSettings):
         default=True,
         validation_alias=AliasChoices("CIRCLEFLIX_PAUSE_ON_LOW_BATTERY"),
     )
-    # Host player for playback sessions: auto|vlc|mpv|none.
+    # Host player for playback sessions: auto|vlc|mpv|mpc|none.
     player: str = Field(
         default="auto",
         validation_alias=AliasChoices("CIRCLEFLIX_PLAYER"),
@@ -304,7 +304,11 @@ class Settings(BaseSettings):
     @classmethod
     def normalize_player(cls, value: str) -> str:
         normalized = str(value or "auto").strip().lower()
-        return normalized if normalized in {"auto", "vlc", "mpv", "none"} else "auto"
+        return (
+            normalized
+            if normalized in {"auto", "vlc", "mpv", "mpc", "none"}
+            else "auto"
+        )
 
     @field_validator("aria2c_path", "player_path", mode="after")
     @classmethod
