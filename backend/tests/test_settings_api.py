@@ -213,3 +213,95 @@ def test_player_test_ok_and_bad_path(tmp_path, monkeypatch):
         )
         assert by_mode.status_code == 200, by_mode.text
         assert by_mode.json()["ok"] is True
+
+
+def test_settings_writes_concurrent_no_lost_updates(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.api.settings import _write_settings_json
+
+    path = tmp_path / "config" / "settings.json"
+
+    def write_one(index):
+        _write_settings_json(path, {f"KEY_{index}": index})
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(write_one, range(20)))
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data == {f"KEY_{index}": index for index in range(20)}
+    leftovers = list(path.parent.glob(".settings.json.tmp-*"))
+    assert leftovers == []
+
+
+def test_patch_two_different_keys_both_survive(tmp_path):
+    with _client_ctx(tmp_path) as (client, _app, settings):
+        r1 = client.patch("/api/settings/player", json={"mode": "mpv"})
+        assert r1.status_code == 200, r1.text
+        r2 = client.patch("/api/settings/tmdb", json={"api_key": "k-1"})
+        assert r2.status_code == 200, r2.text
+
+        data = _read_json(settings)
+        assert data["CIRCLEFLIX_PLAYER"] == "mpv"
+        assert data["CIRCLEFLIX_TMDB_API_KEY"] == "k-1"
+        leftovers = list(settings.config_dir.glob(".settings.json.tmp-*"))
+        assert leftovers == []
+
+
+def test_player_test_none_mode_is_disabled_without_probing(tmp_path):
+    with _client_ctx(tmp_path) as (client, _app, _settings):
+        r = client.post("/api/settings/player/test", json={"mode": "none"})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ok"] is False
+        assert body["binary"] is None
+        assert "disabled" in body["error"]
+
+        with_path = client.post(
+            "/api/settings/player/test",
+            json={"mode": "none", "player_path": str(tmp_path / "whatever")},
+        )
+        assert with_path.status_code == 200, with_path.text
+        assert with_path.json()["ok"] is False
+        assert "disabled" in with_path.json()["error"]
+
+
+def test_player_test_expanduser_tilde(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    script = home / "fake-player"
+    script.write_text("#!/bin/sh\necho TildePlayer 3.0\n", encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setenv("HOME", str(home))
+
+    with _client_ctx(tmp_path) as (client, _app, _settings):
+        r = client.post(
+            "/api/settings/player/test", json={"player_path": "~/fake-player"}
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ok"] is True, body
+        assert body["binary"] == str(script)
+        assert body["version_first_line"] == "TildePlayer 3.0"
+
+
+def test_player_test_undecodable_version_output(tmp_path):
+    script = tmp_path / "bad-utf8-player"
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "sys.stdout.buffer.write(b'Bad\\xffName 2.0\\n')\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+
+    with _client_ctx(tmp_path) as (client, _app, _settings):
+        r = client.post(
+            "/api/settings/player/test",
+            json={"player_path": str(script)},
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ok"] is True, body
+        assert "\ufffd" in body["version_first_line"]
+        assert "2.0" in body["version_first_line"]
