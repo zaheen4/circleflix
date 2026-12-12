@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy.orm import Session
 
-from app.config import PROJECT_ROOT
+from app.config import Settings
 
 # httpx imported lazily at first real use (idle server stays lean, Task 8).
 if TYPE_CHECKING:
@@ -372,6 +372,30 @@ def _relative_path(path: Path, root: Path) -> str:
         return Path(os.path.relpath(path, root)).as_posix()
 
 
+def _posters_dir_and_root(
+    posters_dir: Path | None, project_root: Path | None, settings=None
+) -> tuple[Path, Path]:
+    """(images_dir, relpath_root) for poster downloads.
+
+    An explicit `project_root` keeps the legacy layout
+    (`<root>/data/posters`, relpaths like `data/posters/<file>`) that
+    tests/fixtures pin. The default derives from Settings: the state
+    dir's posters folder, with relpaths relative to the state dir
+    (`posters/<file>`). An explicit `posters_dir` wins either way.
+    """
+    if project_root is not None:
+        root = Path(project_root)
+        images_dir = (
+            Path(posters_dir) if posters_dir is not None else root / "data" / "posters"
+        )
+        return images_dir, root
+    resolved = settings if settings is not None else Settings()
+    images_dir = (
+        Path(posters_dir) if posters_dir is not None else Path(resolved.posters_dir)
+    )
+    return images_dir, images_dir.parent
+
+
 async def download_episode_thumb(
     image_url: str | None,
     episode_external_id,
@@ -379,11 +403,13 @@ async def download_episode_thumb(
     posters_dir: Path | None = None,
     project_root: Path | None = None,
 ) -> str | None:
-    """Download an episode still to ``data/posters/ep-<tvmaze-episode-id>.jpg``.
+    """Download an episode still to the posters dir (legacy
+    ``data/posters/ep-<tvmaze-episode-id>.jpg`` with explicit project_root).
 
     Reuses :func:`_download_image` (HTTP 200 required, image content-type
     when present, <=5MB, every failure logged and swallowed). Returns the
-    project-relative relpath (``data/posters/ep-<id>.jpg``, served at
+    relpath relative to the posters root (``posters/ep-<id>.jpg`` by
+    default, served at
     ``/posters/ep-<id>.jpg``) or ``None`` when there is no image/id or the
     download failed — callers leave ``Episode.thumb_relpath`` unset then.
     """
@@ -393,12 +419,7 @@ async def download_episode_thumb(
         external_id = int(episode_external_id)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
-    root = Path(project_root) if project_root is not None else PROJECT_ROOT
-    images_dir = (
-        Path(posters_dir)
-        if posters_dir is not None
-        else root / "data" / "posters"
-    )
+    images_dir, root = _posters_dir_and_root(posters_dir, project_root)
     dest = images_dir / f"ep-{external_id}.jpg"
     downloaded = await _download_image(str(image_url), dest, client)
     if downloaded is None:
@@ -522,12 +543,7 @@ async def ensure_tmdb_backdrop(
         url = tmdb_image_url(backdrop_path)
         if not url:
             return None
-        root = Path(project_root) if project_root is not None else PROJECT_ROOT
-        images_dir = (
-            Path(posters_dir)
-            if posters_dir is not None
-            else root / "data" / "posters"
-        )
+        images_dir, root = _posters_dir_and_root(posters_dir, project_root, settings)
         dest = images_dir / f"tmdb-{tmdb_id}-backdrop.jpg"
         downloaded = await _download_image(url, dest, client)
         if downloaded is None:
@@ -558,19 +574,15 @@ async def apply_metadata(
     Sets the external id for the candidate's source (``tvmaze_id`` or
     ``tmdb_id``), ``synopsis`` from the candidate overview, and downloads
     the poster/backdrop (when the candidate has URLs) via httpx into
-    ``<project_root>/data/posters/<external_source>-<id>.jpg`` (backdrop:
-    ``...-<id>-backdrop.jpg``), storing the project-relative path in
+    the posters dir (legacy ``<project_root>/data/posters/...`` with an
+    explicit project_root, else Settings' state posters dir), storing
+    the path relative to that root in
     ``poster_relpath``/``backdrop_relpath``. A failed image download is
     logged and ignored — any existing relpath is preserved (only a
     successful download replaces it) and the rest of the apply still
     commits. ``client`` is injectable for offline tests.
     """
-    root = Path(project_root) if project_root is not None else PROJECT_ROOT
-    images_dir = (
-        Path(posters_dir)
-        if posters_dir is not None
-        else root / "data" / "posters"
-    )
+    images_dir, root = _posters_dir_and_root(posters_dir, project_root, settings)
     source = str(candidate.external_source or "").strip().lower()
 
     try:

@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from app.config import PROJECT_ROOT
+from app.config import resolve_state_dir
 from app.db import get_session
 from app.models import Title
 from app.scraper.listing import DirEntry, parse_listing
@@ -414,9 +414,9 @@ async def unified_search(
     )
 
 
-# Disk cache for the thumb proxy (same project-data root logic as the
-# posters dir in app.main / app.scraper.posts). Monkeypatchable in tests.
-THUMB_CACHE_DIR = PROJECT_ROOT / "data" / "thumb-cache"
+# Disk cache for the thumb proxy, under the env-resolved state dir at
+# import time (same root logic as the posters dir). Monkeypatchable in tests.
+THUMB_CACHE_DIR = resolve_state_dir() / "thumb-cache"
 
 
 def _thumb_cache_file(image: str) -> Path:

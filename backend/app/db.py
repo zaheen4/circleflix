@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.config import Settings
+from app.config import Settings, migrate_legacy_state
 
 
 class Base(DeclarativeBase):
@@ -130,7 +130,11 @@ def _normalize_legacy_watched_status(engine: Engine) -> None:
 def init_db(settings: Settings | None = None) -> Engine:
     import app.models  # noqa: F401 - registers models on Base.metadata
 
-    engine = get_engine(settings)
+    resolved = settings if settings is not None else Settings()
+    # One-time legacy data/ copy must land before the engine opens the
+    # state-dir database; a no-op for explicit/:memory: db paths.
+    migrate_legacy_state(resolved)
+    engine = get_engine(resolved)
     Base.metadata.create_all(engine)
     _ensure_download_speed_column(engine)
     _ensure_metadata_columns(engine)

@@ -397,9 +397,9 @@ def test_fetch_index_roots_http_error_falls_back():
 # ------------------------------------------------- posters_dir single source
 
 def test_settings_posters_dir_property():
-    from app.config import PROJECT_ROOT
+    settings = Settings()
 
-    assert Settings().posters_dir == PROJECT_ROOT / "data" / "posters"
+    assert settings.posters_dir == settings.state_dir / "posters"
 
 
 # ------------------------------------------------------------- year ranking

@@ -71,7 +71,7 @@ from app.scraper.resolver import (
     UnresolvableSourceError,
     resolve_source_url,
 )
-from app.config import PROJECT_ROOT, Settings
+from app.config import Settings
 from app.schemas import (
     AddTitleRequest,
     ContinueWatchingOut,
@@ -1080,15 +1080,19 @@ def _existing_ancestor(path: Path) -> Path:
 
 
 def _unlink_artwork(relpath: str | None, posters_dir=None) -> None:
-    """Unlink a poster/backdrop file from data/posters (basename-scoped)."""
+    """Unlink a poster/backdrop file from the posters dir (basename-scoped)."""
     if not relpath:
         return
     posters_root = Path(
         posters_dir if posters_dir is not None else Settings().posters_dir
     ).resolve()
+    # Second candidate resolves the stored relpath against the state dir
+    # (parent of posters_root): new relpaths ("posters/<file>") land inside
+    # posters_root; legacy "data/posters/<file>" relpaths simply miss here
+    # and are still found by the basename candidate above.
     candidates = [
         (posters_root / Path(relpath).name).resolve(),
-        (PROJECT_ROOT / relpath).resolve(),
+        (posters_root.parent / relpath).resolve(),
     ]
     for candidate in candidates:
         try:

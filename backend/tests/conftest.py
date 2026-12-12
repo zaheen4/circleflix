@@ -7,6 +7,15 @@ from app.main import create_app
 
 
 @pytest.fixture(autouse=True)
+def _isolate_config_state_dirs(tmp_path, monkeypatch):
+    """Settings() defaults must resolve config/state dirs under tmp, never
+    the developer's real ~/.config / ~/.local/state (or a repo .env)."""
+    monkeypatch.setenv("CIRCLEFLIX_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("CIRCLEFLIX_STATE_DIR", str(tmp_path / "state"))
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _clear_bridge_caches():
     """Module-level TTL caches must not leak between tests."""
     from app.scraper import posts as posts_module

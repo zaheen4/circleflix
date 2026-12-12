@@ -55,7 +55,7 @@ from urllib.parse import unquote, urlsplit
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
-from app.config import PROJECT_ROOT, Settings
+from app.config import Settings
 from app.db import open_session
 from app.downloads.aria2_client import Aria2Client, Aria2Unavailable
 from app.models import (
@@ -496,7 +496,9 @@ class DownloadWorker:
         # without real waits); defaults to aware UTC now.
         self._now_fn = now_fn
         self.poll_interval = poll_interval
-        self.limits_path = Path(limits_path) if limits_path else PROJECT_ROOT / "data" / "download-limits.json"
+        self.limits_path = (
+            Path(limits_path) if limits_path else settings.download_limits_path
+        )
         self._limits = self._load_limits()
 
         self._queue: asyncio.Queue[int] | None = None
