@@ -218,9 +218,16 @@ def test_player(payload: PlayerTestRequest) -> dict:
                 "version_first_line": None,
                 "error": str(exc.detail),
             }
+    if mode == "none":
+        return {
+            "ok": False,
+            "binary": None,
+            "version_first_line": None,
+            "error": "player is disabled (mode=none); nothing to probe",
+        }
     binary = None
     if payload.player_path and str(payload.player_path).strip():
-        raw = str(payload.player_path).strip()
+        raw = str(Path(str(payload.player_path).strip()).expanduser())
         if os.path.isfile(raw):
             binary = raw
         elif "/" not in raw and "\\" not in raw:
@@ -257,6 +264,8 @@ def test_player(payload: PlayerTestRequest) -> dict:
             [binary, "--version"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=3,
         )
     except subprocess.TimeoutExpired:
