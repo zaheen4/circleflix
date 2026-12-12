@@ -13,7 +13,9 @@ dependencies = [
     "beautifulsoup4",
     "fastapi",
     "httpx",
+    "plyer>=2.1.0",
     "pydantic-settings",
+    "pystray>=0.19.5",
     "sqlalchemy>=2.0",
     "uvicorn",
 ]
