@@ -25,6 +25,18 @@ from app.playback import PlaybackService
 from app.schemas import HealthResponse
 
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
+_PACKAGED_STATIC = Path(__file__).resolve().parent / "_static"
+
+
+def _resolve_frontend_dist() -> Path | None:
+    """Frontend build location: dev `frontend/dist` wins when present
+    (a fresh npm build), otherwise the copy packaged into the wheel at
+    `app/_static` (see packaging/build-wheel.sh)."""
+    if FRONTEND_DIST.is_dir():
+        return FRONTEND_DIST
+    if _PACKAGED_STATIC.is_dir():
+        return _PACKAGED_STATIC
+    return None
 
 logger = logging.getLogger(__name__)
 
@@ -221,8 +233,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     posters_dir.mkdir(parents=True, exist_ok=True)
     app.mount("/posters", StaticFiles(directory=str(posters_dir)), name="posters")
 
-    if FRONTEND_DIST.is_dir():
-        assets_dir = FRONTEND_DIST / "assets"
+    frontend_dist = _resolve_frontend_dist()
+    if frontend_dist is not None:
+        assets_dir = frontend_dist / "assets"
         if assets_dir.is_dir():
             app.mount(
                 "/assets",
@@ -240,7 +253,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ("api/", "posters/", "assets/")
             ):
                 raise HTTPException(status_code=404, detail="Not Found")
-            dist = Path(FRONTEND_DIST)
+            dist = frontend_dist
             index = dist / "index.html"
             if normalized:
                 candidate = (dist / normalized).resolve()
