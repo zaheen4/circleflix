@@ -2,7 +2,12 @@
 settings.json > defaults), legacy migration, and sqlite URL building."""
 
 import json
+import os
+import shutil
 import sqlite3
+import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -10,6 +15,7 @@ import pytest
 from app.config import (
     PROJECT_ROOT,
     Settings,
+    _portable_base_dir,
     migrate_legacy_state,
     resolve_config_dir,
     resolve_state_dir,
@@ -344,3 +350,171 @@ def test_settings_database_url_property_delegates():
     assert Settings(db_path="/tmp/somewhere/x.db").database_url == (
         "sqlite:////tmp/somewhere/x.db"
     )
+
+
+# ------------------------------------------------------------------ frozen seams
+
+
+def test_frozen_portable_base_is_exe_dir_and_marker_enables_portable(
+    tmp_path, monkeypatch
+):
+    exe_dir = tmp_path / "usb"
+    exe_dir.mkdir()
+    exe = exe_dir / "CircleFlix.exe"
+    exe.write_bytes(b"")
+    (exe_dir / "portable.txt").write_text("", encoding="utf-8")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe))
+
+    assert _portable_base_dir() == exe_dir.resolve()
+    assert resolve_config_dir({}) == exe_dir.resolve() / "data"
+    assert resolve_state_dir({}) == exe_dir.resolve() / "data" / "state"
+
+
+def test_frozen_skips_project_env_fallback(tmp_path, monkeypatch):
+    project_env = PROJECT_ROOT / ".env"
+    if project_env.exists():
+        pytest.skip("dev checkout .env present; refusing to clobber it")
+    config_dir = tmp_path / "cfg"
+    config_dir.mkdir()
+    (config_dir / ".env").write_text("CIRCLEFLIX_PLAYER=vlc\n", encoding="utf-8")
+    monkeypatch.setenv("CIRCLEFLIX_CONFIG_DIR", str(config_dir))
+    monkeypatch.delenv("CIRCLEFLIX_PORT", raising=False)
+    fake_exe_dir = tmp_path / "fakebin"
+    fake_exe_dir.mkdir()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(fake_exe_dir / "CircleFlix.exe"))
+    try:
+        project_env.write_text("CIRCLEFLIX_PORT=21021\n", encoding="utf-8")
+
+        frozen = Settings()
+        assert frozen.port == 18765  # project .env never read when frozen
+        assert frozen.player == "vlc"  # config-dir .env still read
+
+        monkeypatch.setattr(sys, "frozen", False)
+        assert Settings().port == 21021  # dev fallback resumes unfrozen
+    finally:
+        project_env.unlink(missing_ok=True)
+
+
+# ------------------------------------------------------------------ migration failure modes
+
+
+def test_migration_backup_failure_leaves_no_dest_and_retry_succeeds(
+    tmp_path, monkeypatch
+):
+    _legacy_layout(tmp_path, monkeypatch)
+    settings = Settings()
+    real_connect = sqlite3.connect
+    calls = {"dst": 0}
+
+    class FailingDst:
+        """Wraps the dest connection so the backup call fails mid-copy."""
+
+        def __init__(self, conn):
+            self._conn = conn
+
+        def backup(self, *args, **kwargs):
+            raise sqlite3.OperationalError("simulated backup failure")
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+    def flaky_connect(target, *args, **kwargs):
+        conn = real_connect(target, *args, **kwargs)
+        if "mode=ro" in str(target):
+            return conn  # read-only source connection: leave real
+        calls["dst"] += 1
+        return FailingDst(conn) if calls["dst"] == 1 else conn
+
+    monkeypatch.setattr(sqlite3, "connect", flaky_connect)
+
+    assert migrate_legacy_state(settings) is False
+    assert not settings.db_path.exists()
+    leftovers = [
+        p.name
+        for p in settings.state_dir.iterdir()
+        if ".tmp-" in p.name or p.name == ".migration-claim"
+    ]
+    assert leftovers == []
+    # Independent pieces still migrated despite the DB piece failing.
+    assert (settings.posters_dir / "ep-1.jpg").exists()
+
+    assert migrate_legacy_state(settings) is True
+    assert _marker_values(settings.db_path) == [("kept",)]
+
+
+def test_migration_snapshots_uncheckpointed_wal_rows(tmp_path, monkeypatch):
+    legacy_root = tmp_path / "legacy"
+    data = legacy_root / "data"
+    data.mkdir(parents=True)
+    legacy_db = data / "circleflix.db"
+    conn = sqlite3.connect(legacy_db)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("CREATE TABLE legacy_marker (value TEXT)")
+        conn.execute("INSERT INTO legacy_marker VALUES ('wal-kept')")
+        conn.commit()
+        wal = Path(f"{legacy_db}-wal")
+        assert wal.is_file()  # writer still open: rows live only in the WAL
+
+        monkeypatch.setattr("app.config.PROJECT_ROOT", legacy_root)
+        monkeypatch.delenv("CIRCLEFLIX_DB_PATH", raising=False)
+        settings = Settings()
+
+        assert migrate_legacy_state(settings) is True
+        assert _marker_values(settings.db_path) == [("wal-kept",)]
+    finally:
+        conn.close()
+
+
+def test_preexisting_claim_blocks_migration_without_overwriting(
+    tmp_path, monkeypatch
+):
+    _legacy_layout(tmp_path, monkeypatch)
+    settings = Settings()
+    settings.state_dir.mkdir(parents=True, exist_ok=True)
+    claim = settings.state_dir / ".migration-claim"
+    claim.mkdir()
+    monkeypatch.setattr("app.config._MIGRATION_CLAIM_WAIT_SECONDS", 0.3)
+
+    started = time.monotonic()
+    assert migrate_legacy_state(settings) is False
+    assert time.monotonic() - started < 5
+    assert not settings.db_path.exists()
+    assert claim.is_dir()  # not ours: left in place for its real holder
+
+
+def test_migration_waits_for_claim_release_then_proceeds(tmp_path, monkeypatch):
+    _legacy_layout(tmp_path, monkeypatch)
+    settings = Settings()
+    settings.state_dir.mkdir(parents=True, exist_ok=True)
+    claim = settings.state_dir / ".migration-claim"
+    claim.mkdir()
+
+    def release_later():
+        time.sleep(0.3)
+        shutil.rmtree(claim, ignore_errors=True)
+
+    releaser = threading.Thread(target=release_later)
+    releaser.start()
+    try:
+        assert migrate_legacy_state(settings) is True
+        assert _marker_values(settings.db_path) == [("kept",)]
+    finally:
+        releaser.join(timeout=5)
+
+
+def test_stale_claim_is_broken_and_migration_proceeds(tmp_path, monkeypatch):
+    _legacy_layout(tmp_path, monkeypatch)
+    settings = Settings()
+    settings.state_dir.mkdir(parents=True, exist_ok=True)
+    claim = settings.state_dir / ".migration-claim"
+    claim.mkdir()
+    old = time.time() - 200
+    claim.touch()
+    os.utime(claim, (old, old))
+
+    assert migrate_legacy_state(settings) is True
+    assert _marker_values(settings.db_path) == [("kept",)]
+    assert not claim.exists()
