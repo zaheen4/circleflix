@@ -24,6 +24,7 @@ from app.db import init_db
 from app.downloads.worker import DownloadWorker
 from app.playback import PlaybackService
 from app.schemas import HealthResponse
+from app.update_check import schedule_startup_check
 
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 _PACKAGED_STATIC = Path(__file__).resolve().parent / "_static"
@@ -130,6 +131,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Same lookup-at-startup convention as the worker so tests that
         # swap in a fake-backed service before entering the app are honored.
         playback = getattr(app.state, "playback", None)
+        # Weekly update check: fire-and-forget task (never delays startup,
+        # failures logged inside the task). Fetcher seam looked up on
+        # app.state at startup like the worker/playback above.
+        try:
+            schedule_startup_check(
+                resolved,
+                fetcher=getattr(app.state, "update_check_fetcher", None),
+            )
+        except Exception:  # noqa: BLE001 - update check must never block startup
+            logger.warning("update-check scheduling failed", exc_info=True)
         await worker.start()
         try:
             yield
@@ -192,6 +203,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.playback = PlaybackService(
         resolved, on_episode_watched=_playback_episode_watched
     )
+    # Injectable update-check fetcher seam (None -> GitHub fetch in
+    # app.update_check); startup/tests may swap in a fake before entering
+    # the app, mirroring the worker swap-in convention above.
+    app.state.update_check_fetcher = None
 
     @app.middleware("http")
     async def validate_mutating_origin(request: Request, call_next):

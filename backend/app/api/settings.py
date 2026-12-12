@@ -31,7 +31,9 @@ from app.schemas import (
     PlayerSettingsPatchRequest,
     PlayerTestRequest,
     TmdbSettingsPatchRequest,
+    UpdateCheckSettingsPatchRequest,
 )
+from app.update_check import build_payload, perform_check, read_update_check_state
 
 router = APIRouter(tags=["settings"])
 
@@ -137,6 +139,42 @@ def get_settings(request: Request) -> dict:
         "tmdb_configured": bool(settings.tmdb_api_key),
         "queue_paused": queue_paused,
     }
+
+
+@router.get("/api/settings/update-check")
+def get_update_check(request: Request) -> dict:
+    """Persisted update-check state only — never performs a network call."""
+    settings = _settings_for(request)
+    state = read_update_check_state(Path(settings.update_check_path))
+    return build_payload(settings, state)
+
+
+@router.patch("/api/settings/update-check")
+def patch_update_check(
+    payload: UpdateCheckSettingsPatchRequest, request: Request
+) -> dict:
+    """Persist the opt-in flag; also update the running singleton so the
+    toggle applies immediately (unlike player/library, nothing long-lived
+    holds this flag — it is read per request and at startup)."""
+    settings = _settings_for(request)
+    _write_settings_json(
+        _settings_json_path(request),
+        {"CIRCLEFLIX_UPDATE_CHECK_ENABLED": payload.enabled},
+    )
+    try:
+        settings.update_check_enabled = payload.enabled
+    except Exception:  # noqa: BLE001 - persistence already succeeded above
+        logger.debug("could not update running settings singleton", exc_info=True)
+    return {"ok": True, "enabled": payload.enabled, "restart_required": False}
+
+
+@router.post("/api/settings/update-check/now")
+async def check_update_now(request: Request) -> dict:
+    """Manual check: runs even when the startup opt-in is off; fetch
+    failures return 200 with an `error` field (see app.update_check)."""
+    settings = _settings_for(request)
+    fetcher = getattr(request.app.state, "update_check_fetcher", None)
+    return await perform_check(settings, fetcher=fetcher)
 
 
 @router.patch("/api/settings/player")

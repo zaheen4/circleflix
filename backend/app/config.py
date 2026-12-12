@@ -213,6 +213,12 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("CIRCLEFLIX_PLAYER_PATH"),
     )
+    # Weekly update check (startup + manual); persisted via settings.json
+    # like player_path, with CIRCLEFLIX_UPDATE_CHECK_ENABLED as env override.
+    update_check_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("CIRCLEFLIX_UPDATE_CHECK_ENABLED"),
+    )
     # Explicit aria2c binary (path or name); None -> shutil.which("aria2c").
     aria2c_path: str | None = Field(
         default=None,
@@ -330,6 +336,10 @@ class Settings(BaseSettings):
     @property
     def download_limits_path(self) -> Path:
         return self.state_dir / "download-limits.json"
+
+    @property
+    def update_check_path(self) -> Path:
+        return self.state_dir / "update-check.json"
 
     @property
     def host(self) -> str:

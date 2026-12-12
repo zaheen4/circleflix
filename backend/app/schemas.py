@@ -840,3 +840,10 @@ class TmdbSettingsPatchRequest(BaseModel):
 class PlayerTestRequest(BaseModel):
     mode: str | None = None
     player_path: str | None = None
+
+
+class UpdateCheckSettingsPatchRequest(BaseModel):
+    """PATCH /api/settings/update-check body: the weekly update-check
+    opt-in flag (persisted to settings.json)."""
+
+    enabled: bool
