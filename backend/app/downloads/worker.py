@@ -1417,7 +1417,7 @@ class DownloadWorker:
                     break
                 try:
                     started = await self._try_start(job_id)
-                except Exception:  # noqa: BLE001 - one bad job must not kill the scheduler
+                except Exception as exc:  # noqa: BLE001 - one bad job must not kill the scheduler
                     if asyncio.current_task() is not None and asyncio.current_task().cancelling():
                         raise
                     logger.warning("failed to start job %s", job_id, exc_info=True)
