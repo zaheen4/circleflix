@@ -3,7 +3,8 @@
 One tracked session at a time. ``play()`` terminates any previous tracked
 session first (SIGTERM, up to ``terminate_timeout`` grace, then kill),
 finalizes its progress from the last polled position, and spawns the new
-player — VLC (HTTP status polling) or mpv (IPC socket polling) — resuming
+player — VLC (HTTP status polling), mpv (IPC socket polling; named pipe
+on Windows), or MPC (web-interface polling, no seek-on-launch) — resuming
 from the saved progress when it is inside the valid window. A poll's
 position is persisted only when attributable to the session's current
 episode (mapped player current-item key, or the keyless fallback in
@@ -34,6 +35,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import TypedDict
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -587,7 +589,112 @@ async def _default_vlc_status_fetcher(session):
     return position, length, current_key
 
 
+_MPV_PIPE_PREFIX = "\\\\.\\pipe\\"  # \\.\pipe\<name> on Windows
+
+
+def _mpv_socket_path() -> str:
+    """mpv IPC endpoint: a named pipe on Windows, a temp unix socket else."""
+    token = secrets.token_urlsafe(8)
+    if sys.platform.startswith("win"):
+        return f"{_MPV_PIPE_PREFIX}circleflix-mpv-{token}"
+    return str(Path(tempfile.gettempdir()) / f"circleflix-mpv-{token}.sock")
+
+
+def _named_pipe_connect(path: str):
+    """Blocking AF_PIPE client connect (Windows mpv IPC listener).
+
+    `asyncio.open_unix_connection` cannot address named pipes, and a
+    Proactor `sock_connect` to a pipe is unreliable across builds, so
+    the pipe fetcher runs this blocking socket in a thread and bridges
+    the parsed result back — protocol framing mirrors the unix fetcher.
+    """
+    af_pipe = getattr(socket, "AF_PIPE", None)
+    if af_pipe is None:
+        raise OSError("AF_PIPE unavailable on this platform")
+    sock = socket.socket(af_pipe, socket.SOCK_STREAM)
+    sock.settimeout(3.0)
+    sock.connect(path)
+    return sock
+
+
+def _mpv_pipe_sync_fetch(socket_path: str, connect_fn) -> tuple:
+    """One IPC query round-trip over a blocking pipe socket (in a thread)."""
+    sock = connect_fn(socket_path)
+    try:
+        requests = [
+            (1, "time-pos"),
+            (2, "duration"),
+            (3, "playlist-pos"),
+            (4, "path"),
+        ]
+        payload = b"".join(
+            json.dumps({"command": ["get_property", prop], "request_id": rid}).encode()
+            + b"\n"
+            for rid, prop in requests
+        )
+        sock.settimeout(3.0)
+        sock.sendall(payload)
+        reader = sock.makefile("rb")
+        position = duration = None
+        playlist_pos = None
+        current_path = None
+
+        def consume(line: bytes) -> None:
+            nonlocal position, duration, playlist_pos, current_path
+            try:
+                reply = json.loads(line)
+            except ValueError:
+                return
+            data = reply.get("data")
+            if data is None:
+                return
+            if reply.get("request_id") == 1:
+                position = float(data)
+            elif reply.get("request_id") == 2:
+                duration = float(data)
+            elif reply.get("request_id") == 3:
+                playlist_pos = int(data)
+            elif reply.get("request_id") == 4:
+                current_path = str(data)
+
+        while position is None or duration is None:
+            try:
+                line = reader.readline()
+            except (TimeoutError, OSError):
+                break
+            if not line:
+                break
+            consume(line)
+        sock.settimeout(0.2)
+        for _ in range(2):
+            if current_path is not None and playlist_pos is not None:
+                break
+            try:
+                line = reader.readline()
+            except (TimeoutError, OSError):
+                break
+            if not line:
+                break
+            consume(line)
+        current_key = current_path if current_path is not None else playlist_pos
+        return position, duration, current_key
+    finally:
+        try:
+            sock.close()
+        except Exception:  # noqa: BLE001 - socket cleanup is best-effort
+            pass
+
+
+async def _mpv_pipe_position_fetcher(session,*, connect_fn=None):
+    connect_fn = connect_fn or _named_pipe_connect
+    return await asyncio.to_thread(
+        _mpv_pipe_sync_fetch, session.socket_path, connect_fn
+    )
+
+
 async def _default_mpv_position_fetcher(session):
+    if session.socket_path and session.socket_path.startswith(_MPV_PIPE_PREFIX):
+        return await _mpv_pipe_position_fetcher(session)
     reader, writer = await asyncio.wait_for(
         asyncio.open_unix_connection(session.socket_path), timeout=3.0
     )
@@ -654,16 +761,179 @@ async def _default_mpv_position_fetcher(session):
             pass
 
 
+# --------------------------------------------------------------------- MPC web
+
+MPC_WEB_BASE = "http://127.0.0.1:13579"
+_MPC_FIELD_NAMES = (
+    "state",
+    "position",
+    "duration",
+    "positionstring",
+    "durationstring",
+    "filename",
+    "filedir",
+    "file",
+)
+_MPC_ELEMENT_RE = re.compile(
+    r"id=[\"'](" + "|".join(_MPC_FIELD_NAMES) + r")[\"'][^>]*>([^<]*)",
+    re.IGNORECASE,
+)
+_MPC_ASSIGN_RE = re.compile(
+    r"\b(" + "|".join(_MPC_FIELD_NAMES) + r")\s*[:=]\s*[\"']?([^;\"'<\n]+)",
+    re.IGNORECASE,
+)
+
+
+def _parse_mpc_time_value(raw) -> float | None:
+    """MPC webui time value -> seconds.
+
+    `positionstring`/`durationstring` fields are `H:MM:SS` clocks.
+    Bare numeric `position`/`duration` fields are milliseconds in the
+    MPC-HC web interface, while status payloads may already be seconds;
+    values >= 10000 are therefore treated as milliseconds (a position
+    past ~2.8 hours is vanishingly unlikely to be reported in seconds
+    by these endpoints, and ms values for any real position exceed it).
+    """
+    if raw is None:
+        return None
+    text = str(raw).strip().strip(",;")
+    if not text:
+        return None
+    if ":" in text:
+        parts = text.split(":")
+        try:
+            values = [float(part) for part in parts]
+        except ValueError:
+            return None
+        total = 0.0
+        for value in values:
+            total = total * 60 + value
+        return total
+    try:
+        number = float(text)
+    except ValueError:
+        return None
+    return number / 1000.0 if abs(number) >= 10000 else number
+
+
+def _parse_mpc_state(raw) -> int | None:
+    if raw is None:
+        return None
+    text = str(raw).strip().lower()
+    named = {"stopped": 0, "paused": 1, "playing": 2}
+    if text in named:
+        return named[text]
+    try:
+        return int(float(text))
+    except ValueError:
+        return None
+
+
+def _mpc_current_key(fields: Mapping[str, object]) -> str | None:
+    filename = str(fields.get("filename") or "").strip()
+    filedir = str(fields.get("filedir") or "").strip()
+    if filename and filedir:
+        separator = "\\" if "\\" in filedir else "/"
+        return filedir.rstrip("\\/") + separator + filename.lstrip("\\/")
+    if filename:
+        return filename
+    file_value = str(fields.get("file") or "").strip()
+    return file_value or None
+
+
+def _parse_mpc_fields(fields: Mapping[str, object]) -> tuple:
+    """(position_s, duration_s, current_key, state) from a field dict
+    keyed by lowercase webui field names."""
+    position = _parse_mpc_time_value(fields.get("positionstring"))
+    if position is None:
+        position = _parse_mpc_time_value(fields.get("position"))
+    duration = _parse_mpc_time_value(fields.get("durationstring"))
+    if duration is None:
+        duration = _parse_mpc_time_value(fields.get("duration"))
+    state = _parse_mpc_state(fields.get("state"))
+    if state == 0:
+        position = None
+    return position, duration, _mpc_current_key(fields), state
+
+
+def _parse_mpc_variables_html(text: str) -> tuple:
+    """Parse MPC-HC/BE `variables.html` into (position, duration, key, state).
+
+    Accepts the documented element shapes (`<... id="positionstring">`
+    etc.) and falls back to `name = value` JS assignments for any field
+    the element pass missed. Field names are matched case-insensitively.
+    """
+    fields: dict[str, str] = {}
+    for name, value in _MPC_ELEMENT_RE.findall(text or ""):
+        fields.setdefault(name.lower(), value.strip())
+    for name, value in _MPC_ASSIGN_RE.findall(text or ""):
+        fields.setdefault(name.lower(), value.strip())
+    return _parse_mpc_fields(fields)
+
+
+def _parse_mpc_status_json(payload: Mapping[str, object]) -> tuple:
+    """Parse an MPC `status.json`-shaped payload (tolerant key aliases)."""
+    lowered = {str(key).lower(): value for key, value in payload.items()}
+    fields: dict[str, object] = {}
+    for canonical, aliases in (
+        ("position", ("positionseconds", "timepos", "time-pos")),
+        ("duration", ("durationseconds", "length")),
+        ("filename", ("file", "path")),
+        ("filedir", ("directory", "folder")),
+        ("state", ("status",)),
+    ):
+        if canonical in lowered:
+            fields[canonical] = lowered[canonical]
+        else:
+            for alias in aliases:
+                if alias in lowered:
+                    fields[canonical] = lowered[alias]
+                    break
+    return _parse_mpc_fields(fields)
+
+
+async def _default_mpc_status_fetcher(session):
+    """Fetch (position, length, current_key) from the MPC web interface.
+
+    Tries `/variables.html` first (MPC-HC/BE default webui), then
+    `/status.json`. Raises on total failure (web interface disabled is
+    the default in MPC options); callers log and finalize from saved
+    progress. Resume seek-on-launch is deliberately NOT attempted: the
+    documented HTTP API exposes no reliable seek-to-position command
+    (`command.html` takes numeric WM_COMMAND ids; positioning is done
+    by the webui slider script), so playback starts at 0 and the poller
+    saves progress from wherever the user actually watches.
+    """
+    async with httpx.AsyncClient(timeout=3.0) as client:
+        try:
+            response = await client.get(f"{MPC_WEB_BASE}/variables.html")
+            response.raise_for_status()
+            position, duration, current_key, _state = _parse_mpc_variables_html(
+                response.text
+            )
+            if position is not None or duration is not None or current_key is not None:
+                return position, duration, current_key
+        except Exception:  # noqa: BLE001 - status.json is the fallback below
+            logger.debug("MPC variables.html fetch failed; trying status.json", exc_info=True)
+        response = await client.get(f"{MPC_WEB_BASE}/status.json")
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, Mapping):
+            raise ValueError("MPC status.json payload is not an object")
+        position, duration, current_key, _state = _parse_mpc_status_json(payload)
+        return position, duration, current_key
+
+
 @dataclass(frozen=True)
 class PlayResult:
-    mode: str  # "vlc" | "mpv" | "fallback"
+    mode: str  # "vlc" | "mpv" | "mpc" | "fallback"
     episode_id: int
     resumed_from: int
 
 
 @dataclass(frozen=True)
 class PlaylistPlayResult:
-    mode: str  # "vlc" | "mpv" | "fallback"
+    mode: str  # "vlc" | "mpv" | "mpc" | "fallback"
     episode_ids: list[int]
     player_episodes_started: int
     episode_id: int  # first (starting) episode
@@ -697,6 +967,23 @@ class PlaybackSession:
     # consecutive mapped polls have named that same different episode.
     pending_advance_index: int | None = None
     pending_advance_count: int = 0
+    # MPC only: the one-time web-interface-unreachable warning (see
+    # _poll_once) so a disabled webui logs the enable step exactly once.
+    mpc_unreachable_warned: bool = False
+
+
+class _SessionCommon(TypedDict):
+    """Fields shared by every playlist-session construction (typed so
+    `**common` unpacking into PlaybackSession checks cleanly)."""
+
+    episode_id: int
+    started_at: datetime
+    runtime_seconds: int | None
+    last_db_position: float | None
+    last_db_runtime: int | None
+    playlist_episode_ids: list[int]
+    playlist_paths: list[str]
+    playlist_index: int
 
 
 class PlaybackService:
@@ -710,6 +997,7 @@ class PlaybackService:
         spawn_fn=None,
         vlc_status_fetcher=None,
         mpv_position_fetcher=None,
+        mpc_status_fetcher=None,
         which_fn=None,
         mime_query_fn=None,
         poll_interval: float = 5.0,
@@ -726,6 +1014,7 @@ class PlaybackService:
         self.spawn_fn = spawn_fn or _default_spawn
         self.vlc_status_fetcher = vlc_status_fetcher or _default_vlc_status_fetcher
         self.mpv_position_fetcher = mpv_position_fetcher or _default_mpv_position_fetcher
+        self.mpc_status_fetcher = mpc_status_fetcher or _default_mpc_status_fetcher
         self.which_fn = which_fn or shutil.which
         self.mime_query_fn = mime_query_fn or _default_mime_query
         self.poll_interval = poll_interval
@@ -865,11 +1154,27 @@ class PlaybackService:
                     playlist_paths=[str(path)],
                     playlist_index=0,
                 )
-            else:  # mpv
-                token = secrets.token_urlsafe(8)
-                socket_path = str(
-                    Path(tempfile.gettempdir()) / f"circleflix-mpv-{token}.sock"
+            elif mode == "mpc":
+                # No resume seek attempted (see _default_mpc_status_fetcher
+                # for the evidence): MPC starts at 0, resumed_from below
+                # reports 0 honestly, and the poller saves progress from
+                # wherever playback actually happens.
+                argv = [binary, str(path)]
+                proc = await self.spawn_fn(argv)
+                session = PlaybackSession(
+                    episode_id=episode_id,
+                    player="mpc",
+                    proc=proc,
+                    started_at=datetime.now(timezone.utc),
+                    runtime_seconds=runtime_seconds,
+                    last_db_position=float(progress_seconds),
+                    last_db_runtime=runtime_seconds,
+                    playlist_episode_ids=[episode_id],
+                    playlist_paths=[str(path)],
+                    playlist_index=0,
                 )
+            else:  # mpv
+                socket_path = _mpv_socket_path()
                 argv = [
                     binary,
                     f"--input-ipc-server={socket_path}",
@@ -895,7 +1200,11 @@ class PlaybackService:
 
             self._session = session
             session.poll_task = asyncio.create_task(self._poll_loop(session))
-            return PlayResult(mode=mode, episode_id=episode_id, resumed_from=resume)
+            return PlayResult(
+                mode=mode,
+                episode_id=episode_id,
+                resumed_from=0 if mode == "mpc" else resume,
+            )
 
     async def play_playlist(self, items) -> PlaylistPlayResult:
         """Start ONE tracked player process playing ``items`` — a list of
@@ -944,7 +1253,7 @@ class PlaybackService:
                     resumed_from=resume,
                 )
 
-            common = dict(
+            common: _SessionCommon = dict(
                 episode_id=items[0][0],
                 started_at=datetime.now(timezone.utc),
                 runtime_seconds=runtime_seconds,
@@ -979,11 +1288,13 @@ class PlaybackService:
                 session = PlaybackSession(
                     player="vlc", proc=proc, password=password, port=port, **common
                 )
+            elif mode == "mpc":
+                # No resume seek for MPC (see play() note); starts at 0.
+                argv = [binary, *paths]
+                proc = await self.spawn_fn(argv)
+                session = PlaybackSession(player="mpc", proc=proc, **common)
             else:  # mpv
-                token = secrets.token_urlsafe(8)
-                socket_path = str(
-                    Path(tempfile.gettempdir()) / f"circleflix-mpv-{token}.sock"
-                )
+                socket_path = _mpv_socket_path()
                 argv = [
                     binary,
                     f"--input-ipc-server={socket_path}",
@@ -1003,7 +1314,7 @@ class PlaybackService:
                 episode_ids=episode_ids,
                 player_episodes_started=len(items),
                 episode_id=items[0][0],
-                resumed_from=resume,
+                resumed_from=0 if mode == "mpc" else resume,
             )
 
     async def shutdown(self) -> None:
@@ -1055,7 +1366,9 @@ class PlaybackService:
             await asyncio.gather(wait_task, return_exceptions=True)
 
         self._finalize_session(session)
-        if session.socket_path:
+        if session.socket_path and not session.socket_path.startswith(
+            _MPV_PIPE_PREFIX
+        ):
             try:
                 Path(session.socket_path).unlink(missing_ok=True)
             except OSError:
@@ -1074,11 +1387,12 @@ class PlaybackService:
         the player's current item: an mpv ``path``/playlist index or a
         VLC filename/path.
         """
-        fetcher = (
-            self.vlc_status_fetcher
-            if session.player == "vlc"
-            else self.mpv_position_fetcher
-        )
+        if session.player == "vlc":
+            fetcher = self.vlc_status_fetcher
+        elif session.player == "mpc":
+            fetcher = self.mpc_status_fetcher
+        else:
+            fetcher = self.mpv_position_fetcher
         result = await fetcher(session)
         position = result[0] if len(result) > 0 else None
         runtime = result[1] if len(result) > 1 else None
@@ -1342,6 +1656,15 @@ class PlaybackService:
         try:
             position, runtime, current_key = await self._fetch_position(session)
         except Exception:  # noqa: BLE001 - player may not be answering yet
+            if session.player == "mpc" and not session.mpc_unreachable_warned:
+                session.mpc_unreachable_warned = True
+                logger.warning(
+                    "MPC web interface unreachable for episode %s; progress "
+                    "tracking unavailable until it is enabled (MPC Options "
+                    "→ Player → Web Interface, port 13579); finalizing from "
+                    "saved progress",
+                    session.episode_id,
+                )
             logger.debug(
                 "playback position fetch failed for episode %s",
                 session.episode_id,
