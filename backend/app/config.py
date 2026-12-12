@@ -31,9 +31,15 @@ logger = logging.getLogger(__name__)
 _DB_PATH_ENV_VARS = ("CIRCLEFLIX_DB_PATH", "CIRCLEFLIX_DATABASE_PATH", "CIRCLEFLIX_DB")
 _PORTABLE_TRUTHY = {"1", "true", "yes", "on"}
 _MIGRATION_CLAIM_NAME = ".migration-claim"
-_MIGRATION_CLAIM_WAIT_SECONDS = 10.0
+_MIGRATION_CLAIM_OWNER_NAME = "owner"
+# Default wait aligns with the stale threshold: a live holder heartbeats
+# the claim mtime between pieces, so it never looks stale while making
+# progress; a waiter gives up (fail-fast) only at the same bound.
+_MIGRATION_CLAIM_WAIT_SECONDS = 120.0
 _MIGRATION_CLAIM_POLL_SECONDS = 0.1
 _MIGRATION_CLAIM_STALE_SECONDS = 120.0
+_CLAIM_PID_RE = re.compile(r"\bpid=(\d+)")
+_CLAIM_TOKEN_RE = re.compile(r"\btoken=(\S+)")
 
 
 def _portable_base_dir() -> Path:
@@ -435,49 +441,167 @@ def _copy_tree_atomic(src_dir: Path, dest_dir: Path, *, state_dir: Path) -> bool
             shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _acquire_migration_claim(state_dir: Path) -> Path | None:
-    """Claim exclusive migration rights via atomic `os.mkdir`.
+def _pid_alive(pid: int) -> bool:
+    """Liveness probe via signal 0: no exception = alive,
+    ProcessLookupError = dead, PermissionError = alive (other user's).
+    POSIX semantics; Windows has no signal-0 probe, so classification
+    there may over-report dead — the stale+dead double condition and
+    owner-token release still bound any damage to duplicate work."""
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _read_claim_owner(
+    claim: Path,
+) -> tuple[int | None, str | None, float | None]:
+    """(pid, token, age_seconds) parsed from a claim dir; any component
+    is None when unavailable (missing/unparseable owner file, or the
+    claim vanished mid-read). Age is by claim-dir mtime."""
+    try:
+        age = time.time() - claim.stat().st_mtime
+    except OSError:
+        return None, None, None
+    try:
+        text = (claim / _MIGRATION_CLAIM_OWNER_NAME).read_text(
+            encoding="utf-8", errors="ignore"
+        )
+    except OSError:
+        return None, None, age
+    pid_match = _CLAIM_PID_RE.search(text)
+    token_match = _CLAIM_TOKEN_RE.search(text)
+    return (
+        int(pid_match.group(1)) if pid_match else None,
+        token_match.group(1) if token_match else None,
+        age,
+    )
+
+
+def _touch_migration_claim(claim: Path) -> None:
+    """Heartbeat: refresh claim-dir mtime so a proceeding holder never
+    looks stale to waiters. Best-effort; failures are logged once here
+    and otherwise ignored (staleness logic remains the backstop)."""
+    try:
+        os.utime(claim, None)
+    except OSError:
+        logger.warning("Could not heartbeat migration claim %s", claim, exc_info=True)
+
+
+def _release_migration_claim(claim: Path, token: str) -> None:
+    """Release the claim only if its owner token still matches ours.
+
+    If a successor broke our (presumed stale) claim and installed its
+    own, the owner file now carries a different token: leave that claim
+    dir exactly as found. An unreadable owner file is likewise left
+    alone (ownership unverifiable). Every decision is logged.
+    """
+    _pid, current_token, _age = _read_claim_owner(claim)
+    if current_token is None:
+        logger.warning(
+            "Leaving migration claim %s in place: owner token unreadable",
+            claim,
+        )
+        return
+    if current_token != token:
+        logger.info(
+            "Leaving migration claim %s in place: owned by a successor "
+            "migrator (token mismatch)",
+            claim,
+        )
+        return
+    shutil.rmtree(claim, ignore_errors=True)
+    if claim.exists():
+        logger.warning("Migration claim %s could not be fully removed", claim)
+    else:
+        logger.info("Released migration claim %s", claim)
+
+
+def _acquire_migration_claim(
+    state_dir: Path, *, wait_seconds: float | None = None
+) -> tuple[Path, str] | None:
+    """Claim exclusive migration rights via atomic `os.mkdir` + owner token.
 
     Two first-launches racing (e.g. systemd unit + manual launch during
     upgrade) must not interleave dest writes, and a second process must
     not open the destination DB while the migrator is still copying it —
     SQLite locking only engages after `get_engine`, past the racy window.
-    `os.mkdir` is atomic, so exactly one racer wins. Losers poll briefly
-    (bounded ~10s) for the winner to finish, then recheck destinations
-    under their own claim and skip pieces that now exist. A claim older
-    than 120s (by mtime) is treated as stale — its holder died without
-    releasing — and broken with a warning. Returns the claim dir when
-    acquired (caller must release it), or None if migration should be
-    skipped this launch (claim held past the wait, or mkdir failed).
+    `os.mkdir` is atomic, so exactly one racer wins; the winner writes
+    `owner` (`pid=<pid> token=<uuid4hex>`) and heartbeats the claim dir
+    mtime between pieces, and releases only on token match (see
+    `_release_migration_claim`).
+
+    Losers poll every 0.1s up to `wait_seconds` (default
+    `_MIGRATION_CLAIM_WAIT_SECONDS`, aligned with the 120s stale
+    threshold), then recheck destinations under their own claim and skip
+    pieces that now exist. A claim is broken as stale only when it is
+    older than the stale threshold *and* its owner pid is dead (or
+    missing/unparseable, judged by mtime alone). If the wait expires
+    with a provably live holder, RuntimeError is raised: starting anyway
+    would create a fresh dest DB the holder then silently discards its
+    snapshot against, diverging state forever — the startup abort is
+    intentional. Returns (claim_dir, token) when acquired, or None when
+    the claim could not be created for reasons other than a live holder.
     """
     claim = state_dir / _MIGRATION_CLAIM_NAME
-    deadline = time.monotonic() + _MIGRATION_CLAIM_WAIT_SECONDS
+    wait = _MIGRATION_CLAIM_WAIT_SECONDS if wait_seconds is None else wait_seconds
+    deadline = time.monotonic() + wait
     while True:
         try:
             os.mkdir(claim)
-            return claim
         except FileExistsError:
-            try:
-                age = time.time() - claim.stat().st_mtime
-            except OSError:
-                age = 0.0  # raced with a release; retry the mkdir
+            pid, _token, age = _read_claim_owner(claim)
+            if age is None:
+                # Vanished mid-read (holder released): retry the mkdir,
+                # but still honor the deadline on repeated churn.
+                if time.monotonic() >= deadline:
+                    logger.warning(
+                        "Migration claim %s kept vanishing; skipping "
+                        "migration this launch for lack of a claim",
+                        claim,
+                    )
+                    return None
+                time.sleep(_MIGRATION_CLAIM_POLL_SECONDS)
                 continue
-            if age > _MIGRATION_CLAIM_STALE_SECONDS:
+            holder_alive = pid is not None and _pid_alive(pid)
+            if age > _MIGRATION_CLAIM_STALE_SECONDS and not holder_alive:
                 logger.warning(
-                    "Breaking stale migration claim %s (age %.0fs)",
+                    "Breaking stale migration claim %s (age %.0fs, "
+                    "owner pid=%s not alive)",
                     claim,
                     age,
+                    pid,
                 )
                 shutil.rmtree(claim, ignore_errors=True)
+                if claim.exists():
+                    time.sleep(_MIGRATION_CLAIM_POLL_SECONDS)
                 continue
             if time.monotonic() >= deadline:
+                if holder_alive:
+                    raise RuntimeError(
+                        "another CircleFlix instance is migrating state "
+                        f"(claim {claim} held by pid {pid}); refusing to "
+                        "start against possibly-incomplete migrated state"
+                    ) from None
                 logger.warning(
-                    "Migration claim %s held by another migrator; "
-                    "skipping migration this launch",
+                    "Breaking migration claim %s at wait expiry "
+                    "(owner pid=%s not alive)",
                     claim,
+                    pid,
                 )
-                return None
+                shutil.rmtree(claim, ignore_errors=True)
+                if claim.exists():
+                    time.sleep(_MIGRATION_CLAIM_POLL_SECONDS)
+                continue
             time.sleep(_MIGRATION_CLAIM_POLL_SECONDS)
+            continue
         except OSError:
             logger.warning(
                 "Could not create migration claim %s; skipping migration",
@@ -485,9 +609,32 @@ def _acquire_migration_claim(state_dir: Path) -> Path | None:
                 exc_info=True,
             )
             return None
+        token = uuid.uuid4().hex
+        try:
+            owner_path = claim / _MIGRATION_CLAIM_OWNER_NAME
+            owner_path.write_text(
+                f"pid={os.getpid()} token={token}\n", encoding="utf-8"
+            )
+            _fsync_path(owner_path)
+            _fsync_path(claim, is_dir=True)
+        except OSError:
+            logger.warning(
+                "Could not write migration claim owner in %s; "
+                "abandoning claim",
+                claim,
+                exc_info=True,
+            )
+            shutil.rmtree(claim, ignore_errors=True)
+            return None
+        logger.info(
+            "Claimed migration lock %s (pid=%s)", claim, os.getpid()
+        )
+        return claim, token
 
 
-def migrate_legacy_state(settings: Settings) -> bool:
+def migrate_legacy_state(
+    settings: Settings, *, claim_wait_seconds: float | None = None
+) -> bool:
     """One-time copy of legacy `PROJECT_ROOT/data` state into the state dir.
 
     Runs at startup (`db.init_db`) before the engine opens the destination
@@ -495,13 +642,20 @@ def migrate_legacy_state(settings: Settings) -> bool:
     SQLite backup API, so WAL content is snapshotted consistently), the
     posters and thumb-cache trees, and the download-limits file — only
     pieces whose destination is still absent, each via a temp sibling +
-    atomic rename/replace under an exclusive claim (see
-    `_acquire_migration_claim`). A failed piece cleans its temp, logs,
-    and does not block the others or startup; with the dest truly absent
-    a later launch retries it. Skipped entirely for `:memory:`, when any
-    `CIRCLEFLIX_DB_PATH*` env var is set, or when `db_path` is not the
-    default state-dir database (an explicit/custom location). Returns
-    True only when the database itself was migrated by this call.
+    atomic rename/replace under an exclusive, heartbeat-refreshed claim
+    (see `_acquire_migration_claim`). A failed piece cleans its temp,
+    logs, and does not block the others or startup; with the dest truly
+    absent a later launch retries it. Skipped entirely for `:memory:`,
+    when any `CIRCLEFLIX_DB_PATH*` env var is set, or when `db_path` is
+    not the default state-dir database (an explicit/custom location).
+    Returns True only when the database itself was migrated by this call.
+
+    Raises RuntimeError when another live instance holds the migration
+    claim past `claim_wait_seconds` (default: the stale threshold). The
+    startup abort is intentional: proceeding would create a fresh dest
+    DB that the holder's snapshot then silently discards against,
+    diverging migrated state forever. Because this hook runs before the
+    engine opens anything, aborting here creates no dest DB at all.
     """
     dest_db = Path(settings.db_path)
     if str(dest_db) == ":memory:":
@@ -525,9 +679,12 @@ def migrate_legacy_state(settings: Settings) -> bool:
             exc_info=True,
         )
         return False
-    claim = _acquire_migration_claim(state_dir)
-    if claim is None:
+    acquired = _acquire_migration_claim(
+        state_dir, wait_seconds=claim_wait_seconds
+    )
+    if acquired is None:
         return False
+    claim, claim_token = acquired
     migrated_db = False
     try:
         pieces: list[tuple[str, Path, Path, str]] = [
@@ -567,6 +724,9 @@ def migrate_legacy_state(settings: Settings) -> bool:
                     exc_info=True,
                 )
         for label, legacy_piece, dest_piece, kind in pieces:
+            # Heartbeat between pieces (DB copy above counts as the first
+            # piece boundary): a slow tree copy must not look stale.
+            _touch_migration_claim(claim)
             if dest_piece.exists():
                 continue
             if kind == "tree" and not legacy_piece.is_dir():
@@ -595,7 +755,7 @@ def migrate_legacy_state(settings: Settings) -> bool:
                     dest_piece,
                 )
     finally:
-        shutil.rmtree(claim, ignore_errors=True)
+        _release_migration_claim(claim, claim_token)
     return migrated_db
 
 

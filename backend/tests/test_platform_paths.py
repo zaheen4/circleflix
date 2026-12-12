@@ -15,7 +15,10 @@ import pytest
 from app.config import (
     PROJECT_ROOT,
     Settings,
+    _acquire_migration_claim,
+    _pid_alive,
     _portable_base_dir,
+    _release_migration_claim,
     migrate_legacy_state,
     resolve_config_dir,
     resolve_state_dir,
@@ -468,21 +471,32 @@ def test_migration_snapshots_uncheckpointed_wal_rows(tmp_path, monkeypatch):
         conn.close()
 
 
-def test_preexisting_claim_blocks_migration_without_overwriting(
-    tmp_path, monkeypatch
-):
+def _write_claim(state_dir, *, pid, token, age_seconds=0.0):
+    claim = state_dir / ".migration-claim"
+    claim.mkdir(parents=True, exist_ok=True)
+    owner = claim / "owner"
+    owner.write_text(f"pid={pid} token={token}\n", encoding="utf-8")
+    if age_seconds:
+        old = time.time() - age_seconds
+        os.utime(claim, (old, old))
+    return claim, owner
+
+
+def test_live_claim_holder_raises_without_overwriting(tmp_path, monkeypatch):
+    # Updated semantics: a live holder past the wait is a fail-fast
+    # RuntimeError, never a silent skip that lets startup diverge.
     _legacy_layout(tmp_path, monkeypatch)
     settings = Settings()
-    settings.state_dir.mkdir(parents=True, exist_ok=True)
-    claim = settings.state_dir / ".migration-claim"
-    claim.mkdir()
-    monkeypatch.setattr("app.config._MIGRATION_CLAIM_WAIT_SECONDS", 0.3)
+    claim, owner = _write_claim(
+        settings.state_dir, pid=os.getpid(), token="holder-token"
+    )
 
-    started = time.monotonic()
-    assert migrate_legacy_state(settings) is False
-    assert time.monotonic() - started < 5
+    with pytest.raises(RuntimeError, match="migrating state"):
+        migrate_legacy_state(settings, claim_wait_seconds=0.3)
+
     assert not settings.db_path.exists()
     assert claim.is_dir()  # not ours: left in place for its real holder
+    assert "token=holder-token" in owner.read_text(encoding="utf-8")
 
 
 def test_migration_waits_for_claim_release_then_proceeds(tmp_path, monkeypatch):
@@ -518,3 +532,89 @@ def test_stale_claim_is_broken_and_migration_proceeds(tmp_path, monkeypatch):
     assert migrate_legacy_state(settings) is True
     assert _marker_values(settings.db_path) == [("kept",)]
     assert not claim.exists()
+
+
+def test_successor_claim_survives_predecessor_release(tmp_path):
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    claim, token_a = _acquire_migration_claim(state_dir, wait_seconds=1.0)
+    owner = claim / "owner"
+    assert f"token={token_a}" in owner.read_text(encoding="utf-8")
+
+    # Successor breaks the presumed-stale claim and installs its own.
+    shutil.rmtree(claim)
+    claim.mkdir()
+    owner.write_text(
+        f"pid={os.getpid()} token=successor-token\n", encoding="utf-8"
+    )
+
+    _release_migration_claim(claim, token_a)
+    assert claim.is_dir()
+    assert "token=successor-token" in owner.read_text(encoding="utf-8")
+
+    _release_migration_claim(claim, "successor-token")
+    assert not claim.exists()
+
+
+def test_stale_claim_with_live_pid_is_not_broken(tmp_path, monkeypatch):
+    _legacy_layout(tmp_path, monkeypatch)
+    settings = Settings()
+    claim, owner = _write_claim(
+        settings.state_dir,
+        pid=os.getpid(),
+        token="live-holder",
+        age_seconds=200,
+    )
+
+    with pytest.raises(RuntimeError, match="migrating state"):
+        migrate_legacy_state(settings, claim_wait_seconds=0.3)
+
+    assert not settings.db_path.exists()
+    assert claim.is_dir()
+    assert "token=live-holder" in owner.read_text(encoding="utf-8")
+
+
+def test_stale_claim_with_dead_pid_is_broken(tmp_path, monkeypatch):
+    import subprocess
+
+    _legacy_layout(tmp_path, monkeypatch)
+    settings = Settings()
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait(timeout=10)
+    assert not _pid_alive(child.pid)
+
+    _write_claim(
+        settings.state_dir, pid=child.pid, token="dead-holder", age_seconds=200
+    )
+
+    assert migrate_legacy_state(settings) is True
+    assert _marker_values(settings.db_path) == [("kept",)]
+    assert not (settings.state_dir / ".migration-claim").exists()
+
+
+def test_claim_heartbeat_touches_mtime_between_pieces(tmp_path, monkeypatch):
+    import app.config as config_module
+
+    _legacy_layout(tmp_path, monkeypatch)
+    settings = Settings()
+    real_copy_tree = config_module._copy_tree_atomic
+    seen = []
+
+    def spy_copy_tree(src_dir, dest_dir, *, state_dir):
+        claim = state_dir / ".migration-claim"
+        owner = claim / "owner"
+        mtime = claim.stat().st_mtime
+        seen.append((owner.is_file(), mtime))
+        if len(seen) == 1:
+            # Backdate as if the first tree copy took a long time; the
+            # heartbeat before the next piece must refresh it.
+            old = mtime - 50
+            os.utime(claim, (old, old))
+        return real_copy_tree(src_dir, dest_dir, state_dir=state_dir)
+
+    monkeypatch.setattr("app.config._copy_tree_atomic", spy_copy_tree)
+
+    assert migrate_legacy_state(settings) is True
+    assert len(seen) >= 2  # posters + thumb-cache tree pieces
+    assert all(owner_present for owner_present, _mtime in seen)
+    assert seen[1][1] > seen[0][1] - 25  # refreshed, not the backdated value
