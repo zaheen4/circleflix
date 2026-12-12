@@ -18,6 +18,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ApiError,
   type PostSummaryOut,
+  type PreviewFolderOut,
   type ResolveOut,
 } from "../api/client";
 import {
@@ -56,22 +57,25 @@ function postMeta(post: PostSummaryOut): string {
 
 function ThumbImage({ post }: { post: PostSummaryOut }) {
   const [thumbError, setThumbError] = useState(false);
-  if (post.image_filename && !thumbError) {
-    return (
-      <img
-        src={`/api/sources/thumb?file=${encodeURIComponent(post.image_filename)}`}
-        alt=""
-        width={48}
-        height={72}
-        loading="lazy"
-        onError={() => setThumbError(true)}
-        className="aspect-[2/3] h-18 w-12 shrink-0 rounded-md object-cover"
-      />
-    );
-  }
+  const showImage = Boolean(post.image_filename) && !thumbError;
+  // Placeholder box stays mounted behind the image: thumb proxy loads
+  // can take seconds, and a bare empty gutter reads as a broken row.
+  // The icon + surface box makes the wait look intentional; the image
+  // covers it when it arrives.
   return (
-    <span className="flex aspect-[2/3] h-18 w-12 shrink-0 items-center justify-center rounded-md bg-surface2 text-muted">
+    <span className="relative flex aspect-[2/3] h-18 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface2 text-muted">
       <ImageIcon aria-hidden="true" className="size-5" />
+      {showImage ? (
+        <img
+          src={`/api/sources/thumb?file=${encodeURIComponent(post.image_filename ?? "")}`}
+          alt=""
+          width={48}
+          height={72}
+          loading="lazy"
+          onError={() => setThumbError(true)}
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      ) : null}
     </span>
   );
 }
@@ -493,6 +497,38 @@ export function AddPage() {
       : preview.total_bytes
     : null;
 
+  // Preview header + folder counts must follow the quality pick: with a
+  // quality selected they show that quality's aggregate (and per-folder
+  // filtered counts), not the all-qualities totals — otherwise the
+  // space warning says one number while the header/folders say another.
+  const selectedQualityEntry =
+    preview && qualityIndex >= 0 && qualityIndex < preview.qualities.length
+      ? preview.qualities[qualityIndex]
+      : null;
+  const displayEpisodeCount = selectedQualityEntry
+    ? selectedQualityEntry.episode_count
+    : (preview?.episode_count ?? 0);
+  const displayTotalBytes = selectedQualityEntry
+    ? selectedQualityEntry.total_bytes
+    : (preview?.total_bytes ?? null);
+  const folderDisplayCounts = (
+    folder: PreviewFolderOut,
+  ): { count: number; totalBytes: number | null } => {
+    if (!selectedQualityEntry) {
+      return { count: folder.episodes.length, totalBytes: folder.total_bytes };
+    }
+    const episodes = folder.episodes.filter(
+      (episode) =>
+        (episode.quality ?? null) === (selectedQualityEntry.quality ?? null),
+    );
+    return {
+      count: episodes.length,
+      totalBytes: episodes.every((episode) => episode.size_bytes != null)
+        ? episodes.reduce((sum, episode) => sum + (episode.size_bytes ?? 0), 0)
+        : null,
+    };
+  };
+
   const handleAdd = () => {
     if (!preview || preview.episode_count === 0) return;
     setAddError(null);
@@ -672,11 +708,11 @@ export function AddPage() {
                 : preview.kind_guess === "movie"
                   ? "Movie"
                   : "Unknown kind"}{" "}
-              · {preview.episode_count}{" "}
-              {preview.episode_count === 1 ? "episode" : "episodes"}
+              · {displayEpisodeCount}{" "}
+              {displayEpisodeCount === 1 ? "episode" : "episodes"}
               {" · "}
-              {preview.total_bytes != null
-                ? formatBytes(preview.total_bytes)
+              {displayTotalBytes != null
+                ? formatBytes(displayTotalBytes)
                 : "size unknown for some files"}
             </p>
             <p className="text-xs text-muted">
@@ -747,11 +783,11 @@ export function AddPage() {
                     </span>
                   </p>
                   <p className="mt-1 text-xs text-muted">
-                    {folder.episodes.length}{" "}
-                    {folder.episodes.length === 1 ? "file" : "files"}
+                    {folderDisplayCounts(folder).count}{" "}
+                    {folderDisplayCounts(folder).count === 1 ? "file" : "files"}
                     {" · "}
-                    {folder.total_bytes != null
-                      ? formatBytes(folder.total_bytes)
+                    {folderDisplayCounts(folder).totalBytes != null
+                      ? formatBytes(folderDisplayCounts(folder).totalBytes)
                       : "size unknown"}
                   </p>
                   {folder.subfolders.length > 0 ? (
@@ -969,11 +1005,11 @@ export function AddPage() {
                         : preview.kind_guess === "movie"
                           ? "Movie"
                           : "Unknown kind"}{" "}
-                      · {preview.episode_count}{" "}
-                      {preview.episode_count === 1 ? "episode" : "episodes"}
+                      · {displayEpisodeCount}{" "}
+                      {displayEpisodeCount === 1 ? "episode" : "episodes"}
                       {" · "}
-                      {preview.total_bytes != null
-                        ? formatBytes(preview.total_bytes)
+                      {displayTotalBytes != null
+                        ? formatBytes(displayTotalBytes)
                         : "size unknown for some files"}
                     </p>
                     <p className="text-xs text-muted">
@@ -1071,11 +1107,11 @@ export function AddPage() {
                             </span>
                           </p>
                           <p className="mt-1 text-xs text-muted">
-                            {folder.episodes.length}{" "}
-                            {folder.episodes.length === 1 ? "file" : "files"}
+                            {folderDisplayCounts(folder).count}{" "}
+                            {folderDisplayCounts(folder).count === 1 ? "file" : "files"}
                             {" · "}
-                            {folder.total_bytes != null
-                              ? formatBytes(folder.total_bytes)
+                            {folderDisplayCounts(folder).totalBytes != null
+                              ? formatBytes(folderDisplayCounts(folder).totalBytes)
                               : "size unknown"}
                           </p>
                           {folder.subfolders.length > 0 ? (

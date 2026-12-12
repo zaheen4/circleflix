@@ -29,7 +29,7 @@ export interface DeleteWatchedDialogProps {
 /**
  * Shared confirm dialog for deleting watched files (Downloads header +
  * Title overflow menu). Native <dialog> showModal pattern copied from
- * RemoveTitleButton: dialogRef sync effect, backdrop click close, Esc
+ * RemoveTitleDialog: dialogRef sync effect, backdrop click close, Esc
  * native (cancel event), focus returned to the trigger on close.
  */
 export function DeleteWatchedDialog({

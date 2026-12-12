@@ -180,6 +180,39 @@ function UnmatchedRemapRow({
   );
 }
 
+/**
+ * Candidate poster with local error fallback: remote poster URLs
+ * (TMDB/TVmaze image hosts) can fail or stall, and a broken <img>
+ * leaves a blank gutter that reads differently per candidate. On
+ * error (or no URL) render the same muted placeholder box instead.
+ */
+function CandidatePoster({
+  candidate,
+}: {
+  candidate: MetadataCandidateOut;
+}) {
+  const [imgError, setImgError] = useState(false);
+  if (!candidate.poster_url || imgError) {
+    return (
+      <div
+        aria-hidden="true"
+        className="flex h-24 w-16 shrink-0 items-center justify-center rounded bg-surface text-muted"
+      >
+        <Film className="size-6" />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={candidate.poster_url}
+      alt=""
+      loading="lazy"
+      onError={() => setImgError(true)}
+      className="h-24 w-16 shrink-0 rounded bg-surface object-cover"
+    />
+  );
+}
+
 function MatchMetadataSection({ title }: { title: TitleDetailOut }) {
   const queryClient = useQueryClient();
   const [dismissed, setDismissed] = useState(false);
@@ -265,23 +298,9 @@ function MatchMetadataSection({ title }: { title: TitleDetailOut }) {
           {candidates.map((candidate) => (
             <li
               key={`${candidate.external_source}-${candidate.external_id}`}
-              className="flex gap-3 rounded-md border border-border bg-surface2 p-3"
+              className="flex min-w-0 gap-3 rounded-md border border-border bg-surface2 p-3"
             >
-              {candidate.poster_url ? (
-                <img
-                  src={candidate.poster_url}
-                  alt=""
-                  loading="lazy"
-                  className="h-24 w-16 shrink-0 rounded object-cover"
-                />
-              ) : (
-                <div
-                  aria-hidden="true"
-                  className="flex h-24 w-16 shrink-0 items-center justify-center rounded bg-surface text-muted"
-                >
-                  <Film className="size-6" />
-                </div>
-              )}
+              <CandidatePoster candidate={candidate} />
               <div className="min-w-0 flex-1 space-y-1">
                 <p className="truncate text-sm font-medium text-text">
                   {candidate.name}
@@ -293,7 +312,7 @@ function MatchMetadataSection({ title }: { title: TitleDetailOut }) {
                   {candidate.external_source} #{candidate.external_id}
                 </p>
                 {candidate.overview ? (
-                  <p className="line-clamp-3 text-xs text-muted">
+                  <p className="line-clamp-3 text-xs break-words text-muted">
                     {candidate.overview}
                   </p>
                 ) : null}
@@ -316,29 +335,38 @@ function MatchMetadataSection({ title }: { title: TitleDetailOut }) {
   );
 }
 
-function RemoveTitleButton({
+/**
+ * Remove-title confirm dialog. Mounted unconditionally by TitlePage
+ * (outside the overflow menu): the previous shape rendered this dialog
+ * inside the conditionally-mounted menu, so clicking the menu item
+ * unmounted the component — and its open state — before the dialog
+ * could ever appear. The menu item now only flips `open` here.
+ * Focus returns to the persistent More-actions trigger on close.
+ */
+function RemoveTitleDialog({
   title,
-  inMenu = false,
-  onTrigger,
+  open,
+  onClose,
+  triggerId,
 }: {
   title: TitleDetailOut;
-  inMenu?: boolean;
-  onTrigger?: () => void;
+  open: boolean;
+  onClose: () => void;
+  triggerId: string;
 }) {
   const navigate = useNavigate();
   const toast = useToast();
   const deleteTitle = useDeleteTitle();
   const { jobs: liveJobs } = useLiveJobs();
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  // Back closes the remove confirm in place (guard entry) instead of
-  // leaving the title page.
-  useDialogHistoryGuard(confirmOpen, () => setConfirmOpen(false));
   const [deleteFiles, setDeleteFiles] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const removeTriggerId = `remove-title-trigger-${title.id}`;
   const removeHeadingId = `remove-title-heading-${title.id}`;
   const removeDescriptionId = `remove-title-description-${title.id}`;
+
+  // Back closes the confirm in place (guard entry) instead of leaving
+  // the title page.
+  useDialogHistoryGuard(open, onClose);
 
   const completeJobs = liveJobs.filter(
     (job) => job.title_id === title.id && job.status === "complete",
@@ -360,29 +388,30 @@ function RemoveTitleButton({
 
   // Native dialog sync (AddPage modal pattern): showModal() traps focus
   // natively and Esc fires cancel -> close. The close handler returns
-  // focus to the Remove trigger.
+  // focus to the More-actions trigger.
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    if (confirmOpen) {
+    if (open) {
+      setDeleteError(null);
       if (!dialog.open) dialog.showModal();
     } else if (dialog.open) {
       dialog.close();
     }
-  }, [confirmOpen]);
+  }, [open]);
 
   const handleCloseConfirm = () => {
-    // The dialog "close" handler clears confirmOpen + refocuses trigger.
+    // The dialog "close" handler clears open + refocuses the trigger.
     if (dialogRef.current?.open) {
       dialogRef.current.close();
     } else {
-      setConfirmOpen(false);
+      onClose();
     }
   };
 
   const handleDialogClose = () => {
-    setConfirmOpen(false);
-    document.getElementById(removeTriggerId)?.focus();
+    onClose();
+    document.getElementById(triggerId)?.focus();
   };
 
   const handleDelete = () => {
@@ -407,99 +436,66 @@ function RemoveTitleButton({
   };
 
   return (
-    <>
-      {inMenu ? (
-        <button
-          id={removeTriggerId}
-          type="button"
-          role="menuitem"
-          aria-label={`Remove ${title.name} from library`}
-          onClick={() => {
-            onTrigger?.();
-            setDeleteError(null);
-            setConfirmOpen(true);
-          }}
-          className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-danger hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
-        >
-          <Trash2 aria-hidden="true" className="size-4 shrink-0" />
-          Remove from library
-        </button>
-      ) : (
-        <Button
-          id={removeTriggerId}
-          variant="danger"
-          aria-label={`Remove ${title.name} from library`}
-          title="Remove from library"
-          onClick={() => {
-            setDeleteError(null);
-            setConfirmOpen(true);
-          }}
-          icon={<Trash2 aria-hidden="true" className="size-4" />}
-          className="order-last w-full shrink-0 sm:order-none sm:ml-auto sm:w-auto sm:justify-start"
-        >
-          Remove
-        </Button>
-      )}
-
-      <dialog
-        ref={dialogRef}
-        aria-labelledby={removeHeadingId}
-        aria-describedby={removeDescriptionId}
-        onClose={handleDialogClose}
-        onClick={(event) => {
-          if (event.target === event.currentTarget) handleCloseConfirm();
-        }}
-        className="m-auto w-[calc(100vw-2rem)] max-w-md rounded-lg border border-border bg-surface p-0 text-text shadow-2xl backdrop:bg-bg/80"
-      >
-        <div className="space-y-4 p-5">
-          <div className="flex items-start justify-between gap-3">
-            <h3 id={removeHeadingId} className="text-base font-semibold text-text">
-              Remove {title.name}?
-            </h3>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleCloseConfirm}
-              aria-label="Close"
-              className="min-w-11 px-2"
-            >
-              <X aria-hidden="true" className="size-4" />
-            </Button>
-          </div>
-          <p id={removeDescriptionId} className="text-sm text-muted">
-            This removes the title, its episodes and download history from
-            CircleFlix. This cannot be undone.
-          </p>
-          {completeJobs.length > 0 ? (
-            <label className="flex cursor-pointer items-center gap-3 text-sm text-text">
-              <input
-                type="checkbox"
-                checked={deleteFiles}
-                onChange={(event) => setDeleteFiles(event.target.checked)}
-                className="size-4 accent-accent"
-              />
-              <span>
-                Also delete downloaded files ({formatBytes(completeBytes)})
-              </span>
-            </label>
-          ) : null}
-          {deleteError ? <InlineAlert message={deleteError} /> : null}
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="secondary" onClick={handleCloseConfirm}>
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              loading={deleteTitle.isPending}
-              onClick={handleDelete}
-              icon={<Trash2 aria-hidden="true" className="size-4" />}
-            >
-              {deleteTitle.isPending ? "Removing..." : "Remove"}
-            </Button>
-          </div>
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={removeHeadingId}
+      aria-describedby={removeDescriptionId}
+      onClose={handleDialogClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          handleCloseConfirm();
+        }
+      }}
+      className="m-auto w-[calc(100vw-2rem)] max-w-md rounded-lg border border-border bg-surface p-0 text-text shadow-2xl backdrop:bg-bg/80"
+    >
+      <div className="space-y-4 p-5">
+        <div className="flex items-start justify-between gap-3">
+          <h3 id={removeHeadingId} className="text-base font-semibold text-text">
+            Remove {title.name}?
+          </h3>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleCloseConfirm}
+            aria-label="Close"
+            className="min-w-11 px-2"
+          >
+            <X aria-hidden="true" className="size-4" />
+          </Button>
         </div>
-      </dialog>
-    </>
+        <p id={removeDescriptionId} className="text-sm text-muted">
+          This removes the title, its episodes and download history from
+          CircleFlix. This cannot be undone.
+        </p>
+        {completeJobs.length > 0 ? (
+          <label className="flex cursor-pointer items-center gap-3 text-sm text-text">
+            <input
+              type="checkbox"
+              checked={deleteFiles}
+              onChange={(event) => setDeleteFiles(event.target.checked)}
+              className="size-4 accent-accent"
+            />
+            <span>
+              Also delete downloaded files ({formatBytes(completeBytes)})
+            </span>
+          </label>
+        ) : null}
+        {deleteError ? <InlineAlert message={deleteError} /> : null}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="secondary" onClick={handleCloseConfirm}>
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            loading={deleteTitle.isPending}
+            onClick={handleDelete}
+            icon={<Trash2 aria-hidden="true" className="size-4" />}
+          >
+            {deleteTitle.isPending ? "Removing..." : "Remove"}
+          </Button>
+        </div>
+      </div>
+    </dialog>
   );
 }
 
@@ -714,6 +710,7 @@ export function TitlePage() {
   const setSeasonWatched = useSetSeasonWatched();
   const deleteWatched = useDeleteWatchedFiles();
   const [deleteWatchedOpen, setDeleteWatchedOpen] = useState(false);
+  const [removeTitleOpen, setRemoveTitleOpen] = useState(false);
   const playEpisode = usePlayEpisode();
   const playPlaylist = usePlayPlaylist();
   const setAutoDownloadNext = useSetAutoDownloadNext();
@@ -779,12 +776,18 @@ export function TitlePage() {
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [viewedEpisodeId, setViewedEpisodeId] = useState<number | null>(null);
 
-  // Keep the requested season applied once data arrives.
+  // Keep the requested season applied once data arrives. Absent or
+  // garbage season params mean the default season (selectedSeason null
+  // falls back to seasons[0]) — NOT "keep whatever tab is showing":
+  // Back to a bare /title/<id> entry must return to Season 1 in the UI
+  // exactly like a reload does, otherwise URL and UI disagree.
   useEffect(() => {
-    if (requestedSeason != null && requestedSeason !== "") {
-      const num = Number(requestedSeason);
-      if (Number.isFinite(num)) setSelectedSeason(num);
+    if (requestedSeason == null || requestedSeason === "") {
+      setSelectedSeason(null);
+      return;
     }
+    const num = Number(requestedSeason);
+    setSelectedSeason(Number.isFinite(num) ? num : null);
   }, [requestedSeason]);
 
   // Episode-filter chips are URL-backed (?filter=) replace-mode: Back /
@@ -1578,11 +1581,19 @@ export function TitlePage() {
                     {titleWatchedDownloaded.length} · {titleWatchedSize.label})
                   </button>
                 ) : null}
-                <RemoveTitleButton
-                  title={data}
-                  inMenu
-                  onTrigger={() => setActionsMenuOpen(false)}
-                />
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-label={`Remove ${data.name} from library`}
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    setRemoveTitleOpen(true);
+                  }}
+                  className={dangerMenuItemClass}
+                >
+                  <Trash2 aria-hidden="true" className="size-4 shrink-0" />
+                  Remove from library
+                </button>
               </div>
             ) : null}
           </div>
@@ -1756,6 +1767,13 @@ export function TitlePage() {
           </div>
         </div>
       ) : null}
+
+      <RemoveTitleDialog
+        title={data}
+        open={removeTitleOpen}
+        onClose={() => setRemoveTitleOpen(false)}
+        triggerId={actionsMenuTriggerId}
+      />
 
       <DeleteWatchedDialog
         open={deleteWatchedOpen}
