@@ -898,9 +898,36 @@ function SettingsPanel() {
   const groupTitleClass = "text-sm font-semibold text-text";
 
   const detected = settingsQuery.data?.detected;
-  const detectedLabel = detected?.default_player
-    ? (DETECTED_PLAYER_LABEL[detected.default_player] ?? detected.default_player)
-    : "No player detected";
+  // Headline comes from the effective detection: a tracked binary names the
+  // player actually used (named mode/PATH/probe hits have no default_player).
+  // The OS-association default is shown only as a system-default attribution.
+  const labelForPlayer = (player: string) =>
+    DETECTED_PLAYER_LABEL[player] ?? player;
+  const nameFromBinary = (binary: string): string => {
+    const base = (binary.split(/[\\/]/).filter(Boolean).pop() ?? binary)
+      .replace(/\.[a-z0-9]+$/i, "")
+      .toLowerCase();
+    if (base.includes("vlc")) return labelForPlayer("vlc");
+    if (base.includes("mpc")) return labelForPlayer("mpc");
+    if (base.includes("mpv")) return labelForPlayer("mpv");
+    if (base.includes("potplayer")) return labelForPlayer("potplayer");
+    return base;
+  };
+  let detectedLabel: string;
+  let headlineFromDefault = false;
+  if (detected?.tracked && detected.binary) {
+    detectedLabel = nameFromBinary(detected.binary);
+  } else if (detected?.default_player) {
+    detectedLabel = labelForPlayer(detected.default_player);
+    headlineFromDefault = true;
+  } else {
+    detectedLabel = "No player detected";
+  }
+  const systemDefaultLabel =
+    detected?.default_player && !headlineFromDefault
+      ? labelForPlayer(detected.default_player)
+      : null;
+  const playerPathPlaceholder = detected?.binary ?? "Path to player executable";
   const updateEnabled = updateQuery.data?.enabled ?? false;
 
   return (
@@ -946,6 +973,11 @@ function SettingsPanel() {
             {detected?.source ? (
               <p className="text-xs text-muted">Source: {detected.source}</p>
             ) : null}
+            {systemDefaultLabel ? (
+              <p className="text-xs text-muted">
+                System default: {systemDefaultLabel}
+              </p>
+            ) : null}
             {detected && !detected.tracked && detected.default_player ? (
               <p className="text-xs text-muted">
                 Playback starts in your default player without progress tracking.
@@ -979,7 +1011,7 @@ function SettingsPanel() {
                   type="text"
                   value={playerPath}
                   onChange={(event) => setPlayerPath(event.target.value)}
-                  placeholder="/usr/bin/vlc"
+                  placeholder={playerPathPlaceholder}
                   className={`${inputClass} font-mono`}
                 />
               </label>
