@@ -811,3 +811,32 @@ class ImportCommitResultOut(BaseModel):
 
 class ImportCommitOut(BaseModel):
     results: list[ImportCommitResultOut] = []
+
+
+# ---------------------------------------------------------------------------
+# In-app settings (player / library / TMDB key; persisted to settings.json)
+# ---------------------------------------------------------------------------
+
+
+class PlayerSettingsPatchRequest(BaseModel):
+    """PATCH /api/settings/player body. `mode` omitted/null leaves the
+    preference unchanged; `player_path` null (when the field is sent)
+    clears the explicit path."""
+
+    mode: str | None = None
+    player_path: str | None = None
+
+
+class LibrarySettingsPatchRequest(BaseModel):
+    path: str
+
+
+class TmdbSettingsPatchRequest(BaseModel):
+    """Write-only TMDB key update; empty string clears it."""
+
+    api_key: str
+
+
+class PlayerTestRequest(BaseModel):
+    mode: str | None = None
+    player_path: str | None = None

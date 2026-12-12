@@ -16,6 +16,7 @@ from app.api.downloads import router as downloads_router
 from app.api.imports import router as imports_router
 from app.api.library import router as library_router
 from app.api.playback import router as playback_router
+from app.api.settings import router as settings_router
 from app.api.sources import router as sources_router
 from app.api.sources import search_router as unified_search_router
 from app.config import PROJECT_ROOT, Settings, resolved_bind_address
@@ -225,6 +226,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(playback_router)
     app.include_router(downloads_router)
     app.include_router(imports_router)
+    app.include_router(settings_router)
 
     # Poster/backdrop artwork downloaded by the metadata matcher lives in
     # <project>/data/posters and is referenced from TitleOut relpaths such
