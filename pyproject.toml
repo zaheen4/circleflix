@@ -14,7 +14,9 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "pyright>=1.1.414",
     "pytest",
+    "ruff>=0.17.7",
 ]
 
 [tool.uv]
@@ -23,3 +25,40 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["backend/tests"]
 pythonpath = ["backend"]
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B", "I", "UP"]
+# Tuned 2026-12-13 so the gate passes on the legacy tree without
+# mass-editing app code; per-code counts/justifications are inline on
+# each entry below. Drop an entry when its cleanup lands.
+ignore = [
+    "B008", # FastAPI Depends()/Body() in parameter defaults: framework idiom (27 sites)
+    "B905", # zip() without strict=: needs per-site length audit, unsafe autofix (2 sites)
+    "B009", # getattr() with constant: deliberate duck-typing style in posts.py (1 site)
+    "F401", # unused imports: deferred to one-time autofix cleanup commit (9 sites)
+    "I001", # unsorted imports: deferred to same one-time autofix cleanup commit (25 sites)
+    "UP017", # datetime.timezone.utc -> UTC: pure style, deferred autofix (29 sites)
+    "UP032", # str.format -> f-string: pure style, deferred autofix (1 site)
+    "UP035", # deprecated import alias: pure style, deferred autofix (1 site)
+    "UP037", # quoted annotations: pure style, deferred autofix (24 sites)
+    "UP041", # asyncio.TimeoutError alias: pure style, deferred autofix (3 sites)
+    "UP042", # manual StrEnum: (str, Enum) -> StrEnum needs SQLAlchemy enum audit (3 sites)
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests intentionally interleave imports after helper setup and assign lambdas
+# as readability fixtures; keep E4/E7/F841 fully enforced under backend/app.
+"backend/tests/**" = ["E402", "E731", "F841"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "auto"
+
+[tool.pyright]
+typeCheckingMode = "basic"
+include = ["backend/app"]
+pythonVersion = "3.12"
