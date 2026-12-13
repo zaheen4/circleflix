@@ -751,7 +751,10 @@ export function TitlePage() {
         !actionsMenuRef.current.contains(event.target as Node)
       ) {
         setActionsMenuOpen(false);
-        focusTrigger();
+        // Defer past the pointerdown default focus change, which would
+        // otherwise override the synchronous focusTrigger() and strand
+        // keyboard focus on <body>.
+        requestAnimationFrame(focusTrigger);
       }
     };
     document.addEventListener("keydown", onKeyDown);
