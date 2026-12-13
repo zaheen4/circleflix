@@ -486,8 +486,10 @@ function Sidebar({
 }) {
   return (
     <aside
-      className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-border bg-surface transition-[width] duration-200 ease-out ${
-        rail ? "w-[72px] items-center gap-1 px-3 py-3" : "w-[240px]"
+      className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-border bg-surface transition-[width] ease-[cubic-bezier(0.2,0,0,1)] ${
+        rail
+          ? "w-[72px] items-center gap-1 px-3 py-3 duration-200"
+          : "w-[240px] duration-[250ms]"
       }`}
     >
       {rail ? (
@@ -555,6 +557,7 @@ export function App() {
     });
   };
   const collapsedRail = isWide && sidebarCollapsed;
+  const sidebarRailMode = isRail || collapsedRail;
   const settingsActive = location.pathname.startsWith("/settings");
 
   return (
@@ -567,13 +570,15 @@ export function App() {
       <div className="min-h-screen bg-bg text-text">
         {!isMobileNav ? (
           <Sidebar
-            rail={isRail || collapsedRail}
+            rail={sidebarRailMode}
             onCollapse={toggleSidebarCollapsed}
             onExpand={collapsedRail ? toggleSidebarCollapsed : undefined}
           />
         ) : null}
         <div
-          className={`transition-[padding] duration-200 ease-out ${
+          className={`transition-[padding] ease-[cubic-bezier(0.2,0,0,1)] ${
+            sidebarRailMode ? "duration-200" : "duration-[250ms]"
+          } ${
             isWide
               ? sidebarCollapsed
                 ? "pl-[72px]"
