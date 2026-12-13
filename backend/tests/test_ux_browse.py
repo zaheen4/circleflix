@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from app.api import sources as sources_api
-from app.scraper.listing import parse_listing
+from app.scraper.listing import DirEntry, parse_listing
 from app.scraper.resolver import fetch_index_tree, parse_index_tree
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -180,3 +180,132 @@ def test_fetch_folder_listing_parses_with_mock_transport():
         LISTING_HTML, "http://ftp6.circleftp.net/FILE/English%20Movies/"
     )
     assert [e.name for e in parsed] == [e.name for e in entries]
+
+
+# ------------------------------------------------------- per-folder child counts
+
+ROOT_URL = "http://ftp6.circleftp.net/FILE/Root/"
+
+
+def _dir_entry(name):
+    return DirEntry(name=name, url=ROOT_URL + name + "/", is_dir=True)
+
+
+def _file_entry(name):
+    return DirEntry(name=name, url=ROOT_URL + name, is_dir=False)
+
+
+def _install_fake_fetcher(monkeypatch, listings):
+    """Fake fetch_folder_listing keyed by URL; records every call.
+    A value that is an Exception instance is raised for that URL."""
+    calls: list[str] = []
+
+    async def fake(url, client=None):
+        calls.append(url)
+        result = listings[url]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(sources_api, "fetch_folder_listing", fake)
+    return calls
+
+
+def test_list_counts_immediate_children_for_small_listing(client, monkeypatch):
+    dir_a = _dir_entry("DirA")
+    dir_b = _dir_entry("DirB")
+    empty = _dir_entry("Empty")
+    file_entry = _file_entry("movie.mkv")
+    listings = {
+        ROOT_URL: [dir_a, file_entry, dir_b, empty],
+        dir_a.url: [
+            _file_entry("a1.mkv"),
+            _file_entry("a2.mkv"),
+            DirEntry(name="Sub", url=dir_a.url + "Sub/", is_dir=True),
+        ],
+        dir_b.url: [_file_entry("b1.mkv")],
+        empty.url: [],
+    }
+    calls = _install_fake_fetcher(monkeypatch, listings)
+
+    r = client.get("/api/sources/list", params={"url": ROOT_URL})
+    assert r.status_code == 200, r.text
+    entries = r.json()["entries"]
+    # Order/names/urls unchanged; dirs counted, file is None, empty dir 0.
+    assert [e["name"] for e in entries] == [
+        "DirA",
+        "movie.mkv",
+        "DirB",
+        "Empty",
+    ]
+    by_name = {e["name"]: e for e in entries}
+    assert by_name["DirA"]["child_count"] == 3  # 2 files + 1 subdir
+    assert by_name["DirB"]["child_count"] == 1
+    assert by_name["Empty"]["child_count"] == 0
+    assert by_name["movie.mkv"]["child_count"] is None
+    # Root fetch first, then subdirs sequentially in entry order.
+    assert calls == [ROOT_URL, dir_a.url, dir_b.url, empty.url]
+
+
+def test_list_counts_at_exactly_threshold_dirs(client, monkeypatch):
+    dirs = [_dir_entry(f"D{i:02d}") for i in range(sources_api.MAX_COUNTED_DIRS)]
+    listings = {ROOT_URL: dirs}
+    for d in dirs:
+        listings[d.url] = []
+    calls = _install_fake_fetcher(monkeypatch, listings)
+
+    r = client.get("/api/sources/list", params={"url": ROOT_URL})
+    assert r.status_code == 200, r.text
+    entries = r.json()["entries"]
+    assert all(e["child_count"] == 0 for e in entries)
+    assert len(calls) == 1 + sources_api.MAX_COUNTED_DIRS
+
+
+def test_list_above_threshold_makes_no_subdir_fetches(client, monkeypatch):
+    dirs = [
+        _dir_entry(f"D{i:02d}")
+        for i in range(sources_api.MAX_COUNTED_DIRS + 1)
+    ]
+    listings = {ROOT_URL: dirs}
+    calls = _install_fake_fetcher(monkeypatch, listings)
+
+    r = client.get("/api/sources/list", params={"url": ROOT_URL})
+    assert r.status_code == 200, r.text
+    entries = r.json()["entries"]
+    assert len(entries) == sources_api.MAX_COUNTED_DIRS + 1
+    assert all(e["child_count"] is None for e in entries)
+    # The politeness guarantee: zero subdir fetches above the threshold.
+    assert calls == [ROOT_URL]
+
+
+def test_list_subdir_failure_counts_none_others_succeed(client, monkeypatch):
+    dir_a = _dir_entry("DirA")
+    dir_b = _dir_entry("DirB")
+    listings = {
+        ROOT_URL: [dir_a, dir_b],
+        dir_a.url: [_file_entry("a1.mkv"), _file_entry("a2.mkv")],
+        dir_b.url: sources_api.FolderFetchError("HTTP 500"),
+    }
+    _install_fake_fetcher(monkeypatch, listings)
+
+    r = client.get("/api/sources/list", params={"url": ROOT_URL})
+    assert r.status_code == 200, r.text
+    by_name = {e["name"]: e for e in r.json()["entries"]}
+    assert by_name["DirA"]["child_count"] == 2
+    assert by_name["DirB"]["child_count"] is None
+
+
+def test_parse_listing_emits_no_parent_row():
+    # The count is a plain len() because the parser drops the
+    # Parent Directory row, ".." hrefs, and sort links entirely.
+    html = """
+    <html><body><table>
+      <tr><td><a href="../">Parent Directory</a></td><td>-</td></tr>
+      <tr><td><a href="?C=N;O=D">Name</a></td><td>-</td></tr>
+      <tr><td><a href="one.mkv">one.mkv</a></td><td>1K</td></tr>
+      <tr><td><a href="Sub/">Sub</a></td><td>-</td></tr>
+    </table></body></html>
+    """
+    entries = parse_listing(html, ROOT_URL)
+    assert [e.name for e in entries] == ["one.mkv", "Sub"]
+    assert len(entries) == 2

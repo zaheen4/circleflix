@@ -9,6 +9,7 @@ parsing are listed explicitly as unmatched (with the folder-derived
 season number when the folder name carries one).
 """
 
+import logging
 import os
 import re
 import tempfile
@@ -62,6 +63,8 @@ from app.schemas import (
 
 if TYPE_CHECKING:
     import httpx
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/sources", tags=["sources"])
 # Unified search lives at /api/search (not under the /api/sources prefix);
@@ -491,6 +494,13 @@ async def get_post_thumb(file: str = "") -> Response:
 
 # --------------------------------------------------------------------- browse
 
+# Politeness/latency bound for per-folder child counts in one listing:
+# counting a subdir costs one extra upstream fetch, so listings with
+# more dir entries than this skip counting entirely (child_count=None)
+# rather than multiplying upstream requests (a 1,140-subdir listing
+# must cost zero extra fetches).
+MAX_COUNTED_DIRS = 25
+
 
 class FolderFetchError(Exception):
     """A guarded folder fetch failed (non-200 upstream response)."""
@@ -568,11 +578,34 @@ async def list_folder(url: str) -> FolderListOut:
         raise HTTPException(
             status_code=502, detail=f"Could not fetch folder {folder_url}: {exc}"
         ) from exc
+    # Per-folder immediate-child counts (dirs only, small listings only):
+    # reuse the same listing fetcher sequentially in entry order — no
+    # parallel fetches, same timeouts/guards as the listing itself. The
+    # parser emits no synthetic parent/".." row, so the count is simply
+    # the subdir listing length. A subdir that fails to list keeps
+    # child_count=None; the listing itself still succeeds.
+    child_counts: dict[str, int] = {}
+    dir_entries = [e for e in entries if e.is_dir]
+    if len(dir_entries) <= MAX_COUNTED_DIRS:
+        for entry in dir_entries:
+            try:
+                sub_entries = await fetch_folder_listing(entry.url)
+            except Exception:  # noqa: BLE001 - one bad subdir must not fail the listing
+                logger.warning(
+                    "child-count listing failed for %s; count omitted",
+                    entry.url,
+                )
+                continue
+            child_counts[entry.url] = len(sub_entries)
     return FolderListOut(
         url=folder_url,
         entries=[
             FolderEntryOut(
-                name=e.name, url=e.url, size_bytes=e.size_bytes, is_dir=e.is_dir
+                name=e.name,
+                url=e.url,
+                size_bytes=e.size_bytes,
+                is_dir=e.is_dir,
+                child_count=child_counts.get(e.url) if e.is_dir else None,
             )
             for e in entries
         ],

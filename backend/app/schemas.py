@@ -690,6 +690,10 @@ class FolderEntryOut(BaseModel):
     url: str
     size_bytes: int | None = None
     is_dir: bool = False
+    # Immediate-child count for dir entries when the listing was small
+    # enough to count subdirs (see MAX_COUNTED_DIRS in api/sources.py);
+    # None for files and for dirs in listings above that threshold.
+    child_count: int | None = None
 
 
 class FolderListOut(BaseModel):
