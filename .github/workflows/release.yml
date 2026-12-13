@@ -1,0 +1,131 @@
+name: Release
+
+# Publishing happens only on maintainer-created version tags (v*). This
+# workflow never runs on branches and never pushes to a remote by itself:
+# the release job below creates the GitHub Release from the tag that
+# triggered it, using the runner's GITHUB_TOKEN. Unsigned builds for now;
+# the signing track is enabled here later once signing is configured
+# (see the packaging plan) — until then assets ship unsigned.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: windows installer + portable
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Python dependencies
+        run: uv sync --locked
+      - name: Stage frontend into app/_static
+        shell: bash
+        run: bash packaging/build-wheel.sh
+      - name: Fetch pinned components (aria2, mpv, licenses)
+        run: uv run python packaging/download_components.py
+      - name: Build frozen onedir
+        run: uv run --with pyinstaller pyinstaller packaging/windows/circleflix.spec --noconfirm
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
+          & $iscc packaging\windows\circleflix.iss
+      - name: Build portable zip
+        shell: bash
+        run: bash packaging/windows/build-portable.sh
+      - name: Silent install, launch, health, uninstall, data-preservation smoke
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\CircleFlix-Setup-*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\CircleFlix\CircleFlix.exe"
+          if (-not (Test-Path $exe)) { throw "installed exe missing: $exe" }
+          $proc = Start-Process $exe -ArgumentList '--background' -PassThru
+          $healthy = $false
+          foreach ($i in 1..50) {
+            try {
+              $health = Invoke-RestMethod -Uri 'http://127.0.0.1:18765/api/health' -TimeoutSec 2
+              if ($health.status -eq 'ok') { $healthy = $true; break }
+            } catch { Start-Sleep -Milliseconds 300 }
+          }
+          if (-not $healthy) { throw 'health endpoint never became ready' }
+          $library = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Videos\CircleLibrary'
+          New-Item -ItemType Directory -Force -Path $library | Out-Null
+          Set-Content -Path (Join-Path $library 'sentinel.txt') -Value 'keep-me'
+          $stateDb = Join-Path $env:LOCALAPPDATA 'CircleFlix\circleflix.db'
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          $unins = "$env:LOCALAPPDATA\Programs\CircleFlix\unins000.exe"
+          Start-Process $unins -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          if (-not (Test-Path (Join-Path $library 'sentinel.txt'))) { throw 'library sentinel was deleted by uninstall' }
+          if (-not (Test-Path $stateDb)) { throw 'state database was deleted by uninstall' }
+          Write-Host 'windows smoke passed: data preserved across uninstall'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-assets
+          path: |
+            dist/CircleFlix-Setup-*.exe
+            dist/CircleFlix-Portable-*.zip
+
+  linux:
+    name: wheel + portable (linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Python dependencies
+        run: uv sync --locked
+      - name: Build wheel and sdist (includes frontend staging)
+        run: bash packaging/build-wheel.sh
+      - name: Fetch pinned components (licenses for the bundle)
+        run: uv run python packaging/download_components.py
+      - name: Build frozen onedir
+        run: uv run --with pyinstaller pyinstaller packaging/windows/circleflix.spec --noconfirm
+      - name: Build portable zip
+        run: bash packaging/windows/build-portable.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-assets
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/CircleFlix-Portable-*.zip
+
+  release:
+    name: create GitHub release
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: assets
+      - name: Checksums
+        run: |
+          cd assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" assets/* \
+            --repo "${{ github.repository }}" \
+            --title "CircleFlix ${{ github.ref_name }}" \
+            --generate-notes

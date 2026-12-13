@@ -1,0 +1,64 @@
+name: CI
+
+# Runs on every push and pull request. The format gate is intentionally not
+# enabled yet: parts of the legacy tree are not ruff-format clean (tracked
+# separately). Ruff check and the test suite are the enforced gates here;
+# pyright runs non-blocking against the known baseline.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: backend (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Python dependencies
+        run: uv sync --locked
+      - name: Ruff check
+        run: uv run ruff check backend/
+      - name: Pyright (non-blocking, baseline ratchet)
+        continue-on-error: true
+        run: uv run pyright backend/app
+      - name: Backend tests
+        run: uv run pytest -q
+      - name: Frontend build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+  wheel:
+    name: wheel (ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build wheel and sdist (includes frontend staging)
+        run: bash packaging/build-wheel.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
