@@ -199,6 +199,11 @@ export function BrowsePage() {
     [],
   );
 
+  // Depth below the root (crumbs[0]) drives row indentation in the drill
+  // list: deeper folders sit further right, capped at four levels.
+  const drillDepth = Math.max(0, crumbs.length - 1);
+  const rowIndentPx = 12 + Math.min(drillDepth, 4) * 12;
+
   const trimmedFilter = filterQuery.trim().toLowerCase();
   const filteredEntries = useMemo(
     () =>
@@ -367,16 +372,22 @@ export function BrowsePage() {
                 <li key={entry.url}>
                   <Link
                     to={browseHref(entry.url)}
+                    style={{ paddingLeft: `${rowIndentPx}px` }}
                     className="flex min-h-11 items-center gap-3 px-3 py-2.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent sm:min-h-0"
                   >
                     <Folder aria-hidden="true" className="size-4 shrink-0 text-accent" />
                     <span className="min-w-0 flex-1 truncate text-sm text-text" title={entry.name}>
                       {entry.name}
                     </span>
+                    {entry.child_count != null ? (
+                      <span className="shrink-0 text-xs text-muted">
+                        {entry.child_count} items
+                      </span>
+                    ) : null}
                   </Link>
                 </li>
               ) : (
-                <li key={entry.url} className="flex min-h-11 items-center gap-3 px-3 py-2.5 sm:min-h-0">
+                <li key={entry.url} style={{ paddingLeft: `${rowIndentPx}px` }} className="flex min-h-11 items-center gap-3 px-3 py-2.5 sm:min-h-0">
                   <Film aria-hidden="true" className="size-4 shrink-0 text-muted" />
                   <span className="min-w-0 flex-1 truncate text-sm text-text" title={entry.name}>
                     {entry.name}

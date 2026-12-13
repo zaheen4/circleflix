@@ -367,6 +367,9 @@ export interface FolderEntryOut {
   url: string;
   size_bytes: number | null;
   is_dir: boolean;
+  // Per-folder immediate-child count when the backend provides it
+  // (absent on current servers; rendered only when present).
+  child_count?: number | null;
 }
 
 export interface FolderListOut {
