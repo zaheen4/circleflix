@@ -18,21 +18,13 @@ import type { LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
-import { ApiError, type IndexRootOut } from "../api/client";
+import { apiErrorDetail, type IndexRootOut } from "../api/client";
 import { useIndexRoots, useListFolder } from "../api/hooks";
 import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { Skeleton } from "../components/Skeleton";
 import { formatBytes } from "../lib/format";
-
-function detailOf(error: unknown, fallback: string): string {
-  return error instanceof ApiError
-    ? error.detail
-    : error instanceof Error && error.message
-      ? error.message
-      : fallback;
-}
 
 function hostOf(url: string): string {
   try {
@@ -317,7 +309,8 @@ export function BrowsePage() {
           <FolderListSkeleton />
         ) : folderQuery.isError ? (
           <ErrorState
-            message={detailOf(folderQuery.error, "Could not list this folder.")}
+            message="Could not list this folder."
+            detail={apiErrorDetail(folderQuery.error)}
             onRetry={() => void folderQuery.refetch()}
           />
         ) : sortedEntries.length === 0 ? (
@@ -430,7 +423,8 @@ export function BrowsePage() {
         </div>
       ) : rootsQuery.isError ? (
         <ErrorState
-          message={detailOf(rootsQuery.error, "Could not load folder roots.")}
+          message="Could not load folder roots."
+          detail={apiErrorDetail(rootsQuery.error)}
           onRetry={() => void rootsQuery.refetch()}
         />
       ) : groupedRoots.length === 0 ? (

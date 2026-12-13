@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import {
   ApiError,
+  apiErrorDetail,
   type ContinueWatchingOut,
   type DownloadJobOut,
   type TitleKind,
@@ -668,6 +669,7 @@ export function HomePage() {
     return (
       <ErrorState
         message={home.error.message || "Could not load your library."}
+        detail={apiErrorDetail(home.error)}
         onRetry={() => void home.refetch()}
       />
     );
@@ -854,6 +856,7 @@ export function HomePage() {
         ) : titles.isError ? (
           <ErrorState
             message={titles.error.message || "Could not load your library."}
+            detail={apiErrorDetail(titles.error)}
             onRetry={() => void titles.refetch()}
           />
         ) : showLibraryEmptyState ? (

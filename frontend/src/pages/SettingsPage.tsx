@@ -7,6 +7,7 @@ import {
 import { Button } from "../components/Button";
 import { ErrorState } from "../components/ErrorState";
 import { Skeleton } from "../components/Skeleton";
+import { apiErrorDetail } from "../api/client";
 import { useDownloadLimits, useSettings, useUpdateCheck } from "../api/hooks";
 
 function AboutRow({
@@ -63,6 +64,7 @@ export function SettingsPage() {
       ) : settingsQuery.isError ? (
         <ErrorState
           message={settingsQuery.error.message || "Could not load settings."}
+          detail={apiErrorDetail(settingsQuery.error)}
           onRetry={() => void settingsQuery.refetch()}
         />
       ) : (
@@ -95,6 +97,7 @@ export function SettingsPage() {
               ) : limitsQuery.isError ? (
                 <ErrorState
                   message={limitsQuery.error.message || "Could not load download limits."}
+                  detail={apiErrorDetail(limitsQuery.error)}
                   onRetry={() => void limitsQuery.refetch()}
                 />
               ) : limits ? (

@@ -590,12 +590,23 @@ export class ApiError extends Error {
   readonly status: number;
   readonly detail: string;
 
-  constructor(status: number, detail: string) {
-    super(detail);
+  constructor(status: number, detail: string, message?: string) {
+    super(message ?? detail);
     this.name = "ApiError";
     this.status = status;
     this.detail = detail;
   }
+}
+
+/**
+ * Muted detail line for page-level load failures: the raw HTTP status,
+ * shown under the plain-language heading (H-04). Undefined for
+ * non-ApiError failures, whose message callers already phrase plainly.
+ */
+export function apiErrorDetail(error: unknown): string | undefined {
+  return error instanceof ApiError
+    ? `Request failed with status ${error.status}`
+    : undefined;
 }
 
 function detailFromBody(body: unknown, fallback: string): string {
@@ -635,13 +646,22 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     let detail = `Request failed with status ${response.status}`;
+    let serverDetail: string | null = null;
     try {
       const body: unknown = await response.json();
-      detail = detailFromBody(body, detail);
+      const parsed = detailFromBody(body, "");
+      if (parsed) {
+        serverDetail = parsed;
+        detail = parsed;
+      }
     } catch {
       // Non-JSON error body: keep the status-based fallback detail.
     }
-    throw new ApiError(response.status, detail);
+    // Status-only failures carry an empty message so callers' plain
+    // fallbacks ("Could not load downloads.") become the heading and the
+    // raw status demotes to detail (see apiErrorDetail). Server detail
+    // sentences stay the message (action errors keep their copy).
+    throw new ApiError(response.status, detail, serverDetail ? undefined : "");
   }
 
   if (response.status === 204) {

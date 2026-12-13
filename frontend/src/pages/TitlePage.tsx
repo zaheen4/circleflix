@@ -25,6 +25,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
   ApiError,
   api,
+  apiErrorDetail,
   type DeleteFilesScope,
   type EpisodeOut,
   type MetadataCandidateOut,
@@ -980,6 +981,7 @@ export function TitlePage() {
     return (
       <ErrorState
         message={error.message || "Could not load this title."}
+        detail={apiErrorDetail(error)}
         onRetry={() => void refetch()}
       />
     );

@@ -21,6 +21,7 @@ import { Link } from "react-router-dom";
 
 import {
   ApiError,
+  apiErrorDetail,
   type DeleteFilesScope,
   type DownloadJobOut,
   type JobPriorityDirection,
@@ -624,6 +625,7 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
       ) : limitsQuery.isError ? (
         <ErrorState
           message={limitsQuery.error.message || "Could not load download limits."}
+          detail={apiErrorDetail(limitsQuery.error)}
           onRetry={() => void limitsQuery.refetch()}
         />
       ) : (
@@ -1247,6 +1249,7 @@ export function DownloadsPage() {
           {loadError ? (
             <ErrorState
               message={loadError.message || "Could not load downloads."}
+              detail={apiErrorDetail(loadError)}
               onRetry={() =>
                 void queryClient.invalidateQueries({ queryKey: ["downloads"] })
               }
