@@ -1,6 +1,7 @@
 # Dependabot configuration (2026-12-13).
 #
-# Weekly, grouped version updates per ecosystem with a 3-day cooldown on
+# Twice-monthly (1st and 15th, ~biweekly), grouped version updates per
+# ecosystem with a 3-day cooldown on
 # version updates. Per Dependabot semantics, cooldown applies to version
 # updates only: security updates are exempt and are raised immediately,
 # so no separate security-update key is set here.
@@ -9,7 +10,8 @@ updates:
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "cron"
+      cronjob: "0 9 1,15 * *"
     cooldown:
       default-days: 3
     groups:
@@ -20,7 +22,8 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "cron"
+      cronjob: "0 9 1,15 * *"
     cooldown:
       default-days: 3
     groups:
@@ -31,7 +34,8 @@ updates:
   - package-ecosystem: "npm"
     directory: "/frontend"
     schedule:
-      interval: "weekly"
+      interval: "cron"
+      cronjob: "0 9 1,15 * *"
     cooldown:
       default-days: 3
     groups:
