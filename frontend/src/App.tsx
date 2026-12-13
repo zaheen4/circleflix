@@ -361,8 +361,8 @@ function SidebarWideContent({ onCollapse }: { onCollapse: () => void }) {
           size="sm"
           onClick={onCollapse}
           aria-expanded={true}
-          icon={<PanelLeftClose aria-hidden="true" className="size-4" />}
-          className="mt-1 min-h-11 w-full justify-start px-3 text-muted hover:text-text"
+          icon={<PanelLeftClose aria-hidden="true" className="size-5" />}
+          className="mt-1 min-h-11 w-full justify-start px-3 text-muted hover:text-text sm:min-h-11"
         >
           Collapse sidebar
         </Button>
@@ -464,7 +464,7 @@ function SidebarRailContent({ onExpand }: { onExpand?: () => void }) {
             aria-label="Expand sidebar"
             aria-expanded={false}
             title="Expand sidebar"
-            icon={<PanelLeft aria-hidden="true" className="size-4" />}
+            icon={<PanelLeft aria-hidden="true" className="size-5" />}
             className="min-h-11 w-11 px-0 sm:min-h-11"
           />
         ) : null}
