@@ -218,7 +218,13 @@ function billboardHref(entry: ContinueWatchingOut): string {
   return `/title/${entry.title.id}?${params.toString()}`;
 }
 
-function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
+function ContinueWatchingBillboard({
+  entry,
+  className = "",
+}: {
+  entry: ContinueWatchingOut;
+  className?: string;
+}) {
   const ep = entry.episode;
   const code = episodeCode(ep);
   const href = billboardHref(entry);
@@ -250,7 +256,7 @@ function ContinueWatchingBillboard({ entry }: { entry: ContinueWatchingOut }) {
   const dlStatus = dlJob ? downloadStatusLine(dlJob) : null;
 
   return (
-    <div className="group relative overflow-hidden rounded-xl border border-border bg-surface">
+    <div className={`group relative overflow-hidden rounded-xl border border-border bg-surface ${className}`}>
       {cover ? (
         <img
           src={cover}
@@ -514,6 +520,30 @@ export function HomePage() {
     sortFromParam(searchParams.get("sort")),
   );
 
+  // Continue Watching rotation: first three entries rotate every 8s while
+  // the billboard is neither hovered nor focused, the document is visible,
+  // and reduced motion is off. Manual dot selection resets the timer via
+  // the activeIndex effect dependency.
+  const rotatingEntries = (home.data?.continue_watching ?? []).slice(0, 3);
+  const rotatingIdsKey = rotatingEntries.map((entry) => entry.episode.id).join(",");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [billboardHovered, setBillboardHovered] = useState(false);
+  const [billboardFocused, setBillboardFocused] = useState(false);
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [rotatingIdsKey]);
+  const billboardPaused = billboardHovered || billboardFocused;
+  useEffect(() => {
+    if (rotatingEntries.length <= 1 || billboardPaused) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      setActiveIndex((index) => (index + 1) % rotatingEntries.length);
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [activeIndex, billboardPaused, rotatingIdsKey]);
+
   // Mirror view state into the URL with replace-mode writes (never one
   // history entry per keystroke or filter click). Defaults delete the
   // param so the bare "/" URL stays clean.
@@ -640,16 +670,63 @@ export function HomePage() {
         )
       : 0;
   const diskPctLabel = diskPct < 10 ? diskPct.toFixed(1) : String(Math.round(diskPct));
+  const activeRotatingIndex =
+    rotatingEntries.length > 0
+      ? Math.min(activeIndex, rotatingEntries.length - 1)
+      : 0;
+  const activeEntry = rotatingEntries[activeRotatingIndex];
 
   return (
     <section className="space-y-10">
-      {homeData && homeData.continue_watching.length > 0 ? (
+      {homeData && homeData.continue_watching.length > 0 && activeEntry ? (
         <div className="space-y-4">
           <h1 className="text-lg font-semibold text-text">Continue watching</h1>
-          <ContinueWatchingBillboard entry={homeData.continue_watching[0]} />
-          {homeData.continue_watching.length > 1 ? (
+          <div
+            onMouseEnter={() => setBillboardHovered(true)}
+            onMouseLeave={() => setBillboardHovered(false)}
+            onFocus={() => setBillboardFocused(true)}
+            onBlur={() => setBillboardFocused(false)}
+          >
+            <ContinueWatchingBillboard
+              key={activeEntry.episode.id}
+              entry={activeEntry}
+              className="cf-page-enter"
+            />
+            {rotatingEntries.length > 1 ? (
+              <div
+                className="flex items-center gap-1 pt-2"
+                role="group"
+                aria-label="Continue watching highlights"
+              >
+                {rotatingEntries.map((entry, index) => {
+                  const code = episodeCode(entry.episode);
+                  const episodeLine = code
+                    ? `${code} · ${episodeDisplayName(entry.episode)}`
+                    : episodeDisplayName(entry.episode);
+                  return (
+                    <button
+                      key={entry.episode.id}
+                      type="button"
+                      onClick={() => setActiveIndex(index)}
+                      aria-label={`Show ${episodeLine}`}
+                      aria-current={index === activeRotatingIndex ? "page" : undefined}
+                      className="flex min-h-11 min-w-11 items-center justify-center rounded-md px-2 focus-visible:outline-2 focus-visible:outline-accent"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`size-2 rounded-full ${
+                          index === activeRotatingIndex ? "bg-accent" : "bg-muted/60"
+                        }`}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+          {homeData.continue_watching.length > 3 ? (
             <ul className="space-y-3">
-              {homeData.continue_watching.slice(1).map((entry) => (
+              {homeData.continue_watching.slice(3).map((entry) => (
                 <ContinueWatchingBanner key={entry.episode.id} entry={entry} />
               ))}
             </ul>
