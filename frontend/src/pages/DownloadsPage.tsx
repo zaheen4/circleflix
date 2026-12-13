@@ -752,16 +752,20 @@ function LibraryStorageCard({
     triggerId: string,
     onDelete: () => void,
   ) => (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="text-sm text-text tabular-nums">
-        {label} · {count} · {formatBytes(bytes)}
-      </p>
+    <div className="flex items-center gap-3">
+      <span className="min-w-0 flex-1 truncate text-sm text-text" title={label}>
+        {label}
+      </span>
+      <span className="shrink-0 text-sm text-text tabular-nums">
+        {count} · {formatBytes(bytes)}
+      </span>
       <Button
         id={triggerId}
         variant="ghost"
         size="sm"
         icon={<FileX aria-hidden="true" className="size-3.5" />}
         onClick={onDelete}
+        className="shrink-0"
       >
         Delete
       </Button>
@@ -1211,7 +1215,7 @@ export function DownloadsPage() {
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px] xl:[grid-template-areas:'main_rail'_'main_rail'_'main_rail']">
         <div className="contents xl:flex xl:flex-col xl:gap-6 xl:[grid-area:rail] xl:sticky xl:top-6 xl:self-start">
-          <div className="order-1 xl:order-none">
+          <div className="order-1 min-w-0 xl:order-none">
             <LibraryStorageCard
               stats={stats}
               onDeleteWatched={() => {
@@ -1224,10 +1228,10 @@ export function DownloadsPage() {
               }}
             />
           </div>
-          <div className="order-3 xl:order-none">
+          <div className="order-3 min-w-0 xl:order-none">
             <LimitsPanel onError={setActionError} />
           </div>
-          <div className="order-4 xl:order-none">
+          <div className="order-4 min-w-0 xl:order-none">
             <SettingsLinkCard />
           </div>
         </div>
