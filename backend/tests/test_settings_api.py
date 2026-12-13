@@ -155,7 +155,14 @@ def test_patch_library_conflicts_while_worker_active(tmp_path):
         assert _read_json(settings)["CIRCLEFLIX_LIBRARY"] == str(tmp_path / "x")
 
 
-def test_patch_tmdb_write_only_and_clear(tmp_path):
+def test_patch_tmdb_write_only_and_clear(tmp_path, monkeypatch):
+    # Fresh Settings() in a real checkout would fall back to the developer
+    # repo-root .env (which carries a real key and outranks settings.json);
+    # point PROJECT_ROOT at an empty tmp dir so only the test's settings
+    # layers apply. Worktrees/CI have no repo .env and are unaffected.
+    empty_root = tmp_path / "no-env-root"
+    empty_root.mkdir()
+    monkeypatch.setattr("app.config.PROJECT_ROOT", empty_root)
     with _client_ctx(tmp_path) as (client, _app, settings):
         r = client.patch("/api/settings/tmdb", json={"api_key": "abc123"})
         assert r.status_code == 200, r.text
