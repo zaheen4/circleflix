@@ -773,7 +773,7 @@ function LibraryStorageCard({
         size="sm"
         icon={<FileX aria-hidden="true" className="size-3.5" />}
         onClick={onDelete}
-        className="shrink-0"
+        className="shrink-0 hover:text-danger"
       >
         Delete
       </Button>
