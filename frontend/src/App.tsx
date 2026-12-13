@@ -253,7 +253,7 @@ function useLibraryViewActive() {
   };
 }
 
-function SidebarWide({ onCollapse }: { onCollapse: () => void }) {
+function SidebarWideContent({ onCollapse }: { onCollapse: () => void }) {
   const location = useLocation();
   const { activeCount } = useLiveJobs();
   const updateQuery = useUpdateCheck();
@@ -261,7 +261,7 @@ function SidebarWide({ onCollapse }: { onCollapse: () => void }) {
   const version = updateQuery.data?.current_version;
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-40 flex w-[240px] flex-col border-r border-border bg-surface transition-[width] duration-200 ease-out">
+    <>
       <div className="px-4 pt-4 pb-2">
         <Link
           to="/"
@@ -370,7 +370,7 @@ function SidebarWide({ onCollapse }: { onCollapse: () => void }) {
         </Button>
         {version ? <p className="px-3 pt-1 text-xs text-muted">v{version}</p> : null}
       </div>
-    </aside>
+    </>
   );
 }
 
@@ -398,13 +398,13 @@ function RailLink({ to, label, icon: Icon, active, badgeCount = 0 }: SidebarLink
   );
 }
 
-function SidebarRail({ onExpand }: { onExpand?: () => void }) {
+function SidebarRailContent({ onExpand }: { onExpand?: () => void }) {
   const location = useLocation();
   const { activeCount } = useLiveJobs();
   const view = useLibraryViewActive();
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-40 flex w-[72px] flex-col items-center gap-1 border-r border-border bg-surface px-3 py-3 transition-[width] duration-200 ease-out">
+    <>
       <Link
         to="/"
         aria-label="Home"
@@ -449,7 +449,7 @@ function SidebarRail({ onExpand }: { onExpand?: () => void }) {
           aria-label="Add title"
           title="Add title"
           icon={<Plus aria-hidden="true" className="size-4" />}
-          className="mt-2 w-11 px-0"
+          className="mt-2 min-h-11 w-11 px-0 sm:min-h-11"
         />
       </nav>
       <div className="mt-auto flex w-full flex-col items-center gap-1">
@@ -468,10 +468,36 @@ function SidebarRail({ onExpand }: { onExpand?: () => void }) {
             aria-expanded={false}
             title="Expand sidebar"
             icon={<PanelLeft aria-hidden="true" className="size-4" />}
-            className="w-11 px-0"
+            className="min-h-11 w-11 px-0 sm:min-h-11"
           />
         ) : null}
       </div>
+    </>
+  );
+}
+
+// One persistent aside across wide/rail/collapsed modes so the width
+// transition actually glides (content swaps inside the moving container).
+function Sidebar({
+  rail,
+  onCollapse,
+  onExpand,
+}: {
+  rail: boolean;
+  onCollapse?: () => void;
+  onExpand?: () => void;
+}) {
+  return (
+    <aside
+      className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-border bg-surface transition-[width] duration-200 ease-out ${
+        rail ? "w-[72px] items-center gap-1 px-3 py-3" : "w-[240px]"
+      }`}
+    >
+      {rail ? (
+        <SidebarRailContent onExpand={onExpand} />
+      ) : (
+        <SidebarWideContent onCollapse={onCollapse ?? (() => {})} />
+      )}
     </aside>
   );
 }
@@ -542,10 +568,12 @@ export function App() {
       <ScrollRestoration />
       <LiveJobsProvider>
       <div className="min-h-screen bg-bg text-text">
-        {isWide && !sidebarCollapsed ? (
-          <SidebarWide onCollapse={toggleSidebarCollapsed} />
-        ) : isRail || collapsedRail ? (
-          <SidebarRail onExpand={collapsedRail ? toggleSidebarCollapsed : undefined} />
+        {!isMobileNav ? (
+          <Sidebar
+            rail={isRail || collapsedRail}
+            onCollapse={toggleSidebarCollapsed}
+            onExpand={collapsedRail ? toggleSidebarCollapsed : undefined}
+          />
         ) : null}
         <div
           className={`transition-[padding] duration-200 ease-out ${

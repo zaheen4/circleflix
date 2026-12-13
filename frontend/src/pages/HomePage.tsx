@@ -708,7 +708,7 @@ export function HomePage() {
                       key={entry.episode.id}
                       type="button"
                       onClick={() => setActiveIndex(index)}
-                      aria-label={`Show ${episodeLine}`}
+                      aria-label={`Show ${entry.title.name} ${episodeLine}`}
                       aria-current={index === activeRotatingIndex ? "page" : undefined}
                       className="flex min-h-11 min-w-11 items-center justify-center rounded-md px-2 focus-visible:outline-2 focus-visible:outline-accent"
                     >
