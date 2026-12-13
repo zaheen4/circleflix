@@ -13,7 +13,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
@@ -24,7 +24,7 @@ jobs:
       - uses: astral-sh/setup-uv@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install Python dependencies
@@ -45,6 +45,30 @@ jobs:
       - name: Build portable zip
         shell: bash
         run: bash packaging/windows/build-portable.sh
+      - name: Portable zip smoke (extract, launch, health)
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem dist\CircleFlix-Portable-*.zip | Select-Object -First 1
+          if (-not $zip) { throw 'portable zip not found' }
+          $dest = Join-Path $env:RUNNER_TEMP 'portable-smoke'
+          if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+          Expand-Archive -Path $zip.FullName -DestinationPath $dest
+          $exe = Get-ChildItem -Path $dest -Recurse -Filter CircleFlix.exe | Select-Object -First 1
+          if (-not $exe) { throw 'portable exe not found in zip' }
+          if (-not (Test-Path (Join-Path $exe.DirectoryName 'portable.txt'))) { throw 'portable.txt missing beside exe' }
+          $proc = Start-Process $exe.FullName -ArgumentList '--console' -WorkingDirectory $exe.DirectoryName -PassThru
+          try {
+            $healthy = $false
+            foreach ($i in 1..50) {
+              try {
+                $health = Invoke-RestMethod -Uri 'http://127.0.0.1:18765/api/health' -TimeoutSec 2
+                if ($health.status -eq 'ok') { $healthy = $true; break }
+              } catch { Start-Sleep -Milliseconds 300 }
+            }
+            if (-not $healthy) { throw 'portable health endpoint never became ready' }
+          } finally {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          }
       - name: Silent install, launch, health, uninstall, data-preservation smoke
         shell: pwsh
         run: |
@@ -86,7 +110,7 @@ jobs:
       - uses: astral-sh/setup-uv@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install Python dependencies
@@ -110,6 +134,8 @@ jobs:
   release:
     name: create GitHub release
     needs: [windows, linux]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
