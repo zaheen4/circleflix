@@ -120,6 +120,9 @@ def test_library_stats_sums_existing_complete_files(client, tmp_path, monkeypatc
         # ep1 watched+downloaded with the existing 100-byte inside file.
         "watched_downloaded_bytes": 100,
         "watched_downloaded_count": 1,
+        # ep2 unwatched+downloaded but its dest is outside/missing: counts, 0 bytes.
+        "unwatched_downloaded_bytes": 0,
+        "unwatched_downloaded_count": 1,
     }
 
 
