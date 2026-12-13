@@ -236,6 +236,10 @@ def _pick_folder_windows(run_fn) -> str | None:
 
 
 def _pick_folder_linux(which_fn, run_fn) -> str | None:
+    # Headless fast-fail: zenity/kdialog without a display server block
+    # until the picker timeout instead of failing promptly.
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        raise HTTPException(status_code=501, detail=_PICKER_UNAVAILABLE_DETAIL)
     zenity = which_fn("zenity")
     if zenity:
         completed = _run_picker(

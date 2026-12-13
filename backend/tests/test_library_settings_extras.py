@@ -138,6 +138,8 @@ def _fake_run(result=None, *, raise_exc=None):
 
 def _patch_picker(monkeypatch, *, platform, fake_run, which_map=None):
     monkeypatch.setattr(sys, "platform", platform)
+    if platform.startswith("linux"):
+        monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.setattr("app.api.settings.subprocess.run", fake_run)
     mapping = which_map or {}
     monkeypatch.setattr(
@@ -223,6 +225,32 @@ def test_picker_unavailable_linux_and_darwin_501(tmp_path, monkeypatch):
         r = client.post("/api/settings/library/pick")
         assert r.status_code == 501, r.text
         assert fake.calls == []
+
+
+def test_picker_headless_linux_fails_fast_without_spawning(
+    tmp_path, monkeypatch
+):
+    fake = _fake_run({"stdout": "/should/not/run\n"})
+    _patch_picker(
+        monkeypatch,
+        platform="linux",
+        fake_run=fake,
+        which_map={"zenity": "/usr/bin/zenity"},
+    )
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    with _ctx(tmp_path) as (client, _app, _settings):
+        r = client.post("/api/settings/library/pick")
+        assert r.status_code == 501, r.text
+        assert "No folder picker available" in r.json()["detail"]
+        assert fake.calls == []
+
+        # WAYLAND_DISPLAY alone also counts as a display server.
+        monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+        r = client.post("/api/settings/library/pick")
+        assert r.status_code == 200, r.text
+        assert r.json()["path"] == "/should/not/run"
+        assert len(fake.calls) == 1
 
 
 def test_picker_timeout_is_502(tmp_path, monkeypatch):
