@@ -122,10 +122,11 @@ def _worker_for(request: Request):
 
 def _safe_resolve(path) -> Path | None:
     """Path.resolve() that returns None instead of raising (symlink loops
-    raise RuntimeError from pathlib; other resolution failures OSError)."""
+    raise RuntimeError from pathlib; resolution failures OSError; a NUL
+    byte in the path raises ValueError from the underlying stat call)."""
     try:
         return Path(path).resolve()
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return None
 
 
@@ -151,11 +152,11 @@ def _library_info(library_path) -> dict:
         }
     try:
         exists = target.exists()
-    except OSError:
+    except (OSError, ValueError):
         exists = False
     try:
         is_dir = target.is_dir()
-    except OSError:
+    except (OSError, ValueError):
         is_dir = False
     ancestor = _existing_ancestor(target)
     try:
@@ -164,7 +165,7 @@ def _library_info(library_path) -> dict:
         free_bytes = None
     try:
         ancestor_is_file = ancestor.exists() and not ancestor.is_dir()
-    except OSError:
+    except (OSError, ValueError):
         ancestor_is_file = False
     if ancestor_is_file:
         writable = False

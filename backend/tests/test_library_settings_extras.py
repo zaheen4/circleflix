@@ -1,6 +1,7 @@
 """Library info + folder picker + library PATCH validation (settings
 API), rating_desc sort, and the whole-title watched toggle."""
 
+import json
 import os
 import subprocess
 import sys
@@ -329,6 +330,63 @@ def test_patch_library_symlink_loop_is_422_not_500(tmp_path):
         r = client.patch("/api/settings/library", json={"path": str(loop_a)})
         assert r.status_code == 422, r.text
         assert "cannot be resolved" in r.json()["detail"]
+
+
+def test_patch_library_nul_path_is_422_not_500(tmp_path):
+    with _ctx(tmp_path) as (client, _app, settings):
+        json_path = settings.config_dir / "settings.json"
+        before = json_path.read_bytes() if json_path.exists() else None
+
+        r = client.patch(
+            "/api/settings/library", json={"path": "bad\u0000path"}
+        )
+        assert r.status_code == 422, r.text
+        assert "cannot be resolved" in r.json()["detail"]
+        after = json_path.read_bytes() if json_path.exists() else None
+        assert after == before  # settings.json unchanged
+
+
+def test_get_library_info_nul_path_from_settings_json(tmp_path, monkeypatch):
+    from app.main import create_app
+
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    (config_dir / "settings.json").write_text(
+        json.dumps({"CIRCLEFLIX_LIBRARY": "bad\u0000path"}), encoding="utf-8"
+    )
+    monkeypatch.delenv("CIRCLEFLIX_LIBRARY", raising=False)
+    monkeypatch.delenv("CIRCLEFLIX_LIBRARY_PATH", raising=False)
+
+    settings = Settings(
+        db_path=tmp_path / "settings.db",
+        config_dir=config_dir,
+        state_dir=tmp_path / "state",
+    )
+    assert "\x00" in str(settings.library_path)  # json layer delivered it
+    init_db(settings)
+
+    def override_get_session():
+        session = get_session_factory()()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app = create_app(settings)
+    app.dependency_overrides[get_session] = override_get_session
+    try:
+        with TestClient(app) as client:
+            r = client.get("/api/settings")
+            assert r.status_code == 200, r.text
+            assert r.json()["library_info"] == {
+                "exists": False,
+                "is_dir": False,
+                "free_bytes": None,
+                "writable": False,
+            }
+    finally:
+        app.dependency_overrides.clear()
+        reset_engine()
 
 
 def test_patch_library_rejects_unwritable_ancestor(tmp_path):
