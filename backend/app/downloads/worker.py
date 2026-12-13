@@ -487,6 +487,7 @@ class DownloadWorker:
         limits_path: str | Path | None = None,
         now_fn=None,
         notify_fn=None,
+        notify_timeout: float | None = None,
     ):
         self.settings = settings
         self.client = client if client is not None else Aria2Client(settings.aria2c_path)
@@ -496,9 +497,12 @@ class DownloadWorker:
         # Injectable clock (tests monkeypatch it to drive retry_at
         # without real waits); defaults to aware UTC now.
         self._now_fn = now_fn
-        # Download-complete notification seam: None -> app.notify dispatch
-        # (lazy import at completion time); tests inject a recording sink.
+        # Download-complete notification seam: None -> app.notify async
+        # dispatch (lazy import at completion time, off the event loop);
+        # tests inject a recording sink. notify_timeout None -> the
+        # notify module's default dispatch bound.
         self._notify_fn = notify_fn
+        self._notify_timeout = notify_timeout
         self.poll_interval = poll_interval
         self.limits_path = (
             Path(limits_path) if limits_path else settings.download_limits_path
@@ -1819,16 +1823,26 @@ class DownloadWorker:
             if completed_notify is not None:
                 # Fires exactly once per job: this branch is reachable only
                 # on the active -> complete transition (the status guard
-                # above returns terminal for any later poll).
+                # above returns terminal for any later poll). Dispatch is
+                # scheduled off the event loop (bounded, fire-and-forget):
+                # this method runs on the loop thread via the poll loop,
+                # so the blocking backend call must never run inline here.
                 try:
-                    if self._notify_fn is not None:
-                        self._notify_fn(completed_notify[0], completed_notify[1])
-                    else:
-                        from app.notify import notify_download_complete
+                    from app.notify import (
+                        DISPATCH_TIMEOUT_SECONDS,
+                        schedule_download_complete,
+                    )
 
-                        notify_download_complete(
-                            completed_notify[0], completed_notify[1]
-                        )
+                    schedule_download_complete(
+                        completed_notify[0],
+                        completed_notify[1],
+                        notify_fn=self._notify_fn,
+                        timeout=(
+                            self._notify_timeout
+                            if self._notify_timeout is not None
+                            else DISPATCH_TIMEOUT_SECONDS
+                        ),
+                    )
                 except Exception:  # noqa: BLE001 - notify failures are logged only
                     logger.warning(
                         "download-complete notification failed for title %s",

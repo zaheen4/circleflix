@@ -1,6 +1,8 @@
 """Download-complete notifications: platform dispatch, env opt-out,
 exception swallowing, and the worker completion hook (exactly once)."""
 
+import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -16,7 +18,11 @@ from app.models import (
     Title,
     TitleKind,
 )
-from app.notify import completion_message, notify_download_complete
+from app.notify import (
+    completion_message,
+    notify_download_complete,
+    schedule_download_complete,
+)
 
 
 class _RunRecorder:
@@ -185,6 +191,15 @@ def _seed_active_job(settings, *, name="Mr. Robot", season=1, number=2):
         session.close()
 
 
+def _wait_for_calls(calls, count, timeout=3.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if len(calls) >= count:
+            return True
+        time.sleep(0.01)
+    return len(calls) >= count
+
+
 def test_worker_completion_notifies_exactly_once(tmp_path):
     settings = Settings(db_path=tmp_path / "test.db", library_path=tmp_path / "library")
     init_db(settings)
@@ -197,9 +212,13 @@ def test_worker_completion_notifies_exactly_once(tmp_path):
         )
         complete = {"status": "complete", "completed": 1000, "total": 1000}
         assert worker._apply_status(job_id, complete) is True
+        # Dispatch is async (off-loop thread fallback outside a loop):
+        # delivery lands promptly but not necessarily before return.
+        assert _wait_for_calls(calls, 1)
         assert calls == [("Mr. Robot", "S01E02")]
         # Second poll: job is no longer active, hook must not fire again.
         assert worker._apply_status(job_id, complete) is True
+        time.sleep(0.3)
         assert calls == [("Mr. Robot", "S01E02")]
     finally:
         reset_engine()
@@ -252,3 +271,97 @@ def test_worker_notify_failure_never_breaks_completion(tmp_path):
             session.close()
     finally:
         reset_engine()
+
+
+# --------------------------------------------------- async bounded dispatch
+
+
+def test_schedule_disabled_env_schedules_nothing(monkeypatch):
+    monkeypatch.setenv("CIRCLEFLIX_NOTIFICATIONS", "0")
+    assert schedule_download_complete("Mr. Robot", "S01E02") is None
+
+
+def test_schedule_slow_notify_returns_promptly_and_delivers(tmp_path):
+    settings = Settings(db_path=tmp_path / "test.db", library_path=tmp_path / "library")
+    init_db(settings)
+    delivered: list[tuple[str | None, str | None]] = []
+
+    def slow_sink(title, code):
+        time.sleep(0.5)
+        delivered.append((title, code))
+        return True
+
+    worker = DownloadWorker(settings, notify_fn=slow_sink)
+    try:
+        job_id = _seed_active_job(settings)
+
+        async def scenario():
+            started = time.monotonic()
+            assert (
+                worker._apply_status(
+                    job_id,
+                    {"status": "complete", "completed": 1000, "total": 1000},
+                )
+                is True
+            )
+            # The completion call itself must not wait for the slow sink.
+            assert time.monotonic() - started < 0.2
+            await asyncio.sleep(0.8)
+            # Exactly once, with the transition payload, despite async.
+            assert delivered == [("Mr. Robot", "S01E02")]
+
+        asyncio.run(scenario())
+    finally:
+        reset_engine()
+
+
+def test_schedule_hanging_notify_times_out_bounded(tmp_path, caplog):
+    settings = Settings(db_path=tmp_path / "test.db", library_path=tmp_path / "library")
+    init_db(settings)
+    started: list[tuple[str | None, str | None]] = []
+
+    def hanging_sink(title, code):
+        started.append((title, code))
+        time.sleep(1.0)
+        return True
+
+    worker = DownloadWorker(settings, notify_fn=hanging_sink, notify_timeout=0.2)
+    try:
+        job_id = _seed_active_job(settings)
+
+        async def scenario():
+            t0 = time.monotonic()
+            assert (
+                worker._apply_status(
+                    job_id,
+                    {"status": "complete", "completed": 1000, "total": 1000},
+                )
+                is True
+            )
+            assert time.monotonic() - t0 < 0.2
+            await asyncio.sleep(0.5)
+
+        with caplog.at_level("WARNING"):
+            asyncio.run(scenario())
+        assert started == [("Mr. Robot", "S01E02")]
+        assert "timed out" in caplog.text
+    finally:
+        reset_engine()
+
+
+def test_schedule_task_result_false_on_timeout():
+    async def scenario():
+        def hanging(title, code):
+            time.sleep(1.0)
+            return True
+
+        task = schedule_download_complete(
+            "Mr. Robot", "S01E02", notify_fn=hanging, timeout=0.2
+        )
+        assert task is not None
+        t0 = time.monotonic()
+        result = await task
+        assert result is False
+        assert time.monotonic() - t0 < 0.6
+
+    asyncio.run(scenario())
