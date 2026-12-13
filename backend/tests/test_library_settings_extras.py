@@ -77,7 +77,23 @@ def test_library_info_file_as_library(tmp_path):
     assert info["exists"] is True
     assert info["is_dir"] is False
     assert isinstance(info["free_bytes"], int)
-    assert info["writable"] is True  # ancestor probed when not a dir
+    # The library path itself is a file: nothing can be created in it.
+    assert info["writable"] is False
+
+
+def test_library_info_under_existing_file(tmp_path):
+    a_file = tmp_path / "a-file"
+    a_file.write_bytes(b"x")
+    with _ctx(tmp_path, library_path=a_file / "sub") as (
+        client,
+        _app,
+        _settings,
+    ):
+        info = client.get("/api/settings").json()["library_info"]
+    assert info["exists"] is False
+    assert info["is_dir"] is False
+    assert isinstance(info["free_bytes"], int)  # volume stats still reported
+    assert info["writable"] is False
 
 
 def test_library_info_readonly_ancestor(tmp_path):
@@ -248,6 +264,43 @@ def test_patch_library_rejects_existing_file(tmp_path):
         r = client.patch("/api/settings/library", json={"path": str(a_file)})
         assert r.status_code == 422, r.text
         assert "not a directory" in r.json()["detail"]
+
+
+def test_patch_library_rejects_path_under_existing_file(tmp_path):
+    a_file = tmp_path / "a-file"
+    a_file.write_bytes(b"x")
+    with _ctx(tmp_path) as (client, _app, settings):
+        json_path = settings.config_dir / "settings.json"
+        before = json_path.read_bytes() if json_path.exists() else None
+
+        r = client.patch(
+            "/api/settings/library", json={"path": str(a_file / "sub")}
+        )
+        assert r.status_code == 422, r.text
+        assert "not a directory" in r.json()["detail"]
+        after = json_path.read_bytes() if json_path.exists() else None
+        assert after == before  # settings.json unchanged
+
+
+def test_patch_library_symlink_loop_is_422_not_500(tmp_path):
+    loop_a = tmp_path / "loop-a"
+    loop_b = tmp_path / "loop-b"
+    os.symlink(loop_b, loop_a)
+    os.symlink(loop_a, loop_b)
+
+    with _ctx(tmp_path, library_path=loop_a) as (client, _app, _settings):
+        info_response = client.get("/api/settings")
+        assert info_response.status_code == 200, info_response.text
+        assert info_response.json()["library_info"] == {
+            "exists": False,
+            "is_dir": False,
+            "free_bytes": None,
+            "writable": False,
+        }
+
+        r = client.patch("/api/settings/library", json={"path": str(loop_a)})
+        assert r.status_code == 422, r.text
+        assert "cannot be resolved" in r.json()["detail"]
 
 
 def test_patch_library_rejects_unwritable_ancestor(tmp_path):

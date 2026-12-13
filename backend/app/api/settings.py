@@ -120,11 +120,35 @@ def _worker_for(request: Request):
     return getattr(request.app.state, "download_worker", None)
 
 
+def _safe_resolve(path) -> Path | None:
+    """Path.resolve() that returns None instead of raising (symlink loops
+    raise RuntimeError from pathlib; other resolution failures OSError)."""
+    try:
+        return Path(path).resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
 def _library_info(library_path) -> dict:
     """Filesystem facts about the configured library path. Never raises:
-    OSError on any probe degrades to the documented neutral value
-    (exists/is_dir/writable False, free_bytes None)."""
-    target = Path(library_path)
+    an unresolvable path (e.g. symlink loop) reads as all-neutral
+    (exists/is_dir/writable False, free_bytes None); other OSError on
+    any probe degrades likewise per-field.
+
+    When the nearest existing ancestor is a regular FILE (the library
+    path sits under a file, or is one), writable is False: no directory
+    at or under that ancestor can receive library files. free_bytes
+    still reports the filesystem stats (disk_usage accepts a file path
+    and reports its volume) so the UI can show space on that volume.
+    """
+    target = _safe_resolve(Path(library_path).expanduser())
+    if target is None:
+        return {
+            "exists": False,
+            "is_dir": False,
+            "free_bytes": None,
+            "writable": False,
+        }
     try:
         exists = target.exists()
     except OSError:
@@ -138,11 +162,18 @@ def _library_info(library_path) -> dict:
         free_bytes = shutil.disk_usage(ancestor).free
     except (OSError, ValueError):
         free_bytes = None
-    probe = target if is_dir else ancestor
     try:
-        writable = os.access(probe, os.W_OK)
+        ancestor_is_file = ancestor.exists() and not ancestor.is_dir()
     except OSError:
+        ancestor_is_file = False
+    if ancestor_is_file:
         writable = False
+    else:
+        probe = target if is_dir else ancestor
+        try:
+            writable = os.access(probe, os.W_OK)
+        except OSError:
+            writable = False
     return {
         "exists": bool(exists),
         "is_dir": bool(is_dir),
@@ -333,9 +364,21 @@ def patch_library_settings(
             "active or queued; wait for the queue to drain first",
         )
     settings = _settings_for(request)
-    resolved = Path(raw_path).expanduser().resolve()
+    resolved = _safe_resolve(Path(raw_path).expanduser())
+    if resolved is None:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Library path cannot be resolved: {raw_path}",
+        )
     for base in (settings.config_dir, settings.state_dir):
-        base_resolved = Path(base).resolve()
+        base_resolved = _safe_resolve(base)
+        if base_resolved is None:
+            logger.warning(
+                "Library containment base %s cannot be resolved; skipping "
+                "containment check for it",
+                base,
+            )
+            continue
         if resolved == base_resolved or resolved.is_relative_to(base_resolved):
             raise HTTPException(
                 status_code=422,
@@ -348,6 +391,12 @@ def patch_library_settings(
             detail=f"Library path exists and is not a directory: {resolved}",
         )
     ancestor = _existing_ancestor(resolved)
+    if ancestor.exists() and not ancestor.is_dir():
+        raise HTTPException(
+            status_code=422,
+            detail="Nearest existing parent of the library path is a "
+            f"file, not a directory: {ancestor}",
+        )
     if not os.access(ancestor, os.W_OK):
         raise HTTPException(
             status_code=422,
