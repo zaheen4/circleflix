@@ -898,7 +898,6 @@ export function AddPage() {
         ) : null}
       </div>
 
-      <style>{`@keyframes cf-modal-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }`}</style>
       <dialog
         ref={dialogRef}
         aria-labelledby="search-preview-title"
@@ -907,7 +906,7 @@ export function AddPage() {
         onClick={(event) => {
           if (event.target === event.currentTarget) handleCloseModal();
         }}
-        className="m-auto max-h-[85vh] w-[calc(100vw-2rem)] max-w-2xl overflow-hidden rounded-xl border border-border bg-surface p-0 text-text shadow-2xl backdrop:bg-black/70 motion-safe:[animation:cf-modal-in_160ms_ease-out]"
+        className="m-auto max-h-[85vh] w-[calc(100vw-2rem)] max-w-2xl overflow-hidden rounded-xl border border-border bg-surface p-0 text-text shadow-2xl backdrop:bg-black/70"
       >
         {selectedPost ? (
           <div className="flex max-h-[85vh] flex-col">

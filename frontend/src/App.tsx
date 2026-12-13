@@ -591,7 +591,10 @@ export function App() {
           </div>
         )}
         <UpdateBanner />
-        <main className="mx-auto max-w-6xl px-4 pt-6 pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] md:pb-6">
+        <main
+          key={location.pathname}
+          className="cf-page-enter mx-auto max-w-6xl px-4 pt-6 pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] md:pb-6"
+        >
           <Outlet />
         </main>
         </div>
