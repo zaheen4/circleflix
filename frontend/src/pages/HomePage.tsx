@@ -579,54 +579,11 @@ export function HomePage() {
   // search/filter/sort state above).
   const allTitles = useTitles();
 
-  const { becauseYouWatched, recentlyWatched } = useMemo(() => {
+  const recentlyWatched = useMemo(() => {
     const library = allTitles.data ?? [];
-    // Absent aggregates (pre-integration server) read as 0/null, which
-    // makes every discovery row omit itself rather than render empty.
-    const watchedCount = (title: TitleOut) => title.watched_episodes ?? 0;
-    const isFullyWatched = (title: TitleOut) => {
-      const total = title.total_episodes ?? 0;
-      return total > 0 && watchedCount(title) >= total;
-    };
-    const genreKey = (genre: string) => genre.trim().toLowerCase();
-    const ratingKey = (title: TitleOut) => title.rating ?? -1;
-
-    const watchedGenres = new Set<string>();
-    for (const title of library) {
-      if (watchedCount(title) <= 0) continue;
-      for (const genre of title.genres ?? []) {
-        const key = genreKey(genre);
-        if (key) watchedGenres.add(key);
-      }
-    }
-
-    let because: TitleOut[] = [];
-    if (watchedGenres.size > 0) {
-      const sharedCount = (title: TitleOut) => {
-        const own = new Set(
-          (title.genres ?? []).map(genreKey).filter(Boolean),
-        );
-        let count = 0;
-        for (const genre of own) {
-          if (watchedGenres.has(genre)) count += 1;
-        }
-        return count;
-      };
-      because = library
-        .filter((title) => watchedCount(title) === 0 && !isFullyWatched(title))
-        .map((title) => ({ title, shared: sharedCount(title) }))
-        .filter((entry) => entry.shared > 0)
-        .sort((a, b) => {
-          if (b.shared !== a.shared) return b.shared - a.shared;
-          const ratingDelta = ratingKey(b.title) - ratingKey(a.title);
-          if (ratingDelta !== 0) return ratingDelta;
-          return a.title.name.localeCompare(b.title.name);
-        })
-        .map((entry) => entry.title);
-      if (because.length < 2) because = [];
-    }
-
-    const recent = library
+    // Absent aggregates (pre-integration server) read as null, which
+    // makes the row omit itself rather than render empty.
+    return library
       .filter((title) => {
         if (!title.last_watched_at) return false;
         return Number.isFinite(Date.parse(title.last_watched_at));
@@ -637,8 +594,6 @@ export function HomePage() {
           Date.parse(a.last_watched_at ?? "");
         return delta !== 0 ? delta : a.name.localeCompare(b.name);
       });
-
-    return { becauseYouWatched: because, recentlyWatched: recent };
   }, [allTitles.data]);
 
   const libraryEmpty =
@@ -702,11 +657,8 @@ export function HomePage() {
         </div>
       ) : null}
 
-      {becauseYouWatched.length > 0 || recentlyWatched.length > 0 ? (
-        <div className="space-y-8">
-          <DiscoveryRow heading="More like this" titles={becauseYouWatched} />
-          <DiscoveryRow heading="Recently watched" titles={recentlyWatched} />
-        </div>
+      {recentlyWatched.length > 0 ? (
+        <DiscoveryRow heading="Recently watched" titles={recentlyWatched} />
       ) : null}
 
       <div className="space-y-4">
