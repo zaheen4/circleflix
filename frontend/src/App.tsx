@@ -564,7 +564,7 @@ function DesktopHeaderStrip() {
   }
 
   return (
-    <div className="flex h-14 items-center gap-4 border-b border-border bg-surface px-4">
+    <div className="sticky top-0 z-30 flex h-14 items-center gap-4 border-b border-border bg-surface px-4">
       <span
         className="min-w-0 flex-1 truncate text-sm font-medium text-text"
         title={label}
