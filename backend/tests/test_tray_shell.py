@@ -594,6 +594,15 @@ def test_make_tray_image_placeholder():
     assert image.mode == "RGBA"
 
 
+def test_make_tray_image_uses_candidate_when_present(tmp_path, monkeypatch):
+    Image = pytest.importorskip("PIL.Image")
+    asset = tmp_path / "circleflix.png"
+    Image.new("RGBA", (32, 32), (255, 0, 0, 255)).save(asset, format="PNG")
+    monkeypatch.setattr(shell, "_tray_icon_candidates", lambda: [asset])
+    image = shell.make_tray_image()
+    assert image.size == (32, 32)
+
+
 def test_make_tray_image_uses_asset_when_present(tmp_path):
     Image = pytest.importorskip("PIL.Image")
     asset = tmp_path / "circleflix.ico"

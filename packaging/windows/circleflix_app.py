@@ -50,6 +50,22 @@ import uvicorn
 
 logger = logging.getLogger("circleflix_app")
 
+def _tray_icon_candidates() -> list[Path]:
+    """Packaged icon locations, in preference order: bundle ``assets/``
+    (PyInstaller datas), beside this file (legacy), repo assets (dev),
+    exe-dir assets (portable layouts)."""
+    candidates: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "assets" / "circleflix.png")
+    here = Path(__file__).resolve()
+    candidates.append(here.parent / "circleflix.ico")
+    candidates.append(here.parents[1] / "assets" / "circleflix.png")
+    candidates.append(here.parents[1] / "assets" / "circleflix.ico")
+    candidates.append(Path(sys.executable).resolve().parent / "assets" / "circleflix.png")
+    return candidates
+
+
 TRAY_ICON_ASSET = Path(__file__).resolve().with_name("circleflix.ico")
 HEALTH_READY_TIMEOUT_SECONDS = 10.0
 HEALTH_POLL_INTERVAL_SECONDS = 0.1
@@ -406,15 +422,19 @@ def restore_signal_handlers(previous: dict[int, Any]) -> None:
 
 
 def make_tray_image(asset_path: Path | None = None):
-    """A designed ``circleflix.ico`` beside this file wins when present;
+    """The packaged ``assets/circleflix.png`` wins when present;
     otherwise draw the placeholder (dark rounded square, white play
     triangle) at runtime."""
     from PIL import Image, ImageDraw
 
-    asset = asset_path if asset_path is not None else TRAY_ICON_ASSET
-    if asset.is_file():
-        with Image.open(asset) as opened:
-            return opened.convert("RGBA").copy()
+    if asset_path is not None:
+        candidates = [asset_path]
+    else:
+        candidates = _tray_icon_candidates()
+    for asset in candidates:
+        if asset.is_file():
+            with Image.open(asset) as opened:
+                return opened.convert("RGBA").copy()
     image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle([4, 4, 60, 60], radius=14, fill=(24, 24, 38, 255))

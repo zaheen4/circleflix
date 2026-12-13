@@ -70,6 +70,7 @@ if IS_WINDOWS:
 datas = [
     (str(STATIC_DIR), "app/_static"),
     (str(LICENSES_DIR), "licenses"),
+    (str(REPO_ROOT / "packaging" / "assets" / "circleflix.png"), "assets"),
 ]
 
 a = Analysis(
