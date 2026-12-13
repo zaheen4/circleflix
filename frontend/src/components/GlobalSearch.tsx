@@ -1,6 +1,6 @@
 import { Film, Image as ImageIcon, Loader2, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 
 import type { PostSummaryOut, TitleOut } from "../api/client";
 import { useGlobalSearch } from "../api/hooks";
@@ -74,6 +74,10 @@ function RemoteThumb({ post }: { post: PostSummaryOut }) {
 }
 
 export function GlobalSearch({ className = "" }: { className?: string }) {
+  const location = useLocation();
+  // On /add the page has its own search: keep the global dropdown closed
+  // there so the two never open in the same frame (input stays usable).
+  const suppressDropdown = location.pathname.startsWith("/add");
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [desktopOpen, setDesktopOpen] = useState(false);
@@ -115,6 +119,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
       ) {
         return;
       }
+      if (suppressDropdown) return;
       event.preventDefault();
       if (window.matchMedia("(max-width: 767px)").matches) {
         setMobileOpen(true);
@@ -125,7 +130,11 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [suppressDropdown]);
+
+  useEffect(() => {
+    if (suppressDropdown) closeAll();
+  }, [suppressDropdown]);
 
   useEffect(() => {
     if (mobileOpen) mobileInputRef.current?.focus();
@@ -257,9 +266,11 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            setDesktopOpen(true);
+            if (!suppressDropdown) setDesktopOpen(true);
           }}
-          onFocus={() => setDesktopOpen(true)}
+          onFocus={() => {
+            if (!suppressDropdown) setDesktopOpen(true);
+          }}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               // Prevent the native type=search clear so Esc only closes.
@@ -284,7 +295,9 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
         size="sm"
         aria-label="Search your library and CircleFTP"
         aria-expanded={mobileOpen}
-        onClick={() => setMobileOpen((value) => !value)}
+        onClick={() => {
+          if (!suppressDropdown) setMobileOpen((value) => !value);
+        }}
         className="min-w-11 px-2 md:hidden"
         icon={<Search aria-hidden="true" className="size-5" />}
       />
@@ -303,7 +316,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
                 value={query}
                 onChange={(event) => {
                   setQuery(event.target.value);
-                  setMobileOpen(true);
+                  if (!suppressDropdown) setMobileOpen(true);
                 }}
                 onKeyDown={(event) => {
                   if (event.key === "Escape") {
