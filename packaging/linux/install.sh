@@ -23,10 +23,11 @@ LIBRARY_ARG=""
 PORT="18765"
 NO_AUTOSTART=0
 DRY_RUN=0
+ASSUME_YES=0
 
 usage() {
   cat <<'EOF'
-Usage: install.sh [--wheel <path>] [--library <path>] [--port <n>] [--no-autostart] [--dry-run]
+Usage: install.sh [--wheel <path>] [--library <path>] [--port <n>] [--no-autostart] [--yes] [--dry-run]
 
   --wheel <path>    local wheel file to install (default: latest GitHub
                     release wheel URL; inert until a release is published)
@@ -34,10 +35,12 @@ Usage: install.sh [--wheel <path>] [--library <path>] [--port <n>] [--no-autosta
                     $HOME/Videos/CircleLibrary)
   --port <n>        loopback port in the generated config (default 18765)
   --no-autostart    do not enable the service at boot (still smoke-starts it)
+  --yes             bootstrap uv without prompting when uv is missing
   --dry-run         print every action (and file contents) without changes
 
-Honors HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME,
-UV_TOOL_DIR and UV_TOOL_BIN_DIR from the environment.
+Honors HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, CIRCLEFLIX_CONFIG_DIR
+(config location), and UV_TOOL_BIN_DIR from the environment;
+UV_TOOL_DIR is honored through uv itself.
 EOF
 }
 
@@ -47,6 +50,7 @@ while [ $# -gt 0 ]; do
     --library) LIBRARY_ARG="${2:?--library needs a path}"; shift 2 ;;
     --port) PORT="${2:?--port needs a number}"; shift 2 ;;
     --no-autostart) NO_AUTOSTART=1; shift ;;
+    --yes) ASSUME_YES=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "install.sh: unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -56,6 +60,10 @@ done
 case "$PORT" in
   ''|*[!0-9]*) echo "install.sh: --port must be a number, got: $PORT" >&2; exit 2 ;;
 esac
+if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+  echo "install.sh: --port must be between 1 and 65535, got: $PORT" >&2
+  exit 2
+fi
 
 if [ -z "${HOME:-}" ]; then
   echo "install.sh: HOME is not set; cannot resolve install locations" >&2
@@ -99,11 +107,34 @@ if [ "$DRY_RUN" = "0" ]; then
 fi
 
 if ! command -v uv >/dev/null 2>&1; then
-  echo "uv not found. Installing it with the official installer:"
+  # Bootstrapping downloads and executes a shell script: never do that
+  # without explicit consent (tty prompt, or --yes). Without a tty there
+  # is no way to ask, so fail with manual-install instructions.
+  echo "uv not found. Bootstrap command:"
   echo "  curl -LsSf https://astral.sh/uv/install.sh | sh"
+  echo "This downloads the official uv installer script from astral.sh and"
+  echo "executes it with sh to install uv (into \$HOME/.local/bin by default)."
+  BOOTSTRAP_OK=0
   if [ "$DRY_RUN" = "1" ]; then
-    echo "+ curl -LsSf https://astral.sh/uv/install.sh | sh"
+    echo "+ curl -LsSf https://astral.sh/uv/install.sh | sh  (would require confirmation or --yes)"
+  elif [ "$ASSUME_YES" = "1" ]; then
+    BOOTSTRAP_OK=1
+  elif [ -t 0 ]; then
+    read -r -p "Install uv now with the command above? [y/N] " BOOTSTRAP_REPLY
+    case "$BOOTSTRAP_REPLY" in
+      y|Y|yes|YES) BOOTSTRAP_OK=1 ;;
+      *)
+        echo "error: uv bootstrap declined. Install uv manually (https://docs.astral.sh/uv/getting-started/installation/) and re-run, or re-run with --yes to bootstrap it automatically." >&2
+        exit 1
+        ;;
+    esac
   else
+    echo "error: uv is missing and stdin is not a tty, so bootstrap cannot be confirmed." >&2
+    echo "Install uv manually (https://docs.astral.sh/uv/getting-started/installation/)," >&2
+    echo "or re-run with --yes to bootstrap it automatically." >&2
+    exit 1
+  fi
+  if [ "$BOOTSTRAP_OK" = "1" ]; then
     if ! curl -LsSf https://astral.sh/uv/install.sh | sh; then
       echo "error: uv bootstrap failed. Install uv manually (https://docs.astral.sh/uv/getting-started/installation/) and re-run." >&2
       exit 1
@@ -202,7 +233,9 @@ $PORT_LINE"
     echo "+ write $ENV_FILE with contents:"
     printf '%s\n' "$ENV_CONTENT"
   else
-    printf '%s\n' "$ENV_CONTENT" > "$ENV_FILE"
+    # Create 0600 from the start (secret-holder file; keys added later
+    # stay protected). The umask subshell never touches an existing .env.
+    (umask 077; printf '%s\n' "$ENV_CONTENT" > "$ENV_FILE")
     echo "wrote config: $ENV_FILE"
   fi
 fi
@@ -244,13 +277,35 @@ echo "entry point: $ENTRY_POINT"
 
 # -------------------------------------------------------------------- unit
 
+systemd_escape_path() {
+  # Escape a path value for a systemd unit line: literal % -> %% (systemd
+  # specifier escaping), and backslash/double-quote escaped per systemd
+  # quoting rules. Wrap in double quotes when the value needs it (space,
+  # quote, backslash, or %, which after escaping contains % sequences
+  # systemd would otherwise read as specifiers); plain paths stay bare
+  # and byte-identical to the unquoted rendering.
+  local value="$1" escaped
+  escaped="${value//\\/\\\\}"
+  escaped="${escaped//\"/\\\"}"
+  escaped="${escaped//%/%%}"
+  case "$value" in
+    *[[:space:]\"\\%]* ) printf '"%s"\n' "$escaped" ;;
+    *) printf '%s\n' "$escaped" ;;
+  esac
+}
+
 render_template() {
-  # $1 = template, $2 = dest, $3 = token, $4 = value (repeatable pairs via globals)
+  # $1 = template, $2 = dest. Path tokens are systemd-escaped; __PORT__
+  # is the validated numeric port.
   local src="$1" dest="$2" content
+  local esc_entry esc_env esc_home
+  esc_entry="$(systemd_escape_path "$ENTRY_POINT")"
+  esc_env="$(systemd_escape_path "$ENV_FILE")"
+  esc_home="$(systemd_escape_path "$HOME")"
   content="$(cat "$src")"
-  content="${content//__EXEC_START__/$ENTRY_POINT}"
-  content="${content//__ENV_FILE__/$ENV_FILE}"
-  content="${content//__WORKING_DIR__/$HOME}"
+  content="${content//__EXEC_START__/$esc_entry}"
+  content="${content//__ENV_FILE__/$esc_env}"
+  content="${content//__WORKING_DIR__/$esc_home}"
   content="${content//__PORT__/$PORT}"
   printf '%s\n' "$content" > "$dest"
 }
