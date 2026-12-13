@@ -75,12 +75,72 @@ library_from_env() {
   printf '%s\n' "$HOME/Videos/CircleLibrary"
 }
 
+resolve_path() {
+  # Canonicalize without requiring the target to exist (readlink -m when
+  # available, python3 realpath as fallback, lexical otherwise).
+  local target="$1"
+  case "$target" in
+    "~") target="$HOME" ;;
+    "~/"*) target="$HOME/${target#~/}" ;;
+  esac
+  if command -v readlink >/dev/null 2>&1; then
+    readlink -m -- "$target" 2>/dev/null || printf '%s\n' "$target"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import os, sys; print(os.path.realpath(os.path.expanduser(sys.argv[1])))' "$target"
+  else
+    printf '%s\n' "$target"
+  fi
+}
+
+assert_purge_safe() {
+  # $1 = label (config|state), $2 = raw target. Refuses empty, /, $HOME,
+  # any direct child of / or $HOME (too shallow to be a leaf app dir), and
+  # anything equal to or containing the library path.
+  local label="$1" raw="$2" resolved home_resolved library_resolved parent
+  resolved="$(resolve_path "$raw")"
+  home_resolved="$(resolve_path "$HOME")"
+  library_resolved="$(resolve_path "$LIBRARY_DIR")"
+  if [ -z "$raw" ] || [ -z "$resolved" ]; then
+    echo "refusing to purge $label directory: empty path" >&2
+    return 1
+  fi
+  if [ "$resolved" = "/" ]; then
+    echo "refusing to purge $label directory: '$raw' resolves to /" >&2
+    return 1
+  fi
+  if [ "$resolved" = "$home_resolved" ]; then
+    echo "refusing to purge $label directory: '$raw' resolves to \$HOME ($resolved)" >&2
+    return 1
+  fi
+  parent="$(dirname -- "$resolved")"
+  if [ "$parent" = "/" ] || [ "$parent" = "$home_resolved" ]; then
+    echo "refusing to purge $label directory: '$raw' resolves to $resolved, a direct child of ${parent} (too shallow)" >&2
+    return 1
+  fi
+  if [ "$resolved" = "$library_resolved" ]; then
+    echo "refusing to purge $label directory: '$raw' resolves to the library path ($resolved)" >&2
+    return 1
+  fi
+  case "$library_resolved" in
+    "$resolved"/*)
+      echo "refusing to purge $label directory: '$raw' resolves to $resolved, which contains the library path ($library_resolved)" >&2
+      return 1
+      ;;
+  esac
+  return 0
+}
+
 LIBRARY_DIR="$(library_from_env)"
 
 # Service first so nothing writes state while directories are removed.
 run_tolerant systemctl --user disable --now circleflix.service
 run rm -f "$UNIT_PATH"
-run systemctl --user daemon-reload
+for backup in "$UNIT_PATH".bak.*; do
+  if [ -e "$backup" ]; then
+    run rm -f "$backup"
+  fi
+done
+run_tolerant systemctl --user daemon-reload
 
 if command -v uv >/dev/null 2>&1; then
   run_tolerant uv tool uninstall circleflix
@@ -90,7 +150,7 @@ fi
 
 run rm -f "$DESKTOP_PATH" "$ICON_PATH"
 if command -v update-desktop-database >/dev/null 2>&1; then
-  run update-desktop-database "$DATA_HOME/applications"
+  run_tolerant update-desktop-database "$DATA_HOME/applications"
 fi
 
 cat <<EOF
@@ -101,12 +161,9 @@ CircleFlix service, tool entry, and desktop entry removed.
 EOF
 
 if [ "$PURGE" = "1" ]; then
-  for target in "$CONFIG_DIR" "$STATE_DIR"; do
-    if [ -z "$target" ] || [ "$target" = "/" ]; then
-      echo "refusing to purge unsafe path: '${target}'" >&2
-      exit 1
-    fi
-  done
+  # Validate both targets before deleting anything.
+  assert_purge_safe "config" "$CONFIG_DIR" || exit 1
+  assert_purge_safe "state" "$STATE_DIR" || exit 1
   run rm -rf "$CONFIG_DIR" "$STATE_DIR"
   cat <<EOF
 Purged config and state directories:
