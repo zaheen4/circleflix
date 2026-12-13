@@ -114,17 +114,19 @@ begin
     DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead.';
   end;
 
-  { Library folder page: defaults to the user's Videos folder. The choice
-    is consumed in CurStepChanged (ssPostInstall): if no config .env exists
-    yet, one is written with CIRCLEFLIX_LIBRARY=<choice>. An existing .env
-    is never overwritten, and silent installs keep the default. }
+  { Library folder page: defaults to the user's Videos folder (the same
+    Path.home()/Videos default the app itself uses). The choice is consumed
+    in CurStepChanged (ssPostInstall): a config .env is seeded with
+    CIRCLEFLIX_LIBRARY=<choice> only when no existing choice is present
+    (no .env, and settings.json has no library key); silent installs keep
+    the default. }
   LibPage := CreateInputDirPage(
     wpSelectDir,
     'Library folder',
     'Where should CircleFlix store downloaded media?',
     'Choose the folder for downloaded series and movies.',
     False, '');
-  LibPage.Add(ExpandConstant('{userdocs}\Videos\CircleLibrary'));
+  LibPage.Add(ExpandConstant('{userprofile}\Videos\CircleLibrary'));
   LibFreeLabel := TLabel.Create(LibPage);
   LibFreeLabel.Parent := LibPage.Surface;
   LibFreeLabel.Left := LibPage.FolderEdit.Left;
@@ -176,20 +178,54 @@ procedure RegisterAutostartTask;
 var
   ResultCode: Integer;
   Target: String;
+  Created: Boolean;
 begin
   if not WizardIsTaskSelected('autostart') then
     exit;
   Target := '"' + ExpandConstant('{app}\CircleFlix.exe') + ' --background"';
   { Windowed exe: the on-logon task shows no console flash. }
-  if not Exec('schtasks.exe', '/Create /F /SC ONLOGON /TN CircleFlix /TR ' + Target + ' /RL LIMITED', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-    Log('schtasks create failed');
+  Created := Exec('schtasks.exe', '/Create /F /SC ONLOGON /TN CircleFlix /TR ' + Target + ' /RL LIMITED', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if (not Created) or (ResultCode <> 0) then
+  begin
+    Log('schtasks create failed, result code ' + IntToStr(ResultCode));
+    if not WizardSilent then
+      MsgBox('CircleFlix could not register the sign-in task. You can still start it yourself from the Start menu.', mbInformation, MB_OK);
+  end;
 end;
 
-procedure DeleteAutostartTask;
+function DeleteAutostartTask(): Boolean;
 var
   ResultCode: Integer;
+  Ran: Boolean;
 begin
-  Exec('schtasks.exe', '/Delete /F /TN CircleFlix', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := True;
+  { Query first so deleting an absent task is a silent success (fresh
+    installs that never selected autostart), not a spurious failure. }
+  Ran := Exec('schtasks.exe', '/Query /TN CircleFlix', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if (not Ran) or (ResultCode <> 0) then
+    exit;
+  Ran := Exec('schtasks.exe', '/Delete /F /TN CircleFlix', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if (not Ran) or (ResultCode <> 0) then
+  begin
+    Result := False;
+    Log('schtasks delete failed, result code ' + IntToStr(ResultCode));
+    if not WizardSilent then
+      MsgBox('CircleFlix could not remove its sign-in task. You can remove it manually with Task Scheduler (task name: CircleFlix).', mbInformation, MB_OK);
+  end;
+end;
+
+function SettingsJsonHasLibraryKey(ConfigDir: String): Boolean;
+var
+  Lines: TArrayOfString;
+  I: Integer;
+begin
+  { True when an existing choice is already persisted in settings.json
+    (the in-app settings surface writes CIRCLEFLIX_LIBRARY there). }
+  Result := False;
+  if LoadStringsFromFile(ConfigDir + '\settings.json', Lines) then
+    for I := Low(Lines) to High(Lines) do
+      if Pos('"CIRCLEFLIX_LIBRARY"', Lines[I]) > 0 then
+        Result := True;
 end;
 
 procedure WriteLibraryEnv;
@@ -197,12 +233,16 @@ var
   ConfigDir: String;
   EnvPath: String;
 begin
-  { Only when no config .env exists yet: seeding it here makes the chosen
-    library folder the app default (the .env layer outranks settings.json).
-    An existing .env is authoritative and is never overwritten. }
+  { Seed CIRCLEFLIX_LIBRARY into the config .env only when the user has
+    no existing choice: no config .env yet AND settings.json carries no
+    library key. The .env layer outranks settings.json, so seeding over
+    an existing in-app choice on upgrade would silently revert it.
+    Existing .env/settings.json are authoritative and never overwritten. }
   ConfigDir := ExpandConstant('{userappdata}\CircleFlix');
   EnvPath := ConfigDir + '\.env';
   if FileExists(EnvPath) then
+    exit;
+  if SettingsJsonHasLibraryKey(ConfigDir) then
     exit;
   ForceDirectories(ConfigDir);
   SaveStringToFile(EnvPath, 'CIRCLEFLIX_LIBRARY=' + LibPage.Values[0] + #13#10, False);
@@ -213,7 +253,11 @@ begin
   if CurStep = ssPostInstall then
   begin
     WriteLibraryEnv;
-    RegisterAutostartTask;
+    if WizardIsTaskSelected('autostart') then
+      RegisterAutostartTask
+    else
+      { Unchecked on upgrade: remove a task an earlier install registered. }
+      DeleteAutostartTask;
   end;
 end;
 
@@ -238,7 +282,7 @@ var
   I: Integer;
   EnvFile: String;
 begin
-  Result := ExpandConstant('{userdocs}\Videos\CircleLibrary');
+  Result := ExpandConstant('{userprofile}\Videos\CircleLibrary');
   EnvFile := ConfigDir + '\.env';
   if LoadStringsFromFile(EnvFile, Lines) then
     for I := Low(Lines) to High(Lines) do
