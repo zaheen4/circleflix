@@ -632,6 +632,12 @@ export function HomePage() {
       });
   }, [allTitles.data]);
 
+  // Truly-empty library (unfiltered total == 0): the control bar is dead
+  // there, so it hides entirely. Unknown while allTitles is pending, so
+  // controls stay until the data arrives; a filtered-empty view of a
+  // non-empty library keeps them (they are the way out of the filter).
+  const libraryTotallyEmpty =
+    allTitles.data !== undefined && allTitles.data.length === 0;
   const libraryEmpty =
     !titles.isPending &&
     !titles.isError &&
@@ -780,6 +786,7 @@ export function HomePage() {
           </div>
         ) : null}
 
+        {!libraryTotallyEmpty ? (
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative min-w-0 flex-1 basis-full sm:basis-64">
             <Search
@@ -840,6 +847,7 @@ export function HomePage() {
             className="ml-auto shrink-0"
           />
         </div>
+        ) : null}
 
         {titles.isPending ? (
           <PosterGridSkeleton />
