@@ -20,6 +20,7 @@ AppId={{4E5B6F77-E334-4421-8BF1-7431518C5637}
 AppName=CircleFlix
 AppVersion={#AppVersion}
 AppPublisher=CircleFlix
+MinVersion=10.0
 DefaultDirName={localappdata}\Programs\CircleFlix
 DefaultGroupName=CircleFlix
 PrivilegesRequired=lowest
