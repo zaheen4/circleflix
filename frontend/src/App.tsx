@@ -256,9 +256,7 @@ function useLibraryViewActive() {
 function SidebarWideContent({ onCollapse }: { onCollapse: () => void }) {
   const location = useLocation();
   const { activeCount } = useLiveJobs();
-  const updateQuery = useUpdateCheck();
   const view = useLibraryViewActive();
-  const version = updateQuery.data?.current_version;
 
   return (
     <>
@@ -368,7 +366,6 @@ function SidebarWideContent({ onCollapse }: { onCollapse: () => void }) {
         >
           Collapse sidebar
         </Button>
-        {version ? <p className="px-3 pt-1 text-xs text-muted">v{version}</p> : null}
       </div>
     </>
   );
