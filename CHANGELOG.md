@@ -7,9 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-<!-- Add an entry for every user-facing change before release, under a
-     subheading (Added, Changed, Deprecated, Removed, Fixed, Security)
-     when there is content. Do not edit released sections. -->
+### Added
+
+- Windows installer (`CircleFlix-Setup-<version>.exe`, per-user): components page with an optional bundled-mpv component (unchecked by default), library-folder page (default `%USERPROFILE%\Videos\CircleLibrary`, with free space shown), start-at-sign-in option (checked by default), Start menu and optional desktop shortcuts, and launch-on-finish.
+- Portable Windows zip (`CircleFlix-Portable-<version>.zip`): the `portable.txt` marker keeps config and state beside the exe under `data\`; deleting the folder uninstalls it.
+- Linux install and uninstall scripts (`packaging/linux/install.sh` / `uninstall.sh`): `uv tool` install with `--wheel`/`--library`/`--port`/`--no-autostart`/`--yes`/`--dry-run` options, systemd user service, desktop entry, and health smoke; uninstall preserves config, state, and library by default, with `--purge` deleting config and state only (the library is never deleted).
+- Platform configuration/state directories for packaged installs (Windows `%APPDATA%\CircleFlix` / `%LOCALAPPDATA%\CircleFlix`; Linux XDG config/state), with one-time migration of an existing repository `data/` database, posters, and download limits (originals preserved).
+- In-app Settings panel (**Settings → Playback**): detected player and tracked/untracked state, player mode and path override with a test action, library path display and change, TMDB API key save/clear (never echoed back), and weekly update-check toggle with manual check.
+- Layered player detection (explicit setting, OS default association, `PATH`, standard install locations, bundled mpv beside the exe) including tracked MPC-HC/MPC-BE playback via the MPC web interface; other default players play untracked.
+- Weekly update check against GitHub Releases (at most once per 7 days at startup, silent on failure) with in-app and tray notification when a newer release exists; updates are installed manually.
+- Windows tray application: single-instance launch (a second launch opens the browser), `--background` autostart mode, `--console` foreground debug mode, tray menu (Open CircleFlix, Open Library Folder, View Log, Check for Updates, Restart, Quit), and rotating log file in the state directory.
+- Download-complete desktop notifications (Windows toast, Linux `notify-send`, best-effort; disable with `CIRCLEFLIX_NOTIFICATIONS=0`).
+- `INSTALL.md` end-user install guide (Windows installer/portable, Linux scripts, requirements, security, troubleshooting).
+
+### Changed
+
+- Packaged installs store configuration and state in platform directories (above) instead of the repository checkout; the developer `run.sh` flow is unchanged.
 
 ## 0.1.0 (next release, not yet tagged)
 
