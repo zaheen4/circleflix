@@ -307,7 +307,8 @@ function JobCard({
   ].filter(Boolean);
 
   return (
-    <li className="flex gap-3 rounded-lg border border-border bg-surface p-3 sm:gap-4 sm:p-4">
+    <li className="rounded-lg border border-border bg-surface p-3 sm:p-4">
+      <div className="flex gap-3 sm:gap-4">
       <div
         aria-hidden="true"
         className="aspect-video w-24 shrink-0 self-start overflow-hidden rounded-md bg-surface2 sm:w-28"
@@ -390,7 +391,10 @@ function JobCard({
           <p className="text-xs text-muted">{retryText}</p>
         ) : null}
 
-        <div className="flex flex-wrap justify-end gap-2">
+      </div>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+        <div className="flex gap-2">
           {showQueueControls ? (
             <>
               <Button
@@ -427,6 +431,8 @@ function JobCard({
               />
             </>
           ) : null}
+        </div>
+        <div className="flex gap-2">
           {job.status === "active" && (
             <Button
               variant="secondary"
@@ -631,11 +637,11 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
               value={activePreset}
               onChange={(value) => setKbps(value)}
               ariaLabel="Speed limit presets"
-              className="flex flex-wrap"
+              className="grid w-full grid-cols-2 gap-1 sm:grid-cols-4 xl:grid-cols-2"
             />
           </div>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <label className={labelClass}>
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-2">
+            <label className={`${labelClass} col-span-2 sm:col-span-1 xl:col-span-2`}>
               Overall speed limit (KB/s)
               <input
                 type="number"
@@ -733,14 +739,14 @@ function LibraryStorageCard({
   onDeleteWatched: () => void;
   onDeleteUnwatched: () => void;
 }) {
-  const total = stats?.total_bytes ?? 0;
+  const libraryBytes = stats?.library_bytes ?? 0;
   const watchedPct =
-    total > 0
-      ? Math.min(100, ((stats?.watched_downloaded_bytes ?? 0) / total) * 100)
+    libraryBytes > 0
+      ? Math.min(100, ((stats?.watched_downloaded_bytes ?? 0) / libraryBytes) * 100)
       : 0;
   const unwatchedPct =
-    total > 0
-      ? Math.min(100, ((stats?.unwatched_downloaded_bytes ?? 0) / total) * 100)
+    libraryBytes > 0
+      ? Math.min(100, ((stats?.unwatched_downloaded_bytes ?? 0) / libraryBytes) * 100)
       : 0;
   const watchedCount = stats?.watched_downloaded_count ?? 0;
   const unwatchedCount = stats?.unwatched_downloaded_count ?? 0;
@@ -753,12 +759,14 @@ function LibraryStorageCard({
     onDelete: () => void,
   ) => (
     <div className="flex items-center gap-3">
-      <span className="min-w-0 flex-1 truncate text-sm text-text" title={label}>
-        {label}
-      </span>
-      <span className="shrink-0 text-sm text-text tabular-nums">
-        {count} · {formatBytes(bytes)}
-      </span>
+      <div className="min-w-0 flex-1">
+        <span className="block truncate text-sm text-text" title={label}>
+          {label}
+        </span>
+        <span className="block text-xs text-muted tabular-nums">
+          {count} {count === 1 ? "file" : "files"} · {formatBytes(bytes)}
+        </span>
+      </div>
       <Button
         id={triggerId}
         variant="ghost"
@@ -789,12 +797,12 @@ function LibraryStorageCard({
           </p>
           <div
             aria-hidden="true"
-            className="flex h-1.5 w-full overflow-hidden rounded-full bg-surface2"
+            className="flex h-2 w-full overflow-hidden rounded-full bg-surface2"
           >
             <div className="h-full bg-accent" style={{ width: `${watchedPct}%` }} />
             <div className="h-full bg-success" style={{ width: `${unwatchedPct}%` }} />
           </div>
-          <div className="space-y-2">
+          <div className="space-y-3">
             {watchedCount > 0
               ? storageRow(
                   "Watched files",
