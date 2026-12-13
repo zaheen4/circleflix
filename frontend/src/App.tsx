@@ -14,6 +14,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+
+import logoUrl from "./assets/logo.png";
 import {
   Link,
   NavLink,
@@ -263,9 +265,12 @@ function SidebarWide({ onCollapse }: { onCollapse: () => void }) {
       <div className="px-4 pt-4 pb-2">
         <Link
           to="/"
-          className="text-base font-semibold tracking-tight text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          className="flex items-center gap-2.5 text-base font-semibold tracking-tight text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
-          Circle<span className="text-accent">Flix</span>
+          <img src={logoUrl} alt="" className="size-7 shrink-0 rounded-md" />
+          <span>
+            Circle<span className="text-accent">Flix</span>
+          </span>
         </Link>
       </div>
       <nav aria-label="Primary" className="flex-1 overflow-y-auto px-3 pb-3">
@@ -347,26 +352,22 @@ function SidebarWide({ onCollapse }: { onCollapse: () => void }) {
         </div>
       </nav>
       <div className="border-t border-border px-3 py-3">
-        <div className="flex items-center gap-1">
-          <div className="min-w-0 flex-1">
-            <SidebarLink
-              to="/settings"
-              label="Settings"
-              icon={Settings}
-              active={location.pathname.startsWith("/settings")}
-            />
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onCollapse}
-            aria-label="Collapse sidebar"
-            aria-expanded={true}
-            title="Collapse sidebar"
-            icon={<PanelLeftClose aria-hidden="true" className="size-4" />}
-            className="min-h-11 min-w-11 shrink-0 px-2"
-          />
-        </div>
+        <SidebarLink
+          to="/settings"
+          label="Settings"
+          icon={Settings}
+          active={location.pathname.startsWith("/settings")}
+        />
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onCollapse}
+          aria-expanded={true}
+          icon={<PanelLeftClose aria-hidden="true" className="size-4" />}
+          className="mt-1 min-h-11 w-full justify-start px-3 text-muted hover:text-text"
+        >
+          Collapse sidebar
+        </Button>
         {version ? <p className="px-3 pt-1 text-xs text-muted">v{version}</p> : null}
       </div>
     </aside>
@@ -408,9 +409,9 @@ function SidebarRail({ onExpand }: { onExpand?: () => void }) {
         to="/"
         aria-label="Home"
         title="Home"
-        className="mb-3 flex size-10 items-center justify-center rounded-md bg-accent text-sm font-semibold text-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        className="mb-3 flex size-10 items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       >
-        CF
+        <img src={logoUrl} alt="" className="size-9 rounded-md" />
       </Link>
       <nav aria-label="Primary" className="flex w-full flex-col items-center gap-1">
         <RailLink to="/" label="Home" icon={Home} active={view.home} />
@@ -562,9 +563,12 @@ export function App() {
             <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
               <Link
                 to="/"
-                className="text-base font-semibold tracking-tight text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                className="flex items-center gap-2 text-base font-semibold tracking-tight text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
-                Circle<span className="text-accent">Flix</span>
+                <img src={logoUrl} alt="" className="size-6 shrink-0 rounded-md" />
+                <span>
+                  Circle<span className="text-accent">Flix</span>
+                </span>
               </Link>
               <GlobalSearch className="ml-auto min-w-0 md:ml-6 md:max-w-md md:flex-1" />
               <Button

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="packaging/assets/circleflix.png" width="96" alt="CircleFlix" />
+</p>
+
 # CircleFlix
 
 Personal local web app for managing CircleFTP series/movie downloads on
