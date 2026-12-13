@@ -53,8 +53,13 @@ def fetch_verified(url: str, dest: Path, expected_sha256: str) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".download")
     print(f"downloading {url}")
-    request = urllib.request.Request(url, headers={"User-Agent": "CircleFlix-packaging"})
-    with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response, tmp.open("wb") as out:
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "CircleFlix-packaging"}
+    )
+    with (
+        urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response,
+        tmp.open("wb") as out,
+    ):
         shutil.copyfileobj(response, out, length=1024 * 1024)
     actual = sha256_of(tmp)
     if actual != expected_sha256:
@@ -69,7 +74,9 @@ def fetch_verified(url: str, dest: Path, expected_sha256: str) -> Path:
 
 def fetch_text(url: str, dest: Path) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    request = urllib.request.Request(url, headers={"User-Agent": "CircleFlix-packaging"})
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "CircleFlix-packaging"}
+    )
     with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
         data = response.read()
     if not data.strip():
@@ -137,7 +144,9 @@ def stage_mpv(archive: Path, manifest: dict) -> list[Path]:
     for relative in manifest["runtime_files"]:
         source = extract_dir / relative
         if not source.is_file():
-            raise SystemExit(f"{archive.name}: runtime file {relative} not found after extraction")
+            raise SystemExit(
+                f"{archive.name}: runtime file {relative} not found after extraction"
+            )
         dest = dest_dir / Path(relative).name
         shutil.copy2(source, dest)
         staged.append(dest)
@@ -156,7 +165,9 @@ def stage_licenses(manifest: dict) -> list[tuple[Path, str, str]]:
     return indexed
 
 
-def write_notice_index(indexed: list[tuple[Path, str, str]], aria2_entries: list[Path]) -> Path:
+def write_notice_index(
+    indexed: list[tuple[Path, str, str]], aria2_entries: list[Path]
+) -> Path:
     lines = [
         "Third-party component licenses staged by download_components.py.",
         "Each file below maps to its component and the exact source it was",
@@ -166,7 +177,9 @@ def write_notice_index(indexed: list[tuple[Path, str, str]], aria2_entries: list
     for dest in sorted(aria2_entries, key=lambda p: p.name):
         if dest.name == "aria2c.exe":
             continue
-        lines.append(f"{dest.name}\taria2\t(from the pinned aria2 archive in components.lock.json)")
+        lines.append(
+            f"{dest.name}\taria2\t(from the pinned aria2 archive in components.lock.json)"
+        )
     for dest, component, url in indexed:
         lines.append(f"{dest.name}\t{component}\t{url}")
     notice = STAGING_DIR / "licenses" / "NOTICE.txt"
@@ -186,7 +199,11 @@ def main() -> int:
     mpv_archive = fetch_verified(mpv["url"], CACHE_DIR / mpv["file"], mpv["sha256"])
 
     # Deterministic staging: clear previously staged component dirs.
-    for stale in (STAGING_DIR / "aria2c", STAGING_DIR / "mpv", STAGING_DIR / "licenses"):
+    for stale in (
+        STAGING_DIR / "aria2c",
+        STAGING_DIR / "mpv",
+        STAGING_DIR / "licenses",
+    ):
         if stale.exists():
             shutil.rmtree(stale)
 
