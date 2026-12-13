@@ -73,10 +73,11 @@ import {
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 
 function isDownloadable(episode: EpisodeOut): boolean {
-  // Fix round 1: only "available" episodes are downloadable — regardless of
-  // watched_at. Downloaded (even if watched) and in-progress rows are not,
-  // so "Download missing" = every episode with status "available".
-  return episode.status === "available";
+  // Bulk season/missing downloads queue only episodes that are both
+  // not yet downloaded/in-progress AND unwatched. Watched-but-deleted
+  // episodes are deliberately excluded here; they stay re-downloadable
+  // one at a time from their episode row.
+  return episode.status === "available" && episode.watched_at == null;
 }
 
 function InlineAlert({ message }: { message: string }) {
