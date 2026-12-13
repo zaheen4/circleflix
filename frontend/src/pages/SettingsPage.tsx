@@ -56,7 +56,7 @@ export function SettingsPage() {
   const limits = limitsQuery.data;
 
   return (
-    <div className="space-y-8">
+    <div className="max-w-2xl space-y-6">
       <h1 className="text-lg font-semibold text-text">Settings</h1>
 
       {settingsQuery.isPending ? (
