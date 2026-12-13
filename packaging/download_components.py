@@ -72,7 +72,15 @@ def fetch_verified(url: str, dest: Path, expected_sha256: str) -> Path:
     return dest
 
 
-def fetch_text(url: str, dest: Path) -> Path:
+def fetch_text_verified(url: str, dest: Path, expected_sha256: str) -> Path:
+    """Download a license text and verify its SHA256 before writing.
+
+    Fail-closed like the archive path: a missing pin in the manifest or a
+    hash mismatch aborts without staging anything."""
+    if not expected_sha256:
+        raise SystemExit(
+            f"license text {dest.name} has no sha256 pin in components.lock.json; refusing to fetch"
+        )
     dest.parent.mkdir(parents=True, exist_ok=True)
     request = urllib.request.Request(
         url, headers={"User-Agent": "CircleFlix-packaging"}
@@ -81,8 +89,13 @@ def fetch_text(url: str, dest: Path) -> Path:
         data = response.read()
     if not data.strip():
         raise SystemExit(f"empty license text downloaded from {url}")
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != expected_sha256:
+        raise SystemExit(
+            f"SHA256 mismatch for license text {dest.name}: expected {expected_sha256}, got {actual}; refusing to stage"
+        )
     dest.write_bytes(data)
-    print(f"fetched license text: {dest.name} ({len(data)} bytes)")
+    print(f"fetched and verified license text: {dest.name} ({len(data)} bytes)")
     return dest
 
 
@@ -160,7 +173,9 @@ def stage_licenses(manifest: dict) -> list[tuple[Path, str, str]]:
     dest_dir.mkdir(parents=True, exist_ok=True)
     indexed: list[tuple[Path, str, str]] = []
     for entry in manifest["license_texts"]:
-        dest = fetch_text(entry["url"], dest_dir / entry["dest"])
+        dest = fetch_text_verified(
+            entry["url"], dest_dir / entry["dest"], entry.get("sha256", "")
+        )
         indexed.append((dest, entry["component"], entry["url"]))
     return indexed
 
