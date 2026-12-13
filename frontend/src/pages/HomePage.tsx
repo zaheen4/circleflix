@@ -655,7 +655,18 @@ export function HomePage() {
       <section aria-busy="true" aria-label="Loading home" className="space-y-10">
         <div className="space-y-3">
           <Skeleton className="h-6 w-48" />
-          <Skeleton className="h-32 w-full" />
+          <div
+            aria-hidden="true"
+            className="flex gap-5 rounded-xl border border-border bg-surface p-5 sm:p-6"
+          >
+            <Skeleton className="hidden aspect-[2/3] w-28 shrink-0 sm:block lg:w-32" />
+            <div className="min-w-0 flex-1 space-y-3">
+              <Skeleton className="h-8 w-1/2 sm:h-10" />
+              <Skeleton className="h-4 w-1/3" />
+              <Skeleton className="h-4 w-1/4" />
+              <Skeleton className="h-11 w-28" />
+            </div>
+          </div>
         </div>
         <div className="space-y-3">
           <Skeleton className="h-6 w-40" />
