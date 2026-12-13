@@ -1409,15 +1409,15 @@ export function TitlePage() {
   return (
     <section className="space-y-6">
       {/* Hero */}
-      <div className="relative overflow-hidden rounded-xl border border-border bg-surface">
+      <div className="relative rounded-xl border border-border bg-surface">
         {backdrop ? (
           <>
             <img
               src={backdrop}
               alt=""
-              className="absolute inset-0 h-full w-full object-cover"
+              className="absolute inset-0 h-full w-full rounded-xl object-cover"
             />
-            <div className="absolute inset-0 bg-bg/70 sm:bg-bg/60" aria-hidden="true" />
+            <div className="absolute inset-0 rounded-xl bg-bg/70 sm:bg-bg/60" aria-hidden="true" />
           </>
         ) : heroPoster ? (
           <>
@@ -1425,12 +1425,17 @@ export function TitlePage() {
               src={heroPoster}
               alt=""
               aria-hidden="true"
-              className="absolute inset-0 h-full w-full scale-110 object-cover blur-xl brightness-[.35]"
+              className="absolute inset-0 h-full w-full scale-110 rounded-xl object-cover blur-xl brightness-[.35]"
             />
-            <div className="absolute inset-0 bg-black/55" aria-hidden="true" />
+            <div className="absolute inset-0 rounded-xl bg-black/55" aria-hidden="true" />
           </>
         ) : null}
-        <div className="relative flex gap-5 p-5 sm:p-6">
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 bottom-0 h-[55%] rounded-b-xl bg-gradient-to-t from-bg to-transparent"
+        />
+        <div className="relative p-5 sm:p-6">
+        <div className="flex gap-5">
           <div className="w-16 shrink-0 overflow-hidden rounded-md sm:w-32 lg:w-36">
             <div className="aspect-[2/3] w-full">
               <PosterArtwork title={data} className="h-full w-full" />
@@ -1496,14 +1501,8 @@ export function TitlePage() {
               </p>
             ) : null}
           </div>
-        </div>
-      </div>
-
-      {needsMatch ? <MatchMetadataSection title={data} /> : null}
-
-      {/* Header actions */}
-      <div className="space-y-3">
-        <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+          </div>
+        <div className="mt-5 flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           {playNextEpisode ? (
             <Button
               variant="primary"
@@ -1697,6 +1696,13 @@ export function TitlePage() {
             ) : null}
           </div>
         </div>
+        </div>
+      </div>
+
+      {needsMatch ? <MatchMetadataSection title={data} /> : null}
+
+      {/* Space warning + auto-download toggle (below the hero actions) */}
+      <div className="space-y-3">
         {showSpaceWarning && preflightNeedsBytes != null && freeBytes != null ? (
           <p
             role="status"
