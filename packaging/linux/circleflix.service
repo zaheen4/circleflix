@@ -1,0 +1,25 @@
+# CircleFlix systemd user service (template).
+#
+# Rendered by packaging/linux/install.sh into
+# ~/.config/systemd/user/circleflix.service with these placeholders
+# replaced by absolute paths (no repo path is assumed):
+#   __EXEC_START__    installed `circleflix` console entry point (uv tool bin)
+#   __ENV_FILE__      config .env (EnvironmentFile; leading '-' = optional)
+#   __WORKING_DIR__   the installing user's home directory
+[Unit]
+Description=CircleFlix media library
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+EnvironmentFile=-__ENV_FILE__
+ExecStart=__EXEC_START__
+WorkingDirectory=__WORKING_DIR__
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

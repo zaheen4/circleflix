@@ -3,8 +3,9 @@
 
 Icon: deterministic geometric mark (flat amber play triangle on a dark
 rounded square, no gradients) drawn at 512px and downscaled into a
-multi-size .ico at ``packaging/assets/circleflix.ico``. The file is a
-committed source asset; re-run this script to regenerate it.
+multi-size .ico at ``packaging/assets/circleflix.ico`` plus a 256px PNG
+at ``packaging/assets/circleflix.png`` for the Linux desktop entry. Both
+files are committed source assets; re-run this script to regenerate them.
 
 Version info: writes ``packaging/windows/version_info.txt`` for the
 PyInstaller spec, with the version taken from ``pyproject.toml`` (the
@@ -20,6 +21,7 @@ from PIL import Image, ImageDraw
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 ICON_PATH = HERE / "assets" / "circleflix.ico"
+PNG_PATH = HERE / "assets" / "circleflix.png"
 VERSION_INFO_PATH = HERE / "windows" / "version_info.txt"
 ICON_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
 
@@ -61,6 +63,7 @@ def make_icon() -> Path:
     master = draw_master().resize(ICON_SIZES[-1], Image.LANCZOS)
     ICON_PATH.parent.mkdir(parents=True, exist_ok=True)
     master.save(ICON_PATH, format="ICO", sizes=ICON_SIZES)
+    master.save(PNG_PATH, format="PNG")
     return ICON_PATH
 
 
@@ -124,6 +127,7 @@ def main() -> int:
     icon = make_icon()
     version_info = make_version_info(version)
     print(f"wrote {icon} ({icon.stat().st_size} bytes)")
+    print(f"wrote {PNG_PATH} ({PNG_PATH.stat().st_size} bytes)")
     print(f"wrote {version_info} (version {version})")
     return 0
 

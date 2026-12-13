@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CircleFlix
+GenericName=Media Library Downloader
+Comment=CircleFlix media library
+Exec=xdg-open http://127.0.0.1:__PORT__
+Icon=circleflix
+Terminal=false
+StartupNotify=true
+Categories=AudioVideo;
