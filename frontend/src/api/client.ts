@@ -381,20 +381,26 @@ export interface LibraryStatsOut {
   title_count: number;
   downloaded_episodes: number;
   watched_episodes: number;
-  // Delete-watched reclaimable pool (backend in parallel); optional so
+  // Delete-files reclaimable pools (backend in parallel); optional so
   // the UI tolerates the pre-integration server (treat undefined as 0).
   watched_downloaded_bytes?: number;
   watched_downloaded_count?: number;
+  unwatched_downloaded_bytes?: number;
+  unwatched_downloaded_count?: number;
 }
 
-/** POST /api/library/delete-watched-files body. */
-export interface DeleteWatchedRequest {
+/** POST /api/library/delete-files scope: watched or unwatched files. */
+export type DeleteFilesScope = "watched" | "unwatched";
+
+/** POST /api/library/delete-files body. */
+export interface DeleteFilesRequest {
+  scope: DeleteFilesScope;
   title_id?: number | null;
   season?: number | null;
 }
 
-/** POST /api/library/delete-watched-files outcome. */
-export interface DeleteWatchedOut {
+/** POST /api/library/delete-files outcome. */
+export interface DeleteFilesOut {
   deleted_files: number;
   freed_bytes: number;
   skipped: number;

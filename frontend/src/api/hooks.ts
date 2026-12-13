@@ -6,8 +6,9 @@ import {
   type ClearFinishedOut,
   type ClearFinishedRequest,
   type DeleteTitleOut,
-  type DeleteWatchedOut,
-  type DeleteWatchedRequest,
+  type DeleteFilesOut,
+  type DeleteFilesRequest,
+  type DeleteFilesScope,
   type DownloadCreateOut,
   type DownloadJobOut,
   type DownloadLimitsOut,
@@ -673,27 +674,30 @@ export function useDeleteTitle() {
   });
 }
 
-export interface DeleteWatchedVariables {
+export interface DeleteFilesVariables {
+  scope: DeleteFilesScope;
   titleId?: number | null;
   season?: number | null;
 }
 
 /**
- * Delete watched episodes' library files
- * (POST /api/library/delete-watched-files). Invalidates downloads,
- * library stats, titles lists, and title detail on success — episodes
- * flip back to available server-side. Caller toasts the outcome.
+ * Delete watched or unwatched episodes' library files
+ * (POST /api/library/delete-files; entries and watched_at are kept).
+ * Invalidates downloads, library stats, titles lists, and title detail
+ * on success — episodes flip back to available server-side. Caller
+ * toasts the outcome.
  */
-export function useDeleteWatchedFiles() {
+export function useDeleteFiles() {
   const queryClient = useQueryClient();
-  return useMutation<DeleteWatchedOut, Error, DeleteWatchedVariables>({
+  return useMutation<DeleteFilesOut, Error, DeleteFilesVariables>({
     mutationFn: (variables) =>
-      api<DeleteWatchedOut>("/api/library/delete-watched-files", {
+      api<DeleteFilesOut>("/api/library/delete-files", {
         method: "POST",
         body: JSON.stringify({
+          scope: variables.scope,
           title_id: variables.titleId ?? null,
           season: variables.season ?? null,
-        } satisfies DeleteWatchedRequest),
+        } satisfies DeleteFilesRequest),
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: downloadsQueryKey });

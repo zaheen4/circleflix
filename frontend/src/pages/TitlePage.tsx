@@ -25,6 +25,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
   ApiError,
   api,
+  type DeleteFilesScope,
   type EpisodeOut,
   type MetadataCandidateOut,
   type TitleDetailOut,
@@ -35,7 +36,7 @@ import {
   resumeSuccessMessage,
   titleQueryKey,
   useDeleteTitle,
-  useDeleteWatchedFiles,
+  useDeleteFiles,
   useEnrichTitle,
   useLibraryStats,
   usePauseJob,
@@ -53,7 +54,7 @@ import {
 import { useLiveJobs } from "../api/liveJobs";
 import { useToast } from "../components/Toast";
 import { Button } from "../components/Button";
-import { DeleteWatchedDialog } from "../components/DeleteWatchedDialog";
+import { DeleteFilesDialog } from "../components/DeleteFilesDialog";
 import { DownloadButton } from "../components/DownloadButton";
 import { EmptyState } from "../components/EmptyState";
 import { EpisodeRow } from "../components/EpisodeRow";
@@ -714,8 +715,9 @@ export function TitlePage() {
   const allTitles = useTitles();
   const setSeasonWatched = useSetSeasonWatched();
   const setTitleWatched = useSetTitleWatched();
-  const deleteWatched = useDeleteWatchedFiles();
-  const [deleteWatchedOpen, setDeleteWatchedOpen] = useState(false);
+  const deleteFiles = useDeleteFiles();
+  const [deleteFilesScope, setDeleteFilesScope] =
+    useState<DeleteFilesScope | null>(null);
   const [removeTitleOpen, setRemoveTitleOpen] = useState(false);
   const playEpisode = usePlayEpisode();
   const playPlaylist = usePlayPlaylist();
@@ -992,6 +994,12 @@ export function TitlePage() {
   );
   const titleWatchedSize = summarizeSizes(
     titleWatchedDownloaded.map((e) => e.size_bytes),
+  );
+  const titleUnwatchedDownloaded = data.episodes.filter(
+    (e) => e.watched_at == null && e.status === "downloaded",
+  );
+  const titleUnwatchedSize = summarizeSizes(
+    titleUnwatchedDownloaded.map((e) => e.size_bytes),
   );
   const matchedEpisodes = data.episodes.filter((e) => e.status !== "unmatched");
   const unmatchedEpisodes = data.episodes.filter((e) => e.status === "unmatched");
@@ -1345,14 +1353,16 @@ export function TitlePage() {
     );
   };
 
-  const handleConfirmDeleteWatched = () => {
-    deleteWatched.mutate(
-      { titleId: data.id },
+  const handleConfirmDeleteFiles = () => {
+    if (!deleteFilesScope) return;
+    const scope = deleteFilesScope;
+    deleteFiles.mutate(
+      { scope, titleId: data.id },
       {
         onSuccess: (result) => {
-          setDeleteWatchedOpen(false);
+          setDeleteFilesScope(null);
           toast.success(
-            `Deleted ${result.deleted_files} watched file${
+            `Deleted ${result.deleted_files} ${scope} file${
               result.deleted_files === 1 ? "" : "s"
             } · freed ${formatBytes(result.freed_bytes)}`,
           );
@@ -1363,16 +1373,16 @@ export function TitlePage() {
               ? err.detail
               : err instanceof Error
                 ? err.message
-                : "Could not delete watched files.",
+                : "Could not delete files.",
           ),
       },
     );
   };
 
-  const deleteWatchedError = deleteWatched.error
-    ? deleteWatched.error instanceof ApiError
-      ? deleteWatched.error.detail
-      : deleteWatched.error.message
+  const deleteFilesError = deleteFiles.error
+    ? deleteFiles.error instanceof ApiError
+      ? deleteFiles.error.detail
+      : deleteFiles.error.message
     : null;
 
   const handleToggleAutoDownload = () => {
@@ -1643,14 +1653,31 @@ export function TitlePage() {
                     aria-label={`Delete watched files in ${data.name} (${titleWatchedDownloaded.length} files · ${titleWatchedSize.label})`}
                     onClick={() => {
                       setActionsMenuOpen(false);
-                      deleteWatched.reset();
-                      setDeleteWatchedOpen(true);
+                      deleteFiles.reset();
+                      setDeleteFilesScope("watched");
                     }}
                     className={dangerMenuItemClass}
                   >
                     <FileX aria-hidden="true" className="size-4 shrink-0" />
                     Delete watched files in this title (
                     {titleWatchedDownloaded.length} · {titleWatchedSize.label})
+                  </button>
+                ) : null}
+                {titleUnwatchedDownloaded.length > 0 ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-label={`Delete unwatched files in ${data.name} (${titleUnwatchedDownloaded.length} files · ${titleUnwatchedSize.label})`}
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      deleteFiles.reset();
+                      setDeleteFilesScope("unwatched");
+                    }}
+                    className={dangerMenuItemClass}
+                  >
+                    <FileX aria-hidden="true" className="size-4 shrink-0" />
+                    Delete unwatched files in this title (
+                    {titleUnwatchedDownloaded.length} · {titleUnwatchedSize.label})
                   </button>
                 ) : null}
                 <button
@@ -1847,17 +1874,30 @@ export function TitlePage() {
         triggerId={actionsMenuTriggerId}
       />
 
-      <DeleteWatchedDialog
-        open={deleteWatchedOpen}
-        onClose={() => setDeleteWatchedOpen(false)}
-        count={titleWatchedDownloaded.length}
-        bytes={titleWatchedSize.knownBytes}
-        sizeLabel={titleWatchedSize.label}
+      <DeleteFilesDialog
+        open={deleteFilesScope !== null}
+        onClose={() => setDeleteFilesScope(null)}
+        scope={deleteFilesScope ?? "watched"}
+        count={
+          deleteFilesScope === "unwatched"
+            ? titleUnwatchedDownloaded.length
+            : titleWatchedDownloaded.length
+        }
+        bytes={
+          deleteFilesScope === "unwatched"
+            ? titleUnwatchedSize.knownBytes
+            : titleWatchedSize.knownBytes
+        }
+        sizeLabel={
+          deleteFilesScope === "unwatched"
+            ? titleUnwatchedSize.label
+            : titleWatchedSize.label
+        }
         titleLabel={data.name}
         triggerId={actionsMenuTriggerId}
-        pending={deleteWatched.isPending}
-        error={deleteWatchedError}
-        onConfirm={handleConfirmDeleteWatched}
+        pending={deleteFiles.isPending}
+        error={deleteFilesError}
+        onConfirm={handleConfirmDeleteFiles}
       />
     </section>
   );

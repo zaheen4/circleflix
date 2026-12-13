@@ -1,14 +1,17 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import { FileX, X } from "lucide-react";
 
+import type { DeleteFilesScope } from "../api/client";
 import { Button } from "./Button";
 import { formatBytes } from "../lib/format";
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 
-export interface DeleteWatchedDialogProps {
+export interface DeleteFilesDialogProps {
   open: boolean;
   onClose: () => void;
-  /** Watched+downloaded episode count in scope. */
+  /** Which pool is being deleted; drives heading and body copy. */
+  scope: DeleteFilesScope;
+  /** Scoped episode count in scope (watched or unwatched downloaded). */
   count: number;
   /** Known bytes that will be freed (formatted via formatBytes). */
   bytes: number;
@@ -27,14 +30,15 @@ export interface DeleteWatchedDialogProps {
 }
 
 /**
- * Shared confirm dialog for deleting watched files (Downloads header +
- * Title overflow menu). Native <dialog> showModal pattern copied from
- * RemoveTitleDialog: dialogRef sync effect, backdrop click close, Esc
+ * Shared confirm dialog for deleting watched or unwatched downloaded
+ * files (Downloads storage card + Title overflow menu). Native <dialog>
+ * showModal pattern: dialogRef sync effect, backdrop click close, Esc
  * native (cancel event), focus returned to the trigger on close.
  */
-export function DeleteWatchedDialog({
+export function DeleteFilesDialog({
   open,
   onClose,
+  scope,
   count,
   bytes,
   sizeLabel,
@@ -43,15 +47,15 @@ export function DeleteWatchedDialog({
   pending = false,
   error = null,
   onConfirm,
-}: DeleteWatchedDialogProps) {
+}: DeleteFilesDialogProps) {
   // Back closes this confirm in place (guard entry); while a delete is
   // pending the Back-close is swallowed (guard consumed, dialog stays).
   useDialogHistoryGuard(open, onClose, { disabled: pending });
   const dialogRef = useRef<HTMLDialogElement>(null);
   const lastFocusedRef = useRef<Element | null>(null);
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const headingId = `delete-watched-heading-${uid}`;
-  const descriptionId = `delete-watched-description-${uid}`;
+  const headingId = `delete-files-heading-${uid}`;
+  const descriptionId = `delete-files-description-${uid}`;
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -87,9 +91,17 @@ export function DeleteWatchedDialog({
   };
 
   const sizeText = sizeLabel ?? formatBytes(bytes);
+  const unwatched = scope === "unwatched";
   const heading = titleLabel
-    ? `Delete watched files for ${titleLabel}?`
-    : "Delete watched files?";
+    ? unwatched
+      ? `Delete unwatched files for ${titleLabel}?`
+      : `Delete watched files for ${titleLabel}?`
+    : unwatched
+      ? "Delete unwatched files?"
+      : "Delete watched files?";
+  const description = unwatched
+    ? `${count} unwatched downloaded file${count === 1 ? "" : "s"} · ${sizeText} will be deleted from your library. Your library entries stay — you can download them again any time.`
+    : `${count} watched file${count === 1 ? "" : "s"} · ${sizeText} will be deleted from your library. Watched history stays — you can re-download anytime.`;
 
   return (
     <dialog
@@ -122,9 +134,7 @@ export function DeleteWatchedDialog({
           </Button>
         </div>
         <p id={descriptionId} className="text-sm text-muted">
-          {count} watched file{count === 1 ? "" : "s"} · {sizeText} will be
-          deleted from your library. Watched history stays — you can
-          re-download anytime.
+          {description}
         </p>
         {error ? (
           <p role="alert" className="text-sm text-danger">

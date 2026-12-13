@@ -9,6 +9,7 @@ import {
   Copy,
   Film,
   Gauge,
+  HardDrive,
   Pause,
   Play,
   RotateCcw,
@@ -20,8 +21,10 @@ import { Link } from "react-router-dom";
 
 import {
   ApiError,
+  type DeleteFilesScope,
   type DownloadJobOut,
   type JobPriorityDirection,
+  type LibraryStatsOut,
   type TitleDetailOut,
 } from "../api/client";
 import {
@@ -29,7 +32,7 @@ import {
   titleQueryKey,
   useCancelJob,
   useClearFinished,
-  useDeleteWatchedFiles,
+  useDeleteFiles,
   useDownloadLimits,
   useLibraryStats,
   useOpenEpisodeJob,
@@ -44,7 +47,7 @@ import {
 } from "../api/hooks";
 import { useLiveJobs } from "../api/liveJobs";
 import { Button } from "../components/Button";
-import { DeleteWatchedDialog } from "../components/DeleteWatchedDialog";
+import { DeleteFilesDialog } from "../components/DeleteFilesDialog";
 import { useToast } from "../components/Toast";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
@@ -721,6 +724,104 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
   );
 }
 
+function LibraryStorageCard({
+  stats,
+  onDeleteWatched,
+  onDeleteUnwatched,
+}: {
+  stats: LibraryStatsOut | undefined;
+  onDeleteWatched: () => void;
+  onDeleteUnwatched: () => void;
+}) {
+  const total = stats?.total_bytes ?? 0;
+  const watchedPct =
+    total > 0
+      ? Math.min(100, ((stats?.watched_downloaded_bytes ?? 0) / total) * 100)
+      : 0;
+  const unwatchedPct =
+    total > 0
+      ? Math.min(100, ((stats?.unwatched_downloaded_bytes ?? 0) / total) * 100)
+      : 0;
+  const watchedCount = stats?.watched_downloaded_count ?? 0;
+  const unwatchedCount = stats?.unwatched_downloaded_count ?? 0;
+
+  const storageRow = (
+    label: string,
+    count: number,
+    bytes: number,
+    triggerId: string,
+    onDelete: () => void,
+  ) => (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p className="text-sm text-text tabular-nums">
+        {label} · {count} · {formatBytes(bytes)}
+      </p>
+      <Button
+        id={triggerId}
+        variant="ghost"
+        size="sm"
+        icon={<FileX aria-hidden="true" className="size-3.5" />}
+        onClick={onDelete}
+      >
+        Delete
+      </Button>
+    </div>
+  );
+
+  return (
+    <section
+      aria-label="Library storage"
+      className="space-y-3 rounded-lg border border-border bg-surface p-4"
+    >
+      <div className="flex items-center gap-2">
+        <HardDrive aria-hidden="true" className="size-5 text-accent" />
+        <h2 className="text-base font-semibold text-text">Library storage</h2>
+      </div>
+      {stats ? (
+        <>
+          <p className="text-xs text-muted tabular-nums">
+            {formatBytes(stats.library_bytes)} in library ·{" "}
+            {formatBytes(stats.free_bytes)} free
+          </p>
+          <div
+            aria-hidden="true"
+            className="flex h-1.5 w-full overflow-hidden rounded-full bg-surface2"
+          >
+            <div className="h-full bg-accent" style={{ width: `${watchedPct}%` }} />
+            <div className="h-full bg-success" style={{ width: `${unwatchedPct}%` }} />
+          </div>
+          <div className="space-y-2">
+            {watchedCount > 0
+              ? storageRow(
+                  "Watched files",
+                  watchedCount,
+                  stats.watched_downloaded_bytes ?? 0,
+                  "delete-watched-files-trigger",
+                  onDeleteWatched,
+                )
+              : null}
+            {unwatchedCount > 0
+              ? storageRow(
+                  "Unwatched downloaded files",
+                  unwatchedCount,
+                  stats.unwatched_downloaded_bytes ?? 0,
+                  "delete-unwatched-files-trigger",
+                  onDeleteUnwatched,
+                )
+              : null}
+          </div>
+          <p className="text-xs text-muted">
+            Deleting files keeps your library entries and watch history. Files
+            can be downloaded again any time.
+          </p>
+        </>
+      ) : (
+        <Skeleton className="h-16 w-full" />
+      )}
+    </section>
+  );
+}
+
 function SettingsLinkCard() {
   return (
     <Link
@@ -761,8 +862,8 @@ export function DownloadsPage() {
   const retryJob = useRetryJob();
   const openEpisode = useOpenEpisodeJob();
   const clearFinished = useClearFinished();
-  const deleteWatched = useDeleteWatchedFiles();
-  const [deleteWatchedOpen, setDeleteWatchedOpen] = useState(false);
+  const deleteFiles = useDeleteFiles();
+  const [deleteScope, setDeleteScope] = useState<DeleteFilesScope | null>(null);
   const pauseAll = usePauseAll();
   const resumeAll = useResumeAll();
   const setPriority = useSetJobPriority();
@@ -893,14 +994,16 @@ export function DownloadsPage() {
     });
   };
 
-  const handleConfirmDeleteWatched = () => {
-    deleteWatched.mutate(
-      {},
+  const handleConfirmDeleteFiles = () => {
+    if (!deleteScope) return;
+    const scope = deleteScope;
+    deleteFiles.mutate(
+      { scope },
       {
         onSuccess: (result) => {
-          setDeleteWatchedOpen(false);
+          setDeleteScope(null);
           toast.success(
-            `Deleted ${result.deleted_files} watched file${
+            `Deleted ${result.deleted_files} ${scope} file${
               result.deleted_files === 1 ? "" : "s"
             } · freed ${formatBytes(result.freed_bytes)}`,
           );
@@ -909,7 +1012,7 @@ export function DownloadsPage() {
           toast.error(
             error instanceof ApiError
               ? error.detail
-              : error.message || "Could not delete watched files.",
+              : error.message || "Could not delete files.",
           ),
       },
     );
@@ -1014,39 +1117,17 @@ export function DownloadsPage() {
     );
   }
 
-  if (loadError) {
-    return (
-      <div className="space-y-6">
-        <ErrorState
-          message={loadError.message || "Could not load downloads."}
-          onRetry={() =>
-            void queryClient.invalidateQueries({ queryKey: ["downloads"] })
-          }
-        />
-        <LimitsPanel onError={setActionError} />
-          <SettingsLinkCard />
-      </div>
-    );
-  }
-
   const stats = statsQuery.data;
-  // Tolerate the pre-integration server (fields absent -> hidden).
+  // Tolerate the pre-integration server (fields absent -> 0/hidden).
   const watchedDownloadedCount = stats?.watched_downloaded_count ?? 0;
   const watchedDownloadedBytes = stats?.watched_downloaded_bytes ?? 0;
-  const deleteWatchedError = deleteWatched.error
-    ? deleteWatched.error instanceof ApiError
-      ? deleteWatched.error.detail
-      : deleteWatched.error.message
+  const unwatchedDownloadedCount = stats?.unwatched_downloaded_count ?? 0;
+  const unwatchedDownloadedBytes = stats?.unwatched_downloaded_bytes ?? 0;
+  const deleteFilesError = deleteFiles.error
+    ? deleteFiles.error instanceof ApiError
+      ? deleteFiles.error.detail
+      : deleteFiles.error.message
     : null;
-  const usagePercent = stats
-    ? (() => {
-        const denom =
-          stats.total_bytes - stats.free_bytes + stats.library_bytes;
-        return denom > 0
-          ? Math.min(100, (stats.library_bytes / denom) * 100)
-          : 0;
-      })()
-    : 0;
   const isEmpty =
     downloadingJobs.length === 0 &&
     queuedJobs.length === 0 &&
@@ -1116,42 +1197,6 @@ export function DownloadsPage() {
             Queue paused — downloads resume when you press Resume all
           </p>
         ) : null}
-        {stats ? (
-          <>
-            <p className="text-xs text-muted">
-              {formatBytes(stats.library_bytes)} in library ·{" "}
-              {formatBytes(stats.free_bytes)} free
-            </p>
-            <div
-              aria-hidden="true"
-              className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-surface2"
-            >
-              <div
-                className="h-full rounded-full bg-accent"
-                style={{ width: `${usagePercent}%` }}
-              />
-            </div>
-            {watchedDownloadedCount > 0 ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="text-xs text-muted">
-                  Watched files take {formatBytes(watchedDownloadedBytes)}
-                </p>
-                <Button
-                  id="delete-watched-files-trigger"
-                  variant="ghost"
-                  size="sm"
-                  icon={<FileX aria-hidden="true" className="size-3.5" />}
-                  onClick={() => {
-                    deleteWatched.reset();
-                    setDeleteWatchedOpen(true);
-                  }}
-                >
-                  Delete watched files
-                </Button>
-              </div>
-            ) : null}
-          </>
-        ) : null}
       </div>
 
       {actionError ? (
@@ -1164,60 +1209,98 @@ export function DownloadsPage() {
         </div>
       ) : null}
 
-      {isEmpty ? (
-        <>
-          <EmptyState
-            title="No downloads yet"
-            message="Downloads you start will appear here."
-          />
-          <LimitsPanel onError={setActionError} />
-          <SettingsLinkCard />
-        </>
-      ) : (
-        <>
-          {downloadingJobs.length > 0 ? (
-            <section aria-label="Downloading" className="space-y-3">
-              <SectionHeading
-                title="Downloading"
-                count={downloadingJobs.length}
-              />
-              <ul className="space-y-3">{downloadingJobs.map(renderJob)}</ul>
-            </section>
-          ) : null}
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px] xl:[grid-template-areas:'main_rail'_'main_rail'_'main_rail']">
+        <div className="contents xl:flex xl:flex-col xl:gap-6 xl:[grid-area:rail] xl:sticky xl:top-6 xl:self-start">
+          <div className="order-1 xl:order-none">
+            <LibraryStorageCard
+              stats={stats}
+              onDeleteWatched={() => {
+                deleteFiles.reset();
+                setDeleteScope("watched");
+              }}
+              onDeleteUnwatched={() => {
+                deleteFiles.reset();
+                setDeleteScope("unwatched");
+              }}
+            />
+          </div>
+          <div className="order-3 xl:order-none">
+            <LimitsPanel onError={setActionError} />
+          </div>
+          <div className="order-4 xl:order-none">
+            <SettingsLinkCard />
+          </div>
+        </div>
+        <div className="order-2 min-w-0 space-y-6 xl:order-none xl:[grid-area:main]">
+          {loadError ? (
+            <ErrorState
+              message={loadError.message || "Could not load downloads."}
+              onRetry={() =>
+                void queryClient.invalidateQueries({ queryKey: ["downloads"] })
+              }
+            />
+          ) : isEmpty ? (
+            <EmptyState
+              title="No downloads yet"
+              message="Downloads you start will appear here."
+            />
+          ) : (
+            <>
+              {downloadingJobs.length > 0 ? (
+                <section aria-label="Downloading" className="space-y-3">
+                  <SectionHeading
+                    title="Downloading"
+                    count={downloadingJobs.length}
+                  />
+                  <ul className="space-y-3">{downloadingJobs.map(renderJob)}</ul>
+                </section>
+              ) : null}
 
-          {queuedJobs.length > 0 ? (
-            <section aria-label="Queued" className="space-y-3">
-              <SectionHeading title="Queued" count={queuedJobs.length} />
-              <ul className="space-y-3">{queuedJobs.map(renderJob)}</ul>
-            </section>
-          ) : null}
+              {queuedJobs.length > 0 ? (
+                <section aria-label="Queued" className="space-y-3">
+                  <SectionHeading title="Queued" count={queuedJobs.length} />
+                  <ul className="space-y-3">{queuedJobs.map(renderJob)}</ul>
+                </section>
+              ) : null}
 
-          {displayedFinishedJobs.length > 0 ? (
-            <section aria-label="Finished" className="space-y-3">
-              <SectionHeading
-                title="Finished"
-                count={displayedFinishedJobs.length}
-              />
-              <ul className="space-y-3">
-                {displayedFinishedJobs.map(renderJob)}
-              </ul>
-            </section>
-          ) : null}
+              {displayedFinishedJobs.length > 0 ? (
+                <section aria-label="Finished" className="space-y-3">
+                  <SectionHeading
+                    title="Finished"
+                    count={displayedFinishedJobs.length}
+                  />
+                  <ul className="space-y-3">
+                    {displayedFinishedJobs.map(renderJob)}
+                  </ul>
+                </section>
+              ) : null}
+            </>
+          )}
+        </div>
+      </div>
 
-          <LimitsPanel onError={setActionError} />
-          <SettingsLinkCard />
-        </>
-      )}
-
-      <DeleteWatchedDialog
-        open={deleteWatchedOpen}
-        onClose={() => setDeleteWatchedOpen(false)}
-        count={watchedDownloadedCount}
-        bytes={watchedDownloadedBytes}
-        triggerId="delete-watched-files-trigger"
-        pending={deleteWatched.isPending}
-        error={deleteWatchedError}
-        onConfirm={handleConfirmDeleteWatched}
+      <DeleteFilesDialog
+        open={deleteScope !== null}
+        onClose={() => setDeleteScope(null)}
+        scope={deleteScope ?? "watched"}
+        count={
+          deleteScope === "unwatched"
+            ? unwatchedDownloadedCount
+            : watchedDownloadedCount
+        }
+        bytes={
+          deleteScope === "unwatched"
+            ? unwatchedDownloadedBytes
+            : watchedDownloadedBytes
+        }
+        triggerId={
+          deleteScope === "unwatched"
+            ? "delete-unwatched-files-trigger"
+            : "delete-watched-files-trigger"
+        }
+        pending={deleteFiles.isPending}
+        error={deleteFilesError}
+        onConfirm={handleConfirmDeleteFiles}
       />
     </section>
   );
