@@ -1146,8 +1146,8 @@ export function DownloadsPage() {
     finishedJobs.length === 0;
   const hasPausable = downloadingJobs.length + queuedJobs.length > 0;
   const hasResumable =
-    queuePaused ||
-    downloadingJobs.some((job) => job.status === "paused");
+    downloadingJobs.some((job) => job.status === "paused") ||
+    queuedJobs.length > 0;
 
   return (
     <section className="space-y-6">
