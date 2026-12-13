@@ -6,7 +6,6 @@ import {
   Home,
   LayoutGrid,
   PanelLeft,
-  PanelLeftClose,
   Plus,
   Settings,
   Upload,
@@ -229,8 +228,9 @@ function SidebarLink({
       <span className="min-w-0 truncate">{label}</span>
       {badgeCount > 0 ? (
         <span
+          key={badgeCount}
           aria-hidden="true"
-          className="ml-auto flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-semibold text-bg"
+          className="cf-badge-in ml-auto flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-semibold text-bg"
         >
           {badgeCount > 9 ? "9+" : badgeCount}
         </span>
@@ -253,7 +253,13 @@ function useLibraryViewActive() {
   };
 }
 
-function SidebarWideContent({ onCollapse }: { onCollapse: () => void }) {
+function SidebarWideContent({
+  onCollapse,
+  collapsed,
+}: {
+  onCollapse: () => void;
+  collapsed: boolean;
+}) {
   const location = useLocation();
   const { activeCount } = useLiveJobs();
   const view = useLibraryViewActive();
@@ -361,7 +367,16 @@ function SidebarWideContent({ onCollapse }: { onCollapse: () => void }) {
           size="sm"
           onClick={onCollapse}
           aria-expanded={true}
-          icon={<PanelLeftClose aria-hidden="true" className="size-5" />}
+          icon={
+            <span
+              aria-hidden="true"
+              className={`inline-flex transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)] ${
+                collapsed ? "rotate-180" : ""
+              }`}
+            >
+              <PanelLeft aria-hidden="true" className="size-5 shrink-0" />
+            </span>
+          }
           className="mt-1 min-h-11 w-full justify-start px-3 text-muted hover:text-text sm:min-h-11"
         >
           Collapse sidebar
@@ -385,8 +400,9 @@ function RailLink({ to, label, icon: Icon, active, badgeCount = 0 }: SidebarLink
       <Icon aria-hidden="true" className="size-5" />
       {badgeCount > 0 ? (
         <span
+          key={badgeCount}
           aria-hidden="true"
-          className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-semibold text-bg"
+          className="cf-badge-in absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-semibold text-bg"
         >
           {badgeCount > 9 ? "9+" : badgeCount}
         </span>
@@ -464,7 +480,14 @@ function SidebarRailContent({ onExpand }: { onExpand?: () => void }) {
             aria-label="Expand sidebar"
             aria-expanded={false}
             title="Expand sidebar"
-            icon={<PanelLeft aria-hidden="true" className="size-5" />}
+            icon={
+              <span
+                aria-hidden="true"
+                className="inline-flex rotate-180 transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)]"
+              >
+                <PanelLeft aria-hidden="true" className="size-5 shrink-0" />
+              </span>
+            }
             className="min-h-11 w-11 px-0 sm:min-h-11"
           />
         ) : null}
@@ -486,17 +509,25 @@ function Sidebar({
 }) {
   return (
     <aside
-      className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-border bg-surface transition-[width] ease-[cubic-bezier(0.2,0,0,1)] ${
-        rail
-          ? "w-[72px] items-center gap-1 px-3 py-3 duration-200"
-          : "w-[240px] duration-[250ms]"
+      data-collapsed={String(rail)}
+      className={`fixed inset-y-0 left-0 z-40 flex flex-col overflow-hidden border-r border-border bg-surface transition-[width] ease-[cubic-bezier(0.2,0,0,1)] ${
+        rail ? "w-[72px] duration-200" : "w-[240px] duration-[250ms]"
       }`}
     >
-      {rail ? (
+      <div
+        className="sb-layer sb-wide absolute inset-0 flex flex-col"
+        aria-hidden={rail ? true : undefined}
+        inert={rail}
+      >
+        <SidebarWideContent onCollapse={onCollapse ?? (() => {})} collapsed={rail} />
+      </div>
+      <div
+        className="sb-layer sb-rail absolute inset-0 flex flex-col items-center gap-1 px-3 py-3"
+        aria-hidden={!rail ? true : undefined}
+        inert={!rail}
+      >
         <SidebarRailContent onExpand={onExpand} />
-      ) : (
-        <SidebarWideContent onCollapse={onCollapse ?? (() => {})} />
-      )}
+      </div>
     </aside>
   );
 }
