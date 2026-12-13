@@ -6,6 +6,7 @@ import {
   Film,
   History,
   ListVideo,
+  MoreHorizontal,
   Pause,
   Play,
   RotateCcw,
@@ -608,6 +609,7 @@ export function EpisodeRow({
                 title="More actions"
                 className="min-h-11 min-w-11 px-2 sm:min-h-11"
               >
+                <MoreHorizontal aria-hidden="true" className="size-3.5 shrink-0" />
                 More
                 <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
               </Button>
