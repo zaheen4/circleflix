@@ -85,6 +85,36 @@ def test_get_settings_shape_and_no_secret_echo(tmp_path):
         assert "tmdb_api_key" not in r.text
 
 
+def test_get_settings_about_fields(tmp_path):
+    import sys
+
+    from app.update_check import current_version
+
+    with _client_ctx(tmp_path, tmdb_api_key="super-secret-key") as (
+        client,
+        _app,
+        settings,
+    ):
+        r = client.get("/api/settings")
+        assert r.status_code == 200, r.text
+        body = r.json()
+
+        assert body["app_version"] == current_version()
+        assert body["platform"] == sys.platform
+        assert body["config_dir"] == str(settings.config_dir)
+        assert body["config_dir"] == str(tmp_path / "config")
+        assert body["state_dir"] == str(settings.state_dir)
+        assert body["state_dir"] == str(tmp_path / "state")
+        assert body["log_file"] == str(
+            tmp_path / "state" / "logs" / "circleflix.log"
+        )
+        # Existing fields unchanged; secret still absent in every form.
+        assert body["player_mode"] == "auto"
+        assert body["tmdb_configured"] is True
+        assert "super-secret-key" not in r.text
+        assert "tmdb_api_key" not in r.text
+
+
 def test_patch_player_persists_and_round_trips(tmp_path):
     with _client_ctx(tmp_path) as (client, _app, settings):
         r = client.patch(

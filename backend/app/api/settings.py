@@ -18,6 +18,7 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import uuid
 from pathlib import Path
@@ -30,10 +31,16 @@ from app.schemas import (
     LibrarySettingsPatchRequest,
     PlayerSettingsPatchRequest,
     PlayerTestRequest,
+    SettingsOut,
     TmdbSettingsPatchRequest,
     UpdateCheckSettingsPatchRequest,
 )
-from app.update_check import build_payload, perform_check, read_update_check_state
+from app.update_check import (
+    build_payload,
+    current_version,
+    perform_check,
+    read_update_check_state,
+)
 
 router = APIRouter(tags=["settings"])
 
@@ -113,7 +120,7 @@ def _worker_for(request: Request):
     return getattr(request.app.state, "download_worker", None)
 
 
-@router.get("/api/settings")
+@router.get("/api/settings", response_model=SettingsOut)
 def get_settings(request: Request) -> dict:
     settings = _settings_for(request)
     detected = detect_player_detailed(
@@ -138,6 +145,11 @@ def get_settings(request: Request) -> dict:
         "library_path": str(settings.library_path),
         "tmdb_configured": bool(settings.tmdb_api_key),
         "queue_paused": queue_paused,
+        "app_version": current_version(),
+        "platform": sys.platform,
+        "config_dir": str(settings.config_dir),
+        "state_dir": str(settings.state_dir),
+        "log_file": str(Path(settings.state_dir) / "logs" / "circleflix.log"),
     }
 
 

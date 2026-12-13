@@ -847,3 +847,30 @@ class UpdateCheckSettingsPatchRequest(BaseModel):
     opt-in flag (persisted to settings.json)."""
 
     enabled: bool
+
+
+class SettingsDetectedOut(BaseModel):
+    """GET /api/settings `detected` block: player discovery summary."""
+
+    default_player: str | None = None
+    tracked: bool = False
+    binary: str | None = None
+    source: str | None = None
+
+
+class SettingsOut(BaseModel):
+    """GET /api/settings response. Read-only About fields (app_version,
+    platform, config_dir, state_dir, log_file) are additive; the TMDB
+    key itself is never included."""
+
+    player_mode: str
+    player_path: str | None = None
+    detected: SettingsDetectedOut
+    library_path: str
+    tmdb_configured: bool
+    queue_paused: bool
+    app_version: str
+    platform: str
+    config_dir: str
+    state_dir: str
+    log_file: str
