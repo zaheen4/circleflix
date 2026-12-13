@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "comment": "Pinned third-party Windows components. SHA256 values were computed from the actual archives downloaded by the packaging session on 2026-12-13 and recorded here; download_components.py refuses any archive whose hash differs. Bump file/url/sha256 together when upgrading a component.",
+  "aria2": {
+    "version": "1.37.0",
+    "file": "aria2-1.37.0-win-64bit-build1.zip",
+    "url": "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip",
+    "sha256": "67d015301eef0b612191212d564c5bb0a14b5b9c4796b76454276a4d28d9b288",
+    "archive_members": {
+      "binary": "aria2c.exe",
+      "licenses": ["COPYING", "LICENSE.OpenSSL"]
+    }
+  },
+  "mpv": {
+    "build": "20261108-git-55d3feb45c",
+    "file": "mpv-x86_64-v3-20261108-git-55d3feb45c.7z",
+    "url": "https://sourceforge.net/projects/mpv-player-windows/files/64bit-v3/mpv-x86_64-v3-20261108-git-55d3feb45c.7z/download",
+    "sha256": "93c15ef696a4f208259c819a40e39a1c8219723063cee13c67e88bd7304d7d65",
+    "upstream_commit": "55d3feb45c",
+    "runtime_files": ["mpv.exe", "mpv.com", "d3dcompiler_43.dll", "mpv/fonts.conf"]
+  },
+  "license_texts": [
+    {
+      "component": "mpv",
+      "file": "Copyright",
+      "url": "https://raw.githubusercontent.com/mpv-player/mpv/55d3feb45c/Copyright",
+      "dest": "mpv-Copyright"
+    },
+    {
+      "component": "mpv",
+      "file": "LICENSE.GPL",
+      "url": "https://raw.githubusercontent.com/mpv-player/mpv/55d3feb45c/LICENSE.GPL",
+      "dest": "mpv-LICENSE.GPL"
+    },
+    {
+      "component": "ffmpeg",
+      "file": "LICENSE.md",
+      "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n7.1/LICENSE.md",
+      "dest": "ffmpeg-LICENSE.md"
+    },
+    {
+      "component": "ffmpeg",
+      "file": "COPYING.GPLv2",
+      "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n7.1/COPYING.GPLv2",
+      "dest": "ffmpeg-COPYING.GPLv2"
+    }
+  ]
+}

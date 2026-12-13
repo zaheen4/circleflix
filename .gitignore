@@ -12,3 +12,6 @@ backend/app/_static/
 build/
 /dist/
 .worktrees/
+packaging/.cache-components/
+packaging/staging/
+packaging/portable-stage/

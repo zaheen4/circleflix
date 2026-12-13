@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Fetch and stage the pinned Windows components (aria2c, mpv, licenses).
+
+Reads ``components.lock.json`` beside this file. Downloads go to
+``packaging/.cache-components/`` (gitignored) and are verified against the
+recorded SHA256 on every run — a mismatched cache file is deleted and
+re-downloaded, a mismatch after download aborts. Extracted runtime files
+land in ``packaging/staging/``:
+
+- ``staging/aria2c/aria2c.exe`` (plus its license texts in staging/licenses)
+- ``staging/mpv/`` (mpv.exe, mpv.com, d3dcompiler_43.dll, fonts.conf —
+  the directory the Inno setup copies beside the exe, and the sibling
+  ``mpv/`` folder player discovery probes when frozen)
+- ``staging/licenses/`` with a ``NOTICE.txt`` index mapping each file to
+  its component and source URL.
+
+Stdlib only, except 7z extraction which shells out to a system 7-Zip
+(``7z``/``7za`` on PATH, or the standard Windows install location).
+"""
+
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import urllib.request
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+MANIFEST_PATH = HERE / "components.lock.json"
+CACHE_DIR = HERE / ".cache-components"
+STAGING_DIR = HERE / "staging"
+DOWNLOAD_TIMEOUT_SECONDS = 300
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def fetch_verified(url: str, dest: Path, expected_sha256: str) -> Path:
+    """Return dest if its hash matches; otherwise (re)download and verify."""
+    if dest.is_file() and sha256_of(dest) == expected_sha256:
+        print(f"cache hit (verified): {dest.name}")
+        return dest
+    if dest.is_file():
+        print(f"cache hash mismatch, re-downloading: {dest.name}")
+        dest.unlink()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".download")
+    print(f"downloading {url}")
+    request = urllib.request.Request(url, headers={"User-Agent": "CircleFlix-packaging"})
+    with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response, tmp.open("wb") as out:
+        shutil.copyfileobj(response, out, length=1024 * 1024)
+    actual = sha256_of(tmp)
+    if actual != expected_sha256:
+        tmp.unlink(missing_ok=True)
+        raise SystemExit(
+            f"SHA256 mismatch for {dest.name}: expected {expected_sha256}, got {actual}; refusing to stage"
+        )
+    tmp.replace(dest)
+    print(f"downloaded and verified: {dest.name} ({dest.stat().st_size} bytes)")
+    return dest
+
+
+def fetch_text(url: str, dest: Path) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    request = urllib.request.Request(url, headers={"User-Agent": "CircleFlix-packaging"})
+    with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
+        data = response.read()
+    if not data.strip():
+        raise SystemExit(f"empty license text downloaded from {url}")
+    dest.write_bytes(data)
+    print(f"fetched license text: {dest.name} ({len(data)} bytes)")
+    return dest
+
+
+def find_7z() -> str:
+    found = shutil.which("7z") or shutil.which("7za")
+    if found:
+        return found
+    windows_default = Path(r"C:\Program Files\7-Zip\7z.exe")
+    if windows_default.is_file():
+        return str(windows_default)
+    raise SystemExit(
+        "7-Zip not found (looked for 7z/7za on PATH and "
+        r"C:\Program Files\7-Zip\7z.exe); install p7zip/7-Zip to extract the mpv archive"
+    )
+
+
+def stage_aria2(archive: Path, manifest: dict) -> list[Path]:
+    binary_name = manifest["archive_members"]["binary"]
+    license_names = manifest["archive_members"]["licenses"]
+    dest_binary_dir = STAGING_DIR / "aria2c"
+    dest_licenses = STAGING_DIR / "licenses"
+    dest_binary_dir.mkdir(parents=True, exist_ok=True)
+    dest_licenses.mkdir(parents=True, exist_ok=True)
+    staged: list[Path] = []
+    with zipfile.ZipFile(archive) as zf:
+        by_suffix = {}
+        for member in zf.namelist():
+            by_suffix[Path(member).name] = member
+        for wanted in [binary_name, *license_names]:
+            member = by_suffix.get(wanted)
+            if member is None:
+                raise SystemExit(f"{archive.name}: member {wanted} not found")
+            data = zf.read(member)
+            if wanted == binary_name:
+                dest = dest_binary_dir / wanted
+            else:
+                dest = dest_licenses / f"aria2-{wanted}"
+            dest.write_bytes(data)
+            staged.append(dest)
+            print(f"staged {dest.relative_to(STAGING_DIR)} ({len(data)} bytes)")
+    return staged
+
+
+def stage_mpv(archive: Path, manifest: dict) -> list[Path]:
+    seven_z = find_7z()
+    extract_dir = STAGING_DIR / ".mpv-extract"
+    if extract_dir.exists():
+        shutil.rmtree(extract_dir)
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    print(f"extracting {archive.name} with {seven_z}")
+    subprocess.run(
+        [seven_z, "x", "-y", f"-o{extract_dir}", str(archive)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    dest_dir = STAGING_DIR / "mpv"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    staged: list[Path] = []
+    for relative in manifest["runtime_files"]:
+        source = extract_dir / relative
+        if not source.is_file():
+            raise SystemExit(f"{archive.name}: runtime file {relative} not found after extraction")
+        dest = dest_dir / Path(relative).name
+        shutil.copy2(source, dest)
+        staged.append(dest)
+        print(f"staged {dest.relative_to(STAGING_DIR)} ({dest.stat().st_size} bytes)")
+    shutil.rmtree(extract_dir)
+    return staged
+
+
+def stage_licenses(manifest: dict) -> list[tuple[Path, str, str]]:
+    dest_dir = STAGING_DIR / "licenses"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    indexed: list[tuple[Path, str, str]] = []
+    for entry in manifest["license_texts"]:
+        dest = fetch_text(entry["url"], dest_dir / entry["dest"])
+        indexed.append((dest, entry["component"], entry["url"]))
+    return indexed
+
+
+def write_notice_index(indexed: list[tuple[Path, str, str]], aria2_entries: list[Path]) -> Path:
+    lines = [
+        "Third-party component licenses staged by download_components.py.",
+        "Each file below maps to its component and the exact source it was",
+        "fetched from (pinned in packaging/components.lock.json).",
+        "",
+    ]
+    for dest in sorted(aria2_entries, key=lambda p: p.name):
+        if dest.name == "aria2c.exe":
+            continue
+        lines.append(f"{dest.name}\taria2\t(from the pinned aria2 archive in components.lock.json)")
+    for dest, component, url in indexed:
+        lines.append(f"{dest.name}\t{component}\t{url}")
+    notice = STAGING_DIR / "licenses" / "NOTICE.txt"
+    notice.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"wrote {notice.relative_to(STAGING_DIR)}")
+    return notice
+
+
+def main() -> int:
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    aria2 = manifest["aria2"]
+    mpv = manifest["mpv"]
+
+    aria2_archive = fetch_verified(
+        aria2["url"], CACHE_DIR / aria2["file"], aria2["sha256"]
+    )
+    mpv_archive = fetch_verified(mpv["url"], CACHE_DIR / mpv["file"], mpv["sha256"])
+
+    # Deterministic staging: clear previously staged component dirs.
+    for stale in (STAGING_DIR / "aria2c", STAGING_DIR / "mpv", STAGING_DIR / "licenses"):
+        if stale.exists():
+            shutil.rmtree(stale)
+
+    aria2_staged = stage_aria2(aria2_archive, aria2)
+    stage_mpv(mpv_archive, mpv)
+    indexed = stage_licenses(manifest)
+    write_notice_index(indexed, aria2_staged)
+    print("components staged under packaging/staging/")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
