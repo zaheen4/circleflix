@@ -381,7 +381,8 @@ export function BrowsePage() {
                     </span>
                     {entry.child_count != null ? (
                       <span className="shrink-0 text-xs text-muted">
-                        {entry.child_count} items
+                        {entry.child_count}{" "}
+                        {entry.child_count === 1 ? "item" : "items"}
                       </span>
                     ) : null}
                   </Link>
