@@ -1,5 +1,5 @@
 import { Pause, Play, Plus, Search } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import {
@@ -221,9 +221,11 @@ function billboardHref(entry: ContinueWatchingOut): string {
 function ContinueWatchingBillboard({
   entry,
   className = "",
+  overlay,
 }: {
   entry: ContinueWatchingOut;
   className?: string;
+  overlay?: ReactNode;
 }) {
   const ep = entry.episode;
   const code = episodeCode(ep);
@@ -280,13 +282,16 @@ function ContinueWatchingBillboard({
         className="absolute inset-0 z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
       />
       <div className="pointer-events-none relative z-20 flex items-center gap-5 p-5 sm:p-6">
-        <div className="w-20 shrink-0 overflow-hidden rounded-md sm:w-28 lg:w-32">
+        <div className="hidden w-20 shrink-0 overflow-hidden rounded-md sm:block sm:w-28 lg:w-32">
           <div className="aspect-[2/3] w-full">
             <PosterArtwork title={entry.title} className="h-full w-full" />
           </div>
         </div>
         <div className="min-w-0 flex-1 space-y-2">
-          <p className="truncate text-3xl font-bold tracking-tight text-text transition-colors group-hover:text-accent sm:text-5xl">
+          <p
+            className="truncate text-3xl font-bold tracking-tight text-text transition-colors group-hover:text-accent sm:text-5xl"
+            title={entry.title.name}
+          >
             {entry.title.name}
           </p>
           <p className="truncate text-sm text-text/90" title={episodeLine}>
@@ -372,6 +377,7 @@ function ContinueWatchingBillboard({
           </div>
         </div>
       </div>
+      {overlay}
     </div>
   );
 }
@@ -675,6 +681,17 @@ export function HomePage() {
       ? Math.min(activeIndex, rotatingEntries.length - 1)
       : 0;
   const activeEntry = rotatingEntries[activeRotatingIndex];
+  // Suppress Recently watched when it would repeat the Library grid's exact
+  // visible set (same cards, zero added info); it reappears whenever the
+  // grid is filtered/sorted to a different set or the row is a strict subset.
+  const recentlyDuplicatesGrid =
+    titles.data !== undefined &&
+    recentlyWatched.length === titles.data.length &&
+    recentlyWatched.every((title) =>
+      titles.data?.some((gridTitle) => gridTitle.id === title.id),
+    );
+  const showRecentlyWatched =
+    recentlyWatched.length > 0 && !recentlyDuplicatesGrid;
 
   return (
     <section className="space-y-10">
@@ -691,38 +708,40 @@ export function HomePage() {
               key={activeEntry.episode.id}
               entry={activeEntry}
               className="cf-page-enter"
+              overlay={
+                rotatingEntries.length > 1 ? (
+                  <div
+                    className="pointer-events-none absolute right-3 bottom-3 z-30 flex items-center gap-1 rounded-full bg-black/50 px-1"
+                    role="group"
+                    aria-label="Continue watching highlights"
+                  >
+                    {rotatingEntries.map((entry, index) => {
+                      const code = episodeCode(entry.episode);
+                      const episodeLine = code
+                        ? `${code} · ${episodeDisplayName(entry.episode)}`
+                        : episodeDisplayName(entry.episode);
+                      return (
+                        <button
+                          key={entry.episode.id}
+                          type="button"
+                          onClick={() => setActiveIndex(index)}
+                          aria-label={`Show ${entry.title.name} ${episodeLine}`}
+                          aria-current={index === activeRotatingIndex ? "page" : undefined}
+                          className="pointer-events-auto flex min-h-11 min-w-11 items-center justify-center rounded-full px-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`size-2 rounded-full ${
+                              index === activeRotatingIndex ? "bg-accent" : "bg-muted/60"
+                            }`}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : undefined
+              }
             />
-            {rotatingEntries.length > 1 ? (
-              <div
-                className="flex items-center gap-1 pt-2"
-                role="group"
-                aria-label="Continue watching highlights"
-              >
-                {rotatingEntries.map((entry, index) => {
-                  const code = episodeCode(entry.episode);
-                  const episodeLine = code
-                    ? `${code} · ${episodeDisplayName(entry.episode)}`
-                    : episodeDisplayName(entry.episode);
-                  return (
-                    <button
-                      key={entry.episode.id}
-                      type="button"
-                      onClick={() => setActiveIndex(index)}
-                      aria-label={`Show ${entry.title.name} ${episodeLine}`}
-                      aria-current={index === activeRotatingIndex ? "page" : undefined}
-                      className="flex min-h-11 min-w-11 items-center justify-center rounded-md px-2 focus-visible:outline-2 focus-visible:outline-accent"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`size-2 rounded-full ${
-                          index === activeRotatingIndex ? "bg-accent" : "bg-muted/60"
-                        }`}
-                      />
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
           </div>
           {homeData.continue_watching.length > 3 ? (
             <ul className="space-y-3">
@@ -734,7 +753,7 @@ export function HomePage() {
         </div>
       ) : null}
 
-      {recentlyWatched.length > 0 ? (
+      {showRecentlyWatched ? (
         <DiscoveryRow heading="Recently watched" titles={recentlyWatched} />
       ) : null}
 
