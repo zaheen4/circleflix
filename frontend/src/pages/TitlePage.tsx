@@ -2,7 +2,9 @@ import {
   AlertCircle,
   AlertTriangle,
   Check,
+  ChevronDown,
   Eye,
+  EyeOff,
   Film,
   Gauge,
   ImageDown,
@@ -1534,22 +1536,39 @@ export function TitlePage() {
               onSuccess={handleDownloadSuccess}
             />
           ) : null}
+          <Button
+            variant="secondary"
+            onClick={markSeasonWatched}
+            loading={setSeasonWatched.isPending}
+            disabled={seasonEpisodes.length === 0 || setSeasonWatched.isPending}
+            icon={
+              allSeasonWatched ? (
+                <EyeOff aria-hidden="true" className="size-4 shrink-0" />
+              ) : (
+                <Check aria-hidden="true" className="size-4 shrink-0" />
+              )
+            }
+            className="w-full justify-center sm:w-auto"
+          >
+            {setSeasonWatched.isPending ? "Updating watched..." : markWatchedLabel}
+          </Button>
           <div
             ref={actionsMenuRef}
             className="relative w-full shrink-0 sm:w-auto"
           >
             <Button
               id={actionsMenuTriggerId}
-              variant="ghost"
+              variant="secondary"
               aria-label={`More actions for ${data.name}`}
               aria-haspopup="menu"
               aria-expanded={actionsMenuOpen}
               onClick={() => setActionsMenuOpen((open) => !open)}
-              icon={
-                <MoreHorizontal aria-hidden="true" className="size-5 shrink-0" />
-              }
-              className="min-w-11 w-full justify-center px-2 sm:w-auto"
-            />
+              className="min-h-11 w-full justify-center px-3 sm:w-auto"
+            >
+              <MoreHorizontal aria-hidden="true" className="size-4 shrink-0" />
+              More
+              <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+            </Button>
             {actionsMenuOpen ? (
               <div
                 role="menu"
@@ -1576,23 +1595,6 @@ export function TitlePage() {
                     {playPlaylist.isPending ? "Starting…" : "Play season"}
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={
-                    seasonEpisodes.length === 0 || setSeasonWatched.isPending
-                  }
-                  onClick={() => {
-                    setActionsMenuOpen(false);
-                    markSeasonWatched();
-                  }}
-                  className={menuItemClass}
-                >
-                  <Check aria-hidden="true" className="size-4 shrink-0" />
-                  {setSeasonWatched.isPending
-                    ? "Updating watched..."
-                    : markWatchedLabel}
-                </button>
                 <button
                   type="button"
                   role="menuitem"
@@ -1629,6 +1631,7 @@ export function TitlePage() {
                       : "Fetch poster from CircleFTP"}
                   </button>
                 ) : null}
+                <div role="separator" aria-hidden="true" className="my-1 border-t border-border" />
                 {titleWatchedDownloaded.length > 0 ? (
                   <button
                     type="button"
