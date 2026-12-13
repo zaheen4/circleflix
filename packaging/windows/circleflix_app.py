@@ -1,6 +1,6 @@
 """CircleFlix frozen shell: server + tray in one process, single instance.
 
-Entry point for the PyInstaller build (Task 6). Also runnable unfrozen
+Entry point for the PyInstaller build. Also runnable unfrozen
 (`python packaging/windows/circleflix_app.py`) for tests and smokes.
 
 Modes:
@@ -23,7 +23,7 @@ process stops its server first (releasing the port) and only then
 spawns the replacement, so the new process's single-instance probe
 cannot mistake the dying instance for a live one.
 
-Tray icon asset (Task 6 swap point): if ``circleflix.ico`` sits beside
+Tray icon asset: if ``circleflix.ico`` sits beside
 this file it is used as-is; otherwise a placeholder icon is drawn at
 runtime with PIL (dark rounded square, white play triangle).
 """
@@ -406,9 +406,9 @@ def restore_signal_handlers(previous: dict[int, Any]) -> None:
 
 
 def make_tray_image(asset_path: Path | None = None):
-    """Task 6 swap point: a designed ``circleflix.ico`` beside this file
-    wins; otherwise draw the placeholder (dark rounded square, white
-    play triangle) at runtime."""
+    """A designed ``circleflix.ico`` beside this file wins when present;
+    otherwise draw the placeholder (dark rounded square, white play
+    triangle) at runtime."""
     from PIL import Image, ImageDraw
 
     asset = asset_path if asset_path is not None else TRAY_ICON_ASSET
