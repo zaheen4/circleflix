@@ -225,7 +225,7 @@ function SidebarLink({
         sub ? "pl-4 text-[13px]" : "text-sm"
       } ${active ? "bg-surface2 text-accent" : "text-muted hover:bg-surface2 hover:text-text"}`}
     >
-      <Icon aria-hidden="true" className="size-4 shrink-0" />
+      <Icon aria-hidden="true" className="size-5 shrink-0" />
       <span className="min-w-0 truncate">{label}</span>
       {badgeCount > 0 ? (
         <span
@@ -261,7 +261,7 @@ function SidebarWide({ onCollapse }: { onCollapse: () => void }) {
   const version = updateQuery.data?.current_version;
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-40 flex w-[240px] flex-col border-r border-border bg-surface">
+    <aside className="fixed inset-y-0 left-0 z-40 flex w-[240px] flex-col border-r border-border bg-surface transition-[width] duration-200 ease-out">
       <div className="px-4 pt-4 pb-2">
         <Link
           to="/"
@@ -404,7 +404,7 @@ function SidebarRail({ onExpand }: { onExpand?: () => void }) {
   const view = useLibraryViewActive();
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-40 flex w-[72px] flex-col items-center gap-1 border-r border-border bg-surface px-3 py-3">
+    <aside className="fixed inset-y-0 left-0 z-40 flex w-[72px] flex-col items-center gap-1 border-r border-border bg-surface px-3 py-3 transition-[width] duration-200 ease-out">
       <Link
         to="/"
         aria-label="Home"
@@ -548,15 +548,15 @@ export function App() {
           <SidebarRail onExpand={collapsedRail ? toggleSidebarCollapsed : undefined} />
         ) : null}
         <div
-          className={
+          className={`transition-[padding] duration-200 ease-out ${
             isWide
               ? sidebarCollapsed
                 ? "pl-[72px]"
                 : "pl-[240px]"
               : isRail
                 ? "pl-[72px]"
-                : undefined
-          }
+                : ""
+          }`}
         >
         {isMobileNav ? (
           <header className="border-b border-border bg-surface">
