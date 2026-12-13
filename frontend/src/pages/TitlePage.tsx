@@ -1410,30 +1410,28 @@ export function TitlePage() {
     <section className="space-y-6">
       {/* Hero */}
       <div className="relative rounded-xl border border-border bg-surface">
-        {backdrop ? (
-          <>
-            <img
-              src={backdrop}
-              alt=""
-              className="absolute inset-0 h-full w-full rounded-xl object-cover"
-            />
-            <div className="absolute inset-0 rounded-xl bg-bg/70 sm:bg-bg/60" aria-hidden="true" />
-          </>
-        ) : heroPoster ? (
-          <>
-            <img
-              src={heroPoster}
-              alt=""
-              aria-hidden="true"
-              className="absolute inset-0 h-full w-full scale-110 rounded-xl object-cover blur-xl brightness-[.35]"
-            />
-            <div className="absolute inset-0 rounded-xl bg-black/55" aria-hidden="true" />
-          </>
-        ) : null}
-        <div
-          aria-hidden="true"
-          className="absolute inset-x-0 bottom-0 h-[55%] rounded-b-xl bg-gradient-to-t from-bg to-transparent"
-        />
+        <div aria-hidden="true" className="absolute inset-0 overflow-hidden rounded-xl">
+          {backdrop ? (
+            <>
+              <img
+                src={backdrop}
+                alt=""
+                className="absolute inset-0 h-full w-full rounded-xl object-cover"
+              />
+              <div className="absolute inset-0 rounded-xl bg-bg/70 sm:bg-bg/60" />
+            </>
+          ) : heroPoster ? (
+            <>
+              <img
+                src={heroPoster}
+                alt=""
+                className="absolute inset-0 h-full w-full scale-110 rounded-xl object-cover blur-xl brightness-[.35]"
+              />
+              <div className="absolute inset-0 rounded-xl bg-black/55" />
+            </>
+          ) : null}
+          <div className="absolute inset-x-0 bottom-0 h-[55%] rounded-b-xl bg-gradient-to-t from-bg to-transparent" />
+        </div>
         <div className="relative p-5 sm:p-6">
         <div className="flex gap-5">
           <div className="w-16 shrink-0 overflow-hidden rounded-md sm:w-32 lg:w-36">
