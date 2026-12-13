@@ -858,6 +858,15 @@ class SettingsDetectedOut(BaseModel):
     source: str | None = None
 
 
+class LibraryInfoOut(BaseModel):
+    """Filesystem facts about the configured library path (read-only)."""
+
+    exists: bool
+    is_dir: bool
+    free_bytes: int | None = None
+    writable: bool
+
+
 class SettingsOut(BaseModel):
     """GET /api/settings response. Read-only About fields (app_version,
     platform, config_dir, state_dir, log_file) are additive; the TMDB
@@ -867,6 +876,7 @@ class SettingsOut(BaseModel):
     player_path: str | None = None
     detected: SettingsDetectedOut
     library_path: str
+    library_info: LibraryInfoOut
     tmdb_configured: bool
     queue_paused: bool
     app_version: str

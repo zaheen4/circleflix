@@ -25,7 +25,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 
-from app.api.library import _settings_for
+from app.api.library import _existing_ancestor, _settings_for
 from app.playback import detect_player_detailed
 from app.schemas import (
     LibrarySettingsPatchRequest,
@@ -120,6 +120,107 @@ def _worker_for(request: Request):
     return getattr(request.app.state, "download_worker", None)
 
 
+def _library_info(library_path) -> dict:
+    """Filesystem facts about the configured library path. Never raises:
+    OSError on any probe degrades to the documented neutral value
+    (exists/is_dir/writable False, free_bytes None)."""
+    target = Path(library_path)
+    try:
+        exists = target.exists()
+    except OSError:
+        exists = False
+    try:
+        is_dir = target.is_dir()
+    except OSError:
+        is_dir = False
+    ancestor = _existing_ancestor(target)
+    try:
+        free_bytes = shutil.disk_usage(ancestor).free
+    except (OSError, ValueError):
+        free_bytes = None
+    probe = target if is_dir else ancestor
+    try:
+        writable = os.access(probe, os.W_OK)
+    except OSError:
+        writable = False
+    return {
+        "exists": bool(exists),
+        "is_dir": bool(is_dir),
+        "free_bytes": free_bytes,
+        "writable": bool(writable),
+    }
+
+
+_PICKER_UNAVAILABLE_DETAIL = (
+    "No folder picker available on this system — type the path manually"
+)
+_PICKER_TIMEOUT_SECONDS = 180
+
+
+def _run_picker(argv: list[str], run_fn):
+    try:
+        return run_fn(
+            argv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_PICKER_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            status_code=502, detail="Folder picker timed out"
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(
+            status_code=502, detail=f"Could not launch folder picker: {exc}"
+        ) from exc
+
+
+def _picker_choice(completed, *, cancel_codes=(0,)) -> str | None:
+    chosen = (completed.stdout or "").strip()
+    if chosen:
+        return chosen
+    if completed.returncode in cancel_codes:
+        return None
+    detail_text = ((completed.stderr or "").strip().splitlines() or [""])[0]
+    suffix = f": {detail_text}" if detail_text else ""
+    raise HTTPException(
+        status_code=502,
+        detail=f"Folder picker failed (exit {completed.returncode}){suffix}",
+    )
+
+
+def _pick_folder_windows(run_fn) -> str | None:
+    script = (
+        "Add-Type -AssemblyName System.Windows.Forms; "
+        "$folder = New-Object System.Windows.Forms.FolderBrowserDialog; "
+        "if ($folder.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) "
+        "{ $folder.SelectedPath }"
+    )
+    completed = _run_picker(
+        ["powershell", "-NoProfile", "-STA", "-Command", script], run_fn
+    )
+    return _picker_choice(completed, cancel_codes=(0,))
+
+
+def _pick_folder_linux(which_fn, run_fn) -> str | None:
+    zenity = which_fn("zenity")
+    if zenity:
+        completed = _run_picker(
+            [zenity, "--file-selection", "--directory"], run_fn
+        )
+        # zenity exits 1 with empty stdout on cancel.
+        return _picker_choice(completed, cancel_codes=(0, 1))
+    kdialog = which_fn("kdialog")
+    if kdialog:
+        completed = _run_picker(
+            [kdialog, "--getexistingdirectory", str(Path.home())], run_fn
+        )
+        return _picker_choice(completed, cancel_codes=(0, 1))
+    raise HTTPException(status_code=501, detail=_PICKER_UNAVAILABLE_DETAIL)
+
+
 @router.get("/api/settings", response_model=SettingsOut)
 def get_settings(request: Request) -> dict:
     settings = _settings_for(request)
@@ -143,6 +244,7 @@ def get_settings(request: Request) -> dict:
             "source": detected.source,
         },
         "library_path": str(settings.library_path),
+        "library_info": _library_info(settings.library_path),
         "tmdb_configured": bool(settings.tmdb_api_key),
         "queue_paused": queue_paused,
         "app_version": current_version(),
@@ -230,11 +332,48 @@ def patch_library_settings(
             detail="Cannot change library path while downloads are "
             "active or queued; wait for the queue to drain first",
         )
-    new_path = str(Path(raw_path).expanduser())
+    settings = _settings_for(request)
+    resolved = Path(raw_path).expanduser().resolve()
+    for base in (settings.config_dir, settings.state_dir):
+        base_resolved = Path(base).resolve()
+        if resolved == base_resolved or resolved.is_relative_to(base_resolved):
+            raise HTTPException(
+                status_code=422,
+                detail="Library path cannot be inside the config/state "
+                f"directory: {resolved}",
+            )
+    if resolved.exists() and not resolved.is_dir():
+        raise HTTPException(
+            status_code=422,
+            detail=f"Library path exists and is not a directory: {resolved}",
+        )
+    ancestor = _existing_ancestor(resolved)
+    if not os.access(ancestor, os.W_OK):
+        raise HTTPException(
+            status_code=422,
+            detail="Nearest existing parent of the library path is not "
+            f"writable: {ancestor}",
+        )
+    new_path = str(resolved)
     _write_settings_json(
         _settings_json_path(request), {"CIRCLEFLIX_LIBRARY": new_path}
     )
     return {"ok": True, "restart_required": True, "library_path": new_path}
+
+
+@router.post("/api/settings/library/pick")
+def pick_library_folder() -> dict:
+    """OS folder picker for the library path field. Sync endpoint (runs
+    in FastAPI's threadpool) so the potentially long user-browse never
+    blocks the event loop. Cancel is a 200 with path=null — the user
+    simply keeps whatever they typed before."""
+    if sys.platform.startswith("win"):
+        chosen = _pick_folder_windows(subprocess.run)
+    elif sys.platform.startswith("linux"):
+        chosen = _pick_folder_linux(shutil.which, subprocess.run)
+    else:
+        raise HTTPException(status_code=501, detail=_PICKER_UNAVAILABLE_DETAIL)
+    return {"path": chosen, "cancelled": chosen is None}
 
 
 @router.patch("/api/settings/tmdb")
