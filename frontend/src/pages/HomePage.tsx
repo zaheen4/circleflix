@@ -54,7 +54,10 @@ function libraryFilterFromParam(value: string | null): TitleFilter {
 }
 
 function sortFromParam(value: string | null): TitleSort {
-  return value === "az" || value === "year_desc" || value === "year_asc"
+  return value === "az" ||
+    value === "year_desc" ||
+    value === "year_asc" ||
+    value === "rating_desc"
     ? value
     : "recent";
 }
@@ -67,6 +70,7 @@ const LIBRARY_FILTER_OPTIONS: Array<{ value: TitleFilter; label: string }> = [
 
 const SORT_OPTIONS: Array<{ value: TitleSort; label: string }> = [
   { value: "recent", label: "Recently added" },
+  { value: "rating_desc", label: "Top rated" },
   { value: "az", label: "A–Z" },
   { value: "year_desc", label: "Year ↓" },
   { value: "year_asc", label: "Year ↑" },
@@ -575,7 +579,7 @@ export function HomePage() {
   // search/filter/sort state above).
   const allTitles = useTitles();
 
-  const { becauseYouWatched, topRated, recentlyWatched } = useMemo(() => {
+  const { becauseYouWatched, recentlyWatched } = useMemo(() => {
     const library = allTitles.data ?? [];
     // Absent aggregates (pre-integration server) read as 0/null, which
     // makes every discovery row omit itself rather than render empty.
@@ -622,16 +626,6 @@ export function HomePage() {
       if (because.length < 2) because = [];
     }
 
-    const rated = library
-      .filter((title) => title.rating != null)
-      .sort((a, b) => {
-        const ratingDelta = ratingKey(b) - ratingKey(a);
-        return ratingDelta !== 0
-          ? ratingDelta
-          : a.name.localeCompare(b.name);
-      });
-    const top = rated.length >= 4 ? rated : [];
-
     const recent = library
       .filter((title) => {
         if (!title.last_watched_at) return false;
@@ -644,7 +638,7 @@ export function HomePage() {
         return delta !== 0 ? delta : a.name.localeCompare(b.name);
       });
 
-    return { becauseYouWatched: because, topRated: top, recentlyWatched: recent };
+    return { becauseYouWatched: because, recentlyWatched: recent };
   }, [allTitles.data]);
 
   const libraryEmpty =
@@ -708,12 +702,9 @@ export function HomePage() {
         </div>
       ) : null}
 
-      {becauseYouWatched.length > 0 ||
-      topRated.length > 0 ||
-      recentlyWatched.length > 0 ? (
+      {becauseYouWatched.length > 0 || recentlyWatched.length > 0 ? (
         <div className="space-y-8">
           <DiscoveryRow heading="More like this" titles={becauseYouWatched} />
-          <DiscoveryRow heading="Top rated in your library" titles={topRated} />
           <DiscoveryRow heading="Recently watched" titles={recentlyWatched} />
         </div>
       ) : null}

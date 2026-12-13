@@ -5,6 +5,8 @@ import {
   HardDrive,
   Home,
   LayoutGrid,
+  PanelLeft,
+  PanelLeftClose,
   Plus,
   Settings,
   Upload,
@@ -57,6 +59,7 @@ function MobileBottomNav() {
           const Icon = item.icon;
           const isAdd = item.to === "/add";
           const isDownloads = item.to === "/downloads";
+          const isBrowse = item.to === "/browse";
           return (
             <li key={item.to} className="min-w-0">
               <NavLink
@@ -65,7 +68,9 @@ function MobileBottomNav() {
                 aria-label={
                   isDownloads && activeCount > 0
                     ? `Downloads, ${activeCount} active`
-                    : item.label
+                    : isBrowse
+                      ? "Browse archive"
+                      : item.label
                 }
                 title={item.label}
                 className={({ isActive }) => {
@@ -246,7 +251,7 @@ function useLibraryViewActive() {
   };
 }
 
-function SidebarWide() {
+function SidebarWide({ onCollapse }: { onCollapse: () => void }) {
   const location = useLocation();
   const { activeCount } = useLiveJobs();
   const updateQuery = useUpdateCheck();
@@ -265,6 +270,11 @@ function SidebarWide() {
       </div>
       <nav aria-label="Primary" className="flex-1 overflow-y-auto px-3 pb-3">
         <ul className="space-y-1">
+          <li>
+            <p className="px-3 pt-1 pb-1 text-xs font-medium tracking-wide text-muted uppercase">
+              Watch
+            </p>
+          </li>
           <li>
             <SidebarLink to="/" label="Home" icon={Home} active={view.home} />
           </li>
@@ -295,9 +305,23 @@ function SidebarWide() {
             />
           </li>
           <li>
+            <p className="px-3 pt-4 pb-1 text-xs font-medium tracking-wide text-muted uppercase">
+              Manage
+            </p>
+          </li>
+          <li>
+            <SidebarLink
+              to="/downloads"
+              label="Downloads"
+              icon={Download}
+              active={location.pathname.startsWith("/downloads")}
+              badgeCount={activeCount}
+            />
+          </li>
+          <li>
             <SidebarLink
               to="/browse"
-              label="Browse"
+              label="Browse archive"
               icon={FolderOpen}
               active={location.pathname.startsWith("/browse")}
             />
@@ -308,15 +332,6 @@ function SidebarWide() {
               label="Import"
               icon={Upload}
               active={location.pathname.startsWith("/import")}
-            />
-          </li>
-          <li>
-            <SidebarLink
-              to="/downloads"
-              label="Downloads"
-              icon={Download}
-              active={location.pathname.startsWith("/downloads")}
-              badgeCount={activeCount}
             />
           </li>
         </ul>
@@ -332,12 +347,26 @@ function SidebarWide() {
         </div>
       </nav>
       <div className="border-t border-border px-3 py-3">
-        <SidebarLink
-          to="/settings"
-          label="Settings"
-          icon={Settings}
-          active={location.pathname.startsWith("/settings")}
-        />
+        <div className="flex items-center gap-1">
+          <div className="min-w-0 flex-1">
+            <SidebarLink
+              to="/settings"
+              label="Settings"
+              icon={Settings}
+              active={location.pathname.startsWith("/settings")}
+            />
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onCollapse}
+            aria-label="Collapse sidebar"
+            aria-expanded={true}
+            title="Collapse sidebar"
+            icon={<PanelLeftClose aria-hidden="true" className="size-4" />}
+            className="min-h-11 min-w-11 shrink-0 px-2"
+          />
+        </div>
         {version ? <p className="px-3 pt-1 text-xs text-muted">v{version}</p> : null}
       </div>
     </aside>
@@ -368,7 +397,7 @@ function RailLink({ to, label, icon: Icon, active, badgeCount = 0 }: SidebarLink
   );
 }
 
-function SidebarRail() {
+function SidebarRail({ onExpand }: { onExpand?: () => void }) {
   const location = useLocation();
   const { activeCount } = useLiveJobs();
   const view = useLibraryViewActive();
@@ -394,8 +423,15 @@ function SidebarRail() {
         />
         <RailLink to="/?filter=unwatched" label="Unwatched" icon={EyeOff} active={view.unwatched} />
         <RailLink
+          to="/downloads"
+          label="Downloads"
+          icon={Download}
+          active={location.pathname.startsWith("/downloads")}
+          badgeCount={activeCount}
+        />
+        <RailLink
           to="/browse"
-          label="Browse"
+          label="Browse archive"
           icon={FolderOpen}
           active={location.pathname.startsWith("/browse")}
         />
@@ -404,13 +440,6 @@ function SidebarRail() {
           label="Import"
           icon={Upload}
           active={location.pathname.startsWith("/import")}
-        />
-        <RailLink
-          to="/downloads"
-          label="Downloads"
-          icon={Download}
-          active={location.pathname.startsWith("/downloads")}
-          badgeCount={activeCount}
         />
         <Button
           variant="primary"
@@ -422,13 +451,25 @@ function SidebarRail() {
           className="mt-2 w-11 px-0"
         />
       </nav>
-      <div className="mt-auto flex w-full justify-center">
+      <div className="mt-auto flex w-full flex-col items-center gap-1">
         <RailLink
           to="/settings"
           label="Settings"
           icon={Settings}
           active={location.pathname.startsWith("/settings")}
         />
+        {onExpand ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onExpand}
+            aria-label="Expand sidebar"
+            aria-expanded={false}
+            title="Expand sidebar"
+            icon={<PanelLeft aria-hidden="true" className="size-4" />}
+            className="w-11 px-0"
+          />
+        ) : null}
       </div>
     </aside>
   );
@@ -466,6 +507,30 @@ export function App() {
     return () => query.removeEventListener("change", onChange);
   }, []);
   const isRail = !isMobileNav && !isWide;
+  // Desktop collapse preference (only meaningful >=1100px; 768-1099 is
+  // always the rail). Persisted best-effort; storage failures are ignored.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("circleflix-sidebar-collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(
+          "circleflix-sidebar-collapsed",
+          next ? "1" : "0",
+        );
+      } catch {
+        // Best-effort persistence only.
+      }
+      return next;
+    });
+  };
+  const collapsedRail = isWide && sidebarCollapsed;
   const settingsActive = location.pathname.startsWith("/settings");
 
   return (
@@ -476,8 +541,22 @@ export function App() {
       <ScrollRestoration />
       <LiveJobsProvider>
       <div className="min-h-screen bg-bg text-text">
-        {isWide ? <SidebarWide /> : isRail ? <SidebarRail /> : null}
-        <div className={isWide ? "pl-[240px]" : isRail ? "pl-[72px]" : undefined}>
+        {isWide && !sidebarCollapsed ? (
+          <SidebarWide onCollapse={toggleSidebarCollapsed} />
+        ) : isRail || collapsedRail ? (
+          <SidebarRail onExpand={collapsedRail ? toggleSidebarCollapsed : undefined} />
+        ) : null}
+        <div
+          className={
+            isWide
+              ? sidebarCollapsed
+                ? "pl-[72px]"
+                : "pl-[240px]"
+              : isRail
+                ? "pl-[72px]"
+                : undefined
+          }
+        >
         {isMobileNav ? (
           <header className="border-b border-border bg-surface">
             <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">

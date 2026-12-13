@@ -469,6 +469,12 @@ export interface ImportCommitOut {
   results: ImportCommitResultOut[];
 }
 
+/** POST /api/titles/{id}/watched outcome (mirrors SeasonWatchedOut). */
+export interface TitleWatchedOut {
+  updated?: number;
+  watched?: boolean;
+}
+
 /** In-app settings (backend api/settings.py). `restart_required` PATCHes
  * take effect on next server restart; the update-check toggle applies
  * immediately (restart_required=false). */
@@ -481,11 +487,21 @@ export interface DetectedPlayerOut {
   source: string | null;
 }
 
+export interface LibraryInfoOut {
+  // Additive backend fields; read defensively (either free-space spelling).
+  exists?: boolean;
+  free_bytes?: number | null;
+  free_space_bytes?: number | null;
+  writable?: boolean;
+  is_writable?: boolean;
+}
+
 export interface SettingsOut {
   player_mode: string;
   player_path: string | null;
   detected: DetectedPlayerOut;
   library_path: string;
+  library_info?: LibraryInfoOut;
   tmdb_configured: boolean;
   queue_paused: boolean;
   // About fields (additive backend fields; absent on older servers).
@@ -494,6 +510,11 @@ export interface SettingsOut {
   config_dir?: string;
   state_dir?: string;
   log_file?: string;
+}
+
+export interface LibraryPickOut {
+  path: string | null;
+  cancelled: boolean;
 }
 
 export interface PlayerSettingsUpdate {

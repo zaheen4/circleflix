@@ -22,6 +22,7 @@ import {
   type ImportScanOut,
   type ImportScanRequest,
   type JobPriorityDirection,
+  type LibraryPickOut,
   type LibrarySettingsPatchOut,
   type LibraryStatsOut,
   type PauseAllOut,
@@ -46,6 +47,7 @@ import {
   type TitleDetailOut,
   type TitleKind,
   type TitlePatchRequest,
+  type TitleWatchedOut,
   type TitleOut,
   type TmdbSettingsPatchOut,
   type UpdateCheckOut,
@@ -55,7 +57,7 @@ import {
 import { useToast } from "../components/Toast";
 
 export type TitleFilter = "all" | "unwatched" | "downloaded";
-export type TitleSort = "recent" | "az" | "year_desc" | "year_asc";
+export type TitleSort = "recent" | "az" | "year_desc" | "year_asc" | "rating_desc";
 
 export interface TitlesParams {
   kind?: TitleKind;
@@ -731,6 +733,32 @@ export function useSetSeasonWatched() {
   });
 }
 
+export interface SetTitleWatchedVariables {
+  titleId: number;
+  watched: boolean;
+}
+
+/** Bulk watched toggle for a whole title (POST /api/titles/{id}/watched),
+ * mirroring useSetSeasonWatched invalidations; caller toasts `updated`. */
+export function useSetTitleWatched() {
+  const queryClient = useQueryClient();
+  return useMutation<TitleWatchedOut, Error, SetTitleWatchedVariables>({
+    mutationFn: ({ titleId, watched }) =>
+      api<TitleWatchedOut>(`/api/titles/${titleId}/watched`, {
+        method: "POST",
+        body: JSON.stringify({ watched } satisfies WatchedRequest),
+      }),
+    onSettled: (_data, _error, variables) => {
+      if (variables) {
+        void queryClient.invalidateQueries({
+          queryKey: titleQueryKey(variables.titleId),
+        });
+      }
+      void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+    },
+  });
+}
+
 /**
  * Taste Task 4: CircleFTP poster fallback for a title with no poster.
  * A non-null result updates the stored poster server-side, so invalidate
@@ -852,6 +880,18 @@ export function useUpdateLibrary() {
         old ? { ...old, library_path: result.library_path } : old,
       );
     },
+  });
+}
+
+/** Server-side folder picker (POST /api/settings/library/pick): returns
+ * the chosen path for the caller to fill its input (never auto-saves);
+ * cancelled=true means the user closed the dialog. Failures (501 when no
+ * picker is available headless, 502 on launcher error) surface as
+ * ApiError details for inline display. */
+export function usePickLibraryFolder() {
+  return useMutation<LibraryPickOut, Error, void>({
+    mutationFn: () =>
+      api<LibraryPickOut>("/api/settings/library/pick", { method: "POST" }),
   });
 }
 

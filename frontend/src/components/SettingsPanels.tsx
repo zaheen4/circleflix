@@ -2,7 +2,9 @@ import { ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { ApiError, type PlayerTestOut } from "../api/client";
+import { formatBytes } from "../lib/format";
 import {
+  usePickLibraryFolder,
   useSettings,
   useSetUpdateCheckEnabled,
   useTestPlayer,
@@ -259,6 +261,7 @@ export function PlayerPanel() {
 export function LibraryPanel() {
   const settingsQuery = useSettings();
   const updateLibrary = useUpdateLibrary();
+  const pickFolder = usePickLibraryFolder();
   const toast = useToast();
   const [synced, setSynced] = useState(false);
   const [libraryPath, setLibraryPath] = useState("");
@@ -271,6 +274,19 @@ export function LibraryPanel() {
       setSynced(true);
     }
   }, [settingsQuery.data, synced]);
+
+  const handlePickFolder = () => {
+    setLibraryMessage(null);
+    setLibraryError(null);
+    pickFolder.mutate(undefined, {
+      onSuccess: (result) => {
+        if (result.cancelled || !result.path) return;
+        setLibraryPath(result.path);
+      },
+      onError: (error) =>
+        setLibraryError(detailOf(error, "Could not open the folder picker — enter the path manually.")),
+    });
+  };
 
   const handleSaveLibrary = (event: React.FormEvent) => {
     event.preventDefault();
@@ -290,6 +306,25 @@ export function LibraryPanel() {
     );
   };
 
+  const libraryInfo = settingsQuery.data?.library_info;
+  const freeBytes = libraryInfo?.free_bytes ?? libraryInfo?.free_space_bytes ?? null;
+  const writableValue = libraryInfo?.writable ?? libraryInfo?.is_writable;
+  const libraryStatusText = libraryInfo
+    ? [
+        libraryInfo.exists === undefined
+          ? "—"
+          : libraryInfo.exists
+            ? "Exists"
+            : "Not created",
+        freeBytes != null ? `${formatBytes(freeBytes)} free` : "—",
+        writableValue === undefined
+          ? "—"
+          : writableValue
+            ? "Writable"
+            : "Not writable",
+      ].join(" · ")
+    : "—";
+
   return (
           <form
             onSubmit={handleSaveLibrary}
@@ -303,6 +338,7 @@ export function LibraryPanel() {
               >
                 {settingsQuery.data?.library_path}
               </p>
+              <p className="mt-1 text-xs text-muted">{libraryStatusText}</p>
             </div>
             <label className={labelClass}>
               New library path
@@ -312,6 +348,10 @@ export function LibraryPanel() {
                 onChange={(event) => setLibraryPath(event.target.value)}
                 className={`${inputClass} font-mono`}
               />
+              <span className="mt-1 block font-normal">
+                Applies to new downloads. Existing files stay where they are.
+                Restart required.
+              </span>
             </label>
             {libraryError ? (
               <p role="alert" className="text-sm text-danger">
@@ -326,14 +366,25 @@ export function LibraryPanel() {
                 {libraryMessage}
               </p>
             ) : null}
-            <Button
-              type="submit"
-              variant="primary"
-              loading={updateLibrary.isPending}
-              disabled={updateLibrary.isPending}
-            >
-              {updateLibrary.isPending ? "Saving..." : "Save library path"}
-            </Button>
+            <div className="flex flex-wrap gap-3">
+              <Button
+                type="submit"
+                variant="primary"
+                loading={updateLibrary.isPending}
+                disabled={updateLibrary.isPending}
+              >
+                {updateLibrary.isPending ? "Saving..." : "Save library path"}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                loading={pickFolder.isPending}
+                disabled={pickFolder.isPending}
+                onClick={handlePickFolder}
+              >
+                {pickFolder.isPending ? "Choosing..." : "Choose…"}
+              </Button>
+            </div>
           </form>
   );
 }

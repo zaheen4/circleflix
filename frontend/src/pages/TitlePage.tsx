@@ -43,6 +43,7 @@ import {
   useResumeJob,
   useSetAutoDownloadNext,
   useSetSeasonWatched,
+  useSetTitleWatched,
   useTitle,
   useTitles,
 } from "../api/hooks";
@@ -708,6 +709,7 @@ export function TitlePage() {
   const { data, isPending, isError, error, refetch } = useTitle(titleId);
   const allTitles = useTitles();
   const setSeasonWatched = useSetSeasonWatched();
+  const setTitleWatched = useSetTitleWatched();
   const deleteWatched = useDeleteWatchedFiles();
   const [deleteWatchedOpen, setDeleteWatchedOpen] = useState(false);
   const [removeTitleOpen, setRemoveTitleOpen] = useState(false);
@@ -1236,6 +1238,49 @@ export function TitlePage() {
     );
   };
 
+  const allTitleEpisodes = matchedEpisodes;
+  const allTitleWatched =
+    allTitleEpisodes.length > 0 &&
+    allTitleEpisodes.every((episode) => episode.watched_at != null);
+  const markTitleWatchedLabel =
+    data.kind === "movie"
+      ? allTitleWatched
+        ? "Mark movie unwatched"
+        : "Mark movie watched"
+      : allTitleWatched
+        ? "Mark entire series unwatched"
+        : "Mark entire series watched";
+
+  const markTitleWatched = () => {
+    setActionError(null);
+    setActionMessage(null);
+    const nextWatched = !allTitleWatched;
+    setTitleWatched.mutate(
+      { titleId: data.id, watched: nextWatched },
+      {
+        onSuccess: (result) => {
+          const count = result.updated;
+          const message =
+            typeof count === "number"
+              ? `Marked ${count} episode${count === 1 ? "" : "s"} ${nextWatched ? "watched" : "unwatched"}.`
+              : nextWatched
+                ? "Marked entire title as watched."
+                : "Marked entire title as unwatched.";
+          setActionMessage(message);
+          toast.success(message);
+        },
+        onError: (err) =>
+          setActionError(
+            err instanceof ApiError
+              ? err.detail
+              : err instanceof Error
+                ? err.message
+                : "Could not update this title's watched state.",
+          ),
+      },
+    );
+  };
+
   const handleFetchPoster = () => {
     posterFallback.mutate(data.id, {
       onSuccess: (result) => {
@@ -1546,6 +1591,25 @@ export function TitlePage() {
                   {setSeasonWatched.isPending
                     ? "Updating watched..."
                     : markWatchedLabel}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={
+                    allTitleEpisodes.length === 0 ||
+                    setTitleWatched.isPending ||
+                    setSeasonWatched.isPending
+                  }
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    markTitleWatched();
+                  }}
+                  className={menuItemClass}
+                >
+                  <Check aria-hidden="true" className="size-4 shrink-0" />
+                  {setTitleWatched.isPending
+                    ? "Updating watched..."
+                    : markTitleWatchedLabel}
                 </button>
                 {!data.poster_relpath ? (
                   <button
