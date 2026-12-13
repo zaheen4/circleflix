@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { twMerge } from "tailwind-merge";
@@ -63,6 +63,7 @@ export function Button({
   children,
   "aria-label": ariaLabel,
   "aria-busy": ariaBusy,
+  "aria-current": ariaCurrent,
   title,
   ...rest
 }: ButtonProps) {
@@ -95,7 +96,9 @@ export function Button({
         className={classes}
         aria-label={ariaLabel}
         aria-busy={loading ? true : ariaBusy}
+        aria-current={ariaCurrent}
         title={title}
+        {...(rest as AnchorHTMLAttributes<HTMLAnchorElement>)}
       >
         {content}
       </a>
@@ -109,7 +112,9 @@ export function Button({
         className={classes}
         aria-label={ariaLabel}
         aria-busy={loading ? true : ariaBusy}
+        aria-current={ariaCurrent}
         title={title}
+        {...(rest as AnchorHTMLAttributes<HTMLAnchorElement>)}
       >
         {content}
       </Link>
@@ -124,6 +129,7 @@ export function Button({
       onClick={onClick}
       aria-label={ariaLabel}
       aria-busy={loading ? true : ariaBusy}
+      aria-current={ariaCurrent}
       title={title}
       {...rest}
     >

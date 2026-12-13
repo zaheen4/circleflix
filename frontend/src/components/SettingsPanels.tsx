@@ -1,0 +1,539 @@
+import { ChevronDown } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { ApiError, type PlayerTestOut } from "../api/client";
+import {
+  useSettings,
+  useSetUpdateCheckEnabled,
+  useTestPlayer,
+  useTmdbKey,
+  useUpdateCheck,
+  useUpdateCheckNow,
+  useUpdateLibrary,
+  useUpdatePlayer,
+} from "../api/hooks";
+import { Button } from "./Button";
+import { useToast } from "./Toast";
+
+const inputClass =
+  "mt-1 h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 sm:h-10";
+const selectClass =
+  "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pr-10 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 sm:h-10";
+const labelClass = "block text-xs font-medium text-muted";
+
+function detailOf(error: Error, fallback: string): string {
+  return error instanceof ApiError ? error.detail : error.message || fallback;
+}
+
+function relativeCheckedText(iso: string | null | undefined): string {
+  if (!iso) return "Never checked";
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return "Never checked";
+  const seconds = Math.max(0, Math.floor((Date.now() - parsed) / 1000));
+  if (seconds < 60) return "just now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ${minutes % 60} min ago`;
+  return `${Math.floor(hours / 24)} d ago`;
+}
+
+const DETECTED_PLAYER_LABEL: Record<string, string> = {
+  vlc: "VLC",
+  mpv: "mpv",
+  mpc: "MPC",
+  potplayer: "PotPlayer",
+  smplayer: "SMPlayer",
+  wmplayer: "Windows Media Player",
+  other: "Other player",
+};
+
+
+export function PlayerPanel() {
+  const settingsQuery = useSettings();
+  const updatePlayer = useUpdatePlayer();
+  const testPlayer = useTestPlayer();
+  const toast = useToast();
+  const [synced, setSynced] = useState(false);
+  const [mode, setMode] = useState("auto");
+  const [playerPath, setPlayerPath] = useState("");
+  const [playerMessage, setPlayerMessage] = useState<string | null>(null);
+  const [playerError, setPlayerError] = useState<string | null>(null);
+  const [testResult, setTestResult] = useState<PlayerTestOut | null>(null);
+
+  // Seed the editable fields once from the loaded settings; afterwards the
+  // cache merges PATCH responses, so later refetches must not snap the
+  // user's in-progress edits back to the pre-restart singleton values.
+  useEffect(() => {
+    if (settingsQuery.data && !synced) {
+      setMode(settingsQuery.data.player_mode);
+      setPlayerPath(settingsQuery.data.player_path ?? "");
+      setSynced(true);
+    }
+  }, [settingsQuery.data, synced]);
+
+  const handleSavePlayer = (event: React.FormEvent) => {
+    event.preventDefault();
+    setPlayerMessage(null);
+    setPlayerError(null);
+    updatePlayer.mutate(
+      { mode, player_path: playerPath.trim() || null },
+      {
+        onSuccess: () => {
+          setPlayerMessage("Player settings saved — restart CircleFlix to apply.");
+          toast.success("Player settings saved");
+        },
+        onError: (error) => setPlayerError(detailOf(error, "Could not save player settings.")),
+      },
+    );
+  };
+
+  const handleTestPlayer = () => {
+    setTestResult(null);
+    testPlayer.mutate(
+      { mode, player_path: playerPath.trim() || null },
+      {
+        onSuccess: (result) => setTestResult(result),
+        onError: (error) =>
+          setTestResult({
+            ok: false,
+            binary: null,
+            version_first_line: null,
+            error: detailOf(error, "Could not test the player."),
+          }),
+      },
+    );
+  };
+
+  const detected = settingsQuery.data?.detected;
+  // Headline comes from the effective detection: a tracked binary names the
+  // player actually used (named mode/PATH/probe hits have no default_player).
+  // The OS-association default is shown only as a system-default attribution.
+  const labelForPlayer = (player: string) =>
+    DETECTED_PLAYER_LABEL[player] ?? player;
+  const nameFromBinary = (binary: string): string => {
+    const base = (binary.split(/[\/]/).filter(Boolean).pop() ?? binary)
+      .replace(/\.[a-z0-9]+$/i, "")
+      .toLowerCase();
+    if (base.includes("vlc")) return labelForPlayer("vlc");
+    if (base.includes("mpc")) return labelForPlayer("mpc");
+    if (base.includes("mpv")) return labelForPlayer("mpv");
+    if (base.includes("potplayer")) return labelForPlayer("potplayer");
+    return base;
+  };
+  let detectedLabel: string;
+  let headlineFromDefault = false;
+  if (detected?.tracked && detected.binary) {
+    detectedLabel = nameFromBinary(detected.binary);
+  } else if (detected?.default_player) {
+    detectedLabel = labelForPlayer(detected.default_player);
+    headlineFromDefault = true;
+  } else {
+    detectedLabel = "No player detected";
+  }
+  const systemDefaultLabel =
+    detected?.default_player && !headlineFromDefault
+      ? labelForPlayer(detected.default_player)
+      : null;
+  const shownSystemDefault =
+    systemDefaultLabel && systemDefaultLabel !== detectedLabel
+      ? systemDefaultLabel
+      : null;
+  const playerPathPlaceholder = detected?.binary ?? "Path to player executable";
+
+  return (
+          <form onSubmit={handleSavePlayer} className="space-y-4 rounded-lg border border-border bg-surface p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm text-text">{detectedLabel}</p>
+              <span
+                className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
+                  detected?.tracked
+                    ? "border-success text-success"
+                    : "border-border text-muted"
+                }`}
+              >
+                {detected?.tracked ? "Tracked" : "Untracked"}
+              </span>
+            </div>
+            {detected?.binary ? (
+              <p className="truncate font-mono text-xs text-muted" title={detected.binary}>
+                {detected.binary}
+              </p>
+            ) : (
+              <p className="text-xs text-muted">No player binary found</p>
+            )}
+            {detected?.source ? (
+              <p className="text-xs text-muted">Source: {detected.source}</p>
+            ) : null}
+            {shownSystemDefault ? (
+              <p className="text-xs text-muted">
+                System default: {shownSystemDefault}
+              </p>
+            ) : null}
+            {detected && !detected.tracked && detected.default_player ? (
+              <p className="text-xs text-muted">
+                Playback starts in your default player without progress tracking.
+                Choose VLC, mpv, or MPC for tracked resume.
+              </p>
+            ) : null}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className={labelClass}>
+                Player mode
+                <span className="relative mt-1 block">
+                  <select
+                    value={mode}
+                    onChange={(event) => setMode(event.target.value)}
+                    className={selectClass}
+                  >
+                    <option value="auto">Auto</option>
+                    <option value="vlc">VLC</option>
+                    <option value="mpv">mpv</option>
+                    <option value="mpc">MPC</option>
+                    <option value="none">None</option>
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted"
+                  />
+                </span>
+              </label>
+              <label className={labelClass}>
+                Player path (optional)
+                <input
+                  type="text"
+                  value={playerPath}
+                  onChange={(event) => setPlayerPath(event.target.value)}
+                  placeholder={playerPathPlaceholder}
+                  className={`${inputClass} font-mono`}
+                />
+              </label>
+            </div>
+            {playerError ? (
+              <p role="alert" className="text-sm text-danger">
+                {playerError}
+              </p>
+            ) : null}
+            {playerMessage ? (
+              <p role="status" className="text-sm text-success">
+                {playerMessage}
+              </p>
+            ) : null}
+            {testResult ? (
+              testResult.ok ? (
+                <p
+                  role="status"
+                  className="truncate text-sm text-success"
+                  title={testResult.version_first_line ?? undefined}
+                >
+                  {testResult.version_first_line}
+                </p>
+              ) : (
+                <p role="alert" className="text-sm text-danger">
+                  {testResult.error}
+                </p>
+              )
+            ) : null}
+            <div className="flex flex-wrap gap-3">
+              <Button
+                type="submit"
+                variant="primary"
+                loading={updatePlayer.isPending}
+                disabled={updatePlayer.isPending}
+              >
+                {updatePlayer.isPending ? "Saving..." : "Save player"}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                loading={testPlayer.isPending}
+                disabled={testPlayer.isPending}
+                onClick={handleTestPlayer}
+              >
+                {testPlayer.isPending ? "Testing..." : "Test"}
+              </Button>
+            </div>
+          </form>
+  );
+}
+
+export function LibraryPanel() {
+  const settingsQuery = useSettings();
+  const updateLibrary = useUpdateLibrary();
+  const toast = useToast();
+  const [synced, setSynced] = useState(false);
+  const [libraryPath, setLibraryPath] = useState("");
+  const [libraryMessage, setLibraryMessage] = useState<string | null>(null);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (settingsQuery.data && !synced) {
+      setLibraryPath(settingsQuery.data.library_path);
+      setSynced(true);
+    }
+  }, [settingsQuery.data, synced]);
+
+  const handleSaveLibrary = (event: React.FormEvent) => {
+    event.preventDefault();
+    setLibraryMessage(null);
+    setLibraryError(null);
+    updateLibrary.mutate(
+      { path: libraryPath.trim() },
+      {
+        onSuccess: () => {
+          setLibraryMessage(
+            "Library path saved — restart CircleFlix to apply the new location.",
+          );
+          toast.success("Library path saved");
+        },
+        onError: (error) => setLibraryError(detailOf(error, "Could not save the library path.")),
+      },
+    );
+  };
+
+  return (
+          <form
+            onSubmit={handleSaveLibrary}
+            className="space-y-4 rounded-lg border border-border bg-surface p-4"
+          >
+            <div>
+              <p className="text-xs text-muted">Current library path</p>
+              <p
+                className="mt-1 truncate font-mono text-sm text-text"
+                title={settingsQuery.data?.library_path}
+              >
+                {settingsQuery.data?.library_path}
+              </p>
+            </div>
+            <label className={labelClass}>
+              New library path
+              <input
+                type="text"
+                value={libraryPath}
+                onChange={(event) => setLibraryPath(event.target.value)}
+                className={`${inputClass} font-mono`}
+              />
+            </label>
+            {libraryError ? (
+              <p role="alert" className="text-sm text-danger">
+                {libraryError}
+              </p>
+            ) : null}
+            {libraryMessage ? (
+              <p
+                role="status"
+                className="rounded-md border border-success/60 bg-surface2 px-3 py-2 text-sm text-success"
+              >
+                {libraryMessage}
+              </p>
+            ) : null}
+            <Button
+              type="submit"
+              variant="primary"
+              loading={updateLibrary.isPending}
+              disabled={updateLibrary.isPending}
+            >
+              {updateLibrary.isPending ? "Saving..." : "Save library path"}
+            </Button>
+          </form>
+  );
+}
+
+export function TmdbPanel() {
+  const settingsQuery = useSettings();
+  const updateTmdb = useTmdbKey();
+  const toast = useToast();
+  const [tmdbKey, setTmdbKey] = useState("");
+  const [tmdbMessage, setTmdbMessage] = useState<string | null>(null);
+  const [tmdbError, setTmdbError] = useState<string | null>(null);
+
+  const handleSaveTmdb = (clear: boolean) => {
+    setTmdbMessage(null);
+    setTmdbError(null);
+    updateTmdb.mutate(
+      { api_key: clear ? "" : tmdbKey.trim() },
+      {
+        onSuccess: (result) => {
+          setTmdbKey("");
+          setTmdbMessage(
+            result.configured
+              ? "TMDB key saved — restart CircleFlix to apply."
+              : "TMDB key cleared.",
+          );
+          toast.success(result.configured ? "TMDB key saved" : "TMDB key cleared");
+        },
+        onError: (error) => setTmdbError(detailOf(error, "Could not save the TMDB key.")),
+      },
+    );
+  };
+
+  return (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              handleSaveTmdb(false);
+            }}
+            className="space-y-4 rounded-lg border border-border bg-surface p-4"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm text-text">TMDB key</p>
+              <span
+                className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
+                  settingsQuery.data?.tmdb_configured
+                    ? "border-success text-success"
+                    : "border-border text-muted"
+                }`}
+              >
+                {settingsQuery.data?.tmdb_configured ? "Configured" : "Not configured"}
+              </span>
+            </div>
+            <label className={labelClass}>
+              API key (leave blank to keep the saved key)
+              <input
+                type="password"
+                value={tmdbKey}
+                onChange={(event) => setTmdbKey(event.target.value)}
+                autoComplete="new-password"
+                className={inputClass}
+              />
+            </label>
+            {tmdbError ? (
+              <p role="alert" className="text-sm text-danger">
+                {tmdbError}
+              </p>
+            ) : null}
+            {tmdbMessage ? (
+              <p role="status" className="text-sm text-success">
+                {tmdbMessage}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap gap-3">
+              <Button
+                type="submit"
+                variant="primary"
+                loading={updateTmdb.isPending}
+                disabled={updateTmdb.isPending || tmdbKey.trim() === ""}
+              >
+                {updateTmdb.isPending ? "Saving..." : "Save TMDB key"}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                loading={updateTmdb.isPending}
+                disabled={updateTmdb.isPending || !settingsQuery.data?.tmdb_configured}
+                onClick={() => handleSaveTmdb(true)}
+              >
+                Clear
+              </Button>
+            </div>
+          </form>
+  );
+}
+
+export function UpdatePanel() {
+  const updateQuery = useUpdateCheck();
+  const checkNow = useUpdateCheckNow();
+  const setUpdateEnabled = useSetUpdateCheckEnabled();
+  const toast = useToast();
+  const [checkError, setCheckError] = useState<string | null>(null);
+
+  const handleToggleUpdateCheck = () => {
+    const next = !(updateQuery.data?.enabled ?? false);
+    setCheckError(null);
+    setUpdateEnabled.mutate(
+      { enabled: next },
+      {
+        onError: (error) => setCheckError(detailOf(error, "Could not update the update-check setting.")),
+      },
+    );
+  };
+
+  const handleCheckNow = () => {
+    setCheckError(null);
+    checkNow.mutate(undefined, {
+      onSuccess: (result) => {
+        if (result.error) {
+          setCheckError(result.error);
+        } else if (result.update_available) {
+          toast.success(`Update available: ${result.latest_version}`);
+        } else {
+          toast.success(`You're up to date (${result.current_version})`);
+        }
+      },
+      onError: (error) => setCheckError(detailOf(error, "Could not check for updates.")),
+    });
+  };
+
+  const updateEnabled = updateQuery.data?.enabled ?? false;
+
+  return (
+          <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
+            <div className="flex items-center gap-3">
+              <Button
+                variant="ghost"
+                size="sm"
+                role="switch"
+                aria-checked={updateEnabled}
+                aria-label="Weekly update check"
+                disabled={
+                  updateQuery.isPending || updateQuery.isError || setUpdateEnabled.isPending
+                }
+                onClick={handleToggleUpdateCheck}
+                className="min-h-11 min-w-11 shrink-0 px-2"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-flex h-6 w-11 items-center rounded-full border px-0.5 transition duration-200 ease-out motion-reduce:transition-none ${
+                    updateEnabled ? "border-accent bg-accent" : "border-border bg-surface2"
+                  }`}
+                >
+                  <span
+                    className={`size-5 rounded-full transition-transform duration-200 ease-out motion-reduce:transition-none ${
+                      updateEnabled ? "translate-x-5 bg-bg" : "translate-x-0 bg-muted"
+                    }`}
+                  />
+                </span>
+              </Button>
+              <div className="min-w-0">
+                <p className="text-sm text-text">Weekly update check</p>
+                <p className="text-xs text-muted">
+                  Checks for a new release at startup, at most once a week.
+                </p>
+              </div>
+            </div>
+            {updateQuery.isError ? (
+              <p className="text-sm text-danger">
+                {detailOf(updateQuery.error, "Could not load update-check status.")}
+              </p>
+            ) : null}
+            {checkError ? (
+              <p role="alert" className="text-sm text-danger">
+                {checkError}
+              </p>
+            ) : null}
+            {updateQuery.data?.update_available && updateQuery.data.latest_version ? (
+              <p className="text-sm text-accent">
+                Version {updateQuery.data.latest_version} is available.
+              </p>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                variant="secondary"
+                loading={checkNow.isPending}
+                disabled={checkNow.isPending}
+                onClick={handleCheckNow}
+              >
+                {checkNow.isPending ? "Checking..." : "Check now"}
+              </Button>
+              <p className="text-xs text-muted">
+                {updateQuery.isPending
+                  ? "Loading update status..."
+                  : `Last checked: ${relativeCheckedText(updateQuery.data?.checked_at)}`}
+                {updateQuery.data?.latest_version
+                  ? ` · Latest ${updateQuery.data.latest_version} (current ${updateQuery.data.current_version})`
+                  : ""}
+              </p>
+            </div>
+          </div>
+  );
+}

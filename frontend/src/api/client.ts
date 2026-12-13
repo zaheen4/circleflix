@@ -488,6 +488,12 @@ export interface SettingsOut {
   library_path: string;
   tmdb_configured: boolean;
   queue_paused: boolean;
+  // About fields (additive backend fields; absent on older servers).
+  app_version?: string;
+  platform?: string;
+  config_dir?: string;
+  state_dir?: string;
+  log_file?: string;
 }
 
 export interface PlayerSettingsUpdate {

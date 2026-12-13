@@ -1,8 +1,12 @@
 import {
   Download,
+  EyeOff,
   FolderOpen,
+  HardDrive,
   Home,
+  LayoutGrid,
   Plus,
+  Settings,
   Upload,
   X,
   type LucideIcon,
@@ -28,14 +32,6 @@ interface NavItem {
   icon: LucideIcon;
   end?: boolean;
 }
-
-const NAV_ITEMS: NavItem[] = [
-  { to: "/", label: "Home", icon: Home, end: true },
-  { to: "/browse", label: "Browse", icon: FolderOpen },
-  { to: "/import", label: "Import", icon: Upload },
-  { to: "/downloads", label: "Downloads", icon: Download },
-  { to: "/add", label: "Add", icon: Plus },
-];
 
 const BOTTOM_ITEMS: NavItem[] = [
   { to: "/", label: "Home", icon: Home, end: true },
@@ -195,7 +191,251 @@ function UpdateBanner() {
   );
 }
 
+interface SidebarLinkProps {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+  active: boolean;
+  badgeCount?: number;
+  sub?: boolean;
+}
+
+function SidebarLink({
+  to,
+  label,
+  icon: Icon,
+  active,
+  badgeCount = 0,
+  sub = false,
+}: SidebarLinkProps) {
+  return (
+    <Link
+      to={to}
+      aria-label={badgeCount > 0 ? `${label}, ${badgeCount} active` : label}
+      aria-current={active ? "page" : undefined}
+      title={label}
+      className={`flex min-h-11 items-center gap-3 rounded-md px-3 font-medium transition duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+        sub ? "pl-4 text-[13px]" : "text-sm"
+      } ${active ? "bg-surface2 text-accent" : "text-muted hover:bg-surface2 hover:text-text"}`}
+    >
+      <Icon aria-hidden="true" className="size-4 shrink-0" />
+      <span className="min-w-0 truncate">{label}</span>
+      {badgeCount > 0 ? (
+        <span
+          aria-hidden="true"
+          className="ml-auto flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-semibold text-bg"
+        >
+          {badgeCount > 9 ? "9+" : badgeCount}
+        </span>
+      ) : null}
+    </Link>
+  );
+}
+
+function useLibraryViewActive() {
+  const location = useLocation();
+  const filter = new URLSearchParams(location.search).get("filter");
+  const onHome = location.pathname === "/";
+  return {
+    // Home stays active on title pages (the mobile bar does the same);
+    // the Library smart-views own the plain home routes by filter param.
+    home: location.pathname.startsWith("/title/"),
+    all: onHome && (filter === null || filter === "" || filter === "all"),
+    downloaded: onHome && filter === "downloaded",
+    unwatched: onHome && filter === "unwatched",
+  };
+}
+
+function SidebarWide() {
+  const location = useLocation();
+  const { activeCount } = useLiveJobs();
+  const updateQuery = useUpdateCheck();
+  const view = useLibraryViewActive();
+  const version = updateQuery.data?.current_version;
+
+  return (
+    <aside className="fixed inset-y-0 left-0 z-40 flex w-[240px] flex-col border-r border-border bg-surface">
+      <div className="px-4 pt-4 pb-2">
+        <Link
+          to="/"
+          className="text-base font-semibold tracking-tight text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          Circle<span className="text-accent">Flix</span>
+        </Link>
+      </div>
+      <nav aria-label="Primary" className="flex-1 overflow-y-auto px-3 pb-3">
+        <ul className="space-y-1">
+          <li>
+            <SidebarLink to="/" label="Home" icon={Home} active={view.home} />
+          </li>
+          <li>
+            <p className="px-3 pt-4 pb-1 text-xs font-medium tracking-wide text-muted uppercase">
+              Library
+            </p>
+          </li>
+          <li>
+            <SidebarLink to="/" label="All titles" icon={LayoutGrid} active={view.all} sub />
+          </li>
+          <li>
+            <SidebarLink
+              to="/?filter=downloaded"
+              label="Downloaded"
+              icon={HardDrive}
+              active={view.downloaded}
+              sub
+            />
+          </li>
+          <li>
+            <SidebarLink
+              to="/?filter=unwatched"
+              label="Unwatched"
+              icon={EyeOff}
+              active={view.unwatched}
+              sub
+            />
+          </li>
+          <li>
+            <SidebarLink
+              to="/browse"
+              label="Browse"
+              icon={FolderOpen}
+              active={location.pathname.startsWith("/browse")}
+            />
+          </li>
+          <li>
+            <SidebarLink
+              to="/import"
+              label="Import"
+              icon={Upload}
+              active={location.pathname.startsWith("/import")}
+            />
+          </li>
+          <li>
+            <SidebarLink
+              to="/downloads"
+              label="Downloads"
+              icon={Download}
+              active={location.pathname.startsWith("/downloads")}
+              badgeCount={activeCount}
+            />
+          </li>
+        </ul>
+        <div className="pt-4">
+          <Button
+            variant="primary"
+            to="/add"
+            icon={<Plus aria-hidden="true" className="size-4" />}
+            className="w-full"
+          >
+            Add title
+          </Button>
+        </div>
+      </nav>
+      <div className="border-t border-border px-3 py-3">
+        <SidebarLink
+          to="/settings"
+          label="Settings"
+          icon={Settings}
+          active={location.pathname.startsWith("/settings")}
+        />
+        {version ? <p className="px-3 pt-1 text-xs text-muted">v{version}</p> : null}
+      </div>
+    </aside>
+  );
+}
+
+function RailLink({ to, label, icon: Icon, active, badgeCount = 0 }: SidebarLinkProps) {
+  return (
+    <Link
+      to={to}
+      aria-label={badgeCount > 0 ? `${label}, ${badgeCount} active` : label}
+      aria-current={active ? "page" : undefined}
+      title={label}
+      className={`relative flex min-h-11 min-w-11 items-center justify-center rounded-md transition duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+        active ? "bg-surface2 text-accent" : "text-muted hover:bg-surface2 hover:text-text"
+      }`}
+    >
+      <Icon aria-hidden="true" className="size-5" />
+      {badgeCount > 0 ? (
+        <span
+          aria-hidden="true"
+          className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-semibold text-bg"
+        >
+          {badgeCount > 9 ? "9+" : badgeCount}
+        </span>
+      ) : null}
+    </Link>
+  );
+}
+
+function SidebarRail() {
+  const location = useLocation();
+  const { activeCount } = useLiveJobs();
+  const view = useLibraryViewActive();
+
+  return (
+    <aside className="fixed inset-y-0 left-0 z-40 flex w-[72px] flex-col items-center gap-1 border-r border-border bg-surface px-3 py-3">
+      <Link
+        to="/"
+        aria-label="Home"
+        title="Home"
+        className="mb-3 flex size-10 items-center justify-center rounded-md bg-accent text-sm font-semibold text-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      >
+        CF
+      </Link>
+      <nav aria-label="Primary" className="flex w-full flex-col items-center gap-1">
+        <RailLink to="/" label="Home" icon={Home} active={view.home} />
+        <RailLink to="/" label="All titles" icon={LayoutGrid} active={view.all} />
+        <RailLink
+          to="/?filter=downloaded"
+          label="Downloaded"
+          icon={HardDrive}
+          active={view.downloaded}
+        />
+        <RailLink to="/?filter=unwatched" label="Unwatched" icon={EyeOff} active={view.unwatched} />
+        <RailLink
+          to="/browse"
+          label="Browse"
+          icon={FolderOpen}
+          active={location.pathname.startsWith("/browse")}
+        />
+        <RailLink
+          to="/import"
+          label="Import"
+          icon={Upload}
+          active={location.pathname.startsWith("/import")}
+        />
+        <RailLink
+          to="/downloads"
+          label="Downloads"
+          icon={Download}
+          active={location.pathname.startsWith("/downloads")}
+          badgeCount={activeCount}
+        />
+        <Button
+          variant="primary"
+          size="sm"
+          to="/add"
+          aria-label="Add title"
+          title="Add title"
+          icon={<Plus aria-hidden="true" className="size-4" />}
+          className="mt-2 w-11 px-0"
+        />
+      </nav>
+      <div className="mt-auto flex w-full justify-center">
+        <RailLink
+          to="/settings"
+          label="Settings"
+          icon={Settings}
+          active={location.pathname.startsWith("/settings")}
+        />
+      </div>
+    </aside>
+  );
+}
+
 export function App() {
+  const location = useLocation();
   // Mount the bottom bar only below the md breakpoint. The single shared
   // downloads SSE subscription lives in LiveJobsProvider above.
   const [isMobileNav, setIsMobileNav] = useState<boolean>(() =>
@@ -211,6 +451,22 @@ export function App() {
     query.addEventListener("change", onChange);
     return () => query.removeEventListener("change", onChange);
   }, []);
+  // Shell modes: <768 mobile header, 768-1099 icon rail, >=1100 sidebar.
+  // Exactly one GlobalSearch branch renders per mode (conditional mount).
+  const [isWide, setIsWide] = useState<boolean>(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(min-width: 1100px)").matches
+      : false,
+  );
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 1100px)");
+    const onChange = (event: MediaQueryListEvent) => setIsWide(event.matches);
+    setIsWide(query.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  const isRail = !isMobileNav && !isWide;
+  const settingsActive = location.pathname.startsWith("/settings");
 
   return (
     <ToastProvider>
@@ -220,60 +476,42 @@ export function App() {
       <ScrollRestoration />
       <LiveJobsProvider>
       <div className="min-h-screen bg-bg text-text">
-        <header className="border-b border-border bg-surface">
-          <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
-            <Link
-              to="/"
-              className="text-base font-semibold tracking-tight text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              Circle<span className="text-accent">Flix</span>
-            </Link>
-            <GlobalSearch className="ml-auto min-w-0 md:ml-6 md:max-w-md md:flex-1" />
-            <nav aria-label="Primary" className="hidden md:block">
-              <ul className="flex items-center gap-1">
-                {NAV_ITEMS.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <li key={item.to}>
-                      <NavLink
-                        to={item.to}
-                        end={item.end}
-                        aria-label={item.label}
-                        title={item.label}
-                        className={({ isActive }) =>
-                          `group inline-flex items-center gap-0 rounded-md px-2.5 py-2 text-sm font-medium transition duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:gap-2 sm:px-3 ${
-                            isActive
-                              ? "text-accent"
-                              : "text-muted hover:text-text"
-                          }`
-                        }
-                      >
-                        {({ isActive }) => (
-                          <>
-                            <Icon aria-hidden="true" className="size-4" />
-                            <span
-                              className={`relative hidden after:absolute after:-bottom-1 after:left-0 after:h-px after:w-full after:origin-left after:bg-accent after:transition-transform after:duration-200 after:ease-out motion-reduce:after:transition-none sm:inline ${
-                                isActive
-                                  ? "after:scale-x-100"
-                                  : "after:scale-x-0 group-hover:after:scale-x-100"
-                              }`}
-                            >
-                              {item.label}
-                            </span>
-                          </>
-                        )}
-                      </NavLink>
-                    </li>
-                  );
-                })}
-              </ul>
-            </nav>
+        {isWide ? <SidebarWide /> : isRail ? <SidebarRail /> : null}
+        <div className={isWide ? "pl-[240px]" : isRail ? "pl-[72px]" : undefined}>
+        {isMobileNav ? (
+          <header className="border-b border-border bg-surface">
+            <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
+              <Link
+                to="/"
+                className="text-base font-semibold tracking-tight text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                Circle<span className="text-accent">Flix</span>
+              </Link>
+              <GlobalSearch className="ml-auto min-w-0 md:ml-6 md:max-w-md md:flex-1" />
+              <Button
+                variant="ghost"
+                size="sm"
+                to="/settings"
+                aria-label="Settings"
+                aria-current={settingsActive ? "page" : undefined}
+                title="Settings"
+                icon={<Settings aria-hidden="true" className="size-5" />}
+                className={`min-w-11 shrink-0 px-2 ${settingsActive ? "text-accent" : ""}`}
+              />
+            </div>
+          </header>
+        ) : (
+          <div className="border-b border-border bg-surface px-4 py-3">
+            <div className="ml-auto w-full max-w-md">
+              <GlobalSearch />
+            </div>
           </div>
-        </header>
+        )}
         <UpdateBanner />
         <main className="mx-auto max-w-6xl px-4 pt-6 pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] md:pb-6">
           <Outlet />
         </main>
+        </div>
         {isMobileNav ? <MobileBottomNav /> : null}
       </div>
       </LiveJobsProvider>
