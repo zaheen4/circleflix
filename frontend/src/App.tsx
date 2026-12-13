@@ -23,7 +23,7 @@ import {
   useLocation,
 } from "react-router-dom";
 
-import { useUpdateCheck } from "./api/hooks";
+import { useTitle, useUpdateCheck } from "./api/hooks";
 import { LiveJobsProvider, useLiveJobs } from "./api/liveJobs";
 import { Button } from "./components/Button";
 import { GlobalSearch } from "./components/GlobalSearch";
@@ -532,6 +532,52 @@ function Sidebar({
   );
 }
 
+// Slim desktop strip: contextual page label left, the single GlobalSearch
+// right. Label is plain text (the page H1 stays the heading).
+function DesktopHeaderStrip() {
+  const location = useLocation();
+  const titleMatch = location.pathname.match(/^\/title\/(\d+)/);
+  const titleId = titleMatch ? Number(titleMatch[1]) : null;
+  const titleQuery = useTitle(titleId);
+
+  let label = "Not found";
+  if (titleMatch) {
+    label = titleQuery.data?.name ?? "Title";
+  } else if (location.pathname === "/") {
+    const filter = new URLSearchParams(location.search).get("filter");
+    label =
+      filter === "downloaded"
+        ? "Library · Downloaded"
+        : filter === "unwatched"
+          ? "Library · Unwatched"
+          : "Home";
+  } else if (location.pathname.startsWith("/downloads")) {
+    label = "Downloads";
+  } else if (location.pathname.startsWith("/browse")) {
+    label = "Browse archive";
+  } else if (location.pathname.startsWith("/import")) {
+    label = "Import";
+  } else if (location.pathname.startsWith("/add")) {
+    label = "Add title";
+  } else if (location.pathname.startsWith("/settings")) {
+    label = "Settings";
+  }
+
+  return (
+    <div className="flex h-14 items-center gap-4 border-b border-border bg-surface px-4">
+      <span
+        className="min-w-0 flex-1 truncate text-sm font-medium text-text"
+        title={label}
+      >
+        {label}
+      </span>
+      <div className="ml-auto w-full max-w-md shrink-0">
+        <GlobalSearch />
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   const location = useLocation();
   // Mount the bottom bar only below the md breakpoint. The single shared
@@ -645,11 +691,7 @@ export function App() {
             </div>
           </header>
         ) : (
-          <div className="border-b border-border bg-surface px-4 py-3">
-            <div className="ml-auto w-full max-w-md">
-              <GlobalSearch />
-            </div>
-          </div>
+          <DesktopHeaderStrip />
         )}
         <UpdateBanner />
         <main
