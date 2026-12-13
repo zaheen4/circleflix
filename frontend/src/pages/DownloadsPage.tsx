@@ -12,7 +12,7 @@ import {
   Pause,
   Play,
   RotateCcw,
-  Trash2,
+  FileX,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -1140,7 +1140,7 @@ export function DownloadsPage() {
                   id="delete-watched-files-trigger"
                   variant="ghost"
                   size="sm"
-                  icon={<Trash2 aria-hidden="true" className="size-3.5" />}
+                  icon={<FileX aria-hidden="true" className="size-3.5" />}
                   onClick={() => {
                     deleteWatched.reset();
                     setDeleteWatchedOpen(true);

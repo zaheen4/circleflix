@@ -569,16 +569,18 @@ export function EpisodeRow({
           <>
             <Button
               id={resumeTriggerId}
-              variant="ghost"
+              variant="secondary"
               size="sm"
               onClick={openResumeDialog}
               aria-label={`Set resume position for ${episodeAriaLabel}`}
               title="Set resume position"
               icon={<History aria-hidden="true" className="size-4 shrink-0" />}
-              className="min-w-11 shrink-0 px-2"
-            />
+              className="shrink-0 whitespace-nowrap"
+            >
+              Resume at
+            </Button>
             <Button
-              variant="ghost"
+              variant="secondary"
               size="sm"
               loading={playPlaylist.isPending}
               disabled={playPlaylist.isPending}
@@ -586,8 +588,10 @@ export function EpisodeRow({
               aria-label={`Play season from here starting at ${episodeAriaLabel}`}
               title="Play season from here"
               icon={<ListVideo aria-hidden="true" className="size-4 shrink-0" />}
-              className="min-w-11 shrink-0 px-2"
-            />
+              className="shrink-0 whitespace-nowrap"
+            >
+              Play from here
+            </Button>
             <Button
               variant="primary"
               size="sm"

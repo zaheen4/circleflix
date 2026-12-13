@@ -2,7 +2,7 @@ import {
   Download,
   EyeOff,
   FolderOpen,
-  HardDrive,
+  HardDriveDownload,
   Home,
   LayoutGrid,
   PanelLeft,
@@ -299,7 +299,7 @@ function SidebarWideContent({
             <SidebarLink
               to="/?filter=downloaded"
               label="Downloaded"
-              icon={HardDrive}
+              icon={HardDriveDownload}
               active={view.downloaded}
               sub
             />
@@ -432,7 +432,7 @@ function SidebarRailContent({ onExpand }: { onExpand?: () => void }) {
         <RailLink
           to="/?filter=downloaded"
           label="Downloaded"
-          icon={HardDrive}
+          icon={HardDriveDownload}
           active={view.downloaded}
         />
         <RailLink to="/?filter=unwatched" label="Unwatched" icon={EyeOff} active={view.unwatched} />

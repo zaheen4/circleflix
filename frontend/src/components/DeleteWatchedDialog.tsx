@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef } from "react";
-import { Trash2, X } from "lucide-react";
+import { FileX, X } from "lucide-react";
 
 import { Button } from "./Button";
 import { formatBytes } from "../lib/format";
@@ -143,7 +143,7 @@ export function DeleteWatchedDialog({
             variant="danger"
             loading={pending}
             onClick={onConfirm}
-            icon={<Trash2 aria-hidden="true" className="size-4" />}
+            icon={<FileX aria-hidden="true" className="size-4" />}
           >
             {pending ? "Deleting..." : "Delete files"}
           </Button>

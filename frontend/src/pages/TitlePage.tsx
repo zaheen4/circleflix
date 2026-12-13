@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Eye,
   EyeOff,
+  FileX,
   Film,
   Gauge,
   ImageDown,
@@ -1647,7 +1648,7 @@ export function TitlePage() {
                     }}
                     className={dangerMenuItemClass}
                   >
-                    <Trash2 aria-hidden="true" className="size-4 shrink-0" />
+                    <FileX aria-hidden="true" className="size-4 shrink-0" />
                     Delete watched files in this title (
                     {titleWatchedDownloaded.length} · {titleWatchedSize.label})
                   </button>
