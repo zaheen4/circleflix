@@ -1,5 +1,6 @@
 import {
   Check,
+  ChevronDown,
   Clock,
   Download,
   Film,
@@ -109,6 +110,34 @@ export function EpisodeRow({
   const resumeHeadingId = `resume-heading-${episode.id}`;
   const resumeDescriptionId = `resume-description-${episode.id}`;
   const resumeInputId = `resume-position-${episode.id}`;
+  const [rowMenuOpen, setRowMenuOpen] = useState(false);
+  const rowMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!rowMenuOpen) return;
+    const focusTrigger = () =>
+      document.getElementById(resumeTriggerId)?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setRowMenuOpen(false);
+        focusTrigger();
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        rowMenuRef.current &&
+        !rowMenuRef.current.contains(event.target as Node)
+      ) {
+        setRowMenuOpen(false);
+        focusTrigger();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [rowMenuOpen, resumeTriggerId]);
 
   const thumbSrc = artworkUrl(episode.thumb_relpath);
   const [thumbError, setThumbError] = useState(false);
@@ -349,7 +378,7 @@ export function EpisodeRow({
           : "border-border bg-surface"
       }`}
     >
-      <div className="relative col-1 row-1 aspect-video w-20 shrink-0 self-center sm:w-28">
+      <div className="relative col-1 row-1 aspect-video w-20 shrink-0 self-center sm:w-24">
         <div
           aria-hidden="true"
           className={`absolute inset-0 overflow-hidden rounded-md bg-surface2 ${
@@ -443,7 +472,7 @@ export function EpisodeRow({
           ) : null}
         </p>
         <p
-          className="text-xs text-muted break-words sm:truncate"
+          className="truncate text-xs text-muted"
           title={metaTitle || undefined}
         >
           {hasLiveJob && jobMeta ? (
@@ -567,31 +596,57 @@ export function EpisodeRow({
           </Button>
         ) : isDownloaded ? (
           <>
-            <Button
-              id={resumeTriggerId}
-              variant="secondary"
-              size="sm"
-              onClick={openResumeDialog}
-              aria-label={`Set resume position for ${episodeAriaLabel}`}
-              title="Set resume position"
-              icon={<History aria-hidden="true" className="size-4 shrink-0" />}
-              className="shrink-0 whitespace-nowrap"
-            >
-              Resume at
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={playPlaylist.isPending}
-              disabled={playPlaylist.isPending}
-              onClick={handlePlaySeasonFromHere}
-              aria-label={`Play season from here starting at ${episodeAriaLabel}`}
-              title="Play season from here"
-              icon={<ListVideo aria-hidden="true" className="size-4 shrink-0" />}
-              className="shrink-0 whitespace-nowrap"
-            >
-              Play from here
-            </Button>
+            <div ref={rowMenuRef} className="relative shrink-0">
+              <Button
+                id={resumeTriggerId}
+                variant="secondary"
+                size="sm"
+                onClick={() => setRowMenuOpen((open) => !open)}
+                aria-label={`More actions for ${episodeAriaLabel}`}
+                aria-haspopup="menu"
+                aria-expanded={rowMenuOpen}
+                title="More actions"
+                className="min-h-11 min-w-11 px-2 sm:min-h-11"
+              >
+                More
+                <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+              </Button>
+              {rowMenuOpen ? (
+                <div
+                  role="menu"
+                  aria-label={`More actions for ${episodeAriaLabel}`}
+                  className="absolute top-full right-0 z-30 mt-1 w-56 rounded-md border border-border bg-surface p-1 shadow-xl"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-label={`Set resume position for ${episodeAriaLabel}`}
+                    onClick={() => {
+                      setRowMenuOpen(false);
+                      openResumeDialog();
+                    }}
+                    className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
+                  >
+                    <History aria-hidden="true" className="size-4 shrink-0" />
+                    Resume at…
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={playPlaylist.isPending}
+                    aria-label={`Play season from here starting at ${episodeAriaLabel}`}
+                    onClick={() => {
+                      setRowMenuOpen(false);
+                      handlePlaySeasonFromHere();
+                    }}
+                    className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <ListVideo aria-hidden="true" className="size-4 shrink-0" />
+                    {playPlaylist.isPending ? "Starting…" : "Play from here"}
+                  </button>
+                </div>
+              ) : null}
+            </div>
             <Button
               variant="primary"
               size="sm"
