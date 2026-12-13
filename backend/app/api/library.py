@@ -932,7 +932,7 @@ async def add_title(
 
 
 _TITLE_FILTERS = ("all", "unwatched", "downloaded")
-_TITLE_SORTS = ("recent", "az", "year_desc", "year_asc")
+_TITLE_SORTS = ("recent", "az", "year_desc", "year_asc", "rating_desc")
 
 
 @router.get("/api/titles", response_model=list[TitleOut])
@@ -946,8 +946,9 @@ def list_titles(
     """List titles. ``filter``: all|unwatched|downloaded (default all;
     unwatched = zero episodes with watched_at set, downloaded = >=1
     episode with status downloaded). ``sort``: recent|az|year_desc|
-    year_asc (default recent = created_at desc, the pre-existing
-    ordering when the param is absent). Invalid values -> 400."""
+    year_asc|rating_desc (default recent = created_at desc, the
+    pre-existing ordering when the param is absent). Invalid values
+    -> 400."""
     title_filter = filter_ if filter_ is not None else "all"
     if title_filter not in _TITLE_FILTERS:
         raise HTTPException(
@@ -989,6 +990,12 @@ def list_titles(
             Title.year.is_(None).asc(),
             Title.year.asc(),
             Title.id.desc(),
+        )
+    elif title_sort == "rating_desc":
+        ordering = (
+            Title.rating.is_(None).asc(),
+            Title.rating.desc(),
+            func.lower(Title.name).asc(),
         )
     else:  # recent — preserved default behaviour
         ordering = (Title.created_at.desc(), Title.id.desc())
@@ -1836,6 +1843,21 @@ async def set_watched(
     return episode
 
 
+async def _apply_bulk_watched(
+    request: Request, session: Session, title_id: int, episodes, watched: bool
+) -> SeasonWatchedOut:
+    """Set watched_at on every given episode (status untouched), commit
+    once, and fire the keep-next hook exactly once when marking watched."""
+    now = datetime.now(timezone.utc) if watched else None
+    for episode in episodes:
+        episode.watched_at = now
+    session.commit()
+    if watched:
+        # Keep-next-ready runs once after the bulk toggle (best-effort).
+        await _maybe_enqueue_next_for_title(request, session, title_id)
+    return SeasonWatchedOut(updated=len(episodes), watched=watched)
+
+
 @router.post(
     "/api/titles/{title_id}/seasons/{season}/watched",
     response_model=SeasonWatchedOut,
@@ -1859,14 +1881,28 @@ async def set_season_watched(
         for e in episodes
         if (e.season_number if e.season_number is not None else 1) == season
     ]
-    now = datetime.now(timezone.utc) if payload.watched else None
-    for episode in selected:
-        episode.watched_at = now
-    session.commit()
-    if payload.watched:
-        # Keep-next-ready runs once after the bulk toggle (best-effort).
-        await _maybe_enqueue_next_for_title(request, session, title_id)
-    return SeasonWatchedOut(updated=len(selected), watched=payload.watched)
+    return await _apply_bulk_watched(
+        request, session, title_id, selected, payload.watched
+    )
+
+
+@router.post(
+    "/api/titles/{title_id}/watched",
+    response_model=SeasonWatchedOut,
+)
+async def set_title_watched(
+    title_id: int,
+    payload: WatchedRequest,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> SeasonWatchedOut:
+    """Bulk watched toggle for every episode of the title (status
+    untouched, including unmatched episodes)."""
+    _get_title(session, title_id)
+    episodes = session.query(Episode).filter_by(title_id=title_id).all()
+    return await _apply_bulk_watched(
+        request, session, title_id, episodes, payload.watched
+    )
 
 
 @router.post("/api/episodes/{episode_id}/progress", response_model=EpisodeOut)
