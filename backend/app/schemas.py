@@ -709,23 +709,28 @@ class LibraryStatsOut(BaseModel):
     title_count: int
     downloaded_episodes: int
     watched_episodes: int
-    # Watched+downloaded candidates (delete-watched reclaimable pool):
-    # count = candidate episodes; bytes = existing inside-library dest
-    # file sizes deduped by resolved path (missing files count 0).
+    # Watched+downloaded candidates (reclaimable pool): count = candidate
+    # episodes; bytes = existing inside-library dest file sizes deduped
+    # by resolved path (missing files count 0).
     watched_downloaded_bytes: int = 0
     watched_downloaded_count: int = 0
+    # Unwatched+downloaded candidates (same rules, inverted partition).
+    unwatched_downloaded_bytes: int = 0
+    unwatched_downloaded_count: int = 0
 
 
-class DeleteWatchedRequest(BaseModel):
-    """POST /api/library/delete-watched-files body. Both fields optional:
-    omit title_id for a global sweep; season scopes within the title
-    (NULL season_number counts as season 1)."""
+class DeleteFilesRequest(BaseModel):
+    """POST /api/library/delete-files body. `scope` partitions candidates
+    by watched_at; title_id/season scope further (season scopes within
+    the title and requires title_id; NULL season_number counts as
+    season 1). Omit both for a global sweep."""
 
+    scope: Literal["watched", "unwatched"]
     title_id: int | None = None
     season: int | None = None
 
 
-class DeleteWatchedOut(BaseModel):
+class DeleteFilesOut(BaseModel):
     deleted_files: int
     freed_bytes: int
     skipped: int

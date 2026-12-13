@@ -1,9 +1,10 @@
-"""Delete-watched-files endpoint + library-stats watched fields.
+"""Generalized delete-files endpoint + library-stats scope fields.
 
 Safety semantics under test (tmp library only):
-* Candidates = watched_at NOT NULL AND status == downloaded, scoped by
+* Candidates = status == downloaded partitioned by watched_at scope
+  (``watched``: watched_at NOT NULL; ``unwatched``: IS NULL), scoped by
   optional title_id / season (season NULL treated as 1, matching the
-  season-watched endpoint).
+  season-watched endpoint; season requires a title).
 * Only complete-job dests resolving INSIDE the library are unlinked,
   deduped by resolved path. Fallback: when no complete job resolves to
   an existing inside-library file, the derived canonical dest
@@ -149,7 +150,15 @@ def _jobs_for(title_id, episode_id):
 
 
 def _post(client, payload):
-    r = client.post("/api/library/delete-watched-files", json=payload)
+    body = {"scope": "watched", **payload}
+    r = client.post("/api/library/delete-files", json=body)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _post_unwatched(client, payload):
+    body = {"scope": "unwatched", **payload}
+    r = client.post("/api/library/delete-files", json=body)
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -351,7 +360,9 @@ def test_error_job_of_candidate_retained_file_kept(client, tmp_path):
 
 
 def test_unknown_title_404(client):
-    r = client.post("/api/library/delete-watched-files", json={"title_id": 9999})
+    r = client.post(
+        "/api/library/delete-files", json={"scope": "watched", "title_id": 9999}
+    )
     assert r.status_code == 404
 
 
@@ -403,7 +414,7 @@ def test_stats_watched_fields_match_candidate_set(client, tmp_path):
 # ------------------------------------------------- derived-dest fallback
 # Regression: Clear-finished deleted the complete DownloadJob rows while
 # the files stayed at the canonical library layout, so stats reported
-# watched_downloaded_bytes=0 and delete-watched skipped every episode.
+# watched_downloaded_bytes=0 and delete-files skipped every episode.
 
 
 def test_no_job_rows_derived_file_counted_in_stats_and_deleted(client, tmp_path):
@@ -549,3 +560,236 @@ def test_alt_named_file_in_season_dir_found_by_episode_tag(client, tmp_path):
     after = _episode(ep)
     assert after["status"] == "available"
     assert after["watched_at"] == watched_before
+
+
+# ------------------------------------------------------------- unwatched scope
+
+
+def test_unwatched_scope_deletes_only_unwatched(client, tmp_path):
+    t = _seed_title()
+    lib = tmp_path / "library"
+    watched_ep = _seed_episode(t, 1, 1, EpisodeStatus.DOWNLOADED, watched=True)
+    watched_file = _write(lib / "watched.mkv", b"x" * 100)
+    _seed_job(t, watched_ep, watched_file)
+    unwatched_ep = _seed_episode(t, 1, 2, EpisodeStatus.DOWNLOADED)
+    unwatched_file = _write(lib / "unwatched.mkv", b"x" * 200)
+    _seed_job(t, unwatched_ep, unwatched_file)
+    watched_before = _episode(watched_ep)["watched_at"]
+
+    body = _post_unwatched(client, {"title_id": t})
+
+    assert body == {
+        "deleted_files": 1,
+        "freed_bytes": 200,
+        "skipped": 0,
+        "episode_ids": [unwatched_ep],
+    }
+    assert not unwatched_file.exists()
+    assert watched_file.exists()  # watched scope partition respected
+    after_u = _episode(unwatched_ep)
+    assert after_u["status"] == "available"
+    assert after_u["watched_at"] is None  # never modified
+    after_w = _episode(watched_ep)
+    assert after_w["status"] == "downloaded"
+    assert after_w["watched_at"] == watched_before
+    assert _jobs_for(t, unwatched_ep) == []
+    assert len(_jobs_for(t, watched_ep)) == 1
+
+
+def test_scope_partition_matrix_and_stats(client, tmp_path):
+    t = _seed_title()
+    lib = tmp_path / "library"
+    w_dl = _seed_episode(t, 1, 1, EpisodeStatus.DOWNLOADED, watched=True)
+    w_file = _write(lib / "w.mkv", b"x" * 100)
+    _seed_job(t, w_dl, w_file)
+    w_before = _episode(w_dl)["watched_at"]
+    u_dl = _seed_episode(t, 1, 2, EpisodeStatus.DOWNLOADED)
+    u_file = _write(lib / "u.mkv", b"x" * 200)
+    _seed_job(t, u_dl, u_file)
+    w_avail = _seed_episode(t, 1, 3, EpisodeStatus.AVAILABLE, watched=True)
+    w_avail_file = _write(lib / "w-avail.mkv", b"x" * 300)
+    _seed_job(t, w_avail, w_avail_file)
+    u_avail = _seed_episode(t, 1, 4, EpisodeStatus.AVAILABLE)
+    u_avail_file = _write(lib / "u-avail.mkv", b"x" * 400)
+    _seed_job(t, u_avail, u_avail_file)
+
+    stats = client.get("/api/library/stats").json()
+    assert stats["watched_downloaded_count"] == 1
+    assert stats["watched_downloaded_bytes"] == 100
+    assert stats["unwatched_downloaded_count"] == 1
+    assert stats["unwatched_downloaded_bytes"] == 200
+
+    body = _post(client, {})
+    assert body["episode_ids"] == [w_dl]
+    assert not w_file.exists()
+    assert u_file.exists()
+    assert _episode(w_dl)["status"] == "available"
+    assert _episode(w_dl)["watched_at"] == w_before
+
+    body = _post_unwatched(client, {})
+    assert body["episode_ids"] == [u_dl]
+    assert not u_file.exists()
+    assert w_avail_file.exists() and u_avail_file.exists()
+    assert _episode(u_dl)["status"] == "available"
+    assert _episode(u_dl)["watched_at"] is None
+    assert _episode(w_avail)["status"] == "available"
+
+    stats = client.get("/api/library/stats").json()
+    assert stats["watched_downloaded_count"] == 0
+    assert stats["unwatched_downloaded_count"] == 0
+
+
+def test_unwatched_title_and_season_scoping(client, tmp_path):
+    t1 = _seed_title("One")
+    t2 = _seed_title("Two")
+    lib = tmp_path / "library"
+    ep_t1_s1 = _seed_episode(t1, 1, 1, EpisodeStatus.DOWNLOADED)
+    f1 = _write(lib / "t1s1.mkv", b"x" * 10)
+    _seed_job(t1, ep_t1_s1, f1)
+    ep_t1_s2 = _seed_episode(t1, 2, 1, EpisodeStatus.DOWNLOADED)
+    f2 = _write(lib / "t1s2.mkv", b"x" * 20)
+    _seed_job(t1, ep_t1_s2, f2)
+    ep_t2_s2 = _seed_episode(t2, 2, 1, EpisodeStatus.DOWNLOADED)
+    f3 = _write(lib / "t2s2.mkv", b"x" * 40)
+    _seed_job(t2, ep_t2_s2, f3)
+
+    body = _post_unwatched(client, {"title_id": t1, "season": 2})
+    assert body["episode_ids"] == [ep_t1_s2]
+    assert body["freed_bytes"] == 20
+    assert f1.exists() and f3.exists()
+    assert not f2.exists()
+
+
+def test_unwatched_shared_dest_counted_once(client, tmp_path):
+    t = _seed_title()
+    lib = tmp_path / "library"
+    shared = _write(lib / "shared.mkv", b"x" * 100)
+    ep1 = _seed_episode(t, 1, 1, EpisodeStatus.DOWNLOADED)
+    ep2 = _seed_episode(t, 1, 2, EpisodeStatus.DOWNLOADED)
+    _seed_job(t, ep1, shared)
+    _seed_job(t, ep2, shared)
+
+    stats = client.get("/api/library/stats").json()
+    assert stats["unwatched_downloaded_count"] == 2
+    assert stats["unwatched_downloaded_bytes"] == 100  # counted once
+
+    body = _post_unwatched(client, {"title_id": t})
+    assert body == {
+        "deleted_files": 1,
+        "freed_bytes": 100,
+        "skipped": 0,
+        "episode_ids": [ep1, ep2],
+    }
+    assert not shared.exists()
+    assert _episode(ep1)["status"] == "available"
+    assert _episode(ep2)["status"] == "available"
+
+
+def test_unwatched_outside_library_skipped(client, tmp_path):
+    t = _seed_title()
+    lib = tmp_path / "library"
+    lib.mkdir(parents=True, exist_ok=True)
+    ep = _seed_episode(t, 1, 1, EpisodeStatus.DOWNLOADED)
+    outside = _write(tmp_path / "outside.mkv", b"x" * 999)
+    _seed_job(t, ep, outside)
+
+    body = _post_unwatched(client, {"title_id": t})
+    assert body["deleted_files"] == 0
+    assert body["skipped"] == 1
+    assert outside.exists()
+    after = _episode(ep)
+    assert after["status"] == "available"  # flips per the shared flip rule
+    assert after["watched_at"] is None
+
+
+def test_unwatched_no_job_derived_and_tag_scan_dests(client, tmp_path):
+    t = _seed_title()
+    lib = tmp_path / "library"
+    ep_derived = _seed_episode(t, 1, 1, EpisodeStatus.DOWNLOADED)
+    derived = _write(_derived_dest(t, ep_derived, lib), b"x" * 123)
+    ep_tag = _seed_episode(t, 1, 2, EpisodeStatus.DOWNLOADED)
+    canonical = _derived_dest(t, ep_tag, lib)
+    assert not canonical.exists()
+    alt = _write(
+        canonical.parent / "Some.Release.S01E02.1080p.WEB-DL.x264-GRP.mkv",
+        b"y" * 99,
+    )
+
+    body = _post_unwatched(client, {"title_id": t})
+    assert body["deleted_files"] == 2
+    assert body["freed_bytes"] == 222
+    assert not derived.exists()
+    assert not alt.exists()
+    assert _episode(ep_derived)["watched_at"] is None
+    assert _episode(ep_tag)["watched_at"] is None
+
+
+def test_unwatched_active_and_paused_excluded(client, tmp_path):
+    t = _seed_title()
+    lib = tmp_path / "library"
+    active_ep = _seed_episode(t, 1, 1, EpisodeStatus.DOWNLOADING)
+    active_file = _write(lib / "active.mkv", b"x" * 10)
+    _seed_job(t, active_ep, active_file)
+    queued_ep = _seed_episode(t, 1, 2, EpisodeStatus.QUEUED)
+    queued_file = _write(lib / "queued.mkv", b"x" * 20)
+    _seed_job(t, queued_ep, queued_file)
+
+    body = _post_unwatched(client, {"title_id": t})
+    assert body == {
+        "deleted_files": 0,
+        "freed_bytes": 0,
+        "skipped": 0,
+        "episode_ids": [],
+    }
+    assert active_file.exists() and queued_file.exists()
+    assert _episode(active_ep)["status"] == "downloading"
+    assert _episode(queued_ep)["status"] == "queued"
+
+
+def test_stats_unwatched_fields_match_candidate_set(client, tmp_path):
+    """Mirror of the watched stats fixture, inverted partition."""
+    t = _seed_title()
+    lib = tmp_path / "library"
+    a = _seed_episode(t, 1, 1, EpisodeStatus.DOWNLOADED)
+    fa = _write(lib / "a.mkv", b"x" * 100)
+    _seed_job(t, a, fa)
+    b = _seed_episode(t, 1, 2, EpisodeStatus.DOWNLOADED)
+    _seed_job(t, b, lib / "missing.mkv")  # counts, 0 bytes
+    c = _seed_episode(t, 1, 3, EpisodeStatus.DOWNLOADED)
+    outside = _write(tmp_path / "outside.mkv", b"x" * 999)
+    _seed_job(t, c, outside)  # counts, bytes excluded (outside library)
+    d = _seed_episode(t, 1, 4, EpisodeStatus.DOWNLOADED)
+    _seed_job(t, d, fa)  # shared with a: bytes counted once
+    e = _seed_episode(t, 1, 5, EpisodeStatus.DOWNLOADED, watched=True)
+    _seed_job(t, e, _write(lib / "e.mkv", b"x" * 500))  # watched: excluded
+    f = _seed_episode(t, 1, 6, EpisodeStatus.AVAILABLE)
+    _seed_job(t, f, _write(lib / "f.mkv", b"x" * 500))  # not downloaded: excluded
+    g = _seed_episode(t, 1, 7, EpisodeStatus.DOWNLOADED)  # no job: counts, 0 bytes
+
+    r = client.get("/api/library/stats")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["unwatched_downloaded_count"] == 5  # a,b,c,d,g
+    assert body["unwatched_downloaded_bytes"] == 100
+    assert body["watched_downloaded_count"] == 1  # e only
+    assert body["watched_downloaded_bytes"] == 500
+
+
+def test_delete_files_validation(client):
+    bad_scope = client.post(
+        "/api/library/delete-files", json={"scope": "everything"}
+    )
+    assert bad_scope.status_code == 422
+
+    season_no_title = client.post(
+        "/api/library/delete-files",
+        json={"scope": "unwatched", "season": 1},
+    )
+    assert season_no_title.status_code == 422, season_no_title.text
+    assert "title_id" in season_no_title.json()["detail"]
+
+    unknown_title = client.post(
+        "/api/library/delete-files",
+        json={"scope": "unwatched", "title_id": 9999},
+    )
+    assert unknown_title.status_code == 404

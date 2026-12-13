@@ -76,8 +76,8 @@ from app.schemas import (
     AddTitleRequest,
     ContinueWatchingOut,
     DeleteTitleOut,
-    DeleteWatchedOut,
-    DeleteWatchedRequest,
+    DeleteFilesOut,
+    DeleteFilesRequest,
     EnrichOut,
     EpisodeOut,
     EpisodePatchRequest,
@@ -1140,15 +1140,25 @@ def _library_bytes_on_disk(library_root: Path) -> int:
     return total
 
 
-def _watched_downloaded_candidates(
-    session: Session, *, title_id: int | None = None, season: int | None = None
+def _downloaded_candidates(
+    session: Session,
+    *,
+    scope: str = "watched",
+    title_id: int | None = None,
+    season: int | None = None,
 ) -> list[Episode]:
-    """Delete-watched candidate set: watched_at set AND status downloaded,
+    """Delete-files candidates for one scope: status downloaded AND
+    (watched_at set for ``watched`` | watched_at NULL for ``unwatched``),
     optionally scoped by title and/or season. A NULL ``season_number``
     counts as season 1 (same convention as the season-watched endpoint
     and the Title page season tabs)."""
+    watched_filter = (
+        Episode.watched_at.isnot(None)
+        if scope == "watched"
+        else Episode.watched_at.is_(None)
+    )
     query = session.query(Episode).filter(
-        Episode.watched_at.isnot(None),
+        watched_filter,
         Episode.status == EpisodeStatus.DOWNLOADED,
     )
     if title_id is not None:
@@ -1234,19 +1244,22 @@ def _derived_library_dest(
     return None
 
 
-def _watched_downloaded_totals(session: Session, library_root: Path) -> tuple[int, int]:
-    """(count, bytes) for the delete-watched reclaimable pool.
+def _downloaded_scope_totals(
+    session: Session, library_root: Path, scope: str
+) -> tuple[int, int]:
+    """(count, bytes) for one delete-files scope's reclaimable pool.
 
-    Count = candidate episodes (watched + downloaded), including ones
-    whose file is missing, outside the library, or has no complete job.
-    Bytes = sum of st_size over EXISTING dest files, deduped by resolved
-    path, restricted to dests resolving inside the library (missing /
-    outside dests contribute 0). Dest resolution per episode: complete-
-    job dests first; only when none resolves to an existing inside-library
-    file, fall back to the derived canonical dest (``dest_path_for``) if
-    it is inside the library and exists — this rescues episodes whose
-    complete job rows were cleared while their files remain on disk."""
-    candidates = _watched_downloaded_candidates(session)
+    Count = candidate episodes (scope partition + downloaded), including
+    ones whose file is missing, outside the library, or has no complete
+    job. Bytes = sum of st_size over EXISTING dest files, deduped by
+    resolved path, restricted to dests resolving inside the library
+    (missing / outside dests contribute 0). Dest resolution per episode:
+    complete-job dests first; only when none resolves to an existing
+    inside-library file, fall back to the derived canonical dest
+    (``dest_path_for``) if it is inside the library and exists — this
+    rescues episodes whose complete job rows were cleared while their
+    files remain on disk."""
+    candidates = _downloaded_candidates(session, scope=scope)
     jobs_by_episode = _complete_jobs_by_episode(
         session, [ep.id for ep in candidates]
     )
@@ -1278,14 +1291,19 @@ def _watched_downloaded_totals(session: Session, library_root: Path) -> tuple[in
     return len(candidates), sum(sizes.values())
 
 
-def delete_watched_files(
+def delete_episode_files(
     session: Session,
+    scope: str,
     *,
     title_id: int | None = None,
     season: int | None = None,
     library_path=None,
 ) -> dict:
-    """Delete files of watched+downloaded episodes in scope.
+    """Delete files of downloaded episodes in one watched scope.
+
+    ``scope`` partitions candidates by watched_at (``watched`` keeps
+    watched_at set, ``unwatched`` keeps it NULL); watched_at itself is
+    never modified in either scope.
 
     Dest resolution per candidate: complete-job dests first; only when
     none resolves to an existing inside-library file, fall back to the
@@ -1322,8 +1340,8 @@ def delete_watched_files(
     library_root = Path(
         library_path if library_path is not None else Settings().library_path
     ).resolve()
-    candidates = _watched_downloaded_candidates(
-        session, title_id=title_id, season=season
+    candidates = _downloaded_candidates(
+        session, scope=scope, title_id=title_id, season=season
     )
     candidate_ids = [ep.id for ep in candidates]
     if not candidate_ids:
@@ -1422,7 +1440,7 @@ def delete_watched_files(
             entry["path"].unlink()
         except OSError:
             logger.warning(
-                "failed to delete watched file %s", entry["path"], exc_info=True
+                "failed to delete library file %s", entry["path"], exc_info=True
             )
             skipped += 1
             continue
@@ -1437,18 +1455,25 @@ def delete_watched_files(
     }
 
 
-@router.post("/api/library/delete-watched-files", response_model=DeleteWatchedOut)
-def delete_watched(
-    payload: DeleteWatchedRequest,
+@router.post("/api/library/delete-files", response_model=DeleteFilesOut)
+def delete_files(
+    payload: DeleteFilesRequest,
     request: Request,
     session: Session = Depends(get_session),
-) -> DeleteWatchedOut:
-    """Delete watched episodes' library files (scope: title and/or
-    season; global when both are omitted). Unknown title_id -> 404."""
+) -> DeleteFilesOut:
+    """Delete library files of downloaded episodes in one watched scope
+    (title/season scoping optional; global when both are omitted).
+    Unknown title_id -> 404; season without title_id -> 422."""
+    if payload.season is not None and payload.title_id is None:
+        raise HTTPException(
+            status_code=422,
+            detail="season scopes within a title; supply title_id",
+        )
     if payload.title_id is not None:
         _get_title(session, payload.title_id)
-    result = delete_watched_files(
+    result = delete_episode_files(
         session,
+        payload.scope,
         title_id=payload.title_id,
         season=payload.season,
         library_path=_library_root(request),
@@ -1458,8 +1483,8 @@ def delete_watched(
         try:
             worker.broadcast()
         except Exception:  # noqa: BLE001 - best-effort SSE refresh
-            logger.warning("delete-watched broadcast failed", exc_info=True)
-    return DeleteWatchedOut(**result)
+            logger.warning("delete-files broadcast failed", exc_info=True)
+    return DeleteFilesOut(**result)
 
 
 @router.get("/api/library/stats", response_model=LibraryStatsOut)
@@ -1471,7 +1496,10 @@ def get_library_stats(
     library_root = library_path.resolve()
     library_bytes = _library_bytes_on_disk(library_root)
     watched_downloaded_count, watched_downloaded_bytes = (
-        _watched_downloaded_totals(session, library_root)
+        _downloaded_scope_totals(session, library_root, "watched")
+    )
+    unwatched_downloaded_count, unwatched_downloaded_bytes = (
+        _downloaded_scope_totals(session, library_root, "unwatched")
     )
     return LibraryStatsOut(
         library_bytes=library_bytes,
@@ -1486,6 +1514,8 @@ def get_library_stats(
         .count(),
         watched_downloaded_bytes=watched_downloaded_bytes,
         watched_downloaded_count=watched_downloaded_count,
+        unwatched_downloaded_bytes=unwatched_downloaded_bytes,
+        unwatched_downloaded_count=unwatched_downloaded_count,
     )
 
 
