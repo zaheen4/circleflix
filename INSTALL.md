@@ -24,21 +24,29 @@ Download `CircleFlix-Setup-<version>.exe` from the GitHub release and
 run it. Installation is per-user (no administrator rights needed).
 The wizard pages, in order:
 
-1. **License** — the MIT license text.
-2. **Select Components** — one optional component:
+1. **Welcome** — introduction to the CircleFlix Setup wizard.
+2. **License** — the MIT license text.
+3. **Select Destination Location** — the install folder (default
+   `%LOCALAPPDATA%\Programs\CircleFlix`).
+4. **Library folder** — where downloaded series and movies are stored.
+   Defaults to `%USERPROFILE%\Videos\CircleLibrary`; the page shows
+   the free space on that drive. Pick a drive with room (see
+   Requirements).
+5. **Select Start Menu Folder** — the Start menu program group
+   (default `CircleFlix`).
+6. **Select Components** — one optional component:
    *Bundled mpv player (~35 MB download): tracked playback with resume
    via the mpv IPC pipe. Leave unchecked to use your own installed
    VLC/mpv/MPC instead.* It is unchecked by default; check it only if
    you have no suitable player installed.
-3. **Library folder** — where downloaded series and movies are stored.
-   Defaults to `%USERPROFILE%\Videos\CircleLibrary`; the page shows
-   the free space on that drive. Pick a drive with room (see
-   Requirements).
-4. **Additional shortcuts** — *Start CircleFlix at sign-in (background
-   tray)* is checked by default; *Create a desktop shortcut* is
-   optional.
-5. **Install**, then the finished page launches CircleFlix
-   (*Launch CircleFlix* is checked).
+7. **Select Additional Tasks** — under *Additional shortcuts:*, both
+   *Start CircleFlix at sign-in (background tray)* and *Create a
+   desktop shortcut* are checked by default; uncheck either to skip it.
+8. **Ready to Install** — review the settings, then click Install.
+9. **Installing** — progress page (a running CircleFlix instance is
+   closed first, see below).
+10. **Finished** — *Launch CircleFlix* is checked, so finishing the
+    wizard starts the app.
 
 If a CircleFlix instance is already running, Setup closes it gracefully
 before overwriting files (the same path is used for upgrades).
@@ -54,9 +62,12 @@ warning:
 2. Click **Run anyway**.
 
 You will see it once per new version. Some PCs with Smart App Control
-enabled block unsigned apps outright, with no "Run anyway" override;
-on those machines use the portable zip below or the script-based
-install if your policy allows it.
+(SAC) enabled block unsigned apps outright, with no "Run anyway"
+override. The portable zip below contains the same unsigned binary
+and is likewise blocked under SAC — it is not a bypass. On an SAC
+machine the options are to wait for a signed release or to use the
+Linux install on a Linux machine; the portable zip remains useful on
+non-SAC machines that want no installer.
 
 ### Portable zip
 
@@ -74,8 +85,9 @@ Nothing is registered with Windows.
 ### Tray app
 
 The installed app runs as a tray icon (second launch while it is
-running just opens the browser). Double-clicking the tray icon opens
-the app. The tray menu offers:
+running just opens the browser). Right-click the tray icon for the
+menu below, or launch CircleFlix from its Start menu shortcut. The
+tray menu offers:
 
 - **Open CircleFlix** — open the app in your browser.
 - **Open Library Folder** — open your library folder in Explorer.
@@ -239,10 +251,18 @@ deleted by the uninstaller**; it prints the retained library path.
 | What | Location |
 | --- | --- |
 | Config (`.env`, in-app settings) | `~/.config/circleflix` |
-| State (database, posters, limits, logs) | `~/.local/state/circleflix` |
+| State (database, posters, limits) | `~/.local/state/circleflix` |
+| Logs | journald: `journalctl --user -u circleflix -f` (the Linux `serve()` entry point writes no state log file) |
 | Service unit | `~/.config/systemd/user/circleflix.service` |
 | Desktop entry | `~/.local/share/applications/circleflix.desktop` |
 | Media library | Chosen at install (default `~/Videos/CircleLibrary`) |
+
+These locations follow XDG defaults. The app also honors
+`XDG_CONFIG_HOME` / `XDG_STATE_HOME`, the `CIRCLEFLIX_CONFIG_DIR` /
+`CIRCLEFLIX_STATE_DIR` environment overrides, and portable mode
+(`CIRCLEFLIX_PORTABLE=1`, or a `portable.txt` marker beside a frozen
+exe), which places config and state under the portable base directory
+(`data/` and `data/state/` respectively).
 
 ## Security
 
@@ -267,11 +287,14 @@ deleted by the uninstaller**; it prints the retained library path.
 
 - **Port already in use.** The app fails fast with a clear bind error
   when the configured port (default `18765`) is taken. Pick a free
-  port: on Linux re-run the installer with `--port <n>` or set
-  `CIRCLEFLIX_PORT` in the config `.env`; on Windows set
-  `CIRCLEFLIX_PORT` in `%APPDATA%\CircleFlix\.env`. A second launch of
-  the Windows tray app while CircleFlix is running simply opens the
-  browser.
+  port in the config: on Linux set `CIRCLEFLIX_PORT=<n>` in
+  `~/.config/circleflix/.env`, then run
+  `systemctl --user restart circleflix`; on Windows set
+  `CIRCLEFLIX_PORT` in `%APPDATA%\CircleFlix\.env` and restart the
+  app. (The Linux installer's `--port` flag only seeds a newly
+  created `.env`; re-running the installer does not rewrite an
+  existing one.) A second launch of the Windows tray app while
+  CircleFlix is running simply opens the browser.
 - **No player detected.** Open **Settings → Playback**: set *Player mode* and, if needed, the exact *Player path*,
   then **Test** to verify it, then **Save player**. On Windows you can
   also re-run Setup and check the bundled-mpv component. For MPC
@@ -283,11 +306,17 @@ deleted by the uninstaller**; it prints the retained library path.
   `<exe folder>\data\state\logs\circleflix.log`. Linux:
   `journalctl --user -u circleflix -f`.
 - **Debug launch (Windows).** From the install folder, run the app in
-  the foreground with logs on the console:
+  the foreground without the tray:
 
   ```powershell
   .\CircleFlix.exe --console
   ```
+
+  The installed build is a windowed exe with no attached console, so
+  console output may not be visible there. The reliable diagnostic
+  path is the log file, written in every mode: tray → **View Log**,
+  or `%LOCALAPPDATA%\CircleFlix\logs\circleflix.log` (portable:
+  `<exe folder>\data\state\logs\circleflix.log`).
 
 - **Downloads return `503`.** aria2c is not installed or not found.
   Install your distribution's `aria2` package on Linux (the Windows
