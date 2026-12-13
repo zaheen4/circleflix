@@ -1,0 +1,277 @@
+; CircleFlix Inno Setup installer.
+;
+; Build inputs (produced before compiling):
+;   - dist\CircleFlix\             PyInstaller onedir output (circleflix.spec)
+;   - packaging\staging\mpv\       bundled mpv runtime files (download_components.py)
+;   - packaging\staging\licenses\  third-party license texts + NOTICE.txt
+; Compile with ISCC.exe (Windows CI job; not available on Linux hosts).
+; Structural note: this script is compile-reviewed but has not yet been
+; compiled by ISCC in this Linux environment — first Windows CI compile
+; is the authority for Pascal-level details flagged below.
+
+#define AppVersion "0.1.0"
+; AppVersion must be bumped together with pyproject.toml [project] version,
+; then packaging/windows/version_info.txt regenerated via packaging/make_icon.py.
+
+[Setup]
+; AppId provenance: generated once with python uuid.uuid4() (2026-12-13).
+; Never change it — Windows uses it to recognise upgrades of this app.
+AppId={{4E5B6F77-E334-4421-8BF1-7431518C5637}
+AppName=CircleFlix
+AppVersion={#AppVersion}
+AppPublisher=CircleFlix
+DefaultDirName={localappdata}\Programs\CircleFlix
+DefaultGroupName=CircleFlix
+PrivilegesRequired=lowest
+OutputDir=..\..\dist
+OutputBaseFilename=CircleFlix-Setup-{#AppVersion}
+Compression=lzma2/solid
+SolidCompression=yes
+WizardStyle=modern
+LicenseFile=..\..\LICENSE
+SetupIconFile=..\assets\circleflix.ico
+UninstallDisplayIcon={app}\CircleFlix.exe
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Components]
+Name: "mpv"; Description: "Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead."; Types: ; Check: DefaultUncheckedMpv
+
+[Tasks]
+Name: "autostart"; Description: "Start CircleFlix at sign-in (background tray)"; GroupDescription: "Additional shortcuts:"
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"
+
+[Files]
+; PyInstaller onedir payload (exe + _internal + licenses datas + aria2c sibling).
+Source: "..\..\dist\CircleFlix\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Optional bundled mpv: sibling mpv\ directory beside the exe (the exact
+; layout player discovery probes when frozen). Not part of the PyInstaller
+; build; copied here only when the component is selected.
+Source: "..\..\packaging\staging\mpv\*"; DestDir: "{app}\mpv"; Components: mpv; Flags: ignoreversion recursesubdirs createallsubdirs
+; Third-party license texts (also inside the onedir _internal\licenses datas).
+Source: "..\..\packaging\staging\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{userprograms}\CircleFlix\CircleFlix"; Filename: "{app}\CircleFlix.exe"; Comment: "CircleFlix media library"
+Name: "{autodesktop}\CircleFlix"; Filename: "{app}\CircleFlix.exe"; Tasks: desktopicon; Comment: "CircleFlix media library"
+
+[Run]
+Filename: "{app}\CircleFlix.exe"; Description: "Launch CircleFlix"; Flags: nowait postinstall skipifsilent
+
+[Code]
+var
+  LibPage: TInputDirPage;
+  LibFreeLabel: TLabel;
+  DescMemo: TNewMemo;
+  WipePage: TInputOptionPage;
+
+function DefaultUncheckedMpv(): Boolean;
+begin
+  { Bundled mpv defaults to unchecked; the user opts in on the components page. }
+  Result := False;
+end;
+
+procedure ComponentsListClick(Sender: TObject);
+begin
+  { Only one optional component exists today; keep its description visible. }
+  if WizardForm.ComponentsList.ItemIndex >= 0 then
+    DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead.';
+end;
+
+procedure UpdateLibraryFreeSpace(Sender: TObject);
+var
+  DirPath: String;
+  RootPath: String;
+  FreeSpace: Int64;
+begin
+  DirPath := LibPage.Values[0];
+  RootPath := ExtractFileDrive(DirPath);
+  if RootPath = '' then
+    RootPath := DirPath;
+  if Copy(RootPath, Length(RootPath), 1) <> '\' then
+    RootPath := RootPath + '\';
+  if GetSpaceOnDisk64(RootPath, FreeSpace) then
+    LibFreeLabel.Caption := IntToStr(FreeSpace div 1048576) + ' MB free on this drive'
+  else
+    LibFreeLabel.Caption := '';
+end;
+
+procedure InitializeWizard;
+begin
+  { Description pane under the components list (single optional component). }
+  if WizardForm.ComponentsList <> nil then
+  begin
+    WizardForm.ComponentsList.OnClick := @ComponentsListClick;
+    WizardForm.ComponentsList.Height := WizardForm.ComponentsList.Height - 72;
+    DescMemo := TNewMemo.Create(WizardForm);
+    DescMemo.Parent := WizardForm.SelectComponentsPage.Surface;
+    DescMemo.Left := WizardForm.ComponentsList.Left;
+    DescMemo.Top := WizardForm.ComponentsList.Top + WizardForm.ComponentsList.Height + 8;
+    DescMemo.Width := WizardForm.ComponentsList.Width;
+    DescMemo.Height := 64;
+    DescMemo.ReadOnly := True;
+    DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead.';
+  end;
+
+  { Library folder page: defaults to the user's Videos folder. The choice
+    is consumed in CurStepChanged (ssPostInstall): if no config .env exists
+    yet, one is written with CIRCLEFLIX_LIBRARY=<choice>. An existing .env
+    is never overwritten, and silent installs keep the default. }
+  LibPage := CreateInputDirPage(
+    wpSelectDir,
+    'Library folder',
+    'Where should CircleFlix store downloaded media?',
+    'Choose the folder for downloaded series and movies.',
+    False, '');
+  LibPage.Add(ExpandConstant('{userdocs}\Videos\CircleLibrary'));
+  LibFreeLabel := TLabel.Create(LibPage);
+  LibFreeLabel.Parent := LibPage.Surface;
+  LibFreeLabel.Left := LibPage.FolderEdit.Left;
+  LibFreeLabel.Top := LibPage.FolderEdit.Top + LibPage.FolderEdit.Height + 10;
+  LibPage.OnActivate := @UpdateLibraryFreeSpace;
+end;
+
+procedure CloseRunningCircleFlix;
+var
+  ResultCode: Integer;
+  Lines: TArrayOfString;
+  I: Integer;
+  J: Integer;
+  Found: Boolean;
+  ProbeFile: String;
+begin
+  { Graceful first: taskkill without /F sends WM_CLOSE to the windowed tray
+    exe. Poll briefly via tasklist, then force with the process tree (/T,
+    so a spawned aria2c child is taken down with it). The app keeps no
+    unsaved in-memory state; its database is WAL-backed SQLite. }
+  Exec('taskkill.exe', '/IM CircleFlix.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  ProbeFile := ExpandConstant('{tmp}\circleflix-procs.txt');
+  Found := False;
+  for I := 1 to 20 do
+  begin
+    DeleteFile(ProbeFile);
+    Exec('cmd.exe', '/c tasklist /FI "IMAGENAME eq CircleFlix.exe" /NH > "' + ProbeFile + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Found := False;
+    if LoadStringsFromFile(ProbeFile, Lines) then
+      for J := Low(Lines) to High(Lines) do
+        if Pos('CircleFlix.exe', Lines[J]) > 0 then
+          Found := True;
+    if not Found then
+      break;
+  end;
+  if Found then
+    Exec('taskkill.exe', '/IM CircleFlix.exe /T /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  { Upgrade path: close a running tray instance from the install dir
+    before files are overwritten. Returning '' lets setup proceed. }
+  CloseRunningCircleFlix;
+  Result := '';
+end;
+
+procedure RegisterAutostartTask;
+var
+  ResultCode: Integer;
+  Target: String;
+begin
+  if not WizardIsTaskSelected('autostart') then
+    exit;
+  Target := '"' + ExpandConstant('{app}\CircleFlix.exe') + ' --background"';
+  { Windowed exe: the on-logon task shows no console flash. }
+  if not Exec('schtasks.exe', '/Create /F /SC ONLOGON /TN CircleFlix /TR ' + Target + ' /RL LIMITED', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Log('schtasks create failed');
+end;
+
+procedure DeleteAutostartTask;
+var
+  ResultCode: Integer;
+begin
+  Exec('schtasks.exe', '/Delete /F /TN CircleFlix', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure WriteLibraryEnv;
+var
+  ConfigDir: String;
+  EnvPath: String;
+begin
+  { Only when no config .env exists yet: seeding it here makes the chosen
+    library folder the app default (the .env layer outranks settings.json).
+    An existing .env is authoritative and is never overwritten. }
+  ConfigDir := ExpandConstant('{userappdata}\CircleFlix');
+  EnvPath := ConfigDir + '\.env';
+  if FileExists(EnvPath) then
+    exit;
+  ForceDirectories(ConfigDir);
+  SaveStringToFile(EnvPath, 'CIRCLEFLIX_LIBRARY=' + LibPage.Values[0] + #13#10, False);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    WriteLibraryEnv;
+    RegisterAutostartTask;
+  end;
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := True;
+  { Wipe page: danger checkbox, unchecked by default. Preservation is the
+    default uninstall behaviour; this page is the only path to deletion. }
+  WipePage := CreateInputOptionPage(
+    wpUninstall,
+    'Remove CircleFlix data',
+    'Choose what to remove',
+    'By default, uninstalling keeps your library, settings, and database. '
+    'Check the box below only if you want them deleted permanently.',
+    True, False);
+  WipePage.Add('Delete my CircleFlix library, settings, and database (cannot be undone)');
+end;
+
+function LibraryPathFromEnv(ConfigDir: String): String;
+var
+  Lines: TArrayOfString;
+  I: Integer;
+  EnvFile: String;
+begin
+  Result := ExpandConstant('{userdocs}\Videos\CircleLibrary');
+  EnvFile := ConfigDir + '\.env';
+  if LoadStringsFromFile(EnvFile, Lines) then
+    for I := Low(Lines) to High(Lines) do
+      if Copy(Lines[I], 1, 19) = 'CIRCLEFLIX_LIBRARY=' then
+        Result := Copy(Lines[I], 20, Length(Lines[I]));
+end;
+
+procedure DeleteTreeByCmd(DirPath: String);
+var
+  ResultCode: Integer;
+begin
+  if DirPath <> '' then
+    Exec('cmd.exe', '/c rd /s /q "' + DirPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ConfigDir: String;
+  StateDir: String;
+begin
+  if CurUninstallStep = ssUninstall then
+  begin
+    CloseRunningCircleFlix;
+    DeleteAutostartTask;
+    { Shortcuts under {userprograms}/{autodesktop} are removed by the
+      uninstaller itself for entries declared in [Icons]. }
+    if WipePage.Values[0] then
+    begin
+      ConfigDir := ExpandConstant('{userappdata}\CircleFlix');
+      StateDir := ExpandConstant('{localappdata}\CircleFlix');
+      DeleteTreeByCmd(StateDir);
+      DeleteTreeByCmd(LibraryPathFromEnv(ConfigDir));
+      DeleteTreeByCmd(ConfigDir);
+    end;
+  end;
+end;
