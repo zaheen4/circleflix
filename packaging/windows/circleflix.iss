@@ -308,8 +308,8 @@ begin
   begin
     CloseRunningCircleFlix;
     DeleteAutostartTask;
-    { Shortcuts under {userprograms}/{autodesktop} are removed by the
-      uninstaller itself for entries declared in [Icons]. }
+    { Shortcuts in the user programs and desktop folders are removed by
+      the uninstaller itself for entries declared in [Icons]. }
     if WipePage.Values[0] then
     begin
       ConfigDir := ExpandConstant('{userappdata}\CircleFlix');
