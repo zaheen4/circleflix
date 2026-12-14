@@ -16,6 +16,7 @@ key is write-only: responses carry only ``configured: bool``.
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -327,6 +328,37 @@ async def check_update_now(request: Request) -> dict:
     return await perform_check(settings, fetcher=fetcher)
 
 
+def _validate_player_path_at_save(path_value: str) -> None:
+    """Existence check at save time (the Test endpoint remains the probe
+    for actually running it). Path-like values (separator or drive
+    colon) must be an existing file — and executable on POSIX, where
+    the X_OK bit is meaningful (skipped on Windows). Bare names must
+    resolve on PATH."""
+    has_separator = "/" in path_value or "\\" in path_value
+    has_drive = (
+        len(path_value) >= 2 and path_value[1] == ":" and path_value[0].isalpha()
+    )
+    if has_separator or has_drive:
+        candidate = Path(path_value)
+        if not candidate.is_file():
+            raise HTTPException(
+                status_code=422,
+                detail="Player executable not found at that path.",
+            )
+        if not sys.platform.startswith("win") and not os.access(
+            candidate, os.X_OK
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Player executable at that path is not executable.",
+            )
+    elif shutil.which(path_value) is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Player executable not found on PATH.",
+        )
+
+
 @router.patch("/api/settings/player")
 def patch_player_settings(
     payload: PlayerSettingsPatchRequest, request: Request
@@ -344,6 +376,8 @@ def patch_player_settings(
     if path_sent:
         raw_path = (payload.player_path or "").strip()
         path_value = str(Path(raw_path).expanduser()) if raw_path else None
+        if path_value:
+            _validate_player_path_at_save(path_value)
         updates["CIRCLEFLIX_PLAYER_PATH"] = path_value
     _write_settings_json(_settings_json_path(request), updates)
     return {
@@ -435,6 +469,20 @@ def patch_tmdb_settings(
     payload: TmdbSettingsPatchRequest, request: Request
 ) -> dict:
     api_key = (payload.api_key or "").strip()
+    if api_key and (
+        len(api_key) < 32
+        or any(ch.isspace() for ch in api_key)
+        or re.fullmatch(r"[A-Za-z0-9._-]+", api_key) is None
+    ):
+        # Sanity floor only: TMDB v3 keys are 32 hex chars and v4 read
+        # tokens are long JWTs — both satisfy this. Anything shorter or
+        # with stray whitespace/characters is a paste mistake, caught
+        # here instead of surfacing later as matcher 401s.
+        raise HTTPException(
+            status_code=422,
+            detail="TMDB API key looks incomplete. Paste the full key "
+            "from your TMDB account settings.",
+        )
     _write_settings_json(
         _settings_json_path(request),
         {"CIRCLEFLIX_TMDB_API_KEY": api_key or None},
@@ -444,6 +492,16 @@ def patch_tmdb_settings(
         "restart_required": True,
         "configured": bool(api_key),
     }
+
+
+def _stderr_tail(value) -> str | None:
+    """Last ~300 chars of captured stderr, stripped; None when empty."""
+    if value is None:
+        return None
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", errors="replace")
+    text = str(value).strip()
+    return text[-300:] if text else None
 
 
 @router.post("/api/settings/player/test")
@@ -460,6 +518,7 @@ def test_player(payload: PlayerTestRequest) -> dict:
                 "binary": None,
                 "version_first_line": None,
                 "error": str(exc.detail),
+                "detail": None,
             }
     if mode == "none":
         return {
@@ -467,6 +526,7 @@ def test_player(payload: PlayerTestRequest) -> dict:
             "binary": None,
             "version_first_line": None,
             "error": "player is disabled (mode=none); nothing to probe",
+            "detail": None,
         }
     binary = None
     if payload.player_path and str(payload.player_path).strip():
@@ -481,6 +541,7 @@ def test_player(payload: PlayerTestRequest) -> dict:
                 "binary": None,
                 "version_first_line": None,
                 "error": f"player binary not found: {payload.player_path!r}",
+                "detail": None,
             }
     elif mode in ("vlc", "mpv", "mpc"):
         detected = detect_player_detailed(mode)
@@ -491,6 +552,7 @@ def test_player(payload: PlayerTestRequest) -> dict:
                 "binary": None,
                 "version_first_line": None,
                 "error": f"no {mode} binary found by discovery",
+                "detail": None,
             }
     else:
         detected = detect_player_detailed(payload.mode or "auto")
@@ -501,6 +563,7 @@ def test_player(payload: PlayerTestRequest) -> dict:
                 "binary": None,
                 "version_first_line": None,
                 "error": "no trackable player binary found by discovery",
+                "detail": None,
             }
     try:
         completed = subprocess.run(
@@ -511,12 +574,13 @@ def test_player(payload: PlayerTestRequest) -> dict:
             errors="replace",
             timeout=3,
         )
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         return {
             "ok": False,
             "binary": binary,
             "version_first_line": None,
             "error": "timed out after 3s running --version",
+            "detail": _stderr_tail(getattr(exc, "stderr", None)),
         }
     except OSError as exc:
         return {
@@ -524,21 +588,30 @@ def test_player(payload: PlayerTestRequest) -> dict:
             "binary": binary,
             "version_first_line": None,
             "error": f"could not execute {binary!r}: {exc}",
+            "detail": None,
         }
     output = (completed.stdout or "") or (completed.stderr or "")
     first_line = output.strip().splitlines()[0].strip() if output.strip() else None
     if completed.returncode != 0 or first_line is None:
+        stderr_tail = _stderr_tail(completed.stderr)
+        error = (
+            f"--version exited {completed.returncode} without output"
+            if first_line is None
+            else f"--version exited {completed.returncode}"
+        )
+        if stderr_tail:
+            error = f"{error}: {stderr_tail}"
         return {
             "ok": False,
             "binary": binary,
             "version_first_line": first_line,
-            "error": f"--version exited {completed.returncode} without output"
-            if first_line is None
-            else f"--version exited {completed.returncode}",
+            "error": error,
+            "detail": stderr_tail,
         }
     return {
         "ok": True,
         "binary": binary,
         "version_first_line": first_line,
         "error": None,
+        "detail": None,
     }

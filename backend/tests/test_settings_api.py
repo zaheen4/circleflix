@@ -116,24 +116,27 @@ def test_get_settings_about_fields(tmp_path):
 
 
 def test_patch_player_persists_and_round_trips(tmp_path):
+    fake_exe = tmp_path / "mpc-hc64.exe"
+    fake_exe.write_bytes(b"fake")
+    fake_exe.chmod(0o755)
     with _client_ctx(tmp_path) as (client, _app, settings):
         r = client.patch(
             "/api/settings/player",
-            json={"mode": "mpc", "player_path": "  /opt/mpc/mpc-hc64.exe "},
+            json={"mode": "mpc", "player_path": f"  {fake_exe} "},
         )
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["restart_required"] is True
         assert body["player_mode"] == "mpc"
-        assert body["player_path"] == "/opt/mpc/mpc-hc64.exe"
+        assert body["player_path"] == str(fake_exe)
 
         data = _read_json(settings)
         assert data["CIRCLEFLIX_PLAYER"] == "mpc"
-        assert data["CIRCLEFLIX_PLAYER_PATH"] == "/opt/mpc/mpc-hc64.exe"
+        assert data["CIRCLEFLIX_PLAYER_PATH"] == str(fake_exe)
 
         fresh = Settings()
         assert fresh.player == "mpc"
-        assert fresh.player_path == "/opt/mpc/mpc-hc64.exe"
+        assert fresh.player_path == str(fake_exe)
 
         # Clearing the path removes the key; fresh Settings sees None.
         r = client.patch("/api/settings/player", json={"player_path": None})
@@ -193,8 +196,9 @@ def test_patch_tmdb_write_only_and_clear(tmp_path, monkeypatch):
     empty_root = tmp_path / "no-env-root"
     empty_root.mkdir()
     monkeypatch.setattr("app.config.PROJECT_ROOT", empty_root)
+    api_key = "0123456789abcdef0123456789abcdef"  # 32 hex chars (v3-shaped)
     with _client_ctx(tmp_path) as (client, _app, settings):
-        r = client.patch("/api/settings/tmdb", json={"api_key": "abc123"})
+        r = client.patch("/api/settings/tmdb", json={"api_key": api_key})
         assert r.status_code == 200, r.text
         body = r.json()
         assert body == {
@@ -202,9 +206,9 @@ def test_patch_tmdb_write_only_and_clear(tmp_path, monkeypatch):
             "restart_required": True,
             "configured": True,
         }
-        assert "abc123" not in r.text
-        assert _read_json(settings)["CIRCLEFLIX_TMDB_API_KEY"] == "abc123"
-        assert Settings().tmdb_api_key == "abc123"
+        assert api_key not in r.text
+        assert _read_json(settings)["CIRCLEFLIX_TMDB_API_KEY"] == api_key
+        assert Settings().tmdb_api_key == api_key
 
         r = client.patch("/api/settings/tmdb", json={"api_key": ""})
         assert r.status_code == 200, r.text
@@ -275,12 +279,17 @@ def test_patch_two_different_keys_both_survive(tmp_path):
     with _client_ctx(tmp_path) as (client, _app, settings):
         r1 = client.patch("/api/settings/player", json={"mode": "mpv"})
         assert r1.status_code == 200, r1.text
-        r2 = client.patch("/api/settings/tmdb", json={"api_key": "k-1"})
+        r2 = client.patch(
+            "/api/settings/tmdb",
+            json={"api_key": "0123456789abcdef0123456789abcdef"},
+        )
         assert r2.status_code == 200, r2.text
 
         data = _read_json(settings)
         assert data["CIRCLEFLIX_PLAYER"] == "mpv"
-        assert data["CIRCLEFLIX_TMDB_API_KEY"] == "k-1"
+        assert data["CIRCLEFLIX_TMDB_API_KEY"] == (
+            "0123456789abcdef0123456789abcdef"
+        )
         leftovers = list(settings.config_dir.glob(".settings.json.tmp-*"))
         assert leftovers == []
 
@@ -342,3 +351,128 @@ def test_player_test_undecodable_version_output(tmp_path):
         assert body["ok"] is True, body
         assert "\ufffd" in body["version_first_line"]
         assert "2.0" in body["version_first_line"]
+
+
+# ------------------------------------------------------------------ save validation
+
+
+def test_patch_tmdb_rejects_short_key_and_does_not_persist(tmp_path):
+    with _client_ctx(tmp_path) as (client, _app, settings):
+        before = client.get("/api/settings").json()
+        assert before["tmdb_configured"] is False
+
+        r = client.patch("/api/settings/tmdb", json={"api_key": "short"})
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"] == (
+            "TMDB API key looks incomplete. Paste the full key "
+            "from your TMDB account settings."
+        )
+        assert "short" not in r.text
+
+        after = client.get("/api/settings").json()
+        assert after["tmdb_configured"] is False
+        json_path = settings.config_dir / "settings.json"
+        saved = _read_json(settings) if json_path.exists() else {}
+        assert "CIRCLEFLIX_TMDB_API_KEY" not in saved
+
+
+def test_patch_tmdb_rejects_internal_whitespace(tmp_path):
+    key_with_space = "0123456789abcdef 0123456789abcdef"
+    with _client_ctx(tmp_path) as (client, _app, _settings):
+        r = client.patch(
+            "/api/settings/tmdb", json={"api_key": key_with_space}
+        )
+        assert r.status_code == 422, r.text
+        assert client.get("/api/settings").json()["tmdb_configured"] is False
+
+
+def test_patch_tmdb_accepts_jwt_shaped_read_token(tmp_path):
+    jwt_like = (
+        "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiIxMjM0NTY3ODkwIiwic3ViIjoidGVzdCJ9"
+        ".SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+    )
+    assert len(jwt_like) >= 32
+    with _client_ctx(tmp_path) as (client, _app, settings):
+        r = client.patch("/api/settings/tmdb", json={"api_key": jwt_like})
+        assert r.status_code == 200, r.text
+        assert jwt_like not in r.text
+        assert _read_json(settings)["CIRCLEFLIX_TMDB_API_KEY"] == jwt_like
+
+
+def test_patch_player_rejects_nonexistent_path_and_does_not_persist(tmp_path):
+    with _client_ctx(tmp_path) as (client, _app, settings):
+        r = client.patch(
+            "/api/settings/player",
+            json={"mode": "mpc", "player_path": str(tmp_path / "nope" / "mpc-hc64.exe")},
+        )
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"] == "Player executable not found at that path."
+        json_path = settings.config_dir / "settings.json"
+        saved = _read_json(settings) if json_path.exists() else {}
+        assert "CIRCLEFLIX_PLAYER_PATH" not in saved
+        assert "CIRCLEFLIX_PLAYER" not in saved
+
+
+def test_patch_player_rejects_bare_name_not_on_path(tmp_path):
+    with _client_ctx(tmp_path) as (client, _app, _settings):
+        r = client.patch(
+            "/api/settings/player",
+            json={"player_path": "definitely-not-a-player-xyz"},
+        )
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"] == "Player executable not found on PATH."
+
+
+def test_patch_player_rejects_non_executable_file_on_posix(tmp_path):
+    import sys
+
+    if sys.platform.startswith("win"):
+        pytest.skip("POSIX X_OK requirement does not apply on Windows")
+    not_exec = tmp_path / "plain-file"
+    not_exec.write_bytes(b"not a binary")
+    not_exec.chmod(0o644)
+    with _client_ctx(tmp_path) as (client, _app, _settings):
+        r = client.patch(
+            "/api/settings/player", json={"player_path": str(not_exec)}
+        )
+        assert r.status_code == 422, r.text
+        assert "not executable" in r.json()["detail"]
+
+
+def test_patch_player_accepts_existing_executable_and_clears(tmp_path):
+    fake_exe = tmp_path / "my-player"
+    fake_exe.write_bytes(b"fake")
+    fake_exe.chmod(0o755)
+    with _client_ctx(tmp_path) as (client, _app, settings):
+        r = client.patch(
+            "/api/settings/player", json={"player_path": str(fake_exe)}
+        )
+        assert r.status_code == 200, r.text
+        assert _read_json(settings)["CIRCLEFLIX_PLAYER_PATH"] == str(fake_exe)
+
+        r = client.patch("/api/settings/player", json={"player_path": ""})
+        assert r.status_code == 200, r.text
+        assert "CIRCLEFLIX_PLAYER_PATH" not in _read_json(settings)
+
+
+def test_player_test_failure_carries_stderr_tail(tmp_path):
+    script = tmp_path / "failing-player"
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "sys.stderr.write('diagnostic marker xyz\\n')\n"
+        "sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+
+    with _client_ctx(tmp_path) as (client, _app, _settings):
+        r = client.post(
+            "/api/settings/player/test", json={"player_path": str(script)}
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ok"] is False
+        assert body["detail"] == "diagnostic marker xyz"
+        assert "diagnostic marker xyz" in body["error"]
+        assert "--version exited 1" in body["error"]
