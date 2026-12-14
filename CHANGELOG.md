@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## 0.1.0 — 2026-12-14
+
 ### Added
 
 - Windows installer (`CircleFlix-Setup-<version>.exe`, per-user): components page with an optional bundled-mpv component (unchecked by default), library-folder page (default `%USERPROFILE%\Videos\CircleLibrary`, with free space shown), start-at-sign-in option (checked by default), Start menu and optional desktop shortcuts, and launch-on-finish.
@@ -48,10 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Global search results stay closed while the Add page's own search is in use, so the two searches never open at the same time.
 - Hero artwork on title pages is clipped to the card so scaled poster art cannot bleed past its bounds, while the title actions menu still opens unclipped below the card.
 
-## 0.1.0 (next release, not yet tagged)
+### Pre-public development history
 
-The next release will be 0.1.0, the first public release. Summary of
-the pre-public development history:
+Summary of the pre-public development history:
 
 - Scaffold FastAPI application with Settings-bound host/port and SQLite WAL schema.
 - CircleFTP listing scraper, episode-name parser, URL resolver, and TVmaze/TMDB metadata clients.

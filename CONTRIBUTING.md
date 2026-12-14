@@ -118,16 +118,17 @@ These rules are binding for this project.
    every user-facing change. Data-format or library-layout changes
    always ship with a migration.
 3. **Code standards.** All Python tooling is configured in
-   `pyproject.toml`: Ruff lint + format and Pyright basic are
-   configured locally now; CI enforcement is planned with the
-   packaging release pipeline (tightening over time). TypeScript
+   `pyproject.toml`: Ruff lint + format are enforced in CI (pyright
+   runs non-blocking against a known baseline that must not grow).
+   TypeScript
    is strict via the build. A new dependency needs stated
    justification and a lockfile pin; prefer stdlib, then existing
    dependencies, then new ones.
 4. **Testing gates.** Suite + frontend build green before commit. CI
-   on Linux and Windows is planned with the packaging release
-   pipeline; until then the same checks are run manually with the
-   documented commands. Tests ship with features, regression tests
+   runs on every push and pull request on Linux and Windows (backend
+   suite, lint, format, frontend build); the same checks run locally
+   with the documented commands before committing. Tests ship with
+   features, regression tests
    with fixes; flakes are bugs fixed on sight.
 5. **Security and secrets.** Nothing secret is committed or logged.
    `uv.lock` is committed and installs use `--frozen`. Dependabot runs

@@ -168,9 +168,8 @@ opens the app URL on the configured port, default `18765`), and health-checks
 bash packaging/linux/install.sh --wheel /path/to/circleflix-<version>-py3-none-any.whl
 ```
 
-Until a release is published you can omit `--wheel`; the script then
-uses the latest-release wheel URL (inert until a release exists) —
-pass `--wheel` with a local wheel file as above.
+Omit `--wheel` to install the latest GitHub release wheel, or pass
+`--wheel` with a local wheel file as above.
 
 Preview everything first with `--dry-run` (prints every action and
 file contents, changes nothing):
