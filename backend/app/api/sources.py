@@ -125,11 +125,40 @@ def total_or_none(sizes: list[int | None]) -> int | None:
 # same identity add-title will use; library imports it back from here.)
 
 _QUALITY_TOKENS = {
-    "480p", "540p", "576p", "720p", "1080p", "1440p", "2160p", "4k", "uhd",
-    "bluray", "blu-ray", "webdl", "web-dl", "webrip", "web", "hdrip",
-    "dvdrip", "brrip", "bdrip", "x264", "x265", "h264", "h265", "hevc",
-    "xvid", "aac", "ac3", "dts", "hdr", "remux", "proper", "repack",
-    "internal", "limited",
+    "480p",
+    "540p",
+    "576p",
+    "720p",
+    "1080p",
+    "1440p",
+    "2160p",
+    "4k",
+    "uhd",
+    "bluray",
+    "blu-ray",
+    "webdl",
+    "web-dl",
+    "webrip",
+    "web",
+    "hdrip",
+    "dvdrip",
+    "brrip",
+    "bdrip",
+    "x264",
+    "x265",
+    "h264",
+    "h265",
+    "hevc",
+    "xvid",
+    "aac",
+    "ac3",
+    "dts",
+    "hdr",
+    "remux",
+    "proper",
+    "repack",
+    "internal",
+    "limited",
 }
 _EPISODE_TAG_RE = re.compile(
     r"(?<![a-z0-9])s\d{1,2}[.\-_ ]*e\d{1,3}(?!\d)"
@@ -305,7 +334,9 @@ def build_preview(folders: list[SourceFolder], url: str) -> ResolveOut:
             episode_count=len(sizes),
             total_bytes=total_or_none(sizes),
         )
-        for quality, sizes in sorted(sizes_by_quality.items(), key=lambda kv: _quality_sort_key(kv[0]))
+        for quality, sizes in sorted(
+            sizes_by_quality.items(), key=lambda kv: _quality_sort_key(kv[0])
+        )
     ]
     return ResolveOut(
         url=url,
@@ -377,11 +408,7 @@ async def unified_search(
     if len(cleaned) < 2:
         raise HTTPException(status_code=400, detail="Type at least 2 characters")
 
-    matches = (
-        session.query(Title)
-        .filter(Title.name.ilike(f"%{cleaned}%"))
-        .all()
-    )
+    matches = session.query(Title).filter(Title.name.ilike(f"%{cleaned}%")).all()
     lowered = cleaned.lower()
     matches.sort(
         key=lambda t: (
@@ -412,9 +439,7 @@ async def unified_search(
     except Exception as exc:  # noqa: BLE001 - remote down never fails search
         remote = []
         remote_error = str(exc) or exc.__class__.__name__
-    return UnifiedSearchOut(
-        library=library, remote=remote, remote_error=remote_error
-    )
+    return UnifiedSearchOut(library=library, remote=remote, remote_error=remote_error)
 
 
 # Disk cache for the thumb proxy, under the env-resolved state dir at

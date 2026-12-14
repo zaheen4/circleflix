@@ -10,8 +10,13 @@ from app.scraper import posts as posts_module
 from app.scraper.posts import PostSummary
 
 
-def _seed_title(kind=TitleKind.MOVIE, name="How to Train Your Dragon", year=2010,
-                poster_relpath=None, source_url="http://ftp5.circleftp.net/FILE/Movies/"):
+def _seed_title(
+    kind=TitleKind.MOVIE,
+    name="How to Train Your Dragon",
+    year=2010,
+    poster_relpath=None,
+    source_url="http://ftp5.circleftp.net/FILE/Movies/",
+):
     session = get_session_factory()()
     try:
         title = Title(
@@ -38,7 +43,9 @@ def _seed_title(kind=TitleKind.MOVIE, name="How to Train Your Dragon", year=2010
         session.close()
 
 
-def _patch_fallback(client, monkeypatch, tmp_path, *, results, poster_bytes=b"\xff\xd8poster"):
+def _patch_fallback(
+    client, monkeypatch, tmp_path, *, results, poster_bytes=b"\xff\xd8poster"
+):
     """Patch posts-module collaborators; return call-recording lists."""
     calls = {"search": [], "bytes": [], "detail": []}
 
@@ -90,23 +97,43 @@ def test_exact_movie_match_sets_file_and_relpath(client, monkeypatch, tmp_path):
 
     session = get_session_factory()()
     try:
-        assert session.get(Title, title_id).poster_relpath == "data/posters/circleftp-42.jpg"
+        assert (
+            session.get(Title, title_id).poster_relpath
+            == "data/posters/circleftp-42.jpg"
+        )
     finally:
         session.close()
 
 
-def test_wrong_type_and_wrong_year_skipped_first_exact_wins(client, monkeypatch, tmp_path):
+def test_wrong_type_and_wrong_year_skipped_first_exact_wins(
+    client, monkeypatch, tmp_path
+):
     title_id = _seed_title()
     results = [
-        PostSummary(post_id=1, name="How to Train Your Dragon", year="2010",
-                    type="series", image_filename="series.jpg",
-                    image_url="http://new.circleftp.net:5000/uploads/series.jpg"),
-        PostSummary(post_id=2, name="How to Train Your Dragon", year="2011-01-01",
-                    type="singleVideo", image_filename="wrong-year.jpg",
-                    image_url="http://new.circleftp.net:5000/uploads/wrong-year.jpg"),
-        PostSummary(post_id=3, name="how to train your dragon!", year="2010-06-15",
-                    type="multiFile", image_filename="right.jpg",
-                    image_url="http://new.circleftp.net:5000/uploads/right.jpg"),
+        PostSummary(
+            post_id=1,
+            name="How to Train Your Dragon",
+            year="2010",
+            type="series",
+            image_filename="series.jpg",
+            image_url="http://new.circleftp.net:5000/uploads/series.jpg",
+        ),
+        PostSummary(
+            post_id=2,
+            name="How to Train Your Dragon",
+            year="2011-01-01",
+            type="singleVideo",
+            image_filename="wrong-year.jpg",
+            image_url="http://new.circleftp.net:5000/uploads/wrong-year.jpg",
+        ),
+        PostSummary(
+            post_id=3,
+            name="how to train your dragon!",
+            year="2010-06-15",
+            type="multiFile",
+            image_filename="right.jpg",
+            image_url="http://new.circleftp.net:5000/uploads/right.jpg",
+        ),
     ]
     calls = _patch_fallback(client, monkeypatch, tmp_path, results=results)
 
@@ -119,23 +146,36 @@ def test_wrong_type_and_wrong_year_skipped_first_exact_wins(client, monkeypatch,
 def test_tv_title_accepts_series_via_endpoint(client, monkeypatch, tmp_path):
     title_id = _seed_title(kind=TitleKind.TV, name="Breaking Bad", year=2008)
     results = [
-        PostSummary(post_id=7, name="Breaking Bad", year="2008-2013", type="series",
-                    image_filename="bb.jpg",
-                    image_url="http://new.circleftp.net:5000/uploads/bb.jpg"),
+        PostSummary(
+            post_id=7,
+            name="Breaking Bad",
+            year="2008-2013",
+            type="series",
+            image_filename="bb.jpg",
+            image_url="http://new.circleftp.net:5000/uploads/bb.jpg",
+        ),
     ]
     _patch_fallback(client, monkeypatch, tmp_path, results=results)
 
     r = client.post(f"/api/titles/{title_id}/poster-fallback")
     assert r.status_code == 200, r.text
-    assert r.json() == {"poster_relpath": "data/posters/circleftp-7.jpg", "source_post_id": 7}
+    assert r.json() == {
+        "poster_relpath": "data/posters/circleftp-7.jpg",
+        "source_post_id": 7,
+    }
 
 
 def test_no_match_returns_nulls_and_writes_no_file(client, monkeypatch, tmp_path):
     title_id = _seed_title()
     results = [
-        PostSummary(post_id=9, name="Something Else", year="2010", type="singleVideo",
-                    image_filename="x.jpg",
-                    image_url="http://new.circleftp.net:5000/uploads/x.jpg"),
+        PostSummary(
+            post_id=9,
+            name="Something Else",
+            year="2010",
+            type="singleVideo",
+            image_filename="x.jpg",
+            image_url="http://new.circleftp.net:5000/uploads/x.jpg",
+        ),
     ]
     calls = _patch_fallback(client, monkeypatch, tmp_path, results=results)
 
@@ -152,13 +192,18 @@ def test_no_match_returns_nulls_and_writes_no_file(client, monkeypatch, tmp_path
         session.close()
 
 
-def test_existing_poster_returns_it_with_zero_upstream_calls(client, monkeypatch, tmp_path):
+def test_existing_poster_returns_it_with_zero_upstream_calls(
+    client, monkeypatch, tmp_path
+):
     title_id = _seed_title(poster_relpath="data/posters/existing.jpg")
     calls = _patch_fallback(client, monkeypatch, tmp_path, results=[])
 
     r = client.post(f"/api/titles/{title_id}/poster-fallback")
     assert r.status_code == 200, r.text
-    assert r.json() == {"poster_relpath": "data/posters/existing.jpg", "source_post_id": None}
+    assert r.json() == {
+        "poster_relpath": "data/posters/existing.jpg",
+        "source_post_id": None,
+    }
     assert calls["search"] == []
     assert calls["bytes"] == []
     assert calls["detail"] == []
@@ -199,19 +244,29 @@ def test_traversal_image_filename_rejected(client, monkeypatch, tmp_path):
 def test_missing_image_url_uses_post_detail(client, monkeypatch, tmp_path):
     title_id = _seed_title()
     results = [
-        PostSummary(post_id=66, name="How to Train Your Dragon", year="2010",
-                    type="singleVideo", image_url=None, image_filename=None),
+        PostSummary(
+            post_id=66,
+            name="How to Train Your Dragon",
+            year="2010",
+            type="singleVideo",
+            image_url=None,
+            image_filename=None,
+        ),
     ]
     calls = _patch_fallback(client, monkeypatch, tmp_path, results=results)
 
     r = client.post(f"/api/titles/{title_id}/poster-fallback")
     assert r.status_code == 200, r.text
-    assert r.json() == {"poster_relpath": "data/posters/circleftp-66.jpg", "source_post_id": 66}
+    assert r.json() == {
+        "poster_relpath": "data/posters/circleftp-66.jpg",
+        "source_post_id": 66,
+    }
     assert calls["detail"] == [66]
     assert calls["bytes"] == ["detail-poster.jpg"]
 
 
 # ---------------------------------------------------------------- add / match
+
 
 def _movie_folders():
     from app.scraper.listing import DirEntry
@@ -221,8 +276,12 @@ def _movie_folders():
     name = "Some.Movie.2020.1080p.WEB-DL.mkv"
     return [
         SourceFolder(
-            base_url=base_url, host="ftp5.circleftp.net", kind_guess="movie",
-            entries=[DirEntry(name=name, url=base_url + name, size_bytes=10, is_dir=False)],
+            base_url=base_url,
+            host="ftp5.circleftp.net",
+            kind_guess="movie",
+            entries=[
+                DirEntry(name=name, url=base_url + name, size_bytes=10, is_dir=False)
+            ],
         )
     ]
 
@@ -235,8 +294,12 @@ def _tv_folders():
     name = "some.show.s01e01.1080p.mkv"
     return [
         SourceFolder(
-            base_url=base_url, host="ftp6.circleftp.net", kind_guess="tv",
-            entries=[DirEntry(name=name, url=base_url + name, size_bytes=10, is_dir=False)],
+            base_url=base_url,
+            host="ftp6.circleftp.net",
+            kind_guess="tv",
+            entries=[
+                DirEntry(name=name, url=base_url + name, size_bytes=10, is_dir=False)
+            ],
         )
     ]
 

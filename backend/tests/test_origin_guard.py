@@ -40,7 +40,9 @@ def _app_client(tmp_path, *, lan=False):
 def _mutate(client, headers=None):
     # Endpoint logic answers 404 for the unknown episode when the request
     # passes the origin guard; a blocked request answers 403 instead.
-    return client.post("/api/downloads", json={"episode_ids": [99999]}, headers=headers or {})
+    return client.post(
+        "/api/downloads", json={"episode_ids": [99999]}, headers=headers or {}
+    )
 
 
 def test_evil_origin_and_host_post_403(tmp_path):

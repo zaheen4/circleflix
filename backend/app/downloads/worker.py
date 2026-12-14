@@ -149,9 +149,7 @@ class InsufficientSpaceError(Exception):
     def __init__(self, needed: int, free: int):
         self.needed = needed
         self.free = free
-        super().__init__(
-            f"insufficient space: needs {needed} bytes, free {free} bytes"
-        )
+        super().__init__(f"insufficient space: needs {needed} bytes, free {free} bytes")
 
 
 class JobNotFound(LookupError):
@@ -227,7 +225,9 @@ def dest_path_for(library_path, title: Title, episode: Episode) -> Path:
     return dest_dir / filename
 
 
-def create_download_job(session: Session, episode: Episode, library_path) -> DownloadJob:
+def create_download_job(
+    session: Session, episode: Episode, library_path
+) -> DownloadJob:
     """The single job-creation path shared by POST /api/downloads and
     the keep-next-episode-ready automation: builds the queued job for
     ``episode`` at the canonical dest path and marks the episode queued.
@@ -247,7 +247,9 @@ def create_download_job(session: Session, episode: Episode, library_path) -> Dow
     return job
 
 
-def read_battery(root: str | Path = "/sys/class/power_supply") -> tuple[int | None, bool]:
+def read_battery(
+    root: str | Path = "/sys/class/power_supply",
+) -> tuple[int | None, bool]:
     """(capacity_percent|None, discharging) from the first BAT* supply."""
     try:
         batteries = sorted(Path(root).glob("BAT*"))
@@ -262,14 +264,19 @@ def read_battery(root: str | Path = "/sys/class/power_supply") -> tuple[int | No
             discharging = False
             status_file = battery / "status"
             if status_file.is_file():
-                discharging = status_file.read_text(encoding="utf-8").strip().lower() == "discharging"
+                discharging = (
+                    status_file.read_text(encoding="utf-8").strip().lower()
+                    == "discharging"
+                )
             return capacity, discharging
         except (OSError, ValueError):
             continue
     return None, False
 
 
-def battery_is_low(capacity: int | None, discharging: bool, threshold: int = BATTERY_LOW_PERCENT) -> bool:
+def battery_is_low(
+    capacity: int | None, discharging: bool, threshold: int = BATTERY_LOW_PERCENT
+) -> bool:
     return capacity is not None and discharging and capacity < threshold
 
 
@@ -402,9 +409,7 @@ def compute_queue_positions(session: Session) -> dict[int, int]:
     rows = (
         session.query(DownloadJob.id)
         .filter(
-            DownloadJob.status.in_(
-                [DownloadJobStatus.QUEUED, DownloadJobStatus.PAUSED]
-            )
+            DownloadJob.status.in_([DownloadJobStatus.QUEUED, DownloadJobStatus.PAUSED])
         )
         .order_by(*SCHEDULER_ORDER)
         .all()
@@ -455,15 +460,22 @@ class DownloadLimits:
             raw_paused = data.get("queue_paused", defaults.queue_paused)
             candidate = cls(
                 max_overall_download_limit_kbps=int(
-                    data.get("max_overall_download_limit_kbps", defaults.max_overall_download_limit_kbps)
+                    data.get(
+                        "max_overall_download_limit_kbps",
+                        defaults.max_overall_download_limit_kbps,
+                    )
                 ),
                 max_concurrent_downloads=int(
-                    data.get("max_concurrent_downloads", defaults.max_concurrent_downloads)
+                    data.get(
+                        "max_concurrent_downloads", defaults.max_concurrent_downloads
+                    )
                 ),
                 connections_per_file=int(
                     data.get("connections_per_file", defaults.connections_per_file)
                 ),
-                queue_paused=raw_paused if isinstance(raw_paused, bool) else defaults.queue_paused,
+                queue_paused=raw_paused
+                if isinstance(raw_paused, bool)
+                else defaults.queue_paused,
             )
             candidate.validate()
             return candidate
@@ -490,7 +502,9 @@ class DownloadWorker:
         notify_timeout: float | None = None,
     ):
         self.settings = settings
-        self.client = client if client is not None else Aria2Client(settings.aria2c_path)
+        self.client = (
+            client if client is not None else Aria2Client(settings.aria2c_path)
+        )
         self._session_factory = session_factory or (lambda: open_session(settings))
         self._battery_reader = battery_reader or read_battery
         self._disk_usage_fn = disk_usage_fn
@@ -529,7 +543,9 @@ class DownloadWorker:
     # ------------------------------------------------------------- guardrail
 
     @staticmethod
-    def assert_fits(size: int | None, library_path, *, disk_usage_fn=shutil.disk_usage) -> int:
+    def assert_fits(
+        size: int | None, library_path, *, disk_usage_fn=shutil.disk_usage
+    ) -> int:
         """Return free bytes; raise InsufficientSpaceError when size > free."""
         free = free_bytes_for(library_path, disk_usage_fn)
         if size is not None and size > free:
@@ -590,7 +606,9 @@ class DownloadWorker:
     ) -> DownloadLimits:
         updated = replace(self._limits)
         if max_overall_download_limit_kbps is not None:
-            updated.max_overall_download_limit_kbps = int(max_overall_download_limit_kbps)
+            updated.max_overall_download_limit_kbps = int(
+                max_overall_download_limit_kbps
+            )
         if max_concurrent_downloads is not None:
             updated.max_concurrent_downloads = int(max_concurrent_downloads)
         if connections_per_file is not None:
@@ -650,9 +668,7 @@ class DownloadWorker:
             except Exception:  # noqa: BLE001 - duplicate entries are harmless
                 pass
         skip_active = {
-            job_id
-            for job_id, task in self._poll_tasks.items()
-            if not task.done()
+            job_id for job_id, task in self._poll_tasks.items() if not task.done()
         }
         session = None
         try:
@@ -757,7 +773,9 @@ class DownloadWorker:
             )
             positions = compute_queue_positions(session)
             return [
-                download_job_to_out(j, queue_position=positions.get(j.id)).model_dump(mode="json")
+                download_job_to_out(j, queue_position=positions.get(j.id)).model_dump(
+                    mode="json"
+                )
                 for j in jobs
             ]
         finally:
@@ -795,10 +813,7 @@ class DownloadWorker:
     @staticmethod
     def _projection(snap) -> str:
         return json.dumps(
-            [
-                {field: job.get(field) for field in _SNAPSHOT_FIELDS}
-                for job in snap
-            ],
+            [{field: job.get(field) for field in _SNAPSHOT_FIELDS} for job in snap],
             sort_keys=True,
             default=str,
         )
@@ -890,7 +905,9 @@ class DownloadWorker:
             session = self._open()
             try:
                 rows = (
-                    session.query(DownloadJob.id, DownloadJob.status, DownloadJob.retry_at)
+                    session.query(
+                        DownloadJob.id, DownloadJob.status, DownloadJob.retry_at
+                    )
                     .filter(
                         DownloadJob.status == DownloadJobStatus.QUEUED,
                         retry_condition,
@@ -1002,7 +1019,9 @@ class DownloadWorker:
             if job is None:
                 raise JobNotFound(f"Download job {job_id} not found")
             if _status_value(job.status) in ("complete", "error"):
-                raise InvalidJobState(f"cannot pause a job in status {_status_value(job.status)}")
+                raise InvalidJobState(
+                    f"cannot pause a job in status {_status_value(job.status)}"
+                )
             gid = job.aria2_gid
         finally:
             session.close()
@@ -1097,7 +1116,9 @@ class DownloadWorker:
             except Exception:  # noqa: BLE001 - fall through to queued/addUri
                 logger.warning(
                     "unpause of gid %s failed for job %s; falling back to fresh start",
-                    gid, job_id, exc_info=True,
+                    gid,
+                    job_id,
+                    exc_info=True,
                 )
             else:
                 await self.start()  # ensure scheduler primitives/task exist
@@ -1110,7 +1131,10 @@ class DownloadWorker:
                         job.error = None
                         if episode_id:
                             episode = session.get(Episode, episode_id)
-                            if episode is not None and _status_value(episode.status) != "downloaded":
+                            if (
+                                episode is not None
+                                and _status_value(episode.status) != "downloaded"
+                            ):
                                 episode.status = EpisodeStatus.DOWNLOADING
                         session.commit()
                 finally:
@@ -1119,7 +1143,9 @@ class DownloadWorker:
                 if _status_value(out.status) == "active":
                     self._active.add(job_id)
                     if job_id not in self._poll_tasks:
-                        self._poll_tasks[job_id] = asyncio.create_task(self._poll_job(job_id))
+                        self._poll_tasks[job_id] = asyncio.create_task(
+                            self._poll_job(job_id)
+                        )
                     self.broadcast()
                     return out
                 # Cancelled/paused again while unpausing: leave DB state as-is.
@@ -1168,7 +1194,10 @@ class DownloadWorker:
                 job.download_speed_bps = 0
                 if episode_id:
                     episode = session.get(Episode, episode_id)
-                    if episode is not None and _status_value(episode.status) in ("queued", "downloading"):
+                    if episode is not None and _status_value(episode.status) in (
+                        "queued",
+                        "downloading",
+                    ):
                         episode.status = EpisodeStatus.AVAILABLE
                 session.commit()
         finally:
@@ -1210,7 +1239,9 @@ class DownloadWorker:
                     await pause_all()
                     rpc_done = True
                 except Exception:  # noqa: BLE001 - per-job fallback below
-                    logger.debug("aria2 pauseAll failed; pausing per-job", exc_info=True)
+                    logger.debug(
+                        "aria2 pauseAll failed; pausing per-job", exc_info=True
+                    )
             if not rpc_done:
                 for _job_id, gid in active:
                     if not gid:
@@ -1218,7 +1249,9 @@ class DownloadWorker:
                     try:
                         await self.client.pause(gid)
                     except Exception:  # noqa: BLE001 - DB state below is authoritative
-                        logger.debug("aria2 pause failed for job %s", _job_id, exc_info=True)
+                        logger.debug(
+                            "aria2 pause failed for job %s", _job_id, exc_info=True
+                        )
         paused = 0
         session = self._open()
         try:
@@ -1322,7 +1355,9 @@ class DownloadWorker:
                 raise JobNotFound(f"Download job {job_id} not found")
             status = _status_value(job.status)
             if status not in ("error", "paused"):
-                raise InvalidJobState(f"cannot retry a job in status {status}; use retry after error/cancel")
+                raise InvalidJobState(
+                    f"cannot retry a job in status {status}; use retry after error/cancel"
+                )
             gid = job.aria2_gid
             episode_id = job.episode_id
         finally:
@@ -1331,7 +1366,9 @@ class DownloadWorker:
             try:
                 await self.client.remove(gid)
             except Exception:  # noqa: BLE001 - gid is cleared regardless
-                logger.debug("aria2 remove of old gid failed for job %s", job_id, exc_info=True)
+                logger.debug(
+                    "aria2 remove of old gid failed for job %s", job_id, exc_info=True
+                )
         session = self._open()
         try:
             job = session.get(DownloadJob, job_id)
@@ -1428,16 +1465,23 @@ class DownloadWorker:
                 try:
                     started = await self._try_start(job_id)
                 except Exception as exc:  # noqa: BLE001 - one bad job must not kill the scheduler
-                    if asyncio.current_task() is not None and asyncio.current_task().cancelling():
+                    if (
+                        asyncio.current_task() is not None
+                        and asyncio.current_task().cancelling()
+                    ):
                         raise
                     logger.warning("failed to start job %s", job_id, exc_info=True)
                     try:
                         self._fail_job(job_id, _start_failure_message(exc), exc=exc)
                     except Exception:  # noqa: BLE001
-                        logger.warning("failed to mark job %s error", job_id, exc_info=True)
+                        logger.warning(
+                            "failed to mark job %s error", job_id, exc_info=True
+                        )
                     started = False
                 if started:
-                    self._poll_tasks[job_id] = asyncio.create_task(self._poll_job(job_id))
+                    self._poll_tasks[job_id] = asyncio.create_task(
+                        self._poll_job(job_id)
+                    )
             if self._stopping:
                 break
             await self._maybe_stop_when_idle()  # e.g. guardrail-only drains
@@ -1458,7 +1502,14 @@ class DownloadWorker:
             except Exception:  # noqa: BLE001
                 logger.warning("failed to stop aria2 when idle", exc_info=True)
 
-    def _apply_failure(self, session: Session, job: DownloadJob, message: str, error_code=None, exc=None) -> None:
+    def _apply_failure(
+        self,
+        session: Session,
+        job: DownloadJob,
+        message: str,
+        error_code=None,
+        exc=None,
+    ) -> None:
         """Terminal-failure bookkeeping shared by the poll/status and
         start-failure paths: transient failures (see
         :func:`is_retryable_error`) with attempts left are rescheduled
@@ -1603,7 +1654,9 @@ class DownloadWorker:
                 except Exception:  # noqa: BLE001 - fall through to addUri
                     logger.warning(
                         "unpause of gid %s failed for job %s; starting fresh download",
-                        existing_gid, job_id, exc_info=True,
+                        existing_gid,
+                        job_id,
+                        exc_info=True,
                     )
             if gid is None:
                 gid = await self.client.add_uri(
@@ -1611,7 +1664,9 @@ class DownloadWorker:
                     dest.parent,
                     dest.name,
                     extra_options={
-                        "max-connection-per-server": str(self._limits.connections_per_file)
+                        "max-connection-per-server": str(
+                            self._limits.connections_per_file
+                        )
                     },
                 )
         except Exception as exc:  # noqa: BLE001
@@ -1683,20 +1738,22 @@ class DownloadWorker:
                     failures += 1
                     logger.warning(
                         "poll failed for job %s (attempt %s/%s): %s",
-                        job_id, failures, _POLL_FAILURE_LIMIT, exc,
+                        job_id,
+                        failures,
+                        _POLL_FAILURE_LIMIT,
+                        exc,
                         exc_info=True,
                     )
                     if failures >= _POLL_FAILURE_LIMIT:
                         try:
-                            self._fail_job(
-                                job_id, f"download polling failed: {exc}"
-                            )
+                            self._fail_job(job_id, f"download polling failed: {exc}")
                         except Exception:  # noqa: BLE001 - DB may be the
                             # very thing failing; keep polling so a
                             # recovered DB can still fail/complete it.
                             logger.warning(
                                 "failed to mark job %s error after poll failures",
-                                job_id, exc_info=True,
+                                job_id,
+                                exc_info=True,
                             )
                             failures = 0
                             continue
@@ -1745,7 +1802,8 @@ class DownloadWorker:
                     # the job; the transient aria2 errorCode (when the
                     # client fetched one) informs this one classification.
                     self._apply_failure(
-                        session, job,
+                        session,
+                        job,
                         st.get("error") or "download failed",
                         st.get("error_code"),
                     )
@@ -1806,10 +1864,13 @@ class DownloadWorker:
                         hook_title = hook_session.get(Title, completed_title_id)
                         new_job_id = (
                             maybe_enqueue_next_episode(
-                                hook_session, hook_title,
-                                worker=self, settings=self.settings,
+                                hook_session,
+                                hook_title,
+                                worker=self,
+                                settings=self.settings,
                             )
-                            if hook_title is not None else None
+                            if hook_title is not None
+                            else None
                         )
                     finally:
                         hook_session.close()
@@ -1818,7 +1879,8 @@ class DownloadWorker:
                 except Exception:  # noqa: BLE001 - hook failures are logged only
                     logger.warning(
                         "auto-next enqueue after completion failed for title %s",
-                        completed_title_id, exc_info=True,
+                        completed_title_id,
+                        exc_info=True,
                     )
             if completed_notify is not None:
                 # Fires exactly once per job: this branch is reachable only

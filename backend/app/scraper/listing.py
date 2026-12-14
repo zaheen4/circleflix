@@ -23,9 +23,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 # on add-by-URL, and keeping bs4 out of the import graph keeps the idle
 # server ~2 MB lighter (measured).
 
-_SIZE_RE = re.compile(
-    r"^\s*(\d+(?:\.\d+)?)\s*([KMGTPE]B?)?\s*$", re.IGNORECASE
-)
+_SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([KMGTPE]B?)?\s*$", re.IGNORECASE)
 _SIZE_MULTIPLIERS = {
     "K": 1024,
     "M": 1024**2,

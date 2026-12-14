@@ -3,6 +3,7 @@ def test_health_and_defaults(client):
     assert r.status_code == 200
     assert r.json() == {"status": "ok", "port": 18765}
     from app.config import Settings
+
     assert Settings().port == 18765
     assert str(Settings().library_path).endswith("Videos/CircleLibrary")
 
@@ -139,22 +140,28 @@ def _mr_robot_folders(*, sizes=True, extra_unmatched=False, extra_720p=False):
             name = "mr.robot.s01e01.720p.webrip.x264.mkv"
             entries.append(
                 DirEntry(
-                    name=name, url=base_url + name,
-                    size_bytes=800_000_000, is_dir=False,
+                    name=name,
+                    url=base_url + name,
+                    size_bytes=800_000_000,
+                    is_dir=False,
                 )
             )
         if extra_unmatched and season == 2:
             name = "mr.robot.s02.trailer.1080p.mkv"
             entries.append(
                 DirEntry(
-                    name=name, url=base_url + name,
-                    size_bytes=123_000_000 if sizes else None, is_dir=False,
+                    name=name,
+                    url=base_url + name,
+                    size_bytes=123_000_000 if sizes else None,
+                    is_dir=False,
                 )
             )
         folders.append(
             SourceFolder(
-                base_url=base_url, host="ftp6.circleftp.net",
-                kind_guess="tv", entries=entries,
+                base_url=base_url,
+                host="ftp6.circleftp.net",
+                kind_guess="tv",
+                entries=entries,
             )
         )
     return folders
@@ -165,9 +172,17 @@ def _movie_folders():
     name = "Some.Movie.2020.1080p.WEB-DL.x264.mkv"
     return [
         SourceFolder(
-            base_url=base_url, host="ftp5.circleftp.net", kind_guess="movie",
-            entries=[DirEntry(name=name, url=base_url + name,
-                              size_bytes=2_500_000_000, is_dir=False)],
+            base_url=base_url,
+            host="ftp5.circleftp.net",
+            kind_guess="movie",
+            entries=[
+                DirEntry(
+                    name=name,
+                    url=base_url + name,
+                    size_bytes=2_500_000_000,
+                    is_dir=False,
+                )
+            ],
         )
     ]
 
@@ -235,9 +250,7 @@ def test_resolve_preview_mr_robot_counts_totals_and_qualities(client, monkeypatc
     assert body["episode_count"] == 45
     assert [f["season_number"] for f in body["folders"]] == [1, 2, 3, 4]
     assert [len(f["episodes"]) for f in body["folders"]] == [10, 12, 10, 13]
-    expected_total = sum(
-        e.size_bytes for f in _mr_robot_folders() for e in f.entries
-    )
+    expected_total = sum(e.size_bytes for f in _mr_robot_folders() for e in f.entries)
     assert body["total_bytes"] == expected_total
     assert body["qualities"] == [
         {"quality": "1080p", "episode_count": 45, "total_bytes": expected_total}
@@ -352,11 +365,14 @@ def test_add_duplicate_external_id_returns_existing_200(client, monkeypatch):
 
 def test_add_with_tvmaze_candidate_enriches_episodes(client, monkeypatch):
     _patch_resolve(monkeypatch)
-    _patch_tvmaze_episodes(monkeypatch, [
-        EpisodeMeta(1, 1, "eps1.0_hellofriend.mov", "2015-06-24"),
-        EpisodeMeta(1, 2, "eps1.1_ones-and-zeroes.mpeg", "2015-07-01"),
-        EpisodeMeta(4, 13, "eps4.9_hello.flac", "2019-12-22"),
-    ])
+    _patch_tvmaze_episodes(
+        monkeypatch,
+        [
+            EpisodeMeta(1, 1, "eps1.0_hellofriend.mov", "2015-06-24"),
+            EpisodeMeta(1, 2, "eps1.1_ones-and-zeroes.mpeg", "2015-07-01"),
+            EpisodeMeta(4, 13, "eps4.9_hello.flac", "2019-12-22"),
+        ],
+    )
     r = _add_mr_robot(client, metadata_candidate=_tvmaze_candidate())
     assert r.status_code == 201, r.text
     body = r.json()
@@ -413,8 +429,10 @@ def test_add_movie_single_file(client, monkeypatch):
     _patch_resolve(monkeypatch, _movie_folders)
     r = client.post(
         "/api/titles",
-        json={"source_url": "http://ftp5.circleftp.net/FILE/English%20Movies/",
-              "quality": "1080p"},
+        json={
+            "source_url": "http://ftp5.circleftp.net/FILE/English%20Movies/",
+            "quality": "1080p",
+        },
     )
     assert r.status_code == 201, r.text
     body = r.json()
@@ -436,8 +454,11 @@ def test_candidate_validation_rejects_evil_external_source(client, monkeypatch):
     assert r.status_code == 422, r.text
     r = client.post(
         "/api/titles",
-        json={"source_url": MR_ROBOT_SOURCE_URL, "quality": "1080p",
-              "metadata_candidate": evil},
+        json={
+            "source_url": MR_ROBOT_SOURCE_URL,
+            "quality": "1080p",
+            "metadata_candidate": evil,
+        },
     )
     assert r.status_code == 422, r.text
     assert client.get("/api/titles").json() == []  # nothing created
@@ -456,11 +477,24 @@ def test_candidates_passes_kind_explicitly_and_roundtrips_backdrop(client, monke
     async def fake_find(name, year=None, kind="tv", **kwargs):
         seen.update(name=name, year=year, kind=kind, kwargs=kwargs)
         return [
-            MetadataCandidate("tvmaze", 1871, "Mr. Robot", 2015,
-                              "https://img/poster.jpg", "Elliot story.", None),
-            MetadataCandidate("tmdb", 76331, "Mr. Robot", 2015,
-                              "https://img/p2.jpg", "Overview.",
-                              "https://img/backdrop.jpg"),
+            MetadataCandidate(
+                "tvmaze",
+                1871,
+                "Mr. Robot",
+                2015,
+                "https://img/poster.jpg",
+                "Elliot story.",
+                None,
+            ),
+            MetadataCandidate(
+                "tmdb",
+                76331,
+                "Mr. Robot",
+                2015,
+                "https://img/p2.jpg",
+                "Overview.",
+                "https://img/backdrop.jpg",
+            ),
         ]
 
     monkeypatch.setattr("app.api.library.find_candidates", fake_find)
@@ -479,8 +513,10 @@ def test_candidates_movie_kind_is_explicit(client, monkeypatch):
     _patch_resolve(monkeypatch, _movie_folders)
     added = client.post(
         "/api/titles",
-        json={"source_url": "http://ftp5.circleftp.net/FILE/English%20Movies/",
-              "quality": "1080p"},
+        json={
+            "source_url": "http://ftp5.circleftp.net/FILE/English%20Movies/",
+            "quality": "1080p",
+        },
     )
     assert added.status_code == 201, added.text
     seen = {}
@@ -511,11 +547,16 @@ def test_candidates_unavailable_maps_to_503(client, monkeypatch):
 def test_match_applies_metadata_and_enriches(client, monkeypatch):
     _patch_resolve(monkeypatch)
     title_id = _add_mr_robot(client).json()["id"]
-    assert _episode(client.get(f"/api/titles/{title_id}").json(), 1, 1)["name"] \
+    assert (
+        _episode(client.get(f"/api/titles/{title_id}").json(), 1, 1)["name"]
         == "mr.robot.s01e01.1080p.bluray.x264-rovers"
-    _patch_tvmaze_episodes(monkeypatch, [
-        EpisodeMeta(1, 1, "eps1.0_hellofriend.mov", "2015-06-24"),
-    ])
+    )
+    _patch_tvmaze_episodes(
+        monkeypatch,
+        [
+            EpisodeMeta(1, 1, "eps1.0_hellofriend.mov", "2015-06-24"),
+        ],
+    )
     r = client.post(
         f"/api/titles/{title_id}/match",
         json={"candidate": _tvmaze_candidate()},
@@ -528,8 +569,12 @@ def test_match_applies_metadata_and_enriches(client, monkeypatch):
     e11 = _episode(body, 1, 1)
     assert e11["name"] == "eps1.0_hellofriend.mov"
     assert e11["airdate"] == "2015-06-24"
-    assert client.post("/api/titles/9999/match",
-                       json={"candidate": _tvmaze_candidate()}).status_code == 404
+    assert (
+        client.post(
+            "/api/titles/9999/match", json={"candidate": _tvmaze_candidate()}
+        ).status_code
+        == 404
+    )
 
 
 # ---------------------------------------------------------------- watch state
@@ -541,8 +586,7 @@ def test_watched_toggle_and_progress(client, monkeypatch):
     detail = client.get(f"/api/titles/{title_id}").json()
     ep_id = _episode(detail, 1, 1)["id"]
 
-    r = client.post(f"/api/episodes/{ep_id}/progress",
-                    json={"progress_seconds": 1200})
+    r = client.post(f"/api/episodes/{ep_id}/progress", json={"progress_seconds": 1200})
     assert r.status_code == 200, r.text
     assert r.json()["progress_seconds"] == 1200
     assert r.json()["status"] == "available"
@@ -563,12 +607,22 @@ def test_watched_toggle_and_progress(client, monkeypatch):
     assert r.json()["watched_at"] is None
     assert r.json()["progress_seconds"] == 1200
 
-    assert client.post("/api/episodes/9999/watched",
-                       json={"watched": True}).status_code == 404
-    assert client.post("/api/episodes/9999/progress",
-                       json={"progress_seconds": 5}).status_code == 404
-    assert client.post(f"/api/episodes/{ep_id}/progress",
-                       json={"progress_seconds": -1}).status_code == 422
+    assert (
+        client.post("/api/episodes/9999/watched", json={"watched": True}).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            "/api/episodes/9999/progress", json={"progress_seconds": 5}
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            f"/api/episodes/{ep_id}/progress", json={"progress_seconds": -1}
+        ).status_code
+        == 422
+    )
 
 
 def test_home_continue_watching_and_recently_added(client, monkeypatch):
@@ -605,17 +659,23 @@ def test_patch_episode_manual_remap(client, monkeypatch):
     bad = [e for e in detail["episodes"] if e["status"] == "unmatched"][0]
     assert bad["status"] == "unmatched" and bad["number"] is None
 
-    r = client.patch(f"/api/episodes/{bad['id']}",
-                     json={"season_number": 2, "number": 99})
+    r = client.patch(
+        f"/api/episodes/{bad['id']}", json={"season_number": 2, "number": 99}
+    )
     assert r.status_code == 200, r.text
     assert r.json()["season_number"] == 2
     assert r.json()["number"] == 99
     assert r.json()["status"] == "available"
-    assert client.patch("/api/episodes/9999",
-                        json={"season_number": 1, "number": 1}).status_code == 404
+    assert (
+        client.patch(
+            "/api/episodes/9999", json={"season_number": 1, "number": 1}
+        ).status_code
+        == 404
+    )
     # Remapping into a season with no row yet creates the Season row.
-    r = client.patch(f"/api/episodes/{bad['id']}",
-                     json={"season_number": 9, "number": 1})
+    r = client.patch(
+        f"/api/episodes/{bad['id']}", json={"season_number": 9, "number": 1}
+    )
     assert r.status_code == 200, r.text
     detail = client.get(f"/api/titles/{title_id}").json()
     assert [s["number"] for s in detail["seasons"]] == [1, 2, 3, 4, 9]
@@ -629,7 +689,11 @@ def test_collection_root_preview_lists_subfolders_and_add_422(client, monkeypatc
                 host="ftp6.circleftp.net",
                 kind_guess="tv",
                 entries=[
-                    DirEntry(name=f"Mr.Robot.S0{n}.1080p.BluRay/", url=MR_ROBOT_SOURCE_URL + f"Mr.Robot.S0{n}/", is_dir=True)
+                    DirEntry(
+                        name=f"Mr.Robot.S0{n}.1080p.BluRay/",
+                        url=MR_ROBOT_SOURCE_URL + f"Mr.Robot.S0{n}/",
+                        is_dir=True,
+                    )
                     for n in (1, 2, 3, 4)
                 ],
             )
@@ -657,11 +721,17 @@ def test_match_tmdb_candidate_skips_tvmaze_enrichment(client, monkeypatch):
     monkeypatch.setattr("app.api.library.tvmaze_episodes", explode)
     r = client.post(
         f"/api/titles/{title_id}/match",
-        json={"candidate": {
-            "external_source": "tmdb", "external_id": 76331,
-            "name": "Mr. Robot", "year": 2015, "poster_url": None,
-            "overview": "TMDB overview.", "backdrop_url": None,
-        }},
+        json={
+            "candidate": {
+                "external_source": "tmdb",
+                "external_id": 76331,
+                "name": "Mr. Robot",
+                "year": 2015,
+                "poster_url": None,
+                "overview": "TMDB overview.",
+                "backdrop_url": None,
+            }
+        },
     )
     assert r.status_code == 200, r.text
     assert r.json()["tmdb_id"] == 76331
@@ -711,10 +781,7 @@ def test_add_quality_omitted_dedupes_keeping_largest_and_filter_first(
     With quality="720p" the filter applies first and only the 720p row
     is imported.
     """
-    base_url = (
-        MR_ROBOT_SOURCE_URL
-        + "Mr.Robot.S01.1080p.BluRay.x264-ROVERS%5brartv%5d/"
-    )
+    base_url = MR_ROBOT_SOURCE_URL + "Mr.Robot.S01.1080p.BluRay.x264-ROVERS%5brartv%5d/"
 
     def entry(name, size):
         return DirEntry(name=name, url=base_url + name, size_bytes=size, is_dir=False)
@@ -722,10 +789,14 @@ def test_add_quality_omitted_dedupes_keeping_largest_and_filter_first(
     def factory():
         return [
             SourceFolder(
-                base_url=base_url, host="ftp6.circleftp.net", kind_guess="tv",
+                base_url=base_url,
+                host="ftp6.circleftp.net",
+                kind_guess="tv",
                 entries=[
                     entry("mr.robot.s01e01.720p.webrip.x264.mkv", 800_000_000),
-                    entry("mr.robot.s01e01.1080p.bluray.x264-rovers.mkv", 1_510_000_000),
+                    entry(
+                        "mr.robot.s01e01.1080p.bluray.x264-rovers.mkv", 1_510_000_000
+                    ),
                     entry("mr.robot.s01e01.1080p.bluray.x264-alt.mkv", 1_510_000_000),
                     entry("mr.robot.s01e02.1080p.bluray.x264-rovers.mkv", None),
                     entry("mr.robot.s01e02.1080p.bluray.x264-alt.mkv", 1_520_000_000),
@@ -741,8 +812,7 @@ def test_add_quality_omitted_dedupes_keeping_largest_and_filter_first(
     body = r.json()
     assert len(body["episodes"]) == 2
     e01_rows = [
-        e for e in body["episodes"]
-        if e["season_number"] == 1 and e["number"] == 1
+        e for e in body["episodes"] if e["season_number"] == 1 and e["number"] == 1
     ]
     assert len(e01_rows) == 1
     # Largest wins over the earlier-encountered 720p; tie at 1.51G keeps
@@ -751,8 +821,7 @@ def test_add_quality_omitted_dedupes_keeping_largest_and_filter_first(
     assert e01_rows[0]["filename"] == "mr.robot.s01e01.1080p.bluray.x264-rovers.mkv"
     assert e01_rows[0]["size_bytes"] == 1_510_000_000
     e02_rows = [
-        e for e in body["episodes"]
-        if e["season_number"] == 1 and e["number"] == 2
+        e for e in body["episodes"] if e["season_number"] == 1 and e["number"] == 2
     ]
     assert len(e02_rows) == 1
     # None size is smallest: the sized …-alt file beats the earlier None.
@@ -785,14 +854,18 @@ def test_add_two_quality_season_folders_dedupes_and_filters(client, monkeypatch)
     def factory():
         return [
             SourceFolder(
-                base_url=low_url, host="ftp6.circleftp.net", kind_guess="tv",
+                base_url=low_url,
+                host="ftp6.circleftp.net",
+                kind_guess="tv",
                 entries=[
                     entry(low_url, "mr.robot.s01e01.720p.webrip.mkv", 800_000_000),
                     entry(low_url, "mr.robot.s01e02.720p.webrip.mkv", 810_000_000),
                 ],
             ),
             SourceFolder(
-                base_url=high_url, host="ftp6.circleftp.net", kind_guess="tv",
+                base_url=high_url,
+                host="ftp6.circleftp.net",
+                kind_guess="tv",
                 entries=[
                     entry(high_url, "mr.robot.s01e01.1080p.bluray.mkv", 1_510_000_000),
                     entry(high_url, "mr.robot.s01e02.1080p.bluray.mkv", 1_520_000_000),
@@ -856,17 +929,14 @@ def test_watched_toggle_preserves_downloaded_status(client, monkeypatch):
     assert r.json()["watched_at"] is None
 
 
-def test_watched_toggle_preserves_available_status_and_progress(
-    client, monkeypatch
-):
+def test_watched_toggle_preserves_available_status_and_progress(client, monkeypatch):
     _patch_resolve(monkeypatch)
     title_id = _add_mr_robot(client).json()["id"]
     detail = client.get(f"/api/titles/{title_id}").json()
     ep_id = _episode(detail, 1, 1)["id"]
     assert _episode(detail, 1, 1)["status"] == "available"
 
-    client.post(f"/api/episodes/{ep_id}/progress",
-                json={"progress_seconds": 1200})
+    client.post(f"/api/episodes/{ep_id}/progress", json={"progress_seconds": 1200})
     r = client.post(f"/api/episodes/{ep_id}/watched", json={"watched": True})
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "available"

@@ -90,7 +90,9 @@ def find_next_episode(session: Session, title) -> Episode | None:
     return None
 
 
-def maybe_enqueue_next_episode(session: Session, title, worker=None, settings=None) -> int | None:
+def maybe_enqueue_next_episode(
+    session: Session, title, worker=None, settings=None
+) -> int | None:
     """Synchronous core: when ``title.auto_download_next`` is on and a
     next episode needs downloading, create its job through the shared
     creation path, commit ``session``, and return the new job id.
@@ -132,7 +134,8 @@ def maybe_enqueue_next_episode(session: Session, title, worker=None, settings=No
         except InsufficientSpaceError:
             logger.info(
                 "auto-next skipped for title %s episode %s: insufficient space",
-                title.id, episode.id,
+                title.id,
+                episode.id,
             )
             return None
     if settings is not None and getattr(settings, "library_path", None):
@@ -146,15 +149,21 @@ def maybe_enqueue_next_episode(session: Session, title, worker=None, settings=No
     session.refresh(job)
     logger.info(
         "auto-next enqueued job %s for episode %s (title %s)",
-        job.id, episode.id, title.id,
+        job.id,
+        episode.id,
+        title.id,
     )
     return job.id
 
 
-async def maybe_enqueue_next_episode_async(session: Session, title, worker=None, settings=None) -> int | None:
+async def maybe_enqueue_next_episode_async(
+    session: Session, title, worker=None, settings=None
+) -> int | None:
     """Async wrapper for request handlers: create the auto-next job and
     hand it to the worker scheduler (which broadcasts the SSE snapshot)."""
-    job_id = maybe_enqueue_next_episode(session, title, worker=worker, settings=settings)
+    job_id = maybe_enqueue_next_episode(
+        session, title, worker=worker, settings=settings
+    )
     if job_id is not None and worker is not None:
         await worker.enqueue([job_id])
     return job_id

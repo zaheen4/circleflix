@@ -80,9 +80,7 @@ def test_scan_outside_home_400_and_missing_folder(client, home):
     assert r.status_code == 400, r.text
     assert "home" in r.json()["detail"].lower()
 
-    r = client.post(
-        "/api/import/scan", json={"path": "~/Downloads/DoesNotExist"}
-    )
+    r = client.post("/api/import/scan", json={"path": "~/Downloads/DoesNotExist"})
     assert r.status_code == 400, r.text
     assert "not found" in r.json()["detail"].lower()
 
@@ -128,7 +126,11 @@ def test_commit_dest_exists_is_per_item_error(client, home, tmp_path):
     src2 = _write(home / "Downloads" / "Videos" / "Other.S01E01.1080p.mkv")
     dest = (
         tmp_path
-        / "library" / "TV" / "Show (2020)" / "Season 01" / "Show.S01E02.1080p.mkv"
+        / "library"
+        / "TV"
+        / "Show (2020)"
+        / "Season 01"
+        / "Show.S01E02.1080p.mkv"
     )
     _write(dest, b"taken")
 
@@ -168,7 +170,9 @@ def test_commit_new_movie_creates_title(client, home, tmp_path):
     dest = Path(result["dest_path"])
     assert dest == (
         tmp_path
-        / "library" / "Movies" / "Some Movie (2020)"
+        / "library"
+        / "Movies"
+        / "Some Movie (2020)"
         / "Some.Movie.2020.1080p.mkv"
     )
     assert dest.is_file()
@@ -197,9 +201,7 @@ def test_commit_exactly_one_target_validated(client, home):
         },
     )
     assert r.status_code == 422, r.text
-    r = client.post(
-        "/api/import/commit", json={"items": [{"src_path": str(src)}]}
-    )
+    r = client.post("/api/import/commit", json={"items": [{"src_path": str(src)}]})
     assert r.status_code == 422, r.text
     assert src.exists()
 

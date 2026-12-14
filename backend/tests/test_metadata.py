@@ -162,7 +162,10 @@ def test_tvmaze_search_parses_candidates():
     assert first.name == "Mr. Robot"
     assert first.year == 2015
     assert first.poster_url == TVMAZE_SEARCH_PAYLOAD[0]["show"]["image"]["medium"]
-    assert first.overview == "A contemporary and culturally trending technological thriller."
+    assert (
+        first.overview
+        == "A contemporary and culturally trending technological thriller."
+    )
     assert first.backdrop_url is None
     # Second result has no image / premiered year still parsed.
     assert candidates[1].poster_url is None
@@ -318,9 +321,7 @@ def test_tmdb_search_movie_uses_title_and_release_date():
 
     async def run():
         async with _client(handler) as client:
-            return await tmdb_search(
-                "Some Movie", "movie", client=client, api_key="k"
-            )
+            return await tmdb_search("Some Movie", "movie", client=client, api_key="k")
 
     candidates = asyncio.run(run())
     assert candidates[0].name == "Some Movie"

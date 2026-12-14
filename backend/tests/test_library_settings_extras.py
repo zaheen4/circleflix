@@ -143,9 +143,7 @@ def _patch_picker(monkeypatch, *, platform, fake_run, which_map=None):
         monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.setattr("app.api.settings.subprocess.run", fake_run)
     mapping = which_map or {}
-    monkeypatch.setattr(
-        "app.api.settings.shutil.which", lambda name: mapping.get(name)
-    )
+    monkeypatch.setattr("app.api.settings.shutil.which", lambda name: mapping.get(name))
 
 
 def test_picker_windows_ok_and_argv_shape(tmp_path, monkeypatch):
@@ -228,9 +226,7 @@ def test_picker_unavailable_linux_and_darwin_501(tmp_path, monkeypatch):
         assert fake.calls == []
 
 
-def test_picker_headless_linux_fails_fast_without_spawning(
-    tmp_path, monkeypatch
-):
+def test_picker_headless_linux_fails_fast_without_spawning(tmp_path, monkeypatch):
     fake = _fake_run({"stdout": "/should/not/run\n"})
     _patch_picker(
         monkeypatch,
@@ -255,9 +251,7 @@ def test_picker_headless_linux_fails_fast_without_spawning(
 
 
 def test_picker_timeout_is_502(tmp_path, monkeypatch):
-    fake = _fake_run(
-        raise_exc=subprocess.TimeoutExpired(cmd="zenity", timeout=180)
-    )
+    fake = _fake_run(raise_exc=subprocess.TimeoutExpired(cmd="zenity", timeout=180))
     _patch_picker(
         monkeypatch,
         platform="linux",
@@ -280,9 +274,7 @@ def test_patch_library_rejects_inside_config_and_state(tmp_path):
             settings.state_dir,
             settings.state_dir / "posters",
         ):
-            r = client.patch(
-                "/api/settings/library", json={"path": str(bad)}
-            )
+            r = client.patch("/api/settings/library", json={"path": str(bad)})
             assert r.status_code == 422, (bad, r.text)
 
 
@@ -302,9 +294,7 @@ def test_patch_library_rejects_path_under_existing_file(tmp_path):
         json_path = settings.config_dir / "settings.json"
         before = json_path.read_bytes() if json_path.exists() else None
 
-        r = client.patch(
-            "/api/settings/library", json={"path": str(a_file / "sub")}
-        )
+        r = client.patch("/api/settings/library", json={"path": str(a_file / "sub")})
         assert r.status_code == 422, r.text
         assert "not a directory" in r.json()["detail"]
         after = json_path.read_bytes() if json_path.exists() else None
@@ -337,9 +327,7 @@ def test_patch_library_nul_path_is_422_not_500(tmp_path):
         json_path = settings.config_dir / "settings.json"
         before = json_path.read_bytes() if json_path.exists() else None
 
-        r = client.patch(
-            "/api/settings/library", json={"path": "bad\u0000path"}
-        )
+        r = client.patch("/api/settings/library", json={"path": "bad\u0000path"})
         assert r.status_code == 422, r.text
         assert "cannot be resolved" in r.json()["detail"]
         after = json_path.read_bytes() if json_path.exists() else None
@@ -476,9 +464,7 @@ def test_title_watched_bulk_toggle_and_keep_next_once(client, monkeypatch):
 
     title_id = _seed_rated_title("Bulk Show", None)
     ep1 = _seed_watched_episode(title_id, 1, season=1)
-    ep2 = _seed_watched_episode(
-        title_id, 2, season=2, status=EpisodeStatus.DOWNLOADED
-    )
+    ep2 = _seed_watched_episode(title_id, 2, season=2, status=EpisodeStatus.DOWNLOADED)
     ep3 = _seed_watched_episode(title_id, 3, season=None)
 
     calls = []
@@ -486,13 +472,9 @@ def test_title_watched_bulk_toggle_and_keep_next_once(client, monkeypatch):
     async def fake_keep_next(request, session, tid):
         calls.append(tid)
 
-    monkeypatch.setattr(
-        library_api, "_maybe_enqueue_next_for_title", fake_keep_next
-    )
+    monkeypatch.setattr(library_api, "_maybe_enqueue_next_for_title", fake_keep_next)
 
-    r = client.post(
-        f"/api/titles/{title_id}/watched", json={"watched": True}
-    )
+    r = client.post(f"/api/titles/{title_id}/watched", json={"watched": True})
     assert r.status_code == 200, r.text
     assert r.json() == {"updated": 3, "watched": True}
     assert calls == [title_id]
@@ -502,9 +484,7 @@ def test_title_watched_bulk_toggle_and_keep_next_once(client, monkeypatch):
     assert all(by_id[e]["watched_at"] is not None for e in (ep1, ep2, ep3))
     assert by_id[ep2]["status"] == "downloaded"  # status untouched
 
-    r = client.post(
-        f"/api/titles/{title_id}/watched", json={"watched": False}
-    )
+    r = client.post(f"/api/titles/{title_id}/watched", json={"watched": False})
     assert r.json() == {"updated": 3, "watched": False}
     assert calls == [title_id]  # hook does not fire on clear
 

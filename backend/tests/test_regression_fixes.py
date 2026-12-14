@@ -24,6 +24,7 @@ from test_downloads import _seed, _seed_job
 
 # --------------------------------------------------------- start failures
 
+
 class _FailingStartClient:
     """Worker client whose add_uri always raises the configured error."""
 
@@ -92,9 +93,7 @@ def _read_job(settings, job_id):
 def test_start_failure_connection_error_retries_with_backoff(tmp_path):
     """Empty-message ConnectError at add_uri: queued + attempts=1 +
     retry_at=now+30s (previously terminal error, attempts=0)."""
-    worker, settings, job_id, clock = _start_harness(
-        tmp_path, httpx.ConnectError("")
-    )
+    worker, settings, job_id, clock = _start_harness(tmp_path, httpx.ConnectError(""))
     try:
         started = asyncio.run(worker._try_start(job_id))
         assert started is False
@@ -121,9 +120,7 @@ def test_start_failure_connection_error_text_retries(tmp_path):
         assert job.status == "queued"
         assert job.attempts == 1
         assert job.retry_at is not None
-        assert job.retry_at.replace(tzinfo=None) > datetime(
-            2026, 12, 12, 12, 0, 0
-        )
+        assert job.retry_at.replace(tzinfo=None) > datetime(2026, 12, 12, 12, 0, 0)
     finally:
         reset_engine()
 
@@ -169,6 +166,7 @@ def test_start_failures_exhaust_after_three_attempts(tmp_path):
 
 # ------------------------------------------------------------- cache cap
 
+
 def test_search_cache_capped_at_256_entries():
     """257 distinct queries leave at most 256 cached entries, evicting
     the oldest by timestamp."""
@@ -179,9 +177,7 @@ def test_search_cache_capped_at_256_entries():
         return httpx.Response(200, json={"posts": []})
 
     async def run():
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(handler)
-        ) as client:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             for i in range(257):
                 await search_posts(f"query-{i}", client=client)
 
@@ -215,9 +211,7 @@ def test_concurrent_same_query_searches_share_one_upstream_fetch():
         )
 
     async def run():
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(handler)
-        ) as client:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await asyncio.gather(
                 *(search_posts("delayed movie", client=client) for _ in range(5))
             )
@@ -238,18 +232,22 @@ def test_concurrent_index_roots_share_one_upstream_fetch():
             200,
             json={
                 "indexLinks": [
-                    {"name": "Movies", "link": "", "children": [
-                        {"name": "Hindi Movies",
-                         "link": "http://ftp.example/Hindi%20Movies/"},
-                    ]},
+                    {
+                        "name": "Movies",
+                        "link": "",
+                        "children": [
+                            {
+                                "name": "Hindi Movies",
+                                "link": "http://ftp.example/Hindi%20Movies/",
+                            },
+                        ],
+                    },
                 ]
             },
         )
 
     async def run():
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(handler)
-        ) as client:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await asyncio.gather(
                 *(fetch_index_roots(client=client) for _ in range(5))
             )
@@ -260,6 +258,7 @@ def test_concurrent_index_roots_share_one_upstream_fetch():
 
 
 # ------------------------------------------------------- streamed posters
+
 
 def _chunked_handler(total_chunks, chunk_size, counter, *, content_type="image/jpeg"):
     async def gen():
@@ -283,9 +282,7 @@ def test_fetch_poster_bytes_streams_and_aborts_early_over_cap():
     handler = _chunked_handler(20, 400_000, counter)
 
     async def run():
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(handler)
-        ) as client:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await fetch_poster_bytes("big.jpg", client=client)
 
     assert asyncio.run(run()) is None
@@ -297,9 +294,7 @@ def test_fetch_poster_bytes_small_stream_returns_bytes():
     handler = _chunked_handler(3, 100, counter)
 
     async def run():
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(handler)
-        ) as client:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await fetch_poster_bytes("ok.jpg", client=client)
 
     assert asyncio.run(run()) == b"x" * 300
@@ -314,12 +309,8 @@ def test_download_image_streams_and_aborts_early_over_cap(tmp_path):
     dest = tmp_path / "posters" / "big.jpg"
 
     async def run():
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(handler)
-        ) as client:
-            return await _download_image(
-                "https://img.example/big.jpg", dest, client
-            )
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await _download_image("https://img.example/big.jpg", dest, client)
 
     assert asyncio.run(run()) is None
     assert 0 < counter["yielded"] < 20
@@ -334,18 +325,15 @@ def test_download_image_small_stream_writes_bytes(tmp_path):
     dest = tmp_path / "posters" / "ok.jpg"
 
     async def run():
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(handler)
-        ) as client:
-            return await _download_image(
-                "https://img.example/ok.jpg", dest, client
-            )
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await _download_image("https://img.example/ok.jpg", dest, client)
 
     assert asyncio.run(run()) == dest
     assert dest.read_bytes() == b"x" * 150
 
 
 # ------------------------------------------------------------- resolver
+
 
 def test_ensure_trailing_slash_strips_query_and_fragment():
     helper = resolver._ensure_trailing_slash
@@ -373,9 +361,7 @@ def test_fetch_index_roots_programming_error_falls_back():
         raise RuntimeError("programming boom")
 
     async def run():
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(handler)
-        ) as client:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await fetch_index_roots(client=client)
 
     assert asyncio.run(run()) == list(INDEX_ROOTS)
@@ -386,15 +372,14 @@ def test_fetch_index_roots_http_error_falls_back():
         raise httpx.ConnectError("offline", request=request)
 
     async def run():
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(handler)
-        ) as client:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await fetch_index_roots(client=client)
 
     assert asyncio.run(run()) == list(INDEX_ROOTS)
 
 
 # ------------------------------------------------- posters_dir single source
+
 
 def test_settings_posters_dir_property():
     settings = Settings()
@@ -403,6 +388,7 @@ def test_settings_posters_dir_property():
 
 
 # ------------------------------------------------------------- year ranking
+
 
 def _show(show_id, premiered):
     return {
@@ -430,9 +416,7 @@ def test_find_candidates_exact_year_ranks_first():
     async def run():
         from app.metadata.matcher import find_candidates
 
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(handler)
-        ) as client:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await find_candidates(
                 "Echo",
                 2024,
@@ -447,6 +431,7 @@ def test_find_candidates_exact_year_ranks_first():
 
 
 # ------------------------------------------------------- TMDB fallback flow
+
 
 def _fallback_handler(*, tmdb_ok=True, tvmaze_mode="raise"):
     def handler(request):
@@ -494,9 +479,7 @@ def test_find_candidates_tvmaze_down_tmdb_results_returned():
             )
 
     candidates = asyncio.run(run())
-    assert [(c.external_source, c.external_id) for c in candidates] == [
-        ("tmdb", 99)
-    ]
+    assert [(c.external_source, c.external_id) for c in candidates] == [("tmdb", 99)]
 
 
 def test_find_candidates_both_down_raises_metadata_unavailable():
@@ -530,9 +513,7 @@ def test_find_candidates_both_empty_returns_empty_list():
         return httpx.Response(200, json={"results": []})
 
     async def run():
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(handler)
-        ) as client:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await find_candidates(
                 "Nothing",
                 2020,
@@ -547,14 +528,13 @@ def test_find_candidates_both_empty_returns_empty_list():
 
 # ------------------------------------------------- poster preserve on failure
 
+
 def test_apply_metadata_preserves_existing_poster_on_redownload_failure(tmp_path):
     from app.db import get_session_factory
     from app.metadata.matcher import MetadataCandidate, apply_metadata
     from app.models import Title, TitleKind
 
-    settings = Settings(
-        db_path=tmp_path / "test.db", library_path=tmp_path / "library"
-    )
+    settings = Settings(db_path=tmp_path / "test.db", library_path=tmp_path / "library")
     init_db(settings)
     session = get_session_factory(settings)()
     try:
@@ -596,15 +576,14 @@ def test_apply_metadata_preserves_existing_poster_on_redownload_failure(tmp_path
         asyncio.run(run())
         assert title.tvmaze_id == 1871
         assert title.poster_relpath == "data/posters/tvmaze-999-old.jpg"
-        assert title.backdrop_relpath == (
-            "data/posters/tvmaze-999-old-backdrop.jpg"
-        )
+        assert title.backdrop_relpath == ("data/posters/tvmaze-999-old-backdrop.jpg")
     finally:
         session.close()
         reset_engine()
 
 
 # ------------------------------------------------------------ 429 handling
+
 
 def test_tvmaze_429_honours_retry_after_header(monkeypatch):
     from app.metadata import tvmaze as tvmaze_module
@@ -630,9 +609,7 @@ def test_tvmaze_429_honours_retry_after_header(monkeypatch):
         )
 
     async def run():
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(handler)
-        ) as client:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await tvmaze_search("later", client=client, retry_delay=0)
 
     candidates = asyncio.run(run())
@@ -644,15 +621,14 @@ def test_tvmaze_429_honours_retry_after_header(monkeypatch):
 
 # ------------------------------------------------------- match collision
 
+
 def _seed_library_title(name, source_url):
     from app.db import get_session_factory
     from app.models import Title, TitleKind
 
     session = get_session_factory()()
     try:
-        title = Title(
-            kind=TitleKind.MOVIE, name=name, year=2020, source_url=source_url
-        )
+        title = Title(kind=TitleKind.MOVIE, name=name, year=2020, source_url=source_url)
         session.add(title)
         session.commit()
         session.refresh(title)
@@ -725,6 +701,7 @@ def test_match_same_title_same_candidate_is_not_a_collision(client, monkeypatch)
 
 # ------------------------------------------------- import token scoping
 
+
 def test_import_suggestions_ignore_full_parent_path_tokens(tmp_path):
     """Tokens come from filename + parent directory NAME only: a title
     matching only the username/home segments of the absolute parent path
@@ -735,9 +712,7 @@ def test_import_suggestions_ignore_full_parent_path_tokens(tmp_path):
     from app.db import get_session_factory
     from app.models import Episode, Title, TitleKind
 
-    settings = Settings(
-        db_path=tmp_path / "test.db", library_path=tmp_path / "library"
-    )
+    settings = Settings(db_path=tmp_path / "test.db", library_path=tmp_path / "library")
     init_db(settings)
     session = get_session_factory(settings)()
     try:
@@ -767,6 +742,7 @@ def test_import_suggestions_ignore_full_parent_path_tokens(tmp_path):
 
 
 # ------------------------------------------------- stripped source_url (add)
+
 
 def test_add_title_resolves_stripped_source_url(client, monkeypatch):
     from app.api import library as library_api

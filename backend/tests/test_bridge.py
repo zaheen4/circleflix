@@ -417,7 +417,9 @@ def test_index_tree_ttl_cache_and_fallback_not_cached(monkeypatch):
 
     fallback, live, live_hits = _run(run_boom_then_live())
     urls = [r.url for g in fallback for r in g.roots]
-    assert "http://ftp6.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/" in urls
+    assert (
+        "http://ftp6.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/" in urls
+    )
     assert live_hits == 1  # fallback was not cached; live fetched again
     assert any(g.name == "Movies" for g in live)
 
@@ -440,7 +442,9 @@ def test_posts_fixture_resolve_enriches_sizes_from_folders():
     for season in payload["content"]:
         for ep in season["episodes"]:
             parent = ep["link"].rsplit("/", 1)[0] + "/"
-            folder_eps.setdefault(parent, []).append(unquote(ep["link"].rsplit("/", 1)[-1]))
+            folder_eps.setdefault(parent, []).append(
+                unquote(ep["link"].rsplit("/", 1)[-1])
+            )
 
     def handler(request):
         if request.url.path == "/api/posts/73467":
@@ -852,7 +856,9 @@ def test_add_title_content_source_gets_poster_fallback(client, monkeypatch, tmp_
     )
     assert r.status_code == 201, r.text
     assert r.json()["poster_relpath"] == "data/posters/circleftp-88283.jpg"
-    assert (tmp_path / "posters" / "circleftp-88283.jpg").read_bytes() == b"\xff\xd8added"
+    assert (
+        tmp_path / "posters" / "circleftp-88283.jpg"
+    ).read_bytes() == b"\xff\xd8added"
     assert counts == {"detail": 1, "bytes": 1}
 
 
@@ -902,7 +908,9 @@ def test_add_title_candidate_poster_skips_fallback_fetch(client, monkeypatch, tm
     assert counts["detail"] == 0  # no extra fetch at all
 
 
-def test_match_title_poster_fallback_when_candidate_has_none(client, monkeypatch, tmp_path):
+def test_match_title_poster_fallback_when_candidate_has_none(
+    client, monkeypatch, tmp_path
+):
     from app.api import library as library_api
 
     async def fake_resolve(url, client=None):
@@ -961,7 +969,9 @@ def test_match_title_poster_fallback_when_candidate_has_none(client, monkeypatch
     )
     assert r.status_code == 200, r.text
     assert r.json()["poster_relpath"] == "data/posters/circleftp-88283.jpg"
-    assert (tmp_path / "posters" / "circleftp-88283.jpg").read_bytes() == b"\xff\xd8matched"
+    assert (
+        tmp_path / "posters" / "circleftp-88283.jpg"
+    ).read_bytes() == b"\xff\xd8matched"
 
 
 # ------------------------------------------------------- thumb proxy endpoint

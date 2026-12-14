@@ -142,9 +142,7 @@ def _jobs_for(title_id, episode_id):
             .filter_by(title_id=title_id, episode_id=episode_id)
             .all()
         )
-        return [
-            (str(getattr(j.status, "value", j.status)), j.dest_path) for j in rows
-        ]
+        return [(str(getattr(j.status, "value", j.status)), j.dest_path) for j in rows]
     finally:
         session.close()
 
@@ -240,9 +238,7 @@ def test_season_scope_and_null_season_treated_as_one(client, tmp_path):
 # -------------------------------------------------------------- exclusions
 
 
-def test_watched_not_downloaded_and_downloaded_not_watched_untouched(
-    client, tmp_path
-):
+def test_watched_not_downloaded_and_downloaded_not_watched_untouched(client, tmp_path):
     t = _seed_title()
     lib = tmp_path / "library"
     watched_avail = _seed_episode(t, 1, 1, EpisodeStatus.AVAILABLE, watched=True)
@@ -257,7 +253,12 @@ def test_watched_not_downloaded_and_downloaded_not_watched_untouched(
 
     body = _post(client, {"title_id": t})
 
-    assert body == {"deleted_files": 0, "freed_bytes": 0, "skipped": 0, "episode_ids": []}
+    assert body == {
+        "deleted_files": 0,
+        "freed_bytes": 0,
+        "skipped": 0,
+        "episode_ids": [],
+    }
     assert f1.exists() and f2.exists() and f3.exists()
     assert _episode(watched_avail)["status"] == "available"
     assert _episode(unwatched_dl)["status"] == "downloaded"
@@ -368,7 +369,12 @@ def test_unknown_title_404(client):
 
 def test_no_candidates_returns_zeros(client):
     body = _post(client, {"title_id": None, "season": None})
-    assert body == {"deleted_files": 0, "freed_bytes": 0, "skipped": 0, "episode_ids": []}
+    assert body == {
+        "deleted_files": 0,
+        "freed_bytes": 0,
+        "skipped": 0,
+        "episode_ids": [],
+    }
 
 
 # -------------------------------------------------------------------- stats
@@ -776,9 +782,7 @@ def test_stats_unwatched_fields_match_candidate_set(client, tmp_path):
 
 
 def test_delete_files_validation(client):
-    bad_scope = client.post(
-        "/api/library/delete-files", json={"scope": "everything"}
-    )
+    bad_scope = client.post("/api/library/delete-files", json={"scope": "everything"})
     assert bad_scope.status_code == 422
 
     season_no_title = client.post(

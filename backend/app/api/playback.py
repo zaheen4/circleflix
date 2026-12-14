@@ -109,9 +109,7 @@ async def play_playlist(
         return status == "downloaded" or episode.id in complete_episode_ids
 
     if not _is_downloaded(from_episode):
-        raise HTTPException(
-            status_code=409, detail="Episode is not downloaded"
-        )
+        raise HTTPException(status_code=409, detail="Episode is not downloaded")
 
     episodes = sorted(
         session.query(Episode).filter_by(title_id=title.id).all(),
@@ -124,12 +122,9 @@ async def play_playlist(
         if _episode_order_key(ep) >= from_key and _is_downloaded(ep)
     ]
     if not playlist_episodes:
-        raise HTTPException(
-            status_code=409, detail="No downloaded episodes to play"
-        )
+        raise HTTPException(status_code=409, detail="No downloaded episodes to play")
     items = [
-        (ep.id, resolve_episode_file(session, ep, settings))
-        for ep in playlist_episodes
+        (ep.id, resolve_episode_file(session, ep, settings)) for ep in playlist_episodes
     ]
 
     service = _service(request)

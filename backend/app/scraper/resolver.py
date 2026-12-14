@@ -133,6 +133,7 @@ def _clear_index_cache() -> None:
     global _index_links_cache
     _index_links_cache = None
 
+
 _CONTENT_PATH_RE = re.compile(r"^/content/(\d+)/?$")
 
 _FOLDER_GUIDANCE = (
@@ -181,8 +182,7 @@ def circleftp_url_error(url: str) -> str | None:
         )
     if host != "circleftp.net" and not host.endswith(".circleftp.net"):
         return (
-            f"Unsupported host '{host or url}': only circleftp.net hosts "
-            "can be fetched"
+            f"Unsupported host '{host or url}': only circleftp.net hosts can be fetched"
         )
     return None
 
@@ -333,42 +333,110 @@ class IndexGroup:
 # Fallback mirror of GET /api/index-links, captured live 2026-12-11.
 # fetch_index_roots() prefers the live API and falls back to this list.
 INDEX_ROOTS: list[IndexRoot] = [
-    IndexRoot('Animation Movies', 'http://ftp5.circleftp.net/FILE/Animation%20Movies/'),
-    IndexRoot('Animation Dubbed Movies', 'http://ftp5.circleftp.net/FILE/Animation%20Dubbed%20Movies/'),
-    IndexRoot('English Movies 1 (1995-2015)', 'http://index.circleftp.net/FILE/English%20Movies/'),
-    IndexRoot('English Movies 2 (2016-2024)', 'http://index2.circleftp.net/FILE/English%20Movies/'),
-    IndexRoot('English & Foreign Dubbed 1  (1995-2015)', 'http://index.circleftp.net/FILE/English%20%26%20Foreign%20Dubbed%20Movies/'),
-    IndexRoot('English & Foreign Dubbed 2 (2016-2024)', 'http://index2.circleftp.net/FILE/English%20%26%20Foreign%20Dubbed%20Movies/'),
-    IndexRoot('Foreign Language Movies ', 'http://ftp5.circleftp.net/FILE/Foreign%20Language%20Movies/'),
-    IndexRoot('Hindi Movies', 'http://index1.circleftp.net/FILE/Hindi%20Movies/'),
-    IndexRoot('Tamil Telugu & Others (2000-2023)', 'http://ftp17.circleftp.net/FILE/Tamil%20Telugu%20%26%20Others/'),
-    IndexRoot('Tamil Telugu & Others (2024-)', 'http://ftp13.circleftp.net/FILE/Tamil%20Telugu%20%26%20Others/'),
-    IndexRoot('Tamil Telugu & Others Hindi Dubbed (2000-2023)', 'http://ftp17.circleftp.net/FILE/Tamil%20Telugu%20%26%20Others%20Hindi%20Dubbed/'),
-    IndexRoot('Tamil Telugu & Others Hindi Dubbed (2024-)', 'http://ftp13.circleftp.net/FILE/Tamil%20Telugu%20%26%20Others%20Hindi%20Dubbed/'),
-    IndexRoot('English & Foreign TV Series FTP 4', 'http://ftp4.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/'),
-    IndexRoot('English & Foreign TV Series FTP 6', 'http://ftp6.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/'),
-    IndexRoot('English & Foreign TV Series FTP 9', 'http://ftp9.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/'),
-    IndexRoot('English & Foreign TV Series FTP 10', 'http://ftp10.circleftp.net/FILE/File/English%20%26%20Foreign%20TV%20Series/'),
-    IndexRoot('English & Foreign TV Series FTP 12', 'http://ftp12.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/'),
-    IndexRoot('English & Foreign TV Series FTP 11', 'http://ftp11.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/'),
-    IndexRoot('English & Foreign TV Series FTP 7', 'http://ftp7.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/'),
-    IndexRoot('English & Foreign Anime TV Series 1', 'http://ftp15.circleftp.net/FILE/English%20%26%20Foreign%20Anime%20Series/'),
-    IndexRoot('English & Foreign Anime TV Series 2', 'http://ftp17.circleftp.net/FILE/English%20%26%20Foreign%20Anime%20Series/'),
-    IndexRoot('Hindi TV Series', 'http://ftp8.circleftp.net/FILE/Hindi%20TV%20Series/'),
-    IndexRoot('Dubbed TV Series & Shows', 'http://ftp16.circleftp.net/FILE/Dubbed%20TV%20Series%20%26%20Shows/'),
-    IndexRoot('Indian TV Shows', 'http://ftp8.circleftp.net/FILE/Indian%20TV%20Shows/'),
-    IndexRoot('English Awards', 'http://ftp5.circleftp.net/FILE/English%20Awards%20Show/'),
-    IndexRoot('Hindi Awards', 'http://ftp8.circleftp.net/FILE/Hindi%20Awards%20Shows/'),
-    IndexRoot('Mobile Apps & Games', 'http://ftp3.circleftp.net/FILE/Android%20Apps%20%26%20Games/'),
-    IndexRoot('Software', 'http://ftp3.circleftp.net/FILE/Software/'),
-    IndexRoot('Games 1', 'http://ftp2.circleftp.net/FILE/GAMES%20-%20PC/'),
-    IndexRoot('Games 2', 'http://ftp14.circleftp.net/FILE/GAMES%20-%20PC%202/'),
-    IndexRoot('Games 3', 'http://ftp18.circleftp.net/FILE/GAMES%20-%20PC%203/'),
-    IndexRoot('PC Games Backup', 'http://ftp14.circleftp.net/FILE/PC%20Game%20Backup/'),
-    IndexRoot('Console Games', 'http://ftp14.circleftp.net/FILE/Consoles%20Game/'),
-    IndexRoot('WWE', 'http://ftp5.circleftp.net/FILE/WWE%20Wrestling/'),
-    IndexRoot('Tutorial & Courses', 'http://ftp3.circleftp.net/FILE/Tutorials%20%26%20Training/'),
-    IndexRoot('Documentary', 'http://ftp5.circleftp.net/FILE/Documentary/'),
+    IndexRoot("Animation Movies", "http://ftp5.circleftp.net/FILE/Animation%20Movies/"),
+    IndexRoot(
+        "Animation Dubbed Movies",
+        "http://ftp5.circleftp.net/FILE/Animation%20Dubbed%20Movies/",
+    ),
+    IndexRoot(
+        "English Movies 1 (1995-2015)",
+        "http://index.circleftp.net/FILE/English%20Movies/",
+    ),
+    IndexRoot(
+        "English Movies 2 (2016-2024)",
+        "http://index2.circleftp.net/FILE/English%20Movies/",
+    ),
+    IndexRoot(
+        "English & Foreign Dubbed 1  (1995-2015)",
+        "http://index.circleftp.net/FILE/English%20%26%20Foreign%20Dubbed%20Movies/",
+    ),
+    IndexRoot(
+        "English & Foreign Dubbed 2 (2016-2024)",
+        "http://index2.circleftp.net/FILE/English%20%26%20Foreign%20Dubbed%20Movies/",
+    ),
+    IndexRoot(
+        "Foreign Language Movies ",
+        "http://ftp5.circleftp.net/FILE/Foreign%20Language%20Movies/",
+    ),
+    IndexRoot("Hindi Movies", "http://index1.circleftp.net/FILE/Hindi%20Movies/"),
+    IndexRoot(
+        "Tamil Telugu & Others (2000-2023)",
+        "http://ftp17.circleftp.net/FILE/Tamil%20Telugu%20%26%20Others/",
+    ),
+    IndexRoot(
+        "Tamil Telugu & Others (2024-)",
+        "http://ftp13.circleftp.net/FILE/Tamil%20Telugu%20%26%20Others/",
+    ),
+    IndexRoot(
+        "Tamil Telugu & Others Hindi Dubbed (2000-2023)",
+        "http://ftp17.circleftp.net/FILE/Tamil%20Telugu%20%26%20Others%20Hindi%20Dubbed/",
+    ),
+    IndexRoot(
+        "Tamil Telugu & Others Hindi Dubbed (2024-)",
+        "http://ftp13.circleftp.net/FILE/Tamil%20Telugu%20%26%20Others%20Hindi%20Dubbed/",
+    ),
+    IndexRoot(
+        "English & Foreign TV Series FTP 4",
+        "http://ftp4.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/",
+    ),
+    IndexRoot(
+        "English & Foreign TV Series FTP 6",
+        "http://ftp6.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/",
+    ),
+    IndexRoot(
+        "English & Foreign TV Series FTP 9",
+        "http://ftp9.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/",
+    ),
+    IndexRoot(
+        "English & Foreign TV Series FTP 10",
+        "http://ftp10.circleftp.net/FILE/File/English%20%26%20Foreign%20TV%20Series/",
+    ),
+    IndexRoot(
+        "English & Foreign TV Series FTP 12",
+        "http://ftp12.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/",
+    ),
+    IndexRoot(
+        "English & Foreign TV Series FTP 11",
+        "http://ftp11.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/",
+    ),
+    IndexRoot(
+        "English & Foreign TV Series FTP 7",
+        "http://ftp7.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/",
+    ),
+    IndexRoot(
+        "English & Foreign Anime TV Series 1",
+        "http://ftp15.circleftp.net/FILE/English%20%26%20Foreign%20Anime%20Series/",
+    ),
+    IndexRoot(
+        "English & Foreign Anime TV Series 2",
+        "http://ftp17.circleftp.net/FILE/English%20%26%20Foreign%20Anime%20Series/",
+    ),
+    IndexRoot("Hindi TV Series", "http://ftp8.circleftp.net/FILE/Hindi%20TV%20Series/"),
+    IndexRoot(
+        "Dubbed TV Series & Shows",
+        "http://ftp16.circleftp.net/FILE/Dubbed%20TV%20Series%20%26%20Shows/",
+    ),
+    IndexRoot("Indian TV Shows", "http://ftp8.circleftp.net/FILE/Indian%20TV%20Shows/"),
+    IndexRoot(
+        "English Awards", "http://ftp5.circleftp.net/FILE/English%20Awards%20Show/"
+    ),
+    IndexRoot("Hindi Awards", "http://ftp8.circleftp.net/FILE/Hindi%20Awards%20Shows/"),
+    IndexRoot(
+        "Mobile Apps & Games",
+        "http://ftp3.circleftp.net/FILE/Android%20Apps%20%26%20Games/",
+    ),
+    IndexRoot("Software", "http://ftp3.circleftp.net/FILE/Software/"),
+    IndexRoot("Games 1", "http://ftp2.circleftp.net/FILE/GAMES%20-%20PC/"),
+    IndexRoot("Games 2", "http://ftp14.circleftp.net/FILE/GAMES%20-%20PC%202/"),
+    IndexRoot("Games 3", "http://ftp18.circleftp.net/FILE/GAMES%20-%20PC%203/"),
+    IndexRoot("PC Games Backup", "http://ftp14.circleftp.net/FILE/PC%20Game%20Backup/"),
+    IndexRoot("Console Games", "http://ftp14.circleftp.net/FILE/Consoles%20Game/"),
+    IndexRoot("WWE", "http://ftp5.circleftp.net/FILE/WWE%20Wrestling/"),
+    IndexRoot(
+        "Tutorial & Courses",
+        "http://ftp3.circleftp.net/FILE/Tutorials%20%26%20Training/",
+    ),
+    IndexRoot("Documentary", "http://ftp5.circleftp.net/FILE/Documentary/"),
 ]
 
 
@@ -594,7 +662,11 @@ def _guess_kind(
         if mapped:
             return mapped
     for entry in entries:
-        if not entry.is_dir and is_video_file(entry.name) and parse_episode_tag(entry.name):
+        if (
+            not entry.is_dir
+            and is_video_file(entry.name)
+            and parse_episode_tag(entry.name)
+        ):
             return "tv"
     for entry in entries:
         if entry.is_dir and parse_season_number(entry.name) is not None:
@@ -757,7 +829,9 @@ async def _enrich_post_folder_sizes(
     return folders
 
 
-async def _resolve_content(content_id: str, client: httpx.AsyncClient) -> list[SourceFolder]:
+async def _resolve_content(
+    content_id: str, client: httpx.AsyncClient
+) -> list[SourceFolder]:
     # Deferred import: posts.py imports the guarded helpers from this
     # module, so importing it at module load would be a cycle.
     from app.scraper.posts import PostsApiError, fetch_post_detail
@@ -845,8 +919,7 @@ async def _resolve_source_url(
         if folders:
             return folders
         raise UnresolvableSourceError(
-            f"Could not fetch any season folder under {folder_url}. "
-            + _FOLDER_GUIDANCE
+            f"Could not fetch any season folder under {folder_url}. " + _FOLDER_GUIDANCE
         )
 
     return [

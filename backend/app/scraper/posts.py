@@ -97,9 +97,7 @@ def _cached_search_results(cache_key: str) -> list["PostSummary"] | None:
     return None
 
 
-def _store_search_results(
-    cache_key: str, results: list["PostSummary"]
-) -> None:
+def _store_search_results(cache_key: str, results: list["PostSummary"]) -> None:
     _search_cache[cache_key] = (_monotonic(), list(results))
     while len(_search_cache) > SEARCH_CACHE_MAX_ENTRIES:
         oldest_key = min(_search_cache, key=lambda key: _search_cache[key][0])
@@ -200,7 +198,9 @@ async def search_posts(
         if cached is not None:
             return cached
 
-        url = f"{POSTS_API}/posts?" + urlencode({"searchTerm": cleaned, "order": "desc"})
+        url = f"{POSTS_API}/posts?" + urlencode(
+            {"searchTerm": cleaned, "order": "desc"}
+        )
         try:
             async with _client_or_new(client) as http:
                 response = await get_with_guarded_redirects(http, url)
@@ -235,9 +235,7 @@ async def search_posts(
         return results
 
 
-async def fetch_post_detail(
-    post_id, client: "httpx.AsyncClient | None" = None
-) -> dict:
+async def fetch_post_detail(post_id, client: "httpx.AsyncClient | None" = None) -> dict:
     """Fetch ``GET /api/posts/<id>`` (guarded); raise PostsApiError on failure."""
     url = f"{POSTS_API}/posts/{post_id}"
     try:
@@ -254,7 +252,9 @@ async def fetch_post_detail(
     try:
         payload = response.json()
     except ValueError as exc:
-        raise PostsApiError(f"post {post_id} fetch failed (unexpected response)") from exc
+        raise PostsApiError(
+            f"post {post_id} fetch failed (unexpected response)"
+        ) from exc
     if not isinstance(payload, dict):
         raise PostsApiError(f"post {post_id} fetch failed (unexpected response)")
     return payload
@@ -279,8 +279,8 @@ async def fetch_poster_bytes(
                 if response.status_code != 200:
                     return None
                 content_type = (
-                    response.headers.get("content-type") or ""
-                ).strip().lower()
+                    (response.headers.get("content-type") or "").strip().lower()
+                )
                 if content_type and not content_type.startswith("image/"):
                     return None
                 # Streamed cap: abort and discard as soon as the body

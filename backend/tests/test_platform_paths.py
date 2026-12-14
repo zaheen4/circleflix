@@ -80,12 +80,12 @@ def test_env_overrides_beat_portable_and_platform(tmp_path):
         "CIRCLEFLIX_STATE_DIR": "/custom/state",
         "CIRCLEFLIX_PORTABLE": "1",
     }
-    assert resolve_config_dir(env, home=HOME, platform_name="linux", portable_base=base) == (
-        Path("/custom/config")
-    )
-    assert resolve_state_dir(env, home=HOME, platform_name="linux", portable_base=base) == (
-        Path("/custom/state")
-    )
+    assert resolve_config_dir(
+        env, home=HOME, platform_name="linux", portable_base=base
+    ) == (Path("/custom/config"))
+    assert resolve_state_dir(
+        env, home=HOME, platform_name="linux", portable_base=base
+    ) == (Path("/custom/state"))
 
 
 def test_portable_mode_via_env_and_marker(tmp_path):
@@ -97,9 +97,9 @@ def test_portable_mode_via_env_and_marker(tmp_path):
     assert resolve_state_dir(env_on, portable_base=base) == base / "data" / "state"
 
     env_off = {"CIRCLEFLIX_PORTABLE": "0"}
-    assert resolve_config_dir(env_off, home=HOME, platform_name="linux", portable_base=base) == (
-        Path(HOME) / ".config" / "circleflix"
-    )
+    assert resolve_config_dir(
+        env_off, home=HOME, platform_name="linux", portable_base=base
+    ) == (Path(HOME) / ".config" / "circleflix")
 
     (base / "portable.txt").write_text("", encoding="utf-8")
     assert resolve_config_dir({}, portable_base=base) == base / "data"
@@ -124,9 +124,7 @@ def test_settings_dirs_from_env_and_derived_defaults(tmp_path, monkeypatch):
 
 
 def test_settings_dirs_init_override(tmp_path):
-    settings = Settings(
-        config_dir=tmp_path / "cfg2", state_dir=tmp_path / "state2"
-    )
+    settings = Settings(config_dir=tmp_path / "cfg2", state_dir=tmp_path / "state2")
     assert settings.config_dir == tmp_path / "cfg2"
     assert settings.state_dir == tmp_path / "state2"
 
@@ -172,7 +170,12 @@ def test_settings_json_alias_key_wins_over_field_name(tmp_path, monkeypatch):
     monkeypatch.delenv("CIRCLEFLIX_PLAYER_PATH", raising=False)
 
     (config_dir / "settings.json").write_text(
-        json.dumps({"player_path": "/opt/from-name", "CIRCLEFLIX_PLAYER_PATH": "/opt/from-alias"}),
+        json.dumps(
+            {
+                "player_path": "/opt/from-name",
+                "CIRCLEFLIX_PLAYER_PATH": "/opt/from-alias",
+            }
+        ),
         encoding="utf-8",
     )
     assert Settings().player_path == "/opt/from-alias"
@@ -544,9 +547,7 @@ def test_successor_claim_survives_predecessor_release(tmp_path):
     # Successor breaks the presumed-stale claim and installs its own.
     shutil.rmtree(claim)
     claim.mkdir()
-    owner.write_text(
-        f"pid={os.getpid()} token=successor-token\n", encoding="utf-8"
-    )
+    owner.write_text(f"pid={os.getpid()} token=successor-token\n", encoding="utf-8")
 
     _release_migration_claim(claim, token_a)
     assert claim.is_dir()
@@ -645,9 +646,7 @@ def test_create_app_then_init_db_migrates_into_precreated_posters_dir(
         assert (settings.thumb_cache_dir / "thumb-1.jpg").read_bytes() == (
             b"thumb-bytes"
         )
-        assert settings.download_limits_path.read_text() == (
-            '{"queue_paused": true}'
-        )
+        assert settings.download_limits_path.read_text() == ('{"queue_paused": true}')
         assert _marker_values(settings.db_path) == [("kept",)]
         # Originals intact.
         assert (posters / "ep-1.jpg").read_bytes() == b"poster-bytes"

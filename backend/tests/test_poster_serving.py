@@ -201,7 +201,7 @@ def test_spa_deep_link_serves_index_and_api_404_stays_404(tmp_path, monkeypatch)
     dist = tmp_path / "dist"
     (dist / "assets").mkdir(parents=True)
     (dist / "index.html").write_text(
-        "<!doctype html><html><body><div id=\"root\"></div></body></html>",
+        '<!doctype html><html><body><div id="root"></div></body></html>',
         encoding="utf-8",
     )
     (dist / "assets" / "app.js").write_text("console.log(1)", encoding="utf-8")

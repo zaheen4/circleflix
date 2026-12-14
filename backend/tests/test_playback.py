@@ -118,7 +118,16 @@ def _episode_row(episode_id):
         session.close()
 
 
-def _service(settings, spawn, *, vlc_fetcher=None, mpv_fetcher=None, mime=None, which=_which, on_episode_watched=None):
+def _service(
+    settings,
+    spawn,
+    *,
+    vlc_fetcher=None,
+    mpv_fetcher=None,
+    mime=None,
+    which=_which,
+    on_episode_watched=None,
+):
     return PlaybackService(
         settings,
         session_factory=lambda: get_session_factory(settings)(),
@@ -184,9 +193,7 @@ def test_explicit_vlc_resume_argv(tmp_path):
     settings = _init(tmp_path, player="vlc")
     episode_id = _seed_episode(progress=500, runtime=1000)
     recorder = SpawnRecorder()
-    service = _service(
-        settings, recorder, vlc_fetcher=sequence_fetcher([(500, 1000)])
-    )
+    service = _service(settings, recorder, vlc_fetcher=sequence_fetcher([(500, 1000)]))
 
     async def main():
         result = await service.play(episode_id, _media(tmp_path))
@@ -354,9 +361,7 @@ def test_mpv_single_play_start_arg_is_plain_seconds_1724(tmp_path):
     settings = _init(tmp_path, player="mpv")
     episode_id = _seed_episode(progress=1724, runtime=2823)
     recorder = SpawnRecorder()
-    service = _service(
-        settings, recorder, mpv_fetcher=sequence_fetcher([(1724, 2823)])
-    )
+    service = _service(settings, recorder, mpv_fetcher=sequence_fetcher([(1724, 2823)]))
 
     async def main():
         result = await service.play(episode_id, _media(tmp_path))
@@ -647,6 +652,7 @@ def test_play_endpoint_missing_file_and_episode_404(tmp_path):
 
 # ------------------------------------------------------------- playlists
 
+
 def test_mpv_playlist_argv_and_advancement_finalizes_previous(tmp_path):
     settings = _init(tmp_path, player="mpv")
     ep1 = _seed_episode(progress=0, runtime=1000, number=1)
@@ -655,7 +661,8 @@ def test_mpv_playlist_argv_and_advancement_finalizes_previous(tmp_path):
     p2 = _media(tmp_path, "b.mkv")
     recorder = SpawnRecorder()
     service = _service(
-        settings, recorder,
+        settings,
+        recorder,
         mpv_fetcher=sequence_fetcher([(950, 1000, str(p1)), (100, 1000, str(p2))]),
     )
 
@@ -694,7 +701,8 @@ def test_vlc_playlist_argv_and_basename_advancement(tmp_path):
     p2 = _media(tmp_path, "b.mkv")
     recorder = SpawnRecorder()
     service = _service(
-        settings, recorder,
+        settings,
+        recorder,
         # VLC status filename is a basename (live-verified).
         vlc_fetcher=sequence_fetcher([(940, 1000, "a.mkv"), (10, 1000, "b.mkv")]),
     )
@@ -706,7 +714,7 @@ def test_vlc_playlist_argv_and_basename_advancement(tmp_path):
         argv = recorder.calls[0]
         assert "--no-one-instance" in argv
         sep = argv.index("--")
-        assert argv[sep + 1:] == [str(p1), str(p2)]
+        assert argv[sep + 1 :] == [str(p1), str(p2)]
         # Wait for the poll loop to advance (fixed sleeps flake under
         # full-suite load when the event loop is slow to schedule).
         for _ in range(200):
@@ -1011,7 +1019,9 @@ def test_on_episode_watched_callback_fires_only_on_watched_finalize(tmp_path):
     assert _episode_row(ep_plain)["watched_at"] is None
     assert _episode_row(ep_plain)["progress"] == 500
     # SQLite drops tzinfo on read; compare naive UTC values.
-    assert _episode_row(ep_already)["watched_at"].replace(tzinfo=None) == already_at.replace(tzinfo=None)
+    assert _episode_row(ep_already)["watched_at"].replace(
+        tzinfo=None
+    ) == already_at.replace(tzinfo=None)
 
 
 def test_playlist_advancement_finalizes_finished_and_tracks_next(tmp_path):
@@ -1023,9 +1033,7 @@ def test_playlist_advancement_finalizes_finished_and_tracks_next(tmp_path):
     service = _service(
         settings,
         recorder,
-        vlc_fetcher=sequence_fetcher(
-            [(2700, 2823, str(p2)), (10, 2702, str(p3))]
-        ),
+        vlc_fetcher=sequence_fetcher([(2700, 2823, str(p2)), (10, 2702, str(p3))]),
     )
 
     async def main():
@@ -1059,9 +1067,7 @@ def test_same_episode_seek_back_persists_lower_position(tmp_path):
     service = _service(
         settings,
         recorder,
-        vlc_fetcher=sequence_fetcher(
-            [(1700, 2823, str(p2)), (600, 2823, str(p2))]
-        ),
+        vlc_fetcher=sequence_fetcher([(1700, 2823, str(p2)), (600, 2823, str(p2))]),
     )
 
     async def main():
@@ -1220,9 +1226,7 @@ def test_mpv_same_path_seek_back_persists_lower_position(tmp_path):
     service = _service(
         settings,
         recorder,
-        mpv_fetcher=sequence_fetcher(
-            [(1700, 2823, str(p2)), (600, 2823, str(p2))]
-        ),
+        mpv_fetcher=sequence_fetcher([(1700, 2823, str(p2)), (600, 2823, str(p2))]),
     )
 
     async def main():

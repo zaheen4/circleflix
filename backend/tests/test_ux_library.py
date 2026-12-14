@@ -22,9 +22,7 @@ from app.models import (
 def _seed_title(name="Show", poster=None):
     session = get_session_factory()()
     try:
-        title = Title(
-            kind=TitleKind.TV, name=name, year=2020, poster_relpath=poster
-        )
+        title = Title(kind=TitleKind.TV, name=name, year=2020, poster_relpath=poster)
         session.add(title)
         session.flush()
         session.add(Season(title_id=title.id, number=1))
@@ -135,9 +133,7 @@ def test_season_watched_bulk_toggles_and_preserves_status(client):
     ep2 = _seed_episode(title_id, 1, 2)
     ep3 = _seed_episode(title_id, 2, 1)
 
-    r = client.post(
-        f"/api/titles/{title_id}/seasons/1/watched", json={"watched": True}
-    )
+    r = client.post(f"/api/titles/{title_id}/seasons/1/watched", json={"watched": True})
     assert r.status_code == 200, r.text
     assert r.json() == {"updated": 2, "watched": True}
 
@@ -174,9 +170,7 @@ def test_delete_title_keeps_files_by_default_and_unlinks_poster(
 ):
     posters = tmp_path / "posters"
     poster_file = _write(posters / "tvmaze-1.jpg", b"img")
-    monkeypatch.setattr(
-        Settings, "posters_dir", property(lambda self, p=posters: p)
-    )
+    monkeypatch.setattr(Settings, "posters_dir", property(lambda self, p=posters: p))
     title_id = _seed_title(poster="data/posters/tvmaze-1.jpg")
     ep = _seed_episode(title_id, 1, 1, EpisodeStatus.DOWNLOADED)
     dest = _write(tmp_path / "library" / "TV" / "Show" / "a.mkv")

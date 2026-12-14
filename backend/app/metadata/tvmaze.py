@@ -51,9 +51,7 @@ async def _client_or_new(client: httpx.AsyncClient | None):
     else:
         import httpx  # lazy: see TYPE_CHECKING note above
 
-        async with httpx.AsyncClient(
-            timeout=10.0, follow_redirects=True
-        ) as new_client:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as new_client:
             yield new_client
 
 
@@ -134,7 +132,7 @@ def _rating_from_show(show: dict) -> float | None:
 
 def _image_url_from(data: dict) -> str | None:
     image = data.get("image") if isinstance(data.get("image"), dict) else {}
-    return (image.get("medium") or image.get("original") or None)
+    return image.get("medium") or image.get("original") or None
 
 
 def _runtime_seconds_from_episode(item: dict) -> int | None:

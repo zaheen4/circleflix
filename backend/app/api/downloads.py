@@ -85,7 +85,9 @@ async def get_limits(request: Request) -> DownloadLimitsOut:
 
 
 @router.put("/limits", response_model=DownloadLimitsOut)
-async def put_limits(payload: DownloadLimitsUpdate, request: Request) -> DownloadLimitsOut:
+async def put_limits(
+    payload: DownloadLimitsUpdate, request: Request
+) -> DownloadLimitsOut:
     try:
         limits = await _worker(request).update_limits(
             max_overall_download_limit_kbps=payload.max_overall_download_limit_kbps,
@@ -111,7 +113,9 @@ async def create_downloads(
     for episode_id in episode_ids:
         episode = session.get(Episode, episode_id)
         if episode is None:
-            raise HTTPException(status_code=404, detail=f"Episode {episode_id} not found")
+            raise HTTPException(
+                status_code=404, detail=f"Episode {episode_id} not found"
+            )
         episodes.append(episode)
 
     eligible: list[Episode] = []
@@ -120,11 +124,7 @@ async def create_downloads(
             continue
         if not episode.file_url and not episode.filename:
             continue  # nothing downloadable known for this row
-        existing = (
-            session.query(DownloadJob)
-            .filter_by(episode_id=episode.id)
-            .all()
-        )
+        existing = session.query(DownloadJob).filter_by(episode_id=episode.id).all()
         if any(_status_value(j.status) in _ACTIVE_JOB_STATUSES for j in existing):
             continue
         eligible.append(episode)
@@ -174,14 +174,16 @@ def list_downloads(
     if active_only:
         query = query.filter(
             DownloadJob.status.in_(
-                [DownloadJobStatus.QUEUED, DownloadJobStatus.ACTIVE, DownloadJobStatus.PAUSED]
+                [
+                    DownloadJobStatus.QUEUED,
+                    DownloadJobStatus.ACTIVE,
+                    DownloadJobStatus.PAUSED,
+                ]
             )
         )
     jobs = query.order_by(DownloadJob.id).all()
     positions = compute_queue_positions(session)
-    return [
-        download_job_to_out(j, queue_position=positions.get(j.id)) for j in jobs
-    ]
+    return [download_job_to_out(j, queue_position=positions.get(j.id)) for j in jobs]
 
 
 @router.get("/stream")

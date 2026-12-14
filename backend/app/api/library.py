@@ -191,9 +191,7 @@ def _is_metadata_complete(session: Session, title: Title) -> bool:
         return False
     if _kind_text(title) == "movie":
         return True
-    return _metadata_complete_for(
-        title, _has_runtime_episode(session, title.id)
-    )
+    return _metadata_complete_for(title, _has_runtime_episode(session, title.id))
 
 
 def _aggregates_from_episodes(episodes) -> dict:
@@ -219,9 +217,7 @@ def _title_aggregates(session: Session, title_ids) -> dict[int, dict]:
     if not ids:
         return {}
     watched_case = case((Episode.watched_at.isnot(None), 1), else_=0)
-    downloaded_case = case(
-        (Episode.status == EpisodeStatus.DOWNLOADED, 1), else_=0
-    )
+    downloaded_case = case((Episode.status == EpisodeStatus.DOWNLOADED, 1), else_=0)
     runtime_case = case((Episode.runtime_seconds.isnot(None), 1), else_=0)
     # Mirrors schemas.watch_progress_fraction exactly: watched = 1.0,
     # else clamp(progress/runtime, 0, 1) when runtime known, else 0.
@@ -253,7 +249,15 @@ def _title_aggregates(session: Session, title_ids) -> dict[int, dict]:
         .all()
     )
     aggregates: dict[int, dict] = {}
-    for title_id, total, watched, downloaded, last_watched, has_runtime, progress_sum in rows:
+    for (
+        title_id,
+        total,
+        watched,
+        downloaded,
+        last_watched,
+        has_runtime,
+        progress_sum,
+    ) in rows:
         total_count = int(total or 0)
         aggregates[title_id] = {
             "watched_episodes": int(watched or 0),
@@ -280,7 +284,9 @@ _EMPTY_AGGREGATES = {
 }
 
 
-def _title_out(title: Title, *, complete: bool, aggregates: dict | None = None) -> TitleOut:
+def _title_out(
+    title: Title, *, complete: bool, aggregates: dict | None = None
+) -> TitleOut:
     """TitleOut with an explicitly computed ``metadata_complete`` and
     episode aggregates (no per-title episode query / lazy load)."""
     data = {field: getattr(title, field, None) for field in _TITLE_OUT_FIELD_NAMES}
@@ -297,20 +303,14 @@ def _title_out(title: Title, *, complete: bool, aggregates: dict | None = None) 
 
 def _title_detail(session: Session, title: Title) -> TitleDetailOut:
     seasons = (
-        session.query(Season)
-        .filter_by(title_id=title.id)
-        .order_by(Season.number)
-        .all()
+        session.query(Season).filter_by(title_id=title.id).order_by(Season.number).all()
     )
     episodes = sorted(
         session.query(Episode).filter_by(title_id=title.id).all(),
         key=_episode_sort_key,
     )
     sources = (
-        session.query(Source)
-        .filter_by(title_id=title.id)
-        .order_by(Source.id)
-        .all()
+        session.query(Source).filter_by(title_id=title.id).order_by(Source.id).all()
     )
     aggregates = _aggregates_from_episodes(episodes)
     has_runtime = aggregates["has_runtime"]
@@ -389,7 +389,9 @@ async def _enrich_episodes_with_tvmaze(
         else:
             metas = await tvmaze_episodes(title.tvmaze_id)
     except Exception as exc:  # noqa: BLE001 - enrichment must never fail the request
-        logger.warning("TVmaze episode enrichment failed for title %s: %s", title.id, exc)
+        logger.warning(
+            "TVmaze episode enrichment failed for title %s: %s", title.id, exc
+        )
         return
     lookup = {
         (meta.season, meta.number): meta
@@ -431,9 +433,7 @@ async def _enrich_episodes_with_tvmaze(
                 )
                 pending_thumbs = []
         except Exception as exc:  # noqa: BLE001 - a broken guard never blocks
-            logger.warning(
-                "episode still guard failed for title %s: %s", title.id, exc
-            )
+            logger.warning("episode still guard failed for title %s: %s", title.id, exc)
 
     if pending_thumbs:
         semaphore = asyncio.Semaphore(_THUMB_DOWNLOAD_CONCURRENCY)
@@ -450,8 +450,7 @@ async def _enrich_episodes_with_tvmaze(
                     )
                 except Exception as exc:  # noqa: BLE001 - per-item swallow
                     logger.warning(
-                        "Episode still download failed for title %s "
-                        "(episode %s): %s",
+                        "Episode still download failed for title %s (episode %s): %s",
                         title.id,
                         external_id,
                         exc,
@@ -555,7 +554,9 @@ async def _run_lazy_enrichment(
         session = None
         try:
             session = (
-                get_session_factory(settings)() if settings is not None else get_session_factory()()
+                get_session_factory(settings)()
+                if settings is not None
+                else get_session_factory()()
             )
             title = session.get(Title, title_id)
             if title is None:
@@ -573,13 +574,14 @@ async def _run_lazy_enrichment(
                 )
                 return "skipped_busy"
             if _battery_low_now(settings):
-                logger.info(
-                    "lazy enrichment: battery low, skipping title %s", title_id
-                )
+                logger.info("lazy enrichment: battery low, skipping title %s", title_id)
                 return "skipped_battery"
 
             lazy_imdb_id = None
-            if not _coerce_genres(getattr(title, "genres", None)) or title.rating is None:
+            if (
+                not _coerce_genres(getattr(title, "genres", None))
+                or title.rating is None
+            ):
                 try:
                     show = await tvmaze_show(title.tvmaze_id)
                 except Exception as exc:  # noqa: BLE001 - logged, left incomplete
@@ -609,8 +611,9 @@ async def _run_lazy_enrichment(
             await _enrich_episodes_with_tvmaze(
                 session,
                 title,
-                thumb_guard=lambda: _downloads_busy(worker)
-                or _battery_low_now(settings),
+                thumb_guard=lambda: (
+                    _downloads_busy(worker) or _battery_low_now(settings)
+                ),
             )
             # TMDB backdrop backfill (TV, key-gated inside the helper;
             # no-op offline / without a key). ensure never commits.
@@ -741,9 +744,7 @@ def _dedupe_tv_episodes(selected: list[tuple], kind: str) -> list[tuple]:
     for folder_idx, _folder_preview, ep in flat:
         if id(ep) in winner_ids or id(ep) in passthrough_ids:
             grouped.setdefault(folder_idx, []).append(ep)
-    return [
-        (selected[idx][0], grouped[idx]) for idx in sorted(grouped)
-    ]
+    return [(selected[idx][0], grouped[idx]) for idx in sorted(grouped)]
 
 
 # ----------------------------------------------------------------------- add
@@ -834,9 +835,7 @@ async def add_title(
         season_numbers = [1]
     for number in season_numbers:
         season = (
-            session.query(Season)
-            .filter_by(title_id=title.id, number=number)
-            .first()
+            session.query(Season).filter_by(title_id=title.id, number=number).first()
         )
         if season is None:
             session.add(Season(title_id=title.id, number=number))
@@ -844,10 +843,7 @@ async def add_title(
     # One Source row per contributing folder; the first is preferred.
     first_source = True
     for folder_preview, eps in selected:
-        folder_quality = (
-            quality
-            or next((ep.quality for ep in eps if ep.quality), None)
-        )
+        folder_quality = quality or next((ep.quality for ep in eps if ep.quality), None)
         session.add(
             Source(
                 title_id=title.id,
@@ -1026,7 +1022,9 @@ def get_title(title_id: int, session: Session = Depends(get_session)) -> TitleDe
     return _title_detail(session, _get_title(session, title_id))
 
 
-async def _maybe_enqueue_next_for_title(request: Request, session: Session, title_id: int) -> None:
+async def _maybe_enqueue_next_for_title(
+    request: Request, session: Session, title_id: int
+) -> None:
     """Keep-next-ready trigger (best-effort): enqueue the next episode
     for ``title_id`` when its toggle is on. NEVER raises — a failed
     auto-next attempt is logged and the originating request succeeds."""
@@ -1040,9 +1038,7 @@ async def _maybe_enqueue_next_for_title(request: Request, session: Session, titl
             session, title, worker=worker, settings=settings
         )
     except Exception:  # noqa: BLE001 - trigger failures never fail requests
-        logger.warning(
-            "auto-next enqueue failed for title %s", title_id, exc_info=True
-        )
+        logger.warning("auto-next enqueue failed for title %s", title_id, exc_info=True)
 
 
 @router.patch("/api/titles/{title_id}", response_model=TitleOut)
@@ -1123,9 +1119,7 @@ def _library_bytes_on_disk(library_root: Path) -> int:
     unreadable entries are skipped.
     """
     total = 0
-    for dirpath, _dirnames, filenames in os.walk(
-        library_root, followlinks=False
-    ):
+    for dirpath, _dirnames, filenames in os.walk(library_root, followlinks=False):
         for name in filenames:
             candidate = Path(dirpath) / name
             try:
@@ -1260,9 +1254,7 @@ def _downloaded_scope_totals(
     rescues episodes whose complete job rows were cleared while their
     files remain on disk."""
     candidates = _downloaded_candidates(session, scope=scope)
-    jobs_by_episode = _complete_jobs_by_episode(
-        session, [ep.id for ep in candidates]
-    )
+    jobs_by_episode = _complete_jobs_by_episode(session, [ep.id for ep in candidates])
     sizes: dict[str, int] = {}
     for episode in candidates:
         has_usable_job_dest = False
@@ -1358,11 +1350,7 @@ def delete_episode_files(
     # resolved-path key -> {"path": Path|None, "bytes": int}
     dests: dict[str, dict] = {}
     for episode in candidates:
-        jobs = [
-            job
-            for job in jobs_by_episode.get(episode.id, [])
-            if job.dest_path
-        ]
+        jobs = [job for job in jobs_by_episode.get(episode.id, []) if job.dest_path]
         has_usable_job_dest = False
         for job in jobs:
             try:
@@ -1495,11 +1483,11 @@ def get_library_stats(
     usage = shutil.disk_usage(_existing_ancestor(library_path))
     library_root = library_path.resolve()
     library_bytes = _library_bytes_on_disk(library_root)
-    watched_downloaded_count, watched_downloaded_bytes = (
-        _downloaded_scope_totals(session, library_root, "watched")
+    watched_downloaded_count, watched_downloaded_bytes = _downloaded_scope_totals(
+        session, library_root, "watched"
     )
-    unwatched_downloaded_count, unwatched_downloaded_bytes = (
-        _downloaded_scope_totals(session, library_root, "unwatched")
+    unwatched_downloaded_count, unwatched_downloaded_bytes = _downloaded_scope_totals(
+        session, library_root, "unwatched"
     )
     return LibraryStatsOut(
         library_bytes=library_bytes,
@@ -1548,8 +1536,7 @@ async def delete_title(
     complete_dest_paths = [
         job.dest_path
         for job in jobs
-        if str(getattr(job.status, "value", job.status)) == "complete"
-        and job.dest_path
+        if str(getattr(job.status, "value", job.status)) == "complete" and job.dest_path
     ]
     poster_relpath = title.poster_relpath
     backdrop_relpath = title.backdrop_relpath
@@ -1575,12 +1562,8 @@ async def delete_title(
     session.query(Episode).filter_by(title_id=title_pk).delete(
         synchronize_session=False
     )
-    session.query(Source).filter_by(title_id=title_pk).delete(
-        synchronize_session=False
-    )
-    session.query(Season).filter_by(title_id=title_pk).delete(
-        synchronize_session=False
-    )
+    session.query(Source).filter_by(title_id=title_pk).delete(synchronize_session=False)
+    session.query(Season).filter_by(title_id=title_pk).delete(synchronize_session=False)
     session.delete(title)
     session.commit()
 
@@ -1599,9 +1582,7 @@ async def delete_title(
                     dest.unlink()
                     files_deleted += 1
             except OSError:
-                logger.warning(
-                    "failed to delete library file %s", dest, exc_info=True
-                )
+                logger.warning("failed to delete library file %s", dest, exc_info=True)
 
     _settings_posters = _settings_for(request).posters_dir
     _unlink_artwork(poster_relpath, posters_dir=_settings_posters)
@@ -1619,9 +1600,7 @@ async def delete_title(
 @router.get("/api/home", response_model=HomeOut)
 def get_home(session: Session = Depends(get_session)) -> HomeOut:
     titles = (
-        session.query(Title)
-        .order_by(Title.created_at.desc(), Title.id.desc())
-        .all()
+        session.query(Title).order_by(Title.created_at.desc(), Title.id.desc()).all()
     )
     continue_watching: list[ContinueWatchingOut] = []
     aggregates_by_title = _title_aggregates(session, [t.id for t in titles])
@@ -1649,9 +1628,7 @@ def get_home(session: Session = Depends(get_session)) -> HomeOut:
         )
         if not started:
             continue
-        next_episode = next(
-            (e for e in playable if e.watched_at is None), None
-        )
+        next_episode = next((e for e in playable if e.watched_at is None), None)
         if next_episode is None:
             continue
         runtime_seconds = getattr(next_episode, "runtime_seconds", None)
@@ -1690,7 +1667,9 @@ def get_home(session: Session = Depends(get_session)) -> HomeOut:
 # ----------------------------------------------------------------- metadata
 
 
-@router.get("/api/titles/{title_id}/candidates", response_model=list[MetadataCandidateOut])
+@router.get(
+    "/api/titles/{title_id}/candidates", response_model=list[MetadataCandidateOut]
+)
 async def get_candidates(
     title_id: int,
     request: Request,
@@ -1781,9 +1760,7 @@ async def match_title(
     return _title_detail(session, title)
 
 
-@router.post(
-    "/api/titles/{title_id}/poster-fallback", response_model=PosterFallbackOut
-)
+@router.post("/api/titles/{title_id}/poster-fallback", response_model=PosterFallbackOut)
 async def poster_fallback(
     title_id: int,
     request: Request,
@@ -1824,9 +1801,7 @@ async def enrich_title(
     """
     title = _get_title(session, title_id)
     if not title.tvmaze_id:
-        raise HTTPException(
-            status_code=409, detail="title has no TVmaze match yet"
-        )
+        raise HTTPException(status_code=409, detail="title has no TVmaze match yet")
     if _is_metadata_complete(session, title):
         return EnrichOut(status="already_complete")
     existing = _enrich_tasks.get(title_id)

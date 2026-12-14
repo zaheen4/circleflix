@@ -72,9 +72,7 @@ def test_browse_redirect_circleftp_to_circleftp_followed(client, monkeypatch):
         if "ftp6" in request.url.host:
             return httpx.Response(
                 302,
-                headers={
-                    "Location": "http://ftp9.circleftp.net/FILE/Movies/"
-                },
+                headers={"Location": "http://ftp9.circleftp.net/FILE/Movies/"},
             )
         return httpx.Response(200, text=LISTING_HTML)
 
@@ -114,9 +112,7 @@ def test_index_tree_redirect_to_loopback_blocked_falls_back():
             return httpx.Response(
                 200,
                 json={
-                    "indexLinks": [
-                        {"name": "Evil", "link": "http://127.0.0.1/evil/"}
-                    ]
+                    "indexLinks": [{"name": "Evil", "link": "http://127.0.0.1/evil/"}]
                 },
             )
         return httpx.Response(
@@ -199,7 +195,10 @@ def test_import_mid_move_failure_cleans_partial_dest_and_retry(
     src = _write(home / "Downloads" / "Videos" / "Show.S01E02.1080p.mkv")
     dest = (
         tmp_path
-        / "library" / "TV" / "Show (2020)" / "Season 01"
+        / "library"
+        / "TV"
+        / "Show (2020)"
+        / "Season 01"
         / "Show.S01E02.1080p.mkv"
     )
     real_move = shutil.move
@@ -276,9 +275,7 @@ def test_delete_unlinks_only_after_rows_committed(client, tmp_path, monkeypatch)
     def failing_unlink(self, *args, **kwargs):
         probe = get_session_factory()()
         try:
-            observed["title_exists_at_unlink"] = (
-                probe.get(Title, title_id) is not None
-            )
+            observed["title_exists_at_unlink"] = probe.get(Title, title_id) is not None
         finally:
             probe.close()
         raise OSError("unlink blocked")

@@ -31,7 +31,8 @@ def _client(handler):
 
 def test_parse_season_folders_from_series_root():
     entries = parse_listing(
-        (FIXTURES / "mr_robot_series_root.html").read_text(encoding="utf-8"), SERIES_ROOT
+        (FIXTURES / "mr_robot_series_root.html").read_text(encoding="utf-8"),
+        SERIES_ROOT,
     )
     seasons = parse_season_folders(entries)
     assert [number for number, _entry in seasons] == [1, 2, 3, 4]
@@ -43,9 +44,7 @@ def test_parse_season_folders_keeps_alternate_quality_same_season():
     from app.scraper.listing import DirEntry
 
     def folder(name):
-        return DirEntry(
-            name=name, url=f"http://ftp6.example/Show/{name}/", is_dir=True
-        )
+        return DirEntry(name=name, url=f"http://ftp6.example/Show/{name}/", is_dir=True)
 
     entries = [
         folder("Season 1 720p"),

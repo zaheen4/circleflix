@@ -152,7 +152,9 @@ def _classify_player_hint(text: str | None) -> str | None:
     return None
 
 
-def _parse_open_command(command: str | None, env: Mapping[str, str] | None = None) -> str | None:
+def _parse_open_command(
+    command: str | None, env: Mapping[str, str] | None = None
+) -> str | None:
     """Executable from a shell\\open\\command value: strip quotes and any
     arguments (`%1`, flags) and expand %VAR% references."""
     raw = (command or "").strip()
@@ -238,9 +240,7 @@ def _windows_probe_candidates(
         candidates.append((mode, str(path)))
 
     roots = [
-        Path(env[var])
-        for var in ("ProgramFiles", "ProgramFiles(x86)")
-        if env.get(var)
+        Path(env[var]) for var in ("ProgramFiles", "ProgramFiles(x86)") if env.get(var)
     ]
     for root in roots:
         add("vlc", root / "VideoLAN" / "VLC" / "vlc.exe")
@@ -372,8 +372,7 @@ def _detect_player_detailed(
             path_classification = _classify_player_hint(resolved_path)
         else:
             logger.info(
-                "Configured player_path %r not found; falling through "
-                "to discovery",
+                "Configured player_path %r not found; falling through to discovery",
                 player_path,
             )
 
@@ -578,7 +577,9 @@ async def _default_vlc_status_fetcher(session):
                 ET.fromstring(playlist_response.text)
             )
         except Exception:  # noqa: BLE001 - status filename is the fallback
-            logger.debug("VLC playlist.xml fetch failed; using status filename", exc_info=True)
+            logger.debug(
+                "VLC playlist.xml fetch failed; using status filename", exc_info=True
+            )
         if current_key is None:
             current_key = _vlc_current_key_from_status(root)
     position = length = None
@@ -687,7 +688,7 @@ def _mpv_pipe_sync_fetch(socket_path: str, connect_fn) -> tuple:
             pass
 
 
-async def _mpv_pipe_position_fetcher(session,*, connect_fn=None):
+async def _mpv_pipe_position_fetcher(session, *, connect_fn=None):
     connect_fn = connect_fn or _named_pipe_connect
     return await asyncio.to_thread(
         _mpv_pipe_sync_fetch, session.socket_path, connect_fn
@@ -703,7 +704,9 @@ async def _default_mpv_position_fetcher(session):
     try:
         writer.write(b'{"command": ["get_property", "time-pos"], "request_id": 1}\n')
         writer.write(b'{"command": ["get_property", "duration"], "request_id": 2}\n')
-        writer.write(b'{"command": ["get_property", "playlist-pos"], "request_id": 3}\n')
+        writer.write(
+            b'{"command": ["get_property", "playlist-pos"], "request_id": 3}\n'
+        )
         writer.write(b'{"command": ["get_property", "path"], "request_id": 4}\n')
         await writer.drain()
         position = duration = None
@@ -916,7 +919,9 @@ async def _default_mpc_status_fetcher(session):
             if position is not None or duration is not None or current_key is not None:
                 return position, duration, current_key
         except Exception:  # noqa: BLE001 - status.json is the fallback below
-            logger.debug("MPC variables.html fetch failed; trying status.json", exc_info=True)
+            logger.debug(
+                "MPC variables.html fetch failed; trying status.json", exc_info=True
+            )
         response = await client.get(f"{MPC_WEB_BASE}/status.json")
         response.raise_for_status()
         payload = response.json()
@@ -1015,7 +1020,9 @@ class PlaybackService:
             self._session_factory = lambda: get_session_factory()()
         self.spawn_fn = spawn_fn or _default_spawn
         self.vlc_status_fetcher = vlc_status_fetcher or _default_vlc_status_fetcher
-        self.mpv_position_fetcher = mpv_position_fetcher or _default_mpv_position_fetcher
+        self.mpv_position_fetcher = (
+            mpv_position_fetcher or _default_mpv_position_fetcher
+        )
         self.mpc_status_fetcher = mpc_status_fetcher or _default_mpc_status_fetcher
         self.which_fn = which_fn or shutil.which
         self.mime_query_fn = mime_query_fn or _default_mime_query
@@ -1055,7 +1062,9 @@ class PlaybackService:
             "episode_id": session.episode_id,
             "player": session.player,
             "position_seconds": (
-                int(session.last_position) if session.last_position is not None else None
+                int(session.last_position)
+                if session.last_position is not None
+                else None
             ),
             "runtime_seconds": session.runtime_seconds,
             "started_at": session.started_at.isoformat(),
@@ -1352,9 +1361,7 @@ class PlaybackService:
                 except Exception:  # noqa: BLE001
                     logger.warning("playback kill failed", exc_info=True)
                 try:
-                    await asyncio.wait_for(
-                        proc.wait(), timeout=self.terminate_timeout
-                    )
+                    await asyncio.wait_for(proc.wait(), timeout=self.terminate_timeout)
                 except Exception:  # noqa: BLE001 - nothing more we can do
                     logger.warning(
                         "playback process did not exit after kill", exc_info=True
@@ -1368,9 +1375,7 @@ class PlaybackService:
             await asyncio.gather(wait_task, return_exceptions=True)
 
         self._finalize_session(session)
-        if session.socket_path and not session.socket_path.startswith(
-            _MPV_PIPE_PREFIX
-        ):
+        if session.socket_path and not session.socket_path.startswith(_MPV_PIPE_PREFIX):
             try:
                 Path(session.socket_path).unlink(missing_ok=True)
             except OSError:
@@ -1426,8 +1431,7 @@ class PlaybackService:
                     return paths.index(candidate)
             wanted = Path(unquote(current_key)).name
             matches = [
-                idx for idx, path in enumerate(paths)
-                if Path(path).name == wanted
+                idx for idx, path in enumerate(paths) if Path(path).name == wanted
             ]
             if len(matches) == 1:
                 return matches[0]
@@ -1631,7 +1635,9 @@ class PlaybackService:
                             "playback poll mapped to episode %s rejected as "
                             "unattributable to current episode %s "
                             "(sustained advancement %s/%s)",
-                            episode_ids[mapped] if mapped < len(episode_ids) else mapped,
+                            episode_ids[mapped]
+                            if mapped < len(episode_ids)
+                            else mapped,
                             session.episode_id,
                             session.pending_advance_count,
                             ADVANCE_SUSTAINED_POLLS,
@@ -1680,9 +1686,7 @@ class PlaybackService:
             or abs(position - session.last_db_position) >= PERSIST_MIN_DELTA_SECONDS
         )
         runtime_new = (
-            runtime is not None
-            and runtime > 0
-            and runtime != session.last_db_runtime
+            runtime is not None and runtime > 0 and runtime != session.last_db_runtime
         )
         if position_changed or runtime_new:
             self._persist_poll(session)

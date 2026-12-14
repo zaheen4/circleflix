@@ -40,6 +40,7 @@ def _resolve_frontend_dist() -> Path | None:
         return _PACKAGED_STATIC
     return None
 
+
 logger = logging.getLogger(__name__)
 
 LAN_WARNING = (

@@ -62,15 +62,13 @@ def test_sse_generator_does_not_leak_tasks_or_waiters_per_snapshot():
     async def scenario(n=25):
         worker = _FakeSseWorker()
         request = SimpleNamespace(
-            app=SimpleNamespace(
-                state=SimpleNamespace(download_worker=worker)
-            )
+            app=SimpleNamespace(state=SimpleNamespace(download_worker=worker))
         )
         response = await stream_downloads(request)
         gen = response.body_iterator
         try:
             first = await gen.__anext__()
-            assert json.loads(first[len("data: "):]) == worker.snapshot_data
+            assert json.loads(first[len("data: ") :]) == worker.snapshot_data
 
             baseline_tasks = len(asyncio.all_tasks())
             assert _waiter_count(worker.dropped) == 0
@@ -78,7 +76,7 @@ def test_sse_generator_does_not_leak_tasks_or_waiters_per_snapshot():
             for i in range(n):
                 worker.queue.put_nowait([{"id": 1, "status": "active", "n": i}])
                 item = await gen.__anext__()
-                payload = json.loads(item[len("data: "):])
+                payload = json.loads(item[len("data: ") :])
                 assert payload[0]["n"] == i
                 # Between snapshots the generator is suspended at yield:
                 # no per-snapshot task/waiter may be left behind.
@@ -195,7 +193,9 @@ def test_library_stats_counts_nested_on_disk_files_not_symlink_outside(
     assert body["watched_episodes"] == 0
 
 
-def test_library_stats_missing_then_empty_library_is_zero(client, tmp_path, monkeypatch):
+def test_library_stats_missing_then_empty_library_is_zero(
+    client, tmp_path, monkeypatch
+):
     _usage(monkeypatch)
     library = tmp_path / "library"
     assert not library.exists()

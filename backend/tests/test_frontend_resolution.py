@@ -26,16 +26,12 @@ def _point(monkeypatch, tmp_path, *, dev: bool, packaged: bool):
 
 
 def test_dev_dist_wins_over_packaged_static(tmp_path, monkeypatch):
-    dev_dir, _packaged_dir = _point(
-        monkeypatch, tmp_path, dev=True, packaged=True
-    )
+    dev_dir, _packaged_dir = _point(monkeypatch, tmp_path, dev=True, packaged=True)
     assert _resolve_frontend_dist() == dev_dir
 
 
 def test_packaged_static_used_when_no_dev_dist(tmp_path, monkeypatch):
-    _dev_dir, packaged_dir = _point(
-        monkeypatch, tmp_path, dev=False, packaged=True
-    )
+    _dev_dir, packaged_dir = _point(monkeypatch, tmp_path, dev=False, packaged=True)
     assert _resolve_frontend_dist() == packaged_dir
 
 
@@ -62,9 +58,7 @@ def _capture_serve_run(monkeypatch):
 
 def _serve_env(monkeypatch, tmp_path):
     posters = tmp_path / "posters"
-    monkeypatch.setattr(
-        Settings, "posters_dir", property(lambda self, p=posters: p)
-    )
+    monkeypatch.setattr(Settings, "posters_dir", property(lambda self, p=posters: p))
     monkeypatch.setenv("CIRCLEFLIX_PORT", "18799")
     monkeypatch.setenv("CIRCLEFLIX_DB_PATH", str(tmp_path / "serve.db"))
     monkeypatch.setenv("CIRCLEFLIX_LIBRARY", str(tmp_path / "library"))
@@ -118,9 +112,7 @@ def test_serve_without_lan_binds_loopback_without_warning(
 
 def _make_packaged_client(tmp_path, monkeypatch, static_dir):
     posters = tmp_path / "posters"
-    monkeypatch.setattr(
-        Settings, "posters_dir", property(lambda self, p=posters: p)
-    )
+    monkeypatch.setattr(Settings, "posters_dir", property(lambda self, p=posters: p))
     # Installed layout: no dev frontend/dist, frontend only in _static.
     monkeypatch.setattr("app.main.FRONTEND_DIST", tmp_path / "no-dev-dist")
     monkeypatch.setattr("app.main._PACKAGED_STATIC", static_dir)

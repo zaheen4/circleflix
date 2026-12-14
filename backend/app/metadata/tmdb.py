@@ -55,9 +55,7 @@ async def _client_or_new(client: httpx.AsyncClient | None):
     else:
         import httpx  # lazy: see TYPE_CHECKING note above
 
-        async with httpx.AsyncClient(
-            timeout=10.0, follow_redirects=True
-        ) as new_client:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as new_client:
             yield new_client
 
 
@@ -161,12 +159,14 @@ def _candidate_from_result(
         return None
     overview_raw = item.get("overview")
     overview = (
-        str(overview_raw).strip() or None
-        if isinstance(overview_raw, str)
-        else None
+        str(overview_raw).strip() or None if isinstance(overview_raw, str) else None
     )
     try:
-        rating = float(item["vote_average"]) if item.get("vote_average") is not None else None
+        rating = (
+            float(item["vote_average"])
+            if item.get("vote_average") is not None
+            else None
+        )
     except (TypeError, ValueError):
         rating = None
     return MetadataCandidate(
@@ -247,9 +247,7 @@ async def tmdb_search(
         return []
 
     genre_map: dict[int, str] = {}
-    if any(
-        isinstance(item, dict) and item.get("genre_ids") for item in results
-    ):
+    if any(isinstance(item, dict) and item.get("genre_ids") for item in results):
         async with _client_or_new(client) as http:
             genre_map = await _fetch_genre_map(normalized, http, headers)
 
@@ -284,14 +282,19 @@ async def _tmdb_get_json(
     try:
         async with _client_or_new(client) as http:
             response = await http.get(
-                url, params=params, headers=headers,
-                follow_redirects=True, timeout=10.0,
+                url,
+                params=params,
+                headers=headers,
+                follow_redirects=True,
+                timeout=10.0,
             )
     except httpx.HTTPError as exc:
         logger.warning("TMDB request to %s failed: %s", url, exc)
         return None
     if response.status_code != 200:
-        logger.warning("TMDB request to %s failed with HTTP %s", url, response.status_code)
+        logger.warning(
+            "TMDB request to %s failed with HTTP %s", url, response.status_code
+        )
         return None
     try:
         return response.json()
@@ -376,9 +379,7 @@ async def fetch_backdrop_path(
     if not key or tmdb_id is None:
         return None
     normalized = normalize_kind(kind)
-    payload = await _tmdb_get_json(
-        f"{BASE_URL}/{normalized}/{tmdb_id}", key, client
-    )
+    payload = await _tmdb_get_json(f"{BASE_URL}/{normalized}/{tmdb_id}", key, client)
     if not isinstance(payload, dict):
         return None
     backdrop_path = payload.get("backdrop_path")

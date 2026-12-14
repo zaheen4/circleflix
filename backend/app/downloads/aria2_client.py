@@ -148,7 +148,11 @@ class Aria2Client:
 
         # Explicit 5s request timeout (httpx's implicit default made
         # explicit): bounds every RPC, including the startup probe.
-        self._http = httpx.AsyncClient(transport=self._transport, timeout=5.0) if self._transport else httpx.AsyncClient(timeout=5.0)
+        self._http = (
+            httpx.AsyncClient(transport=self._transport, timeout=5.0)
+            if self._transport
+            else httpx.AsyncClient(timeout=5.0)
+        )
         try:
             await self._wait_until_ready()
         except Exception:
@@ -222,7 +226,11 @@ class Aria2Client:
         payload = response.json()
         if "error" in payload and payload["error"] is not None:
             error = payload["error"]
-            message = error.get("message", "aria2 RPC error") if isinstance(error, dict) else str(error)
+            message = (
+                error.get("message", "aria2 RPC error")
+                if isinstance(error, dict)
+                else str(error)
+            )
             raise Aria2Error(str(message))
         return payload.get("result")
 

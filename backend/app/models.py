@@ -97,7 +97,9 @@ class Title(Base):
 
 class Season(Base):
     __tablename__ = "seasons"
-    __table_args__ = (UniqueConstraint("title_id", "number", name="uq_seasons_title_number"),)
+    __table_args__ = (
+        UniqueConstraint("title_id", "number", name="uq_seasons_title_number"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     title_id: Mapped[int] = mapped_column(
@@ -115,7 +117,9 @@ class Episode(Base):
     title_id: Mapped[int] = mapped_column(
         ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    season_number: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    season_number: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, index=True
+    )
     number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     name: Mapped[str | None] = mapped_column(String, nullable=True)
     airdate: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -133,9 +137,7 @@ class Episode(Base):
     watched_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    progress_seconds: Mapped[int] = mapped_column(
-        Integer, default=0, nullable=False
-    )
+    progress_seconds: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     runtime_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     thumb_relpath: Mapped[str | None] = mapped_column(String, nullable=True)
 
@@ -164,9 +166,7 @@ class DownloadJob(Base):
         nullable=False,
         index=True,
     )
-    bytes_downloaded: Mapped[int] = mapped_column(
-        BigInteger, default=0, nullable=False
-    )
+    bytes_downloaded: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     total_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # aria2 downloadSpeed, translated at the worker boundary (never
     # persisted under the aria2 name, never exposed to the frontend as-is).
@@ -212,8 +212,6 @@ class Source(Base):
     base_url: Mapped[str] = mapped_column(String, nullable=False)
     host: Mapped[str | None] = mapped_column(String, nullable=True)
     quality: Mapped[str | None] = mapped_column(String, nullable=True)
-    is_preferred: Mapped[bool] = mapped_column(
-        Boolean, default=False, nullable=False
-    )
+    is_preferred: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     title: Mapped["Title"] = relationship(back_populates="sources")

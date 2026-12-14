@@ -249,9 +249,7 @@ def test_windows_probes_program_files(tmp_path):
 
 def test_windows_probes_winget_glob_and_scoop(tmp_path):
     local = tmp_path / "Local"
-    exe = _exe(
-        local, "Microsoft", "WinGet", "Packages", "VideoLAN.VLC_1.2", "vlc.exe"
-    )
+    exe = _exe(local, "Microsoft", "WinGet", "Packages", "VideoLAN.VLC_1.2", "vlc.exe")
     detected = detect_player_detailed(
         "auto",
         which_fn=lambda name: None,
@@ -355,7 +353,7 @@ def test_parse_mpc_variables_html_positionstrings_and_assignments():
         '<span id="positionstring">0:02:05</span>'
         '<span id="durationstring">1:00:00</span>'
         '<span id="filename">ep02.mkv</span>'
-        'var state = 1;'
+        "var state = 1;"
     )
     position, duration, key, state = _parse_mpc_variables_html(html)
     assert (position, duration, key, state) == (125.0, 3600.0, "ep02.mkv", 1)
@@ -384,16 +382,16 @@ def test_parse_mpc_status_json_aliases():
     )
 
 
-def _install_fake_mpc_http(monkeypatch, *, variables_status=200, variables_body="", status_body=None):
+def _install_fake_mpc_http(
+    monkeypatch, *, variables_status=200, variables_body="", status_body=None
+):
     def handler(request):
         if request.url.path.endswith("variables.html"):
             return httpx.Response(variables_status, text=variables_body)
         return httpx.Response(200, json=status_body or {})
 
     real_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    monkeypatch.setattr(
-        httpx, "AsyncClient", lambda *a, **k: real_client
-    )
+    monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: real_client)
     return real_client
 
 
@@ -555,9 +553,7 @@ def test_mpv_pipe_framing_via_fake_transport():
 
 def test_default_mpv_fetcher_dispatches_pipe_paths(monkeypatch):
     fake = _FakePipeSocket(_mpv_replies_bytes())
-    monkeypatch.setattr(
-        playback_module, "_named_pipe_connect", lambda path: fake
-    )
+    monkeypatch.setattr(playback_module, "_named_pipe_connect", lambda path: fake)
     session = types.SimpleNamespace(socket_path=r"\\.\pipe\circleflix-mpv-x")
     result = asyncio.run(_default_mpv_position_fetcher(session))
     assert result == (42.5, 100.0, r"C:\media\ep.mkv")

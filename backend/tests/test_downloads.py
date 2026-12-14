@@ -61,7 +61,9 @@ class FakeAria2:
     """Stateful fake aria2 JSON-RPC server behind httpx.MockTransport."""
 
     def __init__(self, default_script=None):
-        self.default_script = default_script if default_script is not None else COMPLETE_SCRIPT
+        self.default_script = (
+            default_script if default_script is not None else COMPLETE_SCRIPT
+        )
         self.next_script = None
         self.downloads = {}  # gid -> state
         self.added = {}  # gid -> {"url":..., "options": {...}}
@@ -92,7 +94,11 @@ class FakeAria2:
             gid = f"fake-gid-{self._counter}"
             urls = params[0] if params else []
             options = params[1] if len(params) > 1 else {}
-            script = self.next_script if self.next_script is not None else self.default_script
+            script = (
+                self.next_script
+                if self.next_script is not None
+                else self.default_script
+            )
             self.next_script = None
             self.downloads[gid] = {
                 "script": list(script),
@@ -201,10 +207,22 @@ class ProcessRecorder:
 # ------------------------------------------------------------------ seeding
 
 
-def _seed(settings, *, kind="tv", name="Mr. Robot", year=2015, filename="ep.mkv",
-          size=1000, status=EpisodeStatus.AVAILABLE, season=1,
-          file_url="http://ftp6.example/ep.mkv", number=1,
-          episode_name="Episode 1", poster_relpath=None, thumb_relpath=None):
+def _seed(
+    settings,
+    *,
+    kind="tv",
+    name="Mr. Robot",
+    year=2015,
+    filename="ep.mkv",
+    size=1000,
+    status=EpisodeStatus.AVAILABLE,
+    season=1,
+    file_url="http://ftp6.example/ep.mkv",
+    number=1,
+    episode_name="Episode 1",
+    poster_relpath=None,
+    thumb_relpath=None,
+):
     session = open_session(settings)
     try:
         title = Title(
@@ -233,8 +251,14 @@ def _seed(settings, *, kind="tv", name="Mr. Robot", year=2015, filename="ep.mkv"
         session.close()
 
 
-def _seed_job(settings, episode_id, title_id, url="http://ftp6.example/ep.mkv",
-              dest_path="/tmp/library/TV/X/ep.mkv", status=DownloadJobStatus.QUEUED):
+def _seed_job(
+    settings,
+    episode_id,
+    title_id,
+    url="http://ftp6.example/ep.mkv",
+    dest_path="/tmp/library/TV/X/ep.mkv",
+    status=DownloadJobStatus.QUEUED,
+):
     session = open_session(settings)
     try:
         job = DownloadJob(
@@ -253,8 +277,15 @@ def _seed_job(settings, episode_id, title_id, url="http://ftp6.example/ep.mkv",
 
 
 @contextmanager
-def _harness(tmp_path, server=None, *, battery=(90, False), free=10**15,
-             aria2_client=None, pause_on_low=True):
+def _harness(
+    tmp_path,
+    server=None,
+    *,
+    battery=(90, False),
+    free=10**15,
+    aria2_client=None,
+    pause_on_low=True,
+):
     server = server if server is not None else FakeAria2()
     recorder = ProcessRecorder()
     settings = Settings(
@@ -283,9 +314,15 @@ def _harness(tmp_path, server=None, *, battery=(90, False), free=10**15,
     try:
         with TestClient(app) as client:
             yield SimpleNamespace(
-                client=client, app=app, worker=worker, settings=settings,
-                server=server, recorder=recorder, rpc=rpc,
-                battery=battery_state, free=free_state,
+                client=client,
+                app=app,
+                worker=worker,
+                settings=settings,
+                server=server,
+                recorder=recorder,
+                rpc=rpc,
+                battery=battery_state,
+                free=free_state,
             )
     finally:
         reset_engine()
@@ -311,7 +348,9 @@ def _job_via_api(client, job_id=1):
 
 def _wait_job_status(client, job_id, *statuses, timeout=5.0):
     return _wait_for(
-        lambda: (lambda j: j if j["status"] in statuses else None)(_job_via_api(client, job_id)),
+        lambda: (lambda j: j if j["status"] in statuses else None)(
+            _job_via_api(client, job_id)
+        ),
         timeout=timeout,
     )
 
@@ -394,7 +433,8 @@ def test_guardrail_insufficient_space_error_carries_numbers(tmp_path):
     settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
     with pytest.raises(InsufficientSpaceError) as excinfo:
         DownloadWorker.assert_fits(
-            130 * GB, settings.library_path,
+            130 * GB,
+            settings.library_path,
             disk_usage_fn=lambda p: SimpleNamespace(free=90 * GB),
         )
     assert excinfo.value.needed == 130 * GB
@@ -453,7 +493,15 @@ def test_dest_path_tv_movie_year_and_sanitize(tmp_path):
     title = Title(kind=TitleKind.TV, name='Bad: Name? "x"*', year=2015)
     episode = Episode(season_number=3, filename="ep.mkv")
     path = dest_path_for(settings.library_path, title, episode)
-    assert path == tmp_path / "library" / "TV" / 'Bad_ Name_ _x__ (2015)' / "Season 03" / "ep.mkv"
+    assert (
+        path
+        == tmp_path
+        / "library"
+        / "TV"
+        / "Bad_ Name_ _x__ (2015)"
+        / "Season 03"
+        / "ep.mkv"
+    )
 
     movie = Title(kind=TitleKind.MOVIE, name="Some Movie...", year=None)
     movie_ep = Episode(season_number=1, filename="movie.mkv")
@@ -471,7 +519,12 @@ def test_worker_enqueue_active_complete_persists_and_stops_when_idle(tmp_path):
     try:
         title_id, episode_id = _seed(settings, filename="show.s01e01.mkv")
         expected_dest = str(
-            tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "show.s01e01.mkv"
+            tmp_path
+            / "library"
+            / "TV"
+            / "Mr. Robot (2015)"
+            / "Season 01"
+            / "show.s01e01.mkv"
         )
         job_id = _seed_job(settings, episode_id, title_id, dest_path=expected_dest)
 
@@ -483,7 +536,9 @@ def test_worker_enqueue_active_complete_persists_and_stops_when_idle(tmp_path):
             transport=httpx.MockTransport(server.handle),
         )
         worker = DownloadWorker(
-            settings, client=rpc, poll_interval=0.01,
+            settings,
+            client=rpc,
+            poll_interval=0.01,
             disk_usage_fn=lambda p: SimpleNamespace(free=10**15),
             battery_reader=lambda: (90, False),
             limits_path=tmp_path / "download-limits.json",
@@ -554,17 +609,25 @@ def test_worker_error_returns_episode_to_available(tmp_path):
     try:
         title_id, episode_id = _seed(settings)
         job_id = _seed_job(settings, episode_id, title_id)
-        server = FakeAria2(default_script=[
-            _entry("error", completed=10, total=1000,
-                   error="HTTP 404 Not Found: file not found")
-        ])
+        server = FakeAria2(
+            default_script=[
+                _entry(
+                    "error",
+                    completed=10,
+                    total=1000,
+                    error="HTTP 404 Not Found: file not found",
+                )
+            ]
+        )
         rpc = Aria2Client(
             aria2c_path="aria2c",
             process_factory=ProcessRecorder(),
             transport=httpx.MockTransport(server.handle),
         )
         worker = DownloadWorker(
-            settings, client=rpc, poll_interval=0.01,
+            settings,
+            client=rpc,
+            poll_interval=0.01,
             disk_usage_fn=lambda p: SimpleNamespace(free=10**15),
             battery_reader=lambda: (90, False),
             limits_path=tmp_path / "download-limits.json",
@@ -611,7 +674,9 @@ def test_worker_rechecks_guardrail_and_pauses_when_no_longer_fits(tmp_path):
             transport=httpx.MockTransport(server.handle),
         )
         worker = DownloadWorker(
-            settings, client=rpc, poll_interval=0.01,
+            settings,
+            client=rpc,
+            poll_interval=0.01,
             disk_usage_fn=lambda p: SimpleNamespace(free=90 * GB),
             battery_reader=lambda: (90, False),
             limits_path=tmp_path / "download-limits.json",
@@ -624,7 +689,10 @@ def test_worker_rechecks_guardrail_and_pauses_when_no_longer_fits(tmp_path):
                 deadline = asyncio.get_running_loop().time() + 5
                 while asyncio.get_running_loop().time() < deadline:
                     with open_session(settings) as s:
-                        if s.get(DownloadJob, job_id).status == DownloadJobStatus.PAUSED:
+                        if (
+                            s.get(DownloadJob, job_id).status
+                            == DownloadJobStatus.PAUSED
+                        ):
                             return
                     await asyncio.sleep(0.01)
                 raise AssertionError("job never paused by guardrail")
@@ -655,7 +723,9 @@ def test_battery_low_blocks_start_until_next_job_event(tmp_path):
         )
         battery = {"value": (20, True)}  # <30% and discharging
         worker = DownloadWorker(
-            settings, client=rpc, poll_interval=0.01,
+            settings,
+            client=rpc,
+            poll_interval=0.01,
             disk_usage_fn=lambda p: SimpleNamespace(free=10**15),
             battery_reader=lambda: battery["value"],
             limits_path=tmp_path / "download-limits.json",
@@ -677,7 +747,10 @@ def test_battery_low_blocks_start_until_next_job_event(tmp_path):
                 deadline = asyncio.get_running_loop().time() + 5
                 while asyncio.get_running_loop().time() < deadline:
                     with open_session(settings) as s:
-                        if s.get(DownloadJob, job_id).status == DownloadJobStatus.COMPLETE:
+                        if (
+                            s.get(DownloadJob, job_id).status
+                            == DownloadJobStatus.COMPLETE
+                        ):
                             return
                     await asyncio.sleep(0.01)
                 raise AssertionError("job never completed after recharge")
@@ -714,15 +787,27 @@ def test_api_create_dedupes_skips_downloaded_and_completes(tmp_path):
         assert body["free_bytes"] == 10**15
         job = body["jobs"][0]
         assert set(job) == {
-            "id", "episode_id", "title_id", "status", "dest_path",
-            "bytes_downloaded", "total_bytes", "download_speed_bps",
-            "error", "priority", "queue_position", "attempts", "retry_at",
-            "created_at", "updated_at",
-            "title_name", "episode_code", "episode_name", "thumb_relpath",
+            "id",
+            "episode_id",
+            "title_id",
+            "status",
+            "dest_path",
+            "bytes_downloaded",
+            "total_bytes",
+            "download_speed_bps",
+            "error",
+            "priority",
+            "queue_position",
+            "attempts",
+            "retry_at",
+            "created_at",
+            "updated_at",
+            "title_name",
+            "episode_code",
+            "episode_name",
+            "thumb_relpath",
         }
-        assert job["dest_path"].endswith(
-            "library/TV/Mr. Robot (2015)/Season 01/ep.mkv"
-        )
+        assert job["dest_path"].endswith("library/TV/Mr. Robot (2015)/Season 01/ep.mkv")
         done = _wait_job_status(h.client, job["id"], "complete")
         assert done["bytes_downloaded"] == 1000
 
@@ -733,9 +818,10 @@ def test_api_create_dedupes_skips_downloaded_and_completes(tmp_path):
         detail = h.client.get(f"/api/titles/{_t}").json()
         assert detail["episodes"][0]["status"] == "downloaded"
 
-        assert h.client.post(
-            "/api/downloads", json={"episode_ids": [99999]}
-        ).status_code == 404
+        assert (
+            h.client.post("/api/downloads", json={"episode_ids": [99999]}).status_code
+            == 404
+        )
 
 
 def test_api_pause_resume_cancel(tmp_path):
@@ -747,8 +833,10 @@ def test_api_pause_resume_cancel(tmp_path):
         job_id = created.json()["jobs"][0]["id"]
         active = _wait_for(
             lambda: (
-                j if (j := _job_via_api(h.client, job_id))["status"] == "active"
-                and j["download_speed_bps"] == 123 else None
+                j
+                if (j := _job_via_api(h.client, job_id))["status"] == "active"
+                and j["download_speed_bps"] == 123
+                else None
             )
         )
 
@@ -818,9 +906,11 @@ def test_api_resume_unpauses_live_gid_without_new_adduri(tmp_path):
         assert set(h.worker._poll_tasks) == {job1, job2}
         resumed = _wait_for(
             lambda: (
-                j if (j := _job_via_api(h.client, job2))["status"] == "active"
+                j
+                if (j := _job_via_api(h.client, job2))["status"] == "active"
                 and j["download_speed_bps"] == 123
-                and j["bytes_downloaded"] == 400 else None
+                and j["bytes_downloaded"] == 400
+                else None
             )
         )
         assert resumed["bytes_downloaded"] == 400
@@ -888,9 +978,11 @@ def test_api_resume_with_no_free_slot_queues_until_active_completes(tmp_path):
         _wait_job_status(h.client, job1, "complete")
         started = _wait_for(
             lambda: (
-                j if (j := _job_via_api(h.client, job2))["status"] == "active"
+                j
+                if (j := _job_via_api(h.client, job2))["status"] == "active"
                 and j["download_speed_bps"] == 123
-                and j["bytes_downloaded"] == 400 else None
+                and j["bytes_downloaded"] == 400
+                else None
             )
         )
         assert started["status"] == "active"
@@ -901,9 +993,9 @@ def test_api_resume_with_no_free_slot_queues_until_active_completes(tmp_path):
 
 
 def test_api_retry_resets_same_job_row_and_completes(tmp_path):
-    server = FakeAria2(default_script=[
-        _entry("error", completed=10, total=1000, error="boom")
-    ])
+    server = FakeAria2(
+        default_script=[_entry("error", completed=10, total=1000, error="boom")]
+    )
     with _harness(tmp_path, server=server) as h:
         _t, episode_id = _seed(h.settings)
         created = h.client.post("/api/downloads", json={"episode_ids": [episode_id]})
@@ -958,7 +1050,7 @@ def test_sse_stream_emits_initial_snapshot(tmp_path):
             lines = resp.iter_lines()
             first = next(lines)
             assert first.startswith("data: ")
-            payload = json.loads(first[len("data: "):])
+            payload = json.loads(first[len("data: ") :])
             assert isinstance(payload, list)
             assert payload and payload[0]["episode_id"] == episode_id
             assert payload[0]["title_name"] == "Mr. Robot"
@@ -973,7 +1065,8 @@ def test_worker_subscriber_queue_receives_broadcast(tmp_path):
         title_id, episode_id = _seed(settings)
         _seed_job(settings, episode_id, title_id)
         worker = DownloadWorker(
-            settings, poll_interval=0.01,
+            settings,
+            poll_interval=0.01,
             limits_path=tmp_path / "download-limits.json",
         )
         queue = worker.subscribe()
@@ -1110,9 +1203,7 @@ def test_concurrency_limit_gates_starts_until_raised(tmp_path):
         time.sleep(0.2)
         assert len(server.added) == 1  # second job stays queued (limit 1)
 
-        r = h.client.put(
-            "/api/downloads/limits", json={"max_concurrent_downloads": 2}
-        )
+        r = h.client.put("/api/downloads/limits", json={"max_concurrent_downloads": 2})
         assert r.status_code == 200, r.text
         _wait_for(lambda: len(server.added) == 2)
 
@@ -1175,15 +1266,32 @@ def test_worker_start_reconciles_queued_and_active_jobs(tmp_path):
         _t2, ep2 = _seed(
             settings, filename="active.mkv", status=EpisodeStatus.DOWNLOADING
         )
-        dest1 = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "queued.mkv")
-        dest2 = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "active.mkv")
+        dest1 = str(
+            tmp_path
+            / "library"
+            / "TV"
+            / "Mr. Robot (2015)"
+            / "Season 01"
+            / "queued.mkv"
+        )
+        dest2 = str(
+            tmp_path
+            / "library"
+            / "TV"
+            / "Mr. Robot (2015)"
+            / "Season 01"
+            / "active.mkv"
+        )
         queued_id = _seed_job(settings, ep1, _t1, dest_path=dest1)
         active_id = _seed_job(
             settings, ep2, _t2, dest_path=dest2, status=DownloadJobStatus.ACTIVE
         )
         _set_job_fields(
-            settings, active_id,
-            aria2_gid="dead-gid", bytes_downloaded=250, download_speed_bps=999,
+            settings,
+            active_id,
+            aria2_gid="dead-gid",
+            bytes_downloaded=250,
+            download_speed_bps=999,
         )
         server = FakeAria2()
         worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
@@ -1199,10 +1307,12 @@ def test_worker_start_reconciles_queued_and_active_jobs(tmp_path):
                     assert demoted.aria2_gid is None
                     assert demoted.bytes_downloaded == 250  # counters kept
                 ok = await _async_wait_for(
-                    lambda: len(server.added) == 2
-                    and all(
-                        _job_status_value(settings, j) == "complete"
-                        for j in (queued_id, active_id)
+                    lambda: (
+                        len(server.added) == 2
+                        and all(
+                            _job_status_value(settings, j) == "complete"
+                            for j in (queued_id, active_id)
+                        )
                     )
                 )
                 assert ok, "reconciled jobs never completed"
@@ -1225,7 +1335,9 @@ def test_resume_active_job_without_poller_requeues_and_completes(tmp_path):
     init_db(settings)
     try:
         _t, ep = _seed(settings, status=EpisodeStatus.DOWNLOADING)
-        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        dest = str(
+            tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv"
+        )
         job_id = _seed_job(
             settings, ep, _t, dest_path=dest, status=DownloadJobStatus.ACTIVE
         )
@@ -1271,7 +1383,14 @@ def test_worker_start_sweep_recovers_orphans_added_after_start(tmp_path):
                 await worker.start()  # empty DB: nothing to reconcile
                 # Orphan rows appear after start (restart leftovers):
                 _t, ep = _seed(settings, status=EpisodeStatus.DOWNLOADING)
-                dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+                dest = str(
+                    tmp_path
+                    / "library"
+                    / "TV"
+                    / "Mr. Robot (2015)"
+                    / "Season 01"
+                    / "ep.mkv"
+                )
                 job_id = _seed_job(
                     settings, ep, _t, dest_path=dest, status=DownloadJobStatus.ACTIVE
                 )
@@ -1301,7 +1420,9 @@ def test_worker_poll_apply_status_exception_recovers_next_tick(tmp_path):
     init_db(settings)
     try:
         _t, ep = _seed(settings)
-        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        dest = str(
+            tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv"
+        )
         job_id = _seed_job(settings, ep, _t, dest_path=dest)
         server = FakeAria2()
         worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
@@ -1341,7 +1462,9 @@ def test_poll_broadcasts_only_on_snapshot_change(tmp_path):
     init_db(settings)
     try:
         _t, ep = _seed(settings)
-        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        dest = str(
+            tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv"
+        )
         job_id = _seed_job(settings, ep, _t, dest_path=dest)
         server = FakeAria2(default_script=ACTIVE_SCRIPT)
         worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
@@ -1351,6 +1474,7 @@ def test_poll_broadcasts_only_on_snapshot_change(tmp_path):
             try:
                 await worker.start()
                 await worker.enqueue([job_id])
+
                 def _at_active_snapshot():
                     with open_session(settings) as s:
                         j = s.get(DownloadJob, job_id)
@@ -1393,7 +1517,8 @@ def test_slow_subscriber_dropped_at_bound_healthy_keeps_receiving(tmp_path):
         _t, ep = _seed(settings)
         job_id = _seed_job(settings, ep, _t)
         worker = DownloadWorker(
-            settings, poll_interval=0.01,
+            settings,
+            poll_interval=0.01,
             limits_path=tmp_path / "download-limits.json",
         )
         slow = worker.subscribe()
@@ -1479,16 +1604,22 @@ def test_episode_code_from_variants():
 def test_download_job_labels_in_create_list_and_snapshot(tmp_path):
     with _harness(tmp_path) as h:
         _tv_title, tv_ep = _seed(
-            h.settings, name="Mr. Robot", season=1, number=2,
+            h.settings,
+            name="Mr. Robot",
+            season=1,
+            number=2,
             episode_name="m4ster-s1ave.aes",
         )
         _movie_title, movie_ep = _seed(
-            h.settings, kind="movie", name="Some Movie", season=None,
-            number=None, episode_name=None, filename="movie.mkv",
+            h.settings,
+            kind="movie",
+            name="Some Movie",
+            season=None,
+            number=None,
+            episode_name=None,
+            filename="movie.mkv",
         )
-        r = h.client.post(
-            "/api/downloads", json={"episode_ids": [tv_ep, movie_ep]}
-        )
+        r = h.client.post("/api/downloads", json={"episode_ids": [tv_ep, movie_ep]})
         assert r.status_code == 201, r.text
         created = {j["episode_id"]: j for j in r.json()["jobs"]}
         assert created[tv_ep]["title_name"] == "Mr. Robot"
@@ -1518,26 +1649,41 @@ def test_download_job_labels_in_create_list_and_snapshot(tmp_path):
 def test_download_job_labels_partial_codes_and_orphan_episode(tmp_path):
     with _harness(tmp_path) as h:
         t1, e1 = _seed(
-            h.settings, filename="season-only.mkv", season=3, number=None,
+            h.settings,
+            filename="season-only.mkv",
+            season=3,
+            number=None,
             episode_name="Season Only",
         )
         t2, e2 = _seed(
-            h.settings, filename="number-only.mkv", season=None, number=7,
+            h.settings,
+            filename="number-only.mkv",
+            season=None,
+            number=7,
             episode_name="Number Only",
         )
         job1 = _seed_job(
-            h.settings, e1, t1, dest_path="/tmp/season-only.mkv",
+            h.settings,
+            e1,
+            t1,
+            dest_path="/tmp/season-only.mkv",
             status=DownloadJobStatus.COMPLETE,
         )
         job2 = _seed_job(
-            h.settings, e2, t2, dest_path="/tmp/number-only.mkv",
+            h.settings,
+            e2,
+            t2,
+            dest_path="/tmp/number-only.mkv",
             status=DownloadJobStatus.COMPLETE,
         )
         # Orphan-ish job: episode_id NULL (model allows it; FK is SET NULL
         # when an episode is deleted) -> labels null, never a 500.
         orphan_title, _orphan_ep = _seed(h.settings, name="Orphan Show")
         orphan_id = _seed_job(
-            h.settings, None, orphan_title, dest_path="/tmp/orphan.mkv",
+            h.settings,
+            None,
+            orphan_title,
+            dest_path="/tmp/orphan.mkv",
             status=DownloadJobStatus.ERROR,
         )
 
@@ -1565,20 +1711,33 @@ def test_download_job_labels_partial_codes_and_orphan_episode(tmp_path):
 def test_imported_movie_job_has_no_episode_code_but_keeps_stem_name(tmp_path):
     with _harness(tmp_path) as h:
         tv_title, tv_ep = _seed(
-            h.settings, name="Some Show", season=1, number=1,
+            h.settings,
+            name="Some Show",
+            season=1,
+            number=1,
             episode_name="Pilot",
         )
         movie_title, movie_ep = _seed(
-            h.settings, kind="movie", name="Minority Report", year=2002,
-            season=1, number=1, episode_name="Minority.Report.2002",
+            h.settings,
+            kind="movie",
+            name="Minority Report",
+            year=2002,
+            season=1,
+            number=1,
+            episode_name="Minority.Report.2002",
             filename="Minority.Report.2002.mkv",
         )
         tv_job = _seed_job(
-            h.settings, tv_ep, tv_title, dest_path="/tmp/pilot.mkv",
+            h.settings,
+            tv_ep,
+            tv_title,
+            dest_path="/tmp/pilot.mkv",
             status=DownloadJobStatus.COMPLETE,
         )
         movie_job = _seed_job(
-            h.settings, movie_ep, movie_title,
+            h.settings,
+            movie_ep,
+            movie_title,
             dest_path="/tmp/Minority.Report.2002.mkv",
             status=DownloadJobStatus.COMPLETE,
         )
@@ -1604,25 +1763,36 @@ def test_imported_movie_job_has_no_episode_code_but_keeps_stem_name(tmp_path):
 def test_download_job_thumb_relpath_resolution(tmp_path):
     with _harness(tmp_path) as h:
         t_thumb, e_thumb = _seed(
-            h.settings, name="Thumb Show",
+            h.settings,
+            name="Thumb Show",
             thumb_relpath="data/posters/ep-501.jpg",
             poster_relpath="data/posters/tvmaze-501.jpg",
         )
         t_poster, e_poster = _seed(
-            h.settings, name="Poster Show",
+            h.settings,
+            name="Poster Show",
             poster_relpath="data/posters/tvmaze-502.jpg",
         )
         t_none, e_none = _seed(h.settings, name="Plain Show")
         job_thumb = _seed_job(
-            h.settings, e_thumb, t_thumb, dest_path="/tmp/thumb.mkv",
+            h.settings,
+            e_thumb,
+            t_thumb,
+            dest_path="/tmp/thumb.mkv",
             status=DownloadJobStatus.COMPLETE,
         )
         job_poster = _seed_job(
-            h.settings, e_poster, t_poster, dest_path="/tmp/poster.mkv",
+            h.settings,
+            e_poster,
+            t_poster,
+            dest_path="/tmp/poster.mkv",
             status=DownloadJobStatus.COMPLETE,
         )
         job_none = _seed_job(
-            h.settings, e_none, t_none, dest_path="/tmp/plain.mkv",
+            h.settings,
+            e_none,
+            t_none,
+            dest_path="/tmp/plain.mkv",
             status=DownloadJobStatus.COMPLETE,
         )
 
@@ -1643,15 +1813,17 @@ def test_clear_finished_deletes_only_complete_and_error_rows_not_files(tmp_path)
     with _harness(tmp_path) as h:
         title_id, ep = _seed(h.settings)
         keep_file = (
-            tmp_path / "library" / "TV" / "Mr. Robot (2015)"
-            / "Season 01" / "ep.mkv"
+            tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv"
         )
         keep_file.parent.mkdir(parents=True)
         keep_file.write_bytes(b"payload")
         ids = {}
         for status in ("complete", "error", "queued", "active", "paused"):
             ids[status] = _seed_job(
-                h.settings, ep, title_id, dest_path=str(keep_file),
+                h.settings,
+                ep,
+                title_id,
+                dest_path=str(keep_file),
                 status=DownloadJobStatus(status),
             )
 
@@ -1676,7 +1848,9 @@ def test_clear_finished_defaults_subset_and_invalid_status(tmp_path):
         ids = {}
         for status in ("complete", "error", "queued", "paused"):
             ids[status] = _seed_job(
-                h.settings, ep, title_id,
+                h.settings,
+                ep,
+                title_id,
                 dest_path=f"/tmp/clear-{status}.mkv",
                 status=DownloadJobStatus(status),
             )
@@ -1696,9 +1870,7 @@ def test_clear_finished_defaults_subset_and_invalid_status(tmp_path):
         assert len(h.client.get("/api/downloads").json()) == 4
 
         # Subset: only error goes.
-        r = h.client.post(
-            "/api/downloads/clear-finished", json={"statuses": ["error"]}
-        )
+        r = h.client.post("/api/downloads/clear-finished", json={"statuses": ["error"]})
         assert r.status_code == 200, r.text
         assert r.json() == {"deleted": 1}
         remaining = {j["id"] for j in h.client.get("/api/downloads").json()}
@@ -1719,6 +1891,7 @@ def test_clear_finished_defaults_subset_and_invalid_status(tmp_path):
 
 # ------------------------------------------------------- queue control plane
 
+
 def _positions_by_id(client):
     return {j["id"]: j["queue_position"] for j in client.get("/api/downloads").json()}
 
@@ -1733,7 +1906,9 @@ def test_pause_all_blocks_starts_then_resume_all_starts_moved_job_first(tmp_path
         eps = []
         for n in (1, 2, 3):
             _t, ep = _seed(
-                h.settings, filename=f"ep{n}.mkv", number=n,
+                h.settings,
+                filename=f"ep{n}.mkv",
+                number=n,
                 episode_name=f"Episode {n}",
             )
             eps.append(ep)
@@ -1810,9 +1985,7 @@ def test_priority_move_rejects_active_and_complete_jobs(tmp_path):
         created = h.client.post("/api/downloads", json={"episode_ids": [ep]})
         job_id = created.json()["jobs"][0]["id"]
         _wait_job_status(h.client, job_id, "active")
-        r = h.client.post(
-            f"/api/downloads/{job_id}/priority", json={"direction": "up"}
-        )
+        r = h.client.post(f"/api/downloads/{job_id}/priority", json={"direction": "up"})
         assert r.status_code == 409, r.text
         r = h.client.post(f"/api/downloads/{job_id}/cancel")
         assert r.status_code == 200, r.text
@@ -1821,9 +1994,7 @@ def test_priority_move_rejects_active_and_complete_jobs(tmp_path):
             f"/api/downloads/{job_id}/priority", json={"direction": "down"}
         )
         assert r.status_code == 409, r.text
-        r = h.client.post(
-            "/api/downloads/99999/priority", json={"direction": "up"}
-        )
+        r = h.client.post("/api/downloads/99999/priority", json={"direction": "up"})
         assert r.status_code == 404, r.text
         r = h.client.post(
             f"/api/downloads/{job_id}/priority", json={"direction": "sideways"}
@@ -1841,9 +2012,7 @@ def test_priority_move_down_changes_queue_positions(tmp_path):
         created = h.client.post("/api/downloads", json={"episode_ids": eps})
         job1, job2 = [j["id"] for j in created.json()["jobs"]]
         _wait_job_status(h.client, job1, "active")  # concurrency 1: job2 queued
-        r = h.client.post(
-            f"/api/downloads/{job2}/priority", json={"direction": "down"}
-        )
+        r = h.client.post(f"/api/downloads/{job2}/priority", json={"direction": "down"})
         assert r.status_code == 200, r.text  # already last: no-op
         assert r.json()["queue_position"] == 1  # only queued/paused ranked set
         assert r.json()["priority"] == 0  # untouched at the boundary
@@ -1874,6 +2043,7 @@ def test_queue_paused_persists_in_limits_file_across_worker_restart(tmp_path):
 
 
 # ------------------------------------------------------------- auto-retry
+
 
 def test_retryable_error_classification_table():
     from types import SimpleNamespace
@@ -1911,7 +2081,10 @@ def test_retryable_error_classification_table():
     for text in non_retryable:
         assert is_retryable_error(SimpleNamespace(error=text)) is False, text
     # Explicit non-retryable signals win over retryable words.
-    assert is_retryable_error(SimpleNamespace(error="HTTP 404 after connection reset")) is False
+    assert (
+        is_retryable_error(SimpleNamespace(error="HTTP 404 after connection reset"))
+        is False
+    )
     # aria2 timeout errorCode consults when attached.
     assert is_retryable_error(SimpleNamespace(error="mystery", error_code=2)) is True
     assert is_retryable_error(SimpleNamespace(error="mystery", error_code=9)) is False
@@ -1927,11 +2100,20 @@ def test_retryable_failure_reschedules_with_backoff_and_starts_after_due(tmp_pat
     init_db(settings)
     try:
         title_id, episode_id = _seed(settings)
-        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        dest = str(
+            tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv"
+        )
         job_id = _seed_job(settings, episode_id, title_id, dest_path=dest)
-        server = FakeAria2(default_script=[
-            _entry("error", completed=10, total=1000, error="HTTP 503 Service Unavailable")
-        ])
+        server = FakeAria2(
+            default_script=[
+                _entry(
+                    "error",
+                    completed=10,
+                    total=1000,
+                    error="HTTP 503 Service Unavailable",
+                )
+            ]
+        )
         clock = {"now": datetime(2026, 12, 12, 12, 0, 0, tzinfo=timezone.utc)}
         worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
         worker._now_fn = lambda: clock["now"]
@@ -1952,7 +2134,9 @@ def test_retryable_failure_reschedules_with_backoff_and_starts_after_due(tmp_pat
                 assert ok, "job never rescheduled with attempts=1"
                 retry_at = _scheduled()
                 assert retry_at is not None
-                naive_retry = retry_at.replace(tzinfo=None) if retry_at.tzinfo else retry_at
+                naive_retry = (
+                    retry_at.replace(tzinfo=None) if retry_at.tzinfo else retry_at
+                )
                 expected = (clock["now"] + timedelta(seconds=30)).replace(tzinfo=None)
                 assert naive_retry == expected
                 with open_session(settings) as s:
@@ -2005,12 +2189,16 @@ def test_retry_attempts_exhausted_goes_terminal(tmp_path):
     init_db(settings)
     try:
         title_id, episode_id = _seed(settings)
-        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        dest = str(
+            tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv"
+        )
         job_id = _seed_job(settings, episode_id, title_id, dest_path=dest)
         _set_job_fields(settings, job_id, attempts=3)
-        server = FakeAria2(default_script=[
-            _entry("error", completed=10, total=1000, error="connection reset")
-        ])
+        server = FakeAria2(
+            default_script=[
+                _entry("error", completed=10, total=1000, error="connection reset")
+            ]
+        )
         worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
 
         async def run():
@@ -2036,9 +2224,9 @@ def test_retry_attempts_exhausted_goes_terminal(tmp_path):
 def test_manual_retry_resets_attempts_and_clears_retry_at(tmp_path):
     """Manual retry (existing error/paused-only behavior) also
     resets the auto-retry budget."""
-    server = FakeAria2(default_script=[
-        _entry("error", completed=10, total=1000, error="boom")
-    ])
+    server = FakeAria2(
+        default_script=[_entry("error", completed=10, total=1000, error="boom")]
+    )
     with _harness(tmp_path, server=server) as h:
         _t, episode_id = _seed(h.settings)
         created = h.client.post("/api/downloads", json={"episode_ids": [episode_id]})
@@ -2057,7 +2245,10 @@ def test_manual_retry_resets_attempts_and_clears_retry_at(tmp_path):
 
 # --------------------------------------- retry promotion
 
-def test_retry_promotes_without_enqueue_and_scheduler_does_not_spin(tmp_path, monkeypatch):
+
+def test_retry_promotes_without_enqueue_and_scheduler_does_not_spin(
+    tmp_path, monkeypatch
+):
     """Regression (real clock, short backoff): a transient failure
     must restart on its own when retry_at comes due — NO enqueue()
     call and NO manual wake after the initial enqueue. The scheduler
@@ -2073,11 +2264,20 @@ def test_retry_promotes_without_enqueue_and_scheduler_does_not_spin(tmp_path, mo
     init_db(settings)
     try:
         title_id, episode_id = _seed(settings)
-        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        dest = str(
+            tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv"
+        )
         job_id = _seed_job(settings, episode_id, title_id, dest_path=dest)
-        server = FakeAria2(default_script=[
-            _entry("error", completed=10, total=1000, error="HTTP 503 Service Unavailable")
-        ])
+        server = FakeAria2(
+            default_script=[
+                _entry(
+                    "error",
+                    completed=10,
+                    total=1000,
+                    error="HTTP 503 Service Unavailable",
+                )
+            ]
+        )
         worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, server)
 
         async def run():
@@ -2175,7 +2375,9 @@ def test_due_retry_with_full_concurrency_does_not_spin(tmp_path):
         busy_id = _seed_job(settings, ep1, _t1, dest_path=str(base / "busy.mkv"))
         retry_id = _seed_job(settings, ep2, _t2, dest_path=str(base / "retry.mkv"))
         _set_job_fields(
-            settings, retry_id, attempts=1,
+            settings,
+            retry_id,
+            attempts=1,
             retry_at=datetime.now(timezone.utc) - timedelta(seconds=5),
         )
         server = FakeAria2(default_script=ACTIVE_SCRIPT)  # busy job never finishes
@@ -2214,10 +2416,14 @@ def test_queue_paused_due_retry_does_not_spin_then_starts_on_resume_all(tmp_path
     init_db(settings)
     try:
         _t, episode_id = _seed(settings)
-        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        dest = str(
+            tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv"
+        )
         job_id = _seed_job(settings, episode_id, _t, dest_path=dest)
         _set_job_fields(
-            settings, job_id, attempts=1,
+            settings,
+            job_id,
+            attempts=1,
             retry_at=datetime.now(timezone.utc) - timedelta(seconds=5),
         )
         server = FakeAria2(default_script=COMPLETE_SCRIPT)
@@ -2263,10 +2469,14 @@ def test_battery_deferred_due_retry_does_not_spin(tmp_path):
     init_db(settings)
     try:
         _t, episode_id = _seed(settings)
-        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        dest = str(
+            tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv"
+        )
         job_id = _seed_job(settings, episode_id, _t, dest_path=dest)
         _set_job_fields(
-            settings, job_id, attempts=1,
+            settings,
+            job_id,
+            attempts=1,
             retry_at=datetime.now(timezone.utc) - timedelta(seconds=5),
         )
         server = FakeAria2(default_script=COMPLETE_SCRIPT)
@@ -2314,10 +2524,14 @@ def test_reconcile_after_restart_starts_due_retry_without_enqueue(tmp_path):
     init_db(settings)
     try:
         _t, episode_id = _seed(settings)
-        dest = str(tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv")
+        dest = str(
+            tmp_path / "library" / "TV" / "Mr. Robot (2015)" / "Season 01" / "ep.mkv"
+        )
         job_id = _seed_job(settings, episode_id, _t, dest_path=dest)
         _set_job_fields(
-            settings, job_id, attempts=2,
+            settings,
+            job_id,
+            attempts=2,
             retry_at=datetime.now(timezone.utc) - timedelta(seconds=10),
         )
         server = FakeAria2(default_script=COMPLETE_SCRIPT)
@@ -2354,7 +2568,9 @@ def test_reconcile_skips_retry_waiting_ids(tmp_path):
         _t, episode_id = _seed(settings)
         job_id = _seed_job(settings, episode_id, _t)
         _set_job_fields(
-            settings, job_id, attempts=1,
+            settings,
+            job_id,
+            attempts=1,
             retry_at=datetime.now(timezone.utc) + timedelta(seconds=600),
         )
         worker, _rpc, _batt = _make_direct_worker(settings, tmp_path, FakeAria2())

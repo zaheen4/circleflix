@@ -171,9 +171,7 @@ def test_tmdb_search_parses_rating_and_leaves_genres_empty():
 
     async def run():
         async with _client(handler) as client:
-            return await tmdb_search(
-                "Mr Robot", "tv", client=client, api_key="k"
-            )
+            return await tmdb_search("Mr Robot", "tv", client=client, api_key="k")
 
     candidates = asyncio.run(run())
     assert candidates[0].rating == 8.4
@@ -244,9 +242,7 @@ def test_candidate_schema_roundtrips_genres_and_rating():
     assert payload.genres == ["Drama"]
     assert payload.rating == 8.6
     # Defaults for old payloads that carry neither field.
-    legacy = MetadataCandidateOut(
-        external_source="tmdb", external_id=1, name="Old"
-    )
+    legacy = MetadataCandidateOut(external_source="tmdb", external_id=1, name="Old")
     assert legacy.genres == []
     assert legacy.rating is None
 
@@ -479,9 +475,7 @@ def test_migration_adds_columns_to_legacy_db_idempotently(tmp_path):
 
         # Idempotent: a second init_db neither errors nor duplicates.
         init_db(settings)
-        title_cols2 = {
-            c["name"] for c in inspect(engine).get_columns("titles")
-        }
+        title_cols2 = {c["name"] for c in inspect(engine).get_columns("titles")}
         assert title_cols2 == title_cols
     finally:
         reset_engine()
@@ -512,9 +506,7 @@ class _RecordingThumbTransport(httpx.AsyncBaseTransport):
         try:
             await asyncio.sleep(0.05)
             if url in self.fail_urls:
-                return httpx.Response(
-                    500, content=b"boom", request=request
-                )
+                return httpx.Response(500, content=b"boom", request=request)
             return httpx.Response(
                 200,
                 content=b"fake-still:" + url.encode(),

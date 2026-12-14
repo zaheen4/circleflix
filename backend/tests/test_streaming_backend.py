@@ -29,39 +29,54 @@ def _seed_aggregates_library(settings, library_root):
     session = open_session(settings)
     try:
         alpha = Title(kind=TitleKind.TV, name="Alpha Show", year=2020, genres=["Drama"])
-        beta = Title(kind=TitleKind.MOVIE, name="Beta Movie", year=2021, genres=["Comedy"])
+        beta = Title(
+            kind=TitleKind.MOVIE, name="Beta Movie", year=2021, genres=["Comedy"]
+        )
         gamma = Title(kind=TitleKind.TV, name="Gamma Show", year=2022)
         session.add_all([alpha, beta, gamma])
         session.flush()
 
         def ep(title, number, *, status=EpisodeStatus.AVAILABLE, watched=None):
             episode = Episode(
-                title_id=title.id, season_number=1, number=number,
-                name=f"Ep {number}", filename=f"ep{number}.mkv",
-                file_url="http://ftp6.example/ep.mkv", size_bytes=1000,
-                status=status, watched_at=watched,
+                title_id=title.id,
+                season_number=1,
+                number=number,
+                name=f"Ep {number}",
+                filename=f"ep{number}.mkv",
+                file_url="http://ftp6.example/ep.mkv",
+                size_bytes=1000,
+                status=status,
+                watched_at=watched,
             )
             session.add(episode)
             session.flush()
             return episode
 
         a_ids = [
-            ep(alpha, 1, status=EpisodeStatus.DOWNLOADED, watched=_watched_at(2026, 1)).id,
+            ep(
+                alpha, 1, status=EpisodeStatus.DOWNLOADED, watched=_watched_at(2026, 1)
+            ).id,
             ep(alpha, 2, watched=_watched_at(2026, 6, 15)).id,
             ep(alpha, 3, status=EpisodeStatus.DOWNLOADED).id,
             ep(alpha, 4).id,
         ]
         b_ids = [ep(beta, 1).id]
         for title, ep_id in (
-            (alpha, a_ids[0]), (alpha, a_ids[2]),
+            (alpha, a_ids[0]),
+            (alpha, a_ids[2]),
         ):
             episode = session.get(Episode, ep_id)
             dest = dest_path_for(library_root, title, episode)
-            session.add(DownloadJob(
-                episode_id=ep_id, title_id=title.id, url=episode.file_url,
-                dest_path=str(dest), status=DownloadJobStatus.COMPLETE,
-                total_bytes=1000,
-            ))
+            session.add(
+                DownloadJob(
+                    episode_id=ep_id,
+                    title_id=title.id,
+                    url=episode.file_url,
+                    dest_path=str(dest),
+                    status=DownloadJobStatus.COMPLETE,
+                    total_bytes=1000,
+                )
+            )
         session.commit()
         return {
             "Alpha Show": (alpha.id, a_ids),
@@ -87,11 +102,19 @@ def test_title_aggregates_list_and_detail(tmp_path):
         assert alpha["last_watched_at"] is not None
         assert alpha["last_watched_at"].startswith("2026-06-15")
         beta = _by_name(titles, "Beta Movie")
-        assert (beta["watched_episodes"], beta["total_episodes"],
-                beta["downloaded_episodes"], beta["last_watched_at"]) == (0, 1, 0, None)
+        assert (
+            beta["watched_episodes"],
+            beta["total_episodes"],
+            beta["downloaded_episodes"],
+            beta["last_watched_at"],
+        ) == (0, 1, 0, None)
         gamma = _by_name(titles, "Gamma Show")
-        assert (gamma["watched_episodes"], gamma["total_episodes"],
-                gamma["downloaded_episodes"], gamma["last_watched_at"]) == (0, 0, 0, None)
+        assert (
+            gamma["watched_episodes"],
+            gamma["total_episodes"],
+            gamma["downloaded_episodes"],
+            gamma["last_watched_at"],
+        ) == (0, 0, 0, None)
 
         detail = h.client.get(f"/api/titles/{seeded['Alpha Show'][0]}").json()
         assert detail["watched_episodes"] == 2
@@ -113,7 +136,9 @@ def test_title_aggregates_list_uses_single_grouped_episode_query(tmp_path):
         statements = []
 
         def _count(conn, cursor, statement, parameters, context, executemany):
-            if "FROM episodes" in statement and statement.strip().upper().startswith("SELECT"):
+            if "FROM episodes" in statement and statement.strip().upper().startswith(
+                "SELECT"
+            ):
                 statements.append(statement)
 
         event.listen(engine, "before_cursor_execute", _count)
@@ -130,8 +155,12 @@ def test_title_aggregates_list_uses_single_grouped_episode_query(tmp_path):
 def test_patch_title_returns_aggregates(tmp_path):
     with _harness(tmp_path) as h:
         seeded = _seed_aggregates_library(h.settings, h.settings.library_path)
-        title_id = seeded["Beta Movie"][0]  # no downloadable candidate side effects asserted
-        r = h.client.patch(f"/api/titles/{title_id}", json={"auto_download_next": False})
+        title_id = seeded["Beta Movie"][
+            0
+        ]  # no downloadable candidate side effects asserted
+        r = h.client.patch(
+            f"/api/titles/{title_id}", json={"auto_download_next": False}
+        )
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["auto_download_next"] is False
@@ -156,11 +185,16 @@ def _seed_playlist_library(settings, library_root):
         ids = []
         for number, downloaded in ((1, True), (2, False), (3, True), (4, True)):
             ep = Episode(
-                title_id=title.id, season_number=1, number=number,
-                name=f"Ep {number}", filename=f"ep{number}.mkv",
-                file_url="http://ftp6.example/ep.mkv", size_bytes=1000,
-                status=(EpisodeStatus.DOWNLOADED if downloaded
-                        else EpisodeStatus.AVAILABLE),
+                title_id=title.id,
+                season_number=1,
+                number=number,
+                name=f"Ep {number}",
+                filename=f"ep{number}.mkv",
+                file_url="http://ftp6.example/ep.mkv",
+                size_bytes=1000,
+                status=(
+                    EpisodeStatus.DOWNLOADED if downloaded else EpisodeStatus.AVAILABLE
+                ),
             )
             session.add(ep)
             session.flush()
@@ -169,25 +203,41 @@ def _seed_playlist_library(settings, library_root):
                 dest = dest_path_for(library_root, title, ep)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(b"fake-mkv")
-                session.add(DownloadJob(
-                    episode_id=ep.id, title_id=title.id, url=ep.file_url,
-                    dest_path=str(dest), status=DownloadJobStatus.COMPLETE,
-                    total_bytes=1000,
-                ))
+                session.add(
+                    DownloadJob(
+                        episode_id=ep.id,
+                        title_id=title.id,
+                        url=ep.file_url,
+                        dest_path=str(dest),
+                        status=DownloadJobStatus.COMPLETE,
+                        total_bytes=1000,
+                    )
+                )
         other_ep = Episode(
-            title_id=other.id, season_number=1, number=1, name="Other Ep",
-            filename="other.mkv", file_url="http://ftp6.example/o.mkv",
-            size_bytes=1000, status=EpisodeStatus.DOWNLOADED,
+            title_id=other.id,
+            season_number=1,
+            number=1,
+            name="Other Ep",
+            filename="other.mkv",
+            file_url="http://ftp6.example/o.mkv",
+            size_bytes=1000,
+            status=EpisodeStatus.DOWNLOADED,
         )
         session.add(other_ep)
         session.flush()
         dest = dest_path_for(library_root, other, other_ep)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(b"fake-mkv")
-        session.add(DownloadJob(
-            episode_id=other_ep.id, title_id=other.id, url=other_ep.file_url,
-            dest_path=str(dest), status=DownloadJobStatus.COMPLETE, total_bytes=1000,
-        ))
+        session.add(
+            DownloadJob(
+                episode_id=other_ep.id,
+                title_id=other.id,
+                url=other_ep.file_url,
+                dest_path=str(dest),
+                status=DownloadJobStatus.COMPLETE,
+                total_bytes=1000,
+            )
+        )
         session.commit()
         return title.id, ids, other.id, other_ep.id
     finally:
@@ -216,7 +266,7 @@ def test_playlist_play_vlc_downloaded_only_in_order(tmp_path):
             assert body["player_episodes_started"] == 3
             argv = recorder.calls[0]
             sep = argv.index("--")
-            tail = argv[sep + 1:]
+            tail = argv[sep + 1 :]
             assert [p.split("/")[-1] for p in tail] == ["ep1.mkv", "ep3.mkv", "ep4.mkv"]
             time.sleep(0.1)
             active = client.get("/api/playback/active").json()["session"]
@@ -242,19 +292,27 @@ def test_playlist_play_guards(tmp_path):
 
         with TestClient(app) as client:
             # Episode belongs to a different title -> 409.
-            r = client.post("/api/playlists/play",
-                            json={"title_id": title_id, "from_episode_id": other_ep})
+            r = client.post(
+                "/api/playlists/play",
+                json={"title_id": title_id, "from_episode_id": other_ep},
+            )
             assert r.status_code == 409, r.text
             # From-episode not downloaded -> 409.
-            r = client.post("/api/playlists/play",
-                            json={"title_id": title_id, "from_episode_id": eps[1]})
+            r = client.post(
+                "/api/playlists/play",
+                json={"title_id": title_id, "from_episode_id": eps[1]},
+            )
             assert r.status_code == 409, r.text
             # Unknown title / episode -> 404.
-            r = client.post("/api/playlists/play",
-                            json={"title_id": 99999, "from_episode_id": eps[0]})
+            r = client.post(
+                "/api/playlists/play",
+                json={"title_id": 99999, "from_episode_id": eps[0]},
+            )
             assert r.status_code == 404, r.text
-            r = client.post("/api/playlists/play",
-                            json={"title_id": title_id, "from_episode_id": 99999})
+            r = client.post(
+                "/api/playlists/play",
+                json={"title_id": title_id, "from_episode_id": 99999},
+            )
             assert r.status_code == 404, r.text
             assert recorder.calls == []
     finally:
@@ -273,8 +331,10 @@ def test_playlist_play_lan_mode_403(tmp_path, monkeypatch):
         from fastapi.testclient import TestClient
 
         with TestClient(app) as client:
-            r = client.post("/api/playlists/play",
-                            json={"title_id": title_id, "from_episode_id": eps[0]})
+            r = client.post(
+                "/api/playlists/play",
+                json={"title_id": title_id, "from_episode_id": eps[0]},
+            )
             assert r.status_code == 403, r.text
             assert recorder.calls == []
     finally:
@@ -292,8 +352,10 @@ def test_playlist_play_fallback_mode(tmp_path):
         from fastapi.testclient import TestClient
 
         with TestClient(app) as client:
-            r = client.post("/api/playlists/play",
-                            json={"title_id": title_id, "from_episode_id": eps[2]})
+            r = client.post(
+                "/api/playlists/play",
+                json={"title_id": title_id, "from_episode_id": eps[2]},
+            )
             assert r.status_code == 200, r.text
             body = r.json()
             assert body["mode"] == "fallback"

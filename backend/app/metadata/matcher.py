@@ -156,11 +156,7 @@ def _is_duplicate(left: MetadataCandidate, right: MetadataCandidate) -> bool:
         return False
     # Same normalized name counts as the same title when the years agree
     # (or either side does not know its year).
-    return (
-        left.year is None
-        or right.year is None
-        or left.year == right.year
-    )
+    return left.year is None or right.year is None or left.year == right.year
 
 
 def _dedupe(candidates: list[MetadataCandidate]) -> list[MetadataCandidate]:
@@ -199,9 +195,7 @@ async def find_candidates(
         from app.metadata.tvmaze import tvmaze_search
 
         try:
-            primary = await tvmaze_search(
-                name, client=client, retry_delay=retry_delay
-            )
+            primary = await tvmaze_search(name, client=client, retry_delay=retry_delay)
         except MetadataUnavailable as exc:
             tvmaze_error = exc
             logger.warning("TVmaze search unavailable for %r: %s", name, exc)
@@ -257,7 +251,7 @@ async def _download_image(
                 return True
             content_type = ""
             try:
-                content_type = (response.headers.get("content-type") or "")
+                content_type = response.headers.get("content-type") or ""
             except Exception:  # noqa: BLE001 - header access must never fail apply
                 content_type = ""
             if content_type.strip() and not content_type.strip().lower().startswith(
@@ -311,18 +305,14 @@ async def _download_image(
         if client is None:
             import httpx  # lazy: see TYPE_CHECKING note above
 
-            async with httpx.AsyncClient(
-                timeout=10.0, follow_redirects=True
-            ) as http:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as http:
                 async with http.stream(
                     "GET", url, follow_redirects=True, timeout=10.0
                 ) as response:
                     if _rejected(response):
                         return None
                     data = await _collect_async(response)
-                    return await _finish(
-                        data, empty_status=response.status_code
-                    )
+                    return await _finish(data, empty_status=response.status_code)
         elif inspect.iscoroutinefunction(getattr(client, "get", None)):
             if hasattr(client, "stream"):
                 async with client.stream(  # type: ignore[attr-defined]
@@ -331,9 +321,7 @@ async def _download_image(
                     if _rejected(response):
                         return None
                     data = await _collect_async(response)
-                    return await _finish(
-                        data, empty_status=response.status_code
-                    )
+                    return await _finish(data, empty_status=response.status_code)
             response = await client.get(url, follow_redirects=True, timeout=10.0)  # type: ignore[attr-defined]
             if _rejected(response):
                 return None
@@ -488,14 +476,25 @@ async def ensure_tmdb_backdrop(
     swallowed (returns None)."""
     if getattr(title, "backdrop_relpath", None):
         return title.backdrop_relpath
-    kind_text = str(getattr(getattr(title, "kind", None), "value", getattr(title, "kind", None)) or "").strip().lower()
+    kind_text = (
+        str(
+            getattr(getattr(title, "kind", None), "value", getattr(title, "kind", None))
+            or ""
+        )
+        .strip()
+        .lower()
+    )
     if kind_text != "tv" and not kind_text.endswith(".tv"):
         return None
     key = _resolve_tmdb_key(settings=settings, api_key=api_key)
     if not key:
         return None
     try:
-        from app.metadata.tmdb import fetch_backdrop_path, find_tmdb_result, tmdb_image_url
+        from app.metadata.tmdb import (
+            fetch_backdrop_path,
+            find_tmdb_result,
+            tmdb_image_url,
+        )
 
         tmdb_id = getattr(title, "tmdb_id", None)
         backdrop_path: str | None = None
@@ -613,9 +612,7 @@ async def apply_metadata(
 
     if candidate.poster_url:
         poster_path = images_dir / f"{source}-{external_id}.jpg"
-        downloaded = await _download_image(
-            candidate.poster_url, poster_path, client
-        )
+        downloaded = await _download_image(candidate.poster_url, poster_path, client)
         if downloaded is not None:
             title.poster_relpath = _relative_path(downloaded, root)
 

@@ -29,10 +29,14 @@ def _seed_tv(*, genres=None, runtime=None, tvmaze_id=1871, name="Mr. Robot"):
         session.flush()
         session.add_all(
             [
-                Episode(title_id=title.id, season_number=1, number=1,
-                        name="file1", runtime_seconds=runtime),
-                Episode(title_id=title.id, season_number=1, number=2,
-                        name="file2"),
+                Episode(
+                    title_id=title.id,
+                    season_number=1,
+                    number=1,
+                    name="file1",
+                    runtime_seconds=runtime,
+                ),
+                Episode(title_id=title.id, season_number=1, number=2, name="file2"),
             ]
         )
         session.commit()
@@ -44,12 +48,17 @@ def _seed_tv(*, genres=None, runtime=None, tvmaze_id=1871, name="Mr. Robot"):
 def _seed_movie(*, genres=None):
     session = get_session_factory()()
     try:
-        title = Title(kind=TitleKind.MOVIE, name="Some Movie", year=2020,
-                      genres=list(genres or []))
+        title = Title(
+            kind=TitleKind.MOVIE,
+            name="Some Movie",
+            year=2020,
+            genres=list(genres or []),
+        )
         session.add(title)
         session.flush()
-        session.add(Episode(title_id=title.id, season_number=1, number=1,
-                            name="movie-file"))
+        session.add(
+            Episode(title_id=title.id, season_number=1, number=1, name="movie-file")
+        )
         session.commit()
         return title.id
     finally:
@@ -57,12 +66,24 @@ def _seed_movie(*, genres=None):
 
 
 EPISODE_METAS = [
-    EpisodeMeta(season=1, number=1, name="eps1.0", airdate="2015-06-24",
-                runtime_seconds=2700,
-                image_url="https://static.tvmaze.com/img/still.jpg",
-                external_id=501),
-    EpisodeMeta(season=1, number=2, name="eps1.1", airdate="2015-07-01",
-                runtime_seconds=1800, image_url=None, external_id=502),
+    EpisodeMeta(
+        season=1,
+        number=1,
+        name="eps1.0",
+        airdate="2015-06-24",
+        runtime_seconds=2700,
+        image_url="https://static.tvmaze.com/img/still.jpg",
+        external_id=501,
+    ),
+    EpisodeMeta(
+        season=1,
+        number=2,
+        name="eps1.1",
+        airdate="2015-07-01",
+        runtime_seconds=1800,
+        image_url=None,
+        external_id=502,
+    ),
 ]
 
 
@@ -112,6 +133,7 @@ def _wait_for_complete(client, title_id, timeout=5.0):
 
 # --------------------------------------------------------- metadata_complete
 
+
 def test_metadata_complete_list_and_detail(client):
     movie_id = _seed_movie(genres=["Drama"])
     tv_no_runtime = _seed_tv(genres=["Drama"], name="No Runtime Show")
@@ -138,6 +160,7 @@ def test_metadata_complete_list_and_detail(client):
 
 
 # ------------------------------------------------------------------- endpoint
+
 
 def test_enrich_unknown_title_404(client):
     r = client.post("/api/titles/999999/enrich")
@@ -182,7 +205,9 @@ def test_enrich_scheduled_fills_runtime_genres_and_stills(client, monkeypatch):
     assert title_id not in library_api._enrich_tasks
 
 
-def test_enrich_concurrent_same_title_already_running_single_upstream(client, monkeypatch):
+def test_enrich_concurrent_same_title_already_running_single_upstream(
+    client, monkeypatch
+):
     title_id = _seed_tv(genres=[])
     started = threading.Event()
     release = threading.Event()

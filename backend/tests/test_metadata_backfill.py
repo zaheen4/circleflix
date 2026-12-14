@@ -26,23 +26,58 @@ def _seed_mixed(session_factory):
     session = session_factory()
     try:
         mixed = Title(kind=TitleKind.TV, name="Mixed Show", year=2020, genres=["Drama"])
-        movie = Title(kind=TitleKind.MOVIE, name="Progress Movie", year=2021, genres=["Drama"])
+        movie = Title(
+            kind=TitleKind.MOVIE, name="Progress Movie", year=2021, genres=["Drama"]
+        )
         empty = Title(kind=TitleKind.TV, name="Empty Show", year=2022)
         session.add_all([mixed, movie, empty])
         session.flush()
-        session.add_all([
-            Episode(title_id=mixed.id, season_number=1, number=1, name="e1",
-                    status=EpisodeStatus.DOWNLOADED, watched_at=_watched(),
-                    progress_seconds=100, runtime_seconds=3600),
-            Episode(title_id=mixed.id, season_number=1, number=2, name="e2",
-                    progress_seconds=1800, runtime_seconds=3600),
-            Episode(title_id=mixed.id, season_number=1, number=3, name="e3",
-                    progress_seconds=0, runtime_seconds=3600),
-            Episode(title_id=mixed.id, season_number=1, number=4, name="e4",
-                    progress_seconds=600, runtime_seconds=None),
-            Episode(title_id=movie.id, season_number=1, number=1, name="m1",
-                    progress_seconds=900, runtime_seconds=1800),
-        ])
+        session.add_all(
+            [
+                Episode(
+                    title_id=mixed.id,
+                    season_number=1,
+                    number=1,
+                    name="e1",
+                    status=EpisodeStatus.DOWNLOADED,
+                    watched_at=_watched(),
+                    progress_seconds=100,
+                    runtime_seconds=3600,
+                ),
+                Episode(
+                    title_id=mixed.id,
+                    season_number=1,
+                    number=2,
+                    name="e2",
+                    progress_seconds=1800,
+                    runtime_seconds=3600,
+                ),
+                Episode(
+                    title_id=mixed.id,
+                    season_number=1,
+                    number=3,
+                    name="e3",
+                    progress_seconds=0,
+                    runtime_seconds=3600,
+                ),
+                Episode(
+                    title_id=mixed.id,
+                    season_number=1,
+                    number=4,
+                    name="e4",
+                    progress_seconds=600,
+                    runtime_seconds=None,
+                ),
+                Episode(
+                    title_id=movie.id,
+                    season_number=1,
+                    number=1,
+                    name="m1",
+                    progress_seconds=900,
+                    runtime_seconds=1800,
+                ),
+            ]
+        )
         session.commit()
         return {"mixed": mixed.id, "movie": movie.id, "empty": empty.id}
     finally:
@@ -54,6 +89,7 @@ def _by_name(titles, name):
 
 
 # ------------------------------------------------------- watch progress fraction
+
 
 def test_watch_progress_fraction_helper():
     class Ep:
@@ -118,6 +154,7 @@ def test_watch_progress_fraction_validator_fallback(client):
 
 # ------------------------------------------------------- TMDB backdrop backfill
 
+
 def _make_session(tmp_path):
     settings = Settings(
         db_path=tmp_path / "test.db",
@@ -137,22 +174,32 @@ def _route_handler(calls, *, find_status=200, image_status=200):
         url = str(request.url)
         calls.append(url)
         if "api.tvmaze.com" in url:
-            return httpx.Response(200, json={
-                "id": 1871, "name": "Mr. Robot",
-                "externals": {"imdb": "tt4158110"},
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "id": 1871,
+                    "name": "Mr. Robot",
+                    "externals": {"imdb": "tt4158110"},
+                },
+            )
         if "/find/" in url:
             if find_status != 200:
                 return httpx.Response(find_status, json={})
-            return httpx.Response(200, json={
-                "tv_results": [{"id": 76331, "backdrop_path": "/mr-backdrop.jpg"}],
-                "movie_results": [],
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "tv_results": [{"id": 76331, "backdrop_path": "/mr-backdrop.jpg"}],
+                    "movie_results": [],
+                },
+            )
         if "api.themoviedb.org" in url:
-            return httpx.Response(200, json={"id": 76331, "backdrop_path": "/detail-backdrop.jpg"})
+            return httpx.Response(
+                200, json={"id": 76331, "backdrop_path": "/detail-backdrop.jpg"}
+            )
         if "image.tmdb.org" in url:
             return httpx.Response(image_status, content=b"fake-image")
         return httpx.Response(404, content=b"nope")
+
     return handler
 
 
@@ -163,22 +210,32 @@ def test_tmdb_backdrop_backfill_via_imdb_find(tmp_path):
         session.add(title)
         session.commit()
         candidate = MetadataCandidate(
-            external_source="tvmaze", external_id=1871, name="Mr. Robot",
-            year=2015, overview="Elliot.", imdb_id="tt4158110",
+            external_source="tvmaze",
+            external_id=1871,
+            name="Mr. Robot",
+            year=2015,
+            overview="Elliot.",
+            imdb_id="tt4158110",
         )
         calls: list[str] = []
 
         async def run():
             async with _client(_route_handler(calls)) as client:
                 return await apply_metadata(
-                    session, title, candidate, client=client,
+                    session,
+                    title,
+                    candidate,
+                    client=client,
                     posters_dir=tmp_path / "data" / "posters",
-                    project_root=tmp_path, api_key="test-key",
+                    project_root=tmp_path,
+                    api_key="test-key",
                 )
 
         asyncio.run(run())
         assert title.backdrop_relpath == "data/posters/tmdb-76331-backdrop.jpg"
-        assert (tmp_path / "data/posters/tmdb-76331-backdrop.jpg").read_bytes() == b"fake-image"
+        assert (
+            tmp_path / "data/posters/tmdb-76331-backdrop.jpg"
+        ).read_bytes() == b"fake-image"
         assert any("/find/tt4158110" in c for c in calls)
         assert title.tmdb_id == 76331
     finally:
@@ -194,17 +251,24 @@ def test_tmdb_backdrop_backfill_via_tvmaze_show_imdb(tmp_path):
         session.commit()
         # No imdb on the candidate: fetched from the TVmaze show externals.
         candidate = MetadataCandidate(
-            external_source="tvmaze", external_id=1871, name="Mr. Robot",
-            year=2015, overview="Elliot.",
+            external_source="tvmaze",
+            external_id=1871,
+            name="Mr. Robot",
+            year=2015,
+            overview="Elliot.",
         )
         calls: list[str] = []
 
         async def run():
             async with _client(_route_handler(calls)) as client:
                 return await apply_metadata(
-                    session, title, candidate, client=client,
+                    session,
+                    title,
+                    candidate,
+                    client=client,
                     posters_dir=tmp_path / "data" / "posters",
-                    project_root=tmp_path, api_key="test-key",
+                    project_root=tmp_path,
+                    api_key="test-key",
                 )
 
         asyncio.run(run())
@@ -222,17 +286,25 @@ def test_tmdb_backdrop_backfill_skips_find_when_tmdb_id_set(tmp_path):
         session.add(title)
         session.commit()
         candidate = MetadataCandidate(
-            external_source="tvmaze", external_id=1871, name="Mr. Robot",
-            year=2015, overview="Elliot.", imdb_id="tt9999999",
+            external_source="tvmaze",
+            external_id=1871,
+            name="Mr. Robot",
+            year=2015,
+            overview="Elliot.",
+            imdb_id="tt9999999",
         )
         calls: list[str] = []
 
         async def run():
             async with _client(_route_handler(calls)) as client:
                 return await apply_metadata(
-                    session, title, candidate, client=client,
+                    session,
+                    title,
+                    candidate,
+                    client=client,
                     posters_dir=tmp_path / "data" / "posters",
-                    project_root=tmp_path, api_key="test-key",
+                    project_root=tmp_path,
+                    api_key="test-key",
                 )
 
         asyncio.run(run())
@@ -252,17 +324,25 @@ def test_tmdb_backdrop_backfill_no_key_zero_calls(tmp_path):
         session.add(title)
         session.commit()
         candidate = MetadataCandidate(
-            external_source="tvmaze", external_id=1871, name="Mr. Robot",
-            year=2015, overview="Elliot.", imdb_id="tt4158110",
+            external_source="tvmaze",
+            external_id=1871,
+            name="Mr. Robot",
+            year=2015,
+            overview="Elliot.",
+            imdb_id="tt4158110",
         )
         calls: list[str] = []
 
         async def run():
             async with _client(_route_handler(calls)) as client:
                 return await apply_metadata(
-                    session, title, candidate, client=client,
+                    session,
+                    title,
+                    candidate,
+                    client=client,
                     posters_dir=tmp_path / "data" / "posters",
-                    project_root=tmp_path, api_key="",
+                    project_root=tmp_path,
+                    api_key="",
                 )
 
         result = asyncio.run(run())
@@ -281,17 +361,25 @@ def test_tmdb_backdrop_fetch_failure_swallowed(tmp_path):
         session.add(title)
         session.commit()
         candidate = MetadataCandidate(
-            external_source="tvmaze", external_id=1871, name="Mr. Robot",
-            year=2015, overview="Elliot.", imdb_id="tt4158110",
+            external_source="tvmaze",
+            external_id=1871,
+            name="Mr. Robot",
+            year=2015,
+            overview="Elliot.",
+            imdb_id="tt4158110",
         )
         calls: list[str] = []
 
         async def run():
             async with _client(_route_handler(calls, image_status=500)) as client:
                 return await apply_metadata(
-                    session, title, candidate, client=client,
+                    session,
+                    title,
+                    candidate,
+                    client=client,
                     posters_dir=tmp_path / "data" / "posters",
-                    project_root=tmp_path, api_key="test-key",
+                    project_root=tmp_path,
+                    api_key="test-key",
                 )
 
         result = asyncio.run(run())  # must not raise
@@ -310,17 +398,24 @@ def test_tmdb_backdrop_movie_path_unchanged(tmp_path):
         session.add(title)
         session.commit()
         candidate = MetadataCandidate(
-            external_source="tmdb", external_id=42, name="Some Movie",
-            year=2021, overview="A movie.",
+            external_source="tmdb",
+            external_id=42,
+            name="Some Movie",
+            year=2021,
+            overview="A movie.",
         )
         calls: list[str] = []
 
         async def run():
             async with _client(_route_handler(calls)) as client:
                 return await apply_metadata(
-                    session, title, candidate, client=client,
+                    session,
+                    title,
+                    candidate,
+                    client=client,
                     posters_dir=tmp_path / "data" / "posters",
-                    project_root=tmp_path, api_key="test-key",
+                    project_root=tmp_path,
+                    api_key="test-key",
                 )
 
         asyncio.run(run())
@@ -352,6 +447,7 @@ def test_find_tmdb_id_by_external_cached(tmp_path):
 
 # ------------------------------------------------------- import movie suggestions
 
+
 @pytest.fixture()
 def home(tmp_path, monkeypatch):
     monkeypatch.setattr(imports_api, "_home", lambda: tmp_path)
@@ -365,8 +461,12 @@ def _seed_movie(session_factory, name="Minority Report", year=2002):
         session.add(title)
         session.flush()
         episode = Episode(
-            title_id=title.id, season_number=1, number=1, name=name,
-            filename="minority-report.mkv", size_bytes=1000,
+            title_id=title.id,
+            season_number=1,
+            number=1,
+            name=name,
+            filename="minority-report.mkv",
+            size_bytes=1000,
             status=EpisodeStatus.AVAILABLE,
         )
         session.add(episode)

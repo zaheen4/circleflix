@@ -34,9 +34,7 @@ def test_parse_index_tree_groups_fixture():
     assert "Games" in names
     assert names[-1] == "Other"
     movies = next(g for g in groups if g.name == "Movies")
-    assert any(
-        "Animation Movies" == r.name for r in movies.roots
-    ), movies.roots
+    assert any("Animation Movies" == r.name for r in movies.roots), movies.roots
     tv = next(g for g in groups if g.name == "TV Series")
     assert any("ftp6.circleftp.net" in r.url for r in tv.roots)
     other = groups[-1]
@@ -68,7 +66,9 @@ def test_fetch_index_tree_live_and_fallback():
 
     fallback = asyncio.run(run_fallback())
     urls = [r.url for g in fallback for r in g.roots]
-    assert "http://ftp6.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/" in urls
+    assert (
+        "http://ftp6.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/" in urls
+    )
     group_names = {g.name for g in fallback}
     assert "Movies" in group_names and "TV Series" in group_names
 
@@ -262,10 +262,7 @@ def test_list_counts_at_exactly_threshold_dirs(client, monkeypatch):
 
 
 def test_list_above_threshold_makes_no_subdir_fetches(client, monkeypatch):
-    dirs = [
-        _dir_entry(f"D{i:02d}")
-        for i in range(sources_api.MAX_COUNTED_DIRS + 1)
-    ]
+    dirs = [_dir_entry(f"D{i:02d}") for i in range(sources_api.MAX_COUNTED_DIRS + 1)]
     listings = {ROOT_URL: dirs}
     calls = _install_fake_fetcher(monkeypatch, listings)
 

@@ -113,11 +113,7 @@ def resolve_state_dir(
     plat = sys.platform if platform_name is None else platform_name
     if plat.startswith("win"):
         localappdata = env_map.get("LOCALAPPDATA")
-        base = (
-            Path(localappdata)
-            if localappdata
-            else home_path / "AppData" / "Local"
-        )
+        base = Path(localappdata) if localappdata else home_path / "AppData" / "Local"
         return base / "CircleFlix"
     xdg = env_map.get("XDG_STATE_HOME")
     return (Path(xdg) if xdg else home_path / ".local" / "state") / "circleflix"
@@ -181,9 +177,7 @@ class Settings(BaseSettings):
     )
     library_path: Path = Field(
         default_factory=lambda: Path.home() / "Videos" / "CircleLibrary",
-        validation_alias=AliasChoices(
-            "CIRCLEFLIX_LIBRARY", "CIRCLEFLIX_LIBRARY_PATH"
-        ),
+        validation_alias=AliasChoices("CIRCLEFLIX_LIBRARY", "CIRCLEFLIX_LIBRARY_PATH"),
     )
     tmdb_api_key: str | None = Field(
         default=None,
@@ -299,9 +293,7 @@ class Settings(BaseSettings):
             file_secret_settings,
         )
 
-    @field_validator(
-        "config_dir", "state_dir", "library_path", "db_path", mode="after"
-    )
+    @field_validator("config_dir", "state_dir", "library_path", "db_path", mode="after")
     @classmethod
     def expand_user_path(cls, value: Path) -> Path:
         return Path(value).expanduser()
@@ -412,9 +404,7 @@ def _copy_file_atomic(src: Path, dest: Path) -> bool:
         shutil.copy2(src, tmp)
         _fsync_path(tmp)
         if dest.exists():
-            logger.info(
-                "Migration dest %s appeared during copy; skipping piece", dest
-            )
+            logger.info("Migration dest %s appeared during copy; skipping piece", dest)
             return False
         os.replace(tmp, dest)
         _fsync_path(dest.parent, is_dir=True)
@@ -443,9 +433,7 @@ def _copy_tree_atomic(src_dir: Path, dest_dir: Path, *, state_dir: Path) -> bool
     dir is removed and the temp tree renamed into its place, all under
     the claim. A non-empty dest is user data and is always skipped.
     """
-    tmp = Path(
-        tempfile.mkdtemp(prefix=f".{dest_dir.name}.tmp-", dir=state_dir)
-    )
+    tmp = Path(tempfile.mkdtemp(prefix=f".{dest_dir.name}.tmp-", dir=state_dir))
     moved = False
     try:
         shutil.copytree(src_dir, tmp, dirs_exist_ok=True)
@@ -648,16 +636,13 @@ def _acquire_migration_claim(
             _fsync_path(claim, is_dir=True)
         except OSError:
             logger.warning(
-                "Could not write migration claim owner in %s; "
-                "abandoning claim",
+                "Could not write migration claim owner in %s; abandoning claim",
                 claim,
                 exc_info=True,
             )
             shutil.rmtree(claim, ignore_errors=True)
             return None
-        logger.info(
-            "Claimed migration lock %s (pid=%s)", claim, os.getpid()
-        )
+        logger.info("Claimed migration lock %s (pid=%s)", claim, os.getpid())
         return claim, token
 
 
@@ -709,9 +694,7 @@ def migrate_legacy_state(
             exc_info=True,
         )
         return False
-    acquired = _acquire_migration_claim(
-        state_dir, wait_seconds=claim_wait_seconds
-    )
+    acquired = _acquire_migration_claim(state_dir, wait_seconds=claim_wait_seconds)
     if acquired is None:
         return False
     claim, claim_token = acquired
@@ -742,8 +725,7 @@ def migrate_legacy_state(
                 if _backup_db_atomic(legacy_db, dest_db):
                     migrated_db = True
                     logger.info(
-                        "Migrated legacy database %s -> %s "
-                        "(original left in place)",
+                        "Migrated legacy database %s -> %s (original left in place)",
                         legacy_db,
                         dest_db,
                     )
@@ -773,8 +755,7 @@ def migrate_legacy_state(
                 )
             except Exception:  # noqa: BLE001 - piece failure must not block startup
                 logger.warning(
-                    "Legacy %s migration failed; dest left absent for a "
-                    "later retry",
+                    "Legacy %s migration failed; dest left absent for a later retry",
                     label,
                     exc_info=True,
                 )

@@ -98,9 +98,7 @@ def _write_settings_json(path: Path, updates: dict) -> None:
             else:
                 data[key] = value
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(
-            f".{path.name}.tmp-{os.getpid()}-{uuid.uuid4().hex}"
-        )
+        tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}-{uuid.uuid4().hex}")
         try:
             with open(tmp, "w", encoding="utf-8") as handle:
                 handle.write(json.dumps(data, indent=2) + "\n")
@@ -201,9 +199,7 @@ def _run_picker(argv: list[str], run_fn):
             timeout=_PICKER_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired as exc:
-        raise HTTPException(
-            status_code=502, detail="Folder picker timed out"
-        ) from exc
+        raise HTTPException(status_code=502, detail="Folder picker timed out") from exc
     except OSError as exc:
         raise HTTPException(
             status_code=502, detail=f"Could not launch folder picker: {exc}"
@@ -244,9 +240,7 @@ def _pick_folder_linux(which_fn, run_fn) -> str | None:
         raise HTTPException(status_code=501, detail=_PICKER_UNAVAILABLE_DETAIL)
     zenity = which_fn("zenity")
     if zenity:
-        completed = _run_picker(
-            [zenity, "--file-selection", "--directory"], run_fn
-        )
+        completed = _run_picker([zenity, "--file-selection", "--directory"], run_fn)
         # zenity exits 1 with empty stdout on cancel.
         return _picker_choice(completed, cancel_codes=(0, 1))
     kdialog = which_fn("kdialog")
@@ -261,9 +255,7 @@ def _pick_folder_linux(which_fn, run_fn) -> str | None:
 @router.get("/api/settings", response_model=SettingsOut)
 def get_settings(request: Request) -> dict:
     settings = _settings_for(request)
-    detected = detect_player_detailed(
-        settings.player, player_path=settings.player_path
-    )
+    detected = detect_player_detailed(settings.player, player_path=settings.player_path)
     worker = _worker_for(request)
     queue_paused = False
     if worker is not None:
@@ -345,9 +337,7 @@ def _validate_player_path_at_save(path_value: str) -> None:
                 status_code=422,
                 detail="Player executable not found at that path.",
             )
-        if not sys.platform.startswith("win") and not os.access(
-            candidate, os.X_OK
-        ):
+        if not sys.platform.startswith("win") and not os.access(candidate, os.X_OK):
             raise HTTPException(
                 status_code=422,
                 detail="Player executable at that path is not executable.",
@@ -443,9 +433,7 @@ def patch_library_settings(
             f"writable: {ancestor}",
         )
     new_path = str(resolved)
-    _write_settings_json(
-        _settings_json_path(request), {"CIRCLEFLIX_LIBRARY": new_path}
-    )
+    _write_settings_json(_settings_json_path(request), {"CIRCLEFLIX_LIBRARY": new_path})
     return {"ok": True, "restart_required": True, "library_path": new_path}
 
 
@@ -465,9 +453,7 @@ def pick_library_folder() -> dict:
 
 
 @router.patch("/api/settings/tmdb")
-def patch_tmdb_settings(
-    payload: TmdbSettingsPatchRequest, request: Request
-) -> dict:
+def patch_tmdb_settings(payload: TmdbSettingsPatchRequest, request: Request) -> dict:
     api_key = (payload.api_key or "").strip()
     if api_key and (
         len(api_key) < 32

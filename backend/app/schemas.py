@@ -201,9 +201,7 @@ class TitleOut(BaseModel):
         )
         if episodes is not None:
             try:
-                watched_ats = [
-                    getattr(ep, "watched_at", None) for ep in episodes
-                ]
+                watched_ats = [getattr(ep, "watched_at", None) for ep in episodes]
                 values["watched_episodes"] = sum(
                     1 for watcheda in watched_ats if watcheda is not None
                 )
@@ -211,7 +209,13 @@ class TitleOut(BaseModel):
                 values["downloaded_episodes"] = sum(
                     1
                     for ep in episodes
-                    if str(getattr(getattr(ep, "status", None), "value", getattr(ep, "status", None)))
+                    if str(
+                        getattr(
+                            getattr(ep, "status", None),
+                            "value",
+                            getattr(ep, "status", None),
+                        )
+                    )
                     == "downloaded"
                 )
                 present = [w for w in watched_ats if w is not None]
@@ -381,7 +385,9 @@ class DownloadJobOut(BaseModel):
             # Already validated (e.g. a DownloadJobOut returned by a worker
             # control method): keep it verbatim.
             return data
-        values = {field: getattr(data, field, None) for field in _DOWNLOAD_JOB_OUT_FIELDS}
+        values = {
+            field: getattr(data, field, None) for field in _DOWNLOAD_JOB_OUT_FIELDS
+        }
         try:
             title = getattr(data, "title", None)
         except Exception:  # noqa: BLE001 - detached/expired ORM object
@@ -412,9 +418,9 @@ class ClearFinishedRequest(BaseModel):
     defaults to complete+error; queued/active/paused values validate but
     are never deleted (see the endpoint). Unknown strings -> 422."""
 
-    statuses: list[
-        Literal["complete", "error", "queued", "active", "paused"]
-    ] | None = None
+    statuses: (
+        list[Literal["complete", "error", "queued", "active", "paused"]] | None
+    ) = None
 
 
 class ClearFinishedOut(BaseModel):
@@ -801,9 +807,7 @@ class ImportCommitItem(BaseModel):
     @model_validator(mode="after")
     def _exactly_one_target(self):
         if (self.episode_id is None) == (self.new_movie is None):
-            raise ValueError(
-                "exactly one of episode_id or new_movie must be provided"
-            )
+            raise ValueError("exactly one of episode_id or new_movie must be provided")
         return self
 
 

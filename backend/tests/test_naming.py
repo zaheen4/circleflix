@@ -22,7 +22,10 @@ def test_parse_episode_tag_variants():
     # A season folder alone has no episode number.
     assert parse_episode_tag("Mr.Robot.S01.1080p.BluRay.x264-ROVERS[rartv]") is None
     # Real S02 double episode: first tag wins.
-    assert parse_episode_tag("Mr.Robot.S02E01E02.1080p.BluRay.x264-SHORTBREHD.mkv") == (2, 1)
+    assert parse_episode_tag("Mr.Robot.S02E01E02.1080p.BluRay.x264-SHORTBREHD.mkv") == (
+        2,
+        1,
+    )
 
 
 def test_parse_quality():
@@ -35,7 +38,9 @@ def test_parse_quality():
 
 def test_parse_show_folder():
     assert parse_show_folder("Mr. Robot (TV Series 2015-2019)") == ("Mr. Robot", 2015)
-    assert parse_show_folder("Mr. Robot (TV Series 2015-2019) [Dual Audio] [Hin+Eng]") == (
+    assert parse_show_folder(
+        "Mr. Robot (TV Series 2015-2019) [Dual Audio] [Hin+Eng]"
+    ) == (
         "Mr. Robot",
         2015,
     )

@@ -244,9 +244,7 @@ def scan_import(
     """Scan a home-relative folder for importable video files."""
     root = _resolve_scan_root(payload.path)
     if not root.is_dir():
-        raise HTTPException(
-            status_code=400, detail=f"Folder not found: {root}"
-        )
+        raise HTTPException(status_code=400, detail=f"Folder not found: {root}")
     items: list[ImportScanItemOut] = []
     for path in _walk_video_files(root):
         tag = parse_episode_tag(path.name)

@@ -175,8 +175,12 @@ def seeded_titles(client):
             watched_at=watched_at,
         )
         session.commit()
-        return {"alpha": alpha.id, "bravo": bravo.id,
-                "charlie": charlie.id, "delta": delta.id}
+        return {
+            "alpha": alpha.id,
+            "bravo": bravo.id,
+            "charlie": charlie.id,
+            "delta": delta.id,
+        }
     finally:
         session.close()
 
@@ -225,9 +229,7 @@ def test_titles_sort_invalid_is_400(client, seeded_titles):
 
 
 def test_titles_filter_and_sort_combine(client, seeded_titles):
-    r = client.get(
-        "/api/titles", params={"filter": "downloaded", "sort": "az"}
-    )
+    r = client.get("/api/titles", params={"filter": "downloaded", "sort": "az"})
     assert r.status_code == 200, r.text
     assert _names(r.json()) == ["Charlie", "Delta"]
     # kind + q still compose with the new params.
