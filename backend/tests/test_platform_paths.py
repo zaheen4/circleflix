@@ -57,8 +57,8 @@ def test_windows_dirs_use_appdata_env():
     }
     config_dir = resolve_config_dir(env, home=r"C:\Users\tester", platform_name="win32")
     state_dir = resolve_state_dir(env, home=r"C:\Users\tester", platform_name="win32")
-    assert str(config_dir).endswith(r"AppData\Roaming/CircleFlix")
-    assert str(state_dir).endswith(r"AppData\Local/CircleFlix")
+    assert str(config_dir).replace("\\", "/").endswith("AppData/Roaming/CircleFlix")
+    assert str(state_dir).replace("\\", "/").endswith("AppData/Local/CircleFlix")
 
 
 def test_windows_dirs_fall_back_to_home_appdata():
@@ -178,12 +178,12 @@ def test_settings_json_alias_key_wins_over_field_name(tmp_path, monkeypatch):
         ),
         encoding="utf-8",
     )
-    assert Settings().player_path == "/opt/from-alias"
+    assert Path(Settings().player_path) == Path("/opt/from-alias")
 
     (config_dir / "settings.json").write_text(
         json.dumps({"player_path": "  /opt/from-name  "}), encoding="utf-8"
     )
-    assert Settings().player_path == "/opt/from-name"
+    assert Path(Settings().player_path) == Path("/opt/from-name")
 
 
 def test_dotenv_config_dir_wins_over_project_fallback(tmp_path, monkeypatch):
@@ -511,12 +511,26 @@ def test_migration_waits_for_claim_release_then_proceeds(tmp_path, monkeypatch):
 
     def release_later():
         time.sleep(0.3)
-        shutil.rmtree(claim, ignore_errors=True)
+        # Retry well past the waiter's 10s claim wait: on Windows the
+        # waiter's repeated stat/read handles can transiently block
+        # directory removal, and a single rmtree race must not strand
+        # the waiter until expiry. Unlink the owner file first, then
+        # rmdir, retrying either until the claim dir is gone.
+        deadline = time.monotonic() + 15
+        while claim.exists() and time.monotonic() < deadline:
+            try:
+                (claim / "owner").unlink(missing_ok=True)
+            except OSError:
+                pass
+            try:
+                claim.rmdir()
+            except OSError:
+                time.sleep(0.05)
 
     releaser = threading.Thread(target=release_later)
     releaser.start()
     try:
-        assert migrate_legacy_state(settings) is True
+        assert migrate_legacy_state(settings, claim_wait_seconds=10) is True
         assert _marker_values(settings.db_path) == [("kept",)]
     finally:
         releaser.join(timeout=5)
@@ -575,6 +589,32 @@ def test_stale_claim_with_live_pid_is_not_broken(tmp_path, monkeypatch):
     assert "token=live-holder" in owner.read_text(encoding="utf-8")
 
 
+def test_claim_expiry_with_unremovable_claim_raises_bounded(tmp_path, monkeypatch):
+    # Regression: expiry/stale break attempts must be terminal. With
+    # rmtree persistently failing (Windows handle contention), the
+    # acquire loop previously cycled forever past the deadline.
+    import subprocess
+
+    _legacy_layout(tmp_path, monkeypatch)
+    settings = Settings()
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait(timeout=10)
+    assert not _pid_alive(child.pid)
+    claim, _owner = _write_claim(settings.state_dir, pid=child.pid, token="dead-holder")
+    real_rmtree = shutil.rmtree
+    monkeypatch.setattr("app.config.shutil.rmtree", lambda *a, **k: None)
+
+    started = time.monotonic()
+    try:
+        with pytest.raises(RuntimeError, match="migrating state"):
+            migrate_legacy_state(settings, claim_wait_seconds=0.3)
+    finally:
+        real_rmtree(claim, ignore_errors=True)
+
+    assert time.monotonic() - started < 5
+    assert not settings.db_path.exists()
+
+
 def test_stale_claim_with_dead_pid_is_broken(tmp_path, monkeypatch):
     import subprocess
 
@@ -591,6 +631,25 @@ def test_stale_claim_with_dead_pid_is_broken(tmp_path, monkeypatch):
     assert migrate_legacy_state(settings) is True
     assert _marker_values(settings.db_path) == [("kept",)]
     assert not (settings.state_dir / ".migration-claim").exists()
+
+
+def test_pid_alive_current_pid_true_and_returns():
+    # On Windows pre-fix this dispatched a real Ctrl-C event to the
+    # pytest process itself (os.kill(pid, 0) == CTRL_C_EVENT there).
+    assert _pid_alive(os.getpid()) is True
+
+
+def test_pid_alive_dead_pid_false():
+    import subprocess
+
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait(timeout=10)
+    assert _pid_alive(child.pid) is False
+
+
+def test_pid_alive_nonpositive_false():
+    assert _pid_alive(0) is False
+    assert _pid_alive(-1) is False
 
 
 def test_claim_heartbeat_touches_mtime_between_pieces(tmp_path, monkeypatch):

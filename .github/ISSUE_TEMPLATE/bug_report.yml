@@ -1,0 +1,78 @@
+name: Bug report
+description: Report a problem with CircleFlix
+title: "bug: "
+labels:
+  - bug
+body:
+  - type: input
+    id: version
+    attributes:
+      label: CircleFlix version
+      description: Shown in Settings → About (Version).
+      placeholder: e.g. 0.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      description: How are you running CircleFlix?
+      options:
+        - Windows
+        - Linux
+        - Dev checkout
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: player
+    attributes:
+      label: Player
+      description: Only relevant for playback problems.
+      options:
+        - Not playback-related
+        - VLC
+        - mpv
+        - MPC-HC
+        - MPC-BE
+        - Other default player
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: A clear description of the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen instead.
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        > **Before pasting logs:** remove secrets first — never attach
+        > `.env`, tokens, or a database file, and strip home-directory
+        > paths if present.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (optional)
+      description: Relevant log excerpts with secrets removed.
+      render: shell
+    validations:
+      required: false

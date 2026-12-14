@@ -9,6 +9,7 @@ import asyncio
 import json
 import time
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -807,7 +808,11 @@ def test_api_create_dedupes_skips_downloaded_and_completes(tmp_path):
             "episode_name",
             "thumb_relpath",
         }
-        assert job["dest_path"].endswith("library/TV/Mr. Robot (2015)/Season 01/ep.mkv")
+        assert (
+            Path(job["dest_path"])
+            .as_posix()
+            .endswith("library/TV/Mr. Robot (2015)/Season 01/ep.mkv")
+        )
         done = _wait_job_status(h.client, job["id"], "complete")
         assert done["bytes_downloaded"] == 1000
 

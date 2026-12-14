@@ -1,7 +1,9 @@
 """TitleOut aggregates + playlist-play endpoint (offline)."""
 
+import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 from sqlalchemy import event
 
@@ -16,7 +18,13 @@ from app.models import (
     TitleKind,
 )
 from test_downloads import _harness
-from test_playback import SpawnRecorder, _install_service, _make_app, _which
+from test_playback import (
+    SpawnRecorder,
+    _capture_startfile,
+    _install_service,
+    _make_app,
+    _which,
+)
 
 
 def _watched_at(year, month, day=1):
@@ -267,7 +275,7 @@ def test_playlist_play_vlc_downloaded_only_in_order(tmp_path):
             argv = recorder.calls[0]
             sep = argv.index("--")
             tail = argv[sep + 1 :]
-            assert [p.split("/")[-1] for p in tail] == ["ep1.mkv", "ep3.mkv", "ep4.mkv"]
+            assert [Path(p).name for p in tail] == ["ep1.mkv", "ep3.mkv", "ep4.mkv"]
             time.sleep(0.1)
             active = client.get("/api/playback/active").json()["session"]
             assert active["playlist_episode_ids"] == [eps[0], eps[2], eps[3]]
@@ -343,7 +351,8 @@ def test_playlist_play_lan_mode_403(tmp_path, monkeypatch):
         reset_engine()
 
 
-def test_playlist_play_fallback_mode(tmp_path):
+def test_playlist_play_fallback_mode(tmp_path, monkeypatch):
+    started = _capture_startfile(monkeypatch)
     app, settings = _make_app(tmp_path, player="none")
     title_id, eps, _o, _oe = _seed_playlist_library(settings, settings.library_path)
     recorder = SpawnRecorder()
@@ -361,9 +370,14 @@ def test_playlist_play_fallback_mode(tmp_path):
             assert body["mode"] == "fallback"
             assert body["episode_ids"] == [eps[2], eps[3]]
             assert body["player_episodes_started"] == 1
-            assert len(recorder.calls) == 1
-            assert recorder.calls[0][0] == "xdg-open"
-            assert recorder.calls[0][1].endswith("ep3.mkv")
+            if sys.platform.startswith("win"):
+                assert len(started) == 1
+                assert Path(started[0]).name == "ep3.mkv"
+                assert recorder.calls == []
+            else:
+                assert len(recorder.calls) == 1
+                assert recorder.calls[0][0] == "xdg-open"
+                assert recorder.calls[0][1].endswith("ep3.mkv")
     finally:
         from app.db import reset_engine
 
