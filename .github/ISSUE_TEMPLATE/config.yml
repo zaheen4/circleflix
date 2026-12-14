@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Questions and support
+    url: https://github.com/zaheen4/circleflix/discussions
+    about: Ask usage questions here instead of opening an issue.
   - name: Report a security vulnerability privately
     url: https://github.com/zaheen4/circleflix/security/advisories/new
     about: Please do not open a public issue for vulnerabilities; use a private advisory instead.
