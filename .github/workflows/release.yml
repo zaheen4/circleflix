@@ -67,6 +67,12 @@ jobs:
             }
             if (-not $healthy) { throw 'portable health endpoint never became ready' }
           } finally {
+            $proc.Refresh()
+            if ($proc.HasExited) { Write-Host "portable exe exited early with code $($proc.ExitCode)" }
+            Get-ChildItem -Path $dest -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host "--- app log: $($_.FullName) ---"
+              Get-Content $_.FullName -Tail 80 -ErrorAction SilentlyContinue
+            }
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
           }
       - name: Silent install, launch, health, uninstall, data-preservation smoke
@@ -84,7 +90,15 @@ jobs:
               if ($health.status -eq 'ok') { $healthy = $true; break }
             } catch { Start-Sleep -Milliseconds 300 }
           }
-          if (-not $healthy) { throw 'health endpoint never became ready' }
+          if (-not $healthy) {
+            $proc.Refresh()
+            if ($proc.HasExited) { Write-Host "installed exe exited early with code $($proc.ExitCode)" }
+            Get-ChildItem -Path "$env:LOCALAPPDATA\CircleFlix" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host "--- app log: $($_.FullName) ---"
+              Get-Content $_.FullName -Tail 80 -ErrorAction SilentlyContinue
+            }
+            throw 'health endpoint never became ready'
+          }
           $library = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Videos\CircleLibrary'
           New-Item -ItemType Directory -Force -Path $library | Out-Null
           Set-Content -Path (Join-Path $library 'sentinel.txt') -Value 'keep-me'
