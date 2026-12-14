@@ -99,6 +99,20 @@ begin
     LibFreeLabel.Caption := '';
 end;
 
+function DefaultLibraryDir(): String;
+var
+  DocPath: String;
+begin
+  { Inno has no user-profile constant; the profile folder is the
+    parent of the user's Documents (Shell Folders\Personal). }
+  if RegQueryStringValue(HKEY_CURRENT_USER,
+      'Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders',
+      'Personal', DocPath) then
+    Result := ExtractFileDir(DocPath) + '\Videos\CircleLibrary'
+  else
+    Result := ExpandConstant('{userappdata}\..\..\Videos\CircleLibrary');
+end;
+
 procedure InitializeWizard;
 begin
   { Description pane under the components list (single optional component). }
@@ -128,7 +142,7 @@ begin
     'Where should CircleFlix store downloaded media?',
     'Choose the folder for downloaded series and movies.',
     False, '');
-  LibPage.Add(ExpandConstant('{userprofile}\Videos\CircleLibrary'));
+  LibPage.Add(DefaultLibraryDir());
   LibFreeLabel := TLabel.Create(LibPage);
   LibFreeLabel.Parent := LibPage.Surface;
   LibFreeLabel.Left := LibPage.Edits[0].Left;
@@ -283,7 +297,7 @@ var
   I: Integer;
   EnvFile: String;
 begin
-  Result := ExpandConstant('{userprofile}\Videos\CircleLibrary');
+  Result := DefaultLibraryDir();
   EnvFile := ConfigDir + '\.env';
   if LoadStringsFromFile(EnvFile, Lines) then
     for I := Low(Lines) to High(Lines) do
