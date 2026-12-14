@@ -107,6 +107,7 @@ begin
     <profile>\AppData\Roaming, so the profile is two levels up. }
   Result := ExtractFileDir(ExtractFileDir(
       ExpandConstant('{userappdata}'))) + '\Videos\CircleLibrary';
+  Log('DefaultLibraryDir = ' + Result);
 end;
 
 procedure InitializeWizard;
