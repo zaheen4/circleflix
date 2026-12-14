@@ -128,8 +128,8 @@ def _patch_production_opener(monkeypatch, open_fn):
     )
 
 
-def test_probe_refused_precheck_short_circuits_http(monkeypatch):
-    monkeypatch.setattr(shell, "_tcp_refused", lambda port, timeout: True)
+def test_probe_bindable_port_is_free_without_http(monkeypatch):
+    monkeypatch.setattr(shell, "_can_bind", lambda port: True)
     calls = []
 
     def failing_open(url, timeout=None):
@@ -141,16 +141,16 @@ def test_probe_refused_precheck_short_circuits_http(monkeypatch):
     assert calls == []
 
 
-def test_probe_not_refused_falls_through_to_http(monkeypatch):
-    monkeypatch.setattr(shell, "_tcp_refused", lambda port, timeout: False)
+def test_probe_unbindable_falls_through_to_http(monkeypatch):
+    monkeypatch.setattr(shell, "_can_bind", lambda port: False)
     _patch_production_opener(
         monkeypatch, _opener_returning({"status": "ok", "port": 18765})
     )
     assert shell.default_health_probe(18765) == "circleflix"
 
 
-def test_probe_not_refused_http_error_is_busy(monkeypatch):
-    monkeypatch.setattr(shell, "_tcp_refused", lambda port, timeout: False)
+def test_probe_unbindable_http_error_is_busy(monkeypatch):
+    monkeypatch.setattr(shell, "_can_bind", lambda port: False)
 
     def opener(url, timeout=None):
         raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
@@ -740,15 +740,14 @@ def test_signal_handler_requests_shutdown():
     assert coordinator.event.is_set()
 
 
-# ------------------------------------------------------- _tcp_refused completion
+# ------------------------------------------------------- _can_bind
 
 
-class _FakeConnectSocket:
-    def __init__(self, connect_err, so_error=None):
-        self._connect_err = connect_err
-        self._so_error = so_error
-        self.blocking = None
-        self.getsockopt_calls = 0
+class _FakeBindSocket:
+    def __init__(self, bind_error=None):
+        self._bind_error = bind_error
+        self.reuseaddr = None
+        self.bound_addr = None
 
     def __enter__(self):
         return self
@@ -756,67 +755,30 @@ class _FakeConnectSocket:
     def __exit__(self, *exc):
         return False
 
-    def setblocking(self, flag):
-        self.blocking = flag
+    def setsockopt(self, level, option, value):
+        self.reuseaddr = value
 
-    def connect_ex(self, addr):
-        return self._connect_err
-
-    def getsockopt(self, level, option):
-        self.getsockopt_calls += 1
-        return self._so_error
+    def bind(self, addr):
+        if self._bind_error is not None:
+            raise self._bind_error
+        self.bound_addr = addr
 
 
-def _install_fake_socket(monkeypatch, fake, *, writable=True):
+def test_can_bind_success_sets_reuseaddr(monkeypatch):
+    fake = _FakeBindSocket()
     monkeypatch.setattr(shell.socket, "socket", lambda *a, **k: fake)
-
-    def fake_select(rlist, wlist, xlist, timeout=None):
-        if writable:
-            return [], list(wlist), []
-        return [], [], []
-
-    monkeypatch.setattr(shell.select, "select", fake_select)
+    assert shell._can_bind(18765) is True
+    assert fake.reuseaddr == 1
+    assert fake.bound_addr == ("127.0.0.1", 18765)
 
 
-def test_tcp_refused_wouldblock_then_so_error_refused(monkeypatch):
-    import errno
-
-    fake = _FakeConnectSocket(errno.EWOULDBLOCK, so_error=errno.ECONNREFUSED)
-    _install_fake_socket(monkeypatch, fake)
-    assert shell._tcp_refused(18765, 1.0) is True
-    assert fake.blocking is False
-    assert fake.getsockopt_calls == 1
+def test_can_bind_failure_is_false(monkeypatch):
+    fake = _FakeBindSocket(bind_error=OSError(98, "address already in use"))
+    monkeypatch.setattr(shell.socket, "socket", lambda *a, **k: fake)
+    assert shell._can_bind(18765) is False
 
 
-def test_tcp_refused_wouldblock_then_so_error_zero_is_listening(monkeypatch):
-    import errno
-
-    fake = _FakeConnectSocket(errno.EWOULDBLOCK, so_error=0)
-    _install_fake_socket(monkeypatch, fake)
-    assert shell._tcp_refused(18765, 1.0) is False
-
-
-def test_tcp_refused_select_timeout_is_not_refused(monkeypatch):
-    import errno
-
-    fake = _FakeConnectSocket(errno.EWOULDBLOCK, so_error=errno.ECONNREFUSED)
-    _install_fake_socket(monkeypatch, fake, writable=False)
-    assert shell._tcp_refused(18765, 1.0) is False
-    assert fake.getsockopt_calls == 0  # verdict never read on timeout
-
-
-def test_tcp_refused_immediate_listening_skips_select(monkeypatch):
-    fake = _FakeConnectSocket(0)
-
-    def explode_select(*a, **k):
-        raise AssertionError("select must not be consulted on immediate connect")
-
-    _install_fake_socket(monkeypatch, fake)
-    monkeypatch.setattr(shell.select, "select", explode_select)
-    assert shell._tcp_refused(18765, 1.0) is False
-
-
-def test_tcp_refused_real_closed_port():
+def test_can_bind_real_closed_and_listening_ports():
     import socket
 
     try:
@@ -824,6 +786,14 @@ def test_tcp_refused_real_closed_port():
         sock.bind(("127.0.0.1", 0))
         closed_port = sock.getsockname()[1]
         sock.close()
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listening_port = listener.getsockname()[1]
     except OSError as exc:
         pytest.skip(f"loopback bind unavailable: {exc}")
-    assert shell._tcp_refused(closed_port, 2.0) is True
+    try:
+        assert shell._can_bind(closed_port) is True
+        assert shell._can_bind(listening_port) is False
+    finally:
+        listener.close()

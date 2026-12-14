@@ -31,11 +31,9 @@ runtime with PIL (dark rounded square, white play triangle).
 from __future__ import annotations
 
 import asyncio
-import errno
 import json
 import logging
 import os
-import select
 import signal
 import socket
 import subprocess
@@ -166,36 +164,26 @@ PROBE_BUSY = "busy"
 PROBE_FREE = "free"
 
 
-def _tcp_refused(port: int, timeout: float) -> bool:
-    """Raw loopback TCP precheck: True only on ECONNREFUSED.
+def _can_bind(port: int) -> bool:
+    """True when 127.0.0.1:port can be bound right now (bind succeeds).
 
-    A successful connect (something listening) and every other error
-    (timeout, unreachable, socket failure) return False here; the
-    caller then falls through to HTTP classification, which ends at
-    busy unless a real health payload answers.
-
-    The connect must be completed explicitly: with a timeout set,
-    Windows `connect_ex` flips the socket non-blocking and returns
-    WSAEWOULDBLOCK (10035) immediately even for a refused port — the
-    ECONNREFUSED only surfaces afterwards as SO_ERROR once select
-    reports the socket writable (confirmed on windows-latest CI: a
-    closed loopback port returned 10035, never 10061). POSIX timeout
-    mode has the same shape (EINPROGRESS/EAGAIN first, verdict via
-    SO_ERROR), so one canonical pattern serves both.
+    Bind, not connect, is the free-port test: connect-based refusal
+    detection is platform-dependent — on windows-latest CI, SYNs to a
+    closed loopback port are dropped (no RST; select times out with
+    SO_ERROR=0), so no connect pattern can distinguish free from
+    filtered there. Bind success is definitive and immediate on every
+    platform. SO_REUSEADDR lets the test succeed over a just-closed
+    listener's TIME_WAIT, matching what uvicorn's own bind accepts.
+    The tiny TOCTOU window before the server binds is acceptable:
+    uvicorn's bind remains the final arbiter, and when something is
+    already listening the bind fails and the caller classifies via
+    HTTP (already-running CircleFlix is detected there, never here).
     """
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.setblocking(False)
-            err = sock.connect_ex(("127.0.0.1", port))
-            if err == 0:
-                return False  # listening
-            if err not in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EINPROGRESS):
-                return err == errno.ECONNREFUSED
-            _readable, writable, _exceptional = select.select([], [sock], [], timeout)
-            if not writable:
-                return False  # connect still pending: not provably refused
-            so_err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
-            return so_err == errno.ECONNREFUSED
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("127.0.0.1", port))
+            return True
     except OSError:
         return False
 
@@ -207,21 +195,31 @@ def default_health_probe(
 
     ``circleflix``: JSON health payload for this port. ``busy``: anything
     else answering (HTTP or a timeout — never assume free). ``free``:
-    the port refused a raw TCP connection.
+    the port can be bound right now.
 
-    Production path (``opener=None``) probes with a raw socket first:
-    urllib honors environment proxies and wraps loopback failures
-    differently per platform (proxy errors, timeouts, other OSErrors
-    instead of a clean ConnectionRefusedError), which previously
-    classified a genuinely free port as busy and refused to start.
-    A refused raw connect is free immediately, without consulting
-    HTTP. When something is listening, HTTP classification runs over
-    a proxy-free opener so proxy env can never hijack the loopback
-    health request. An injected ``opener`` keeps the legacy HTTP-only
-    classification (test seam).
+    Production path (``opener=None``) bind-tests first (see
+    ``_can_bind``): urllib honors environment proxies and wraps
+    loopback failures differently per platform, and connect-based
+    refusal detection proved unreliable on Windows CI (closed-port
+    SYNs dropped, no RST). Bind success is free immediately, without
+    consulting HTTP. When the bind fails, something may be listening:
+    HTTP classification runs over a proxy-free opener so proxy env can
+    never hijack the loopback health request — a CircleFlix health
+    payload still wins for the already-running case, anything else is
+    busy. `wait_until_ready` polling is unaffected semantically: while
+    the server is not yet listening the bind succeeds (free = not
+    ready, keep polling, now without connect timeouts); once it
+    listens the bind fails and HTTP decides. An injected ``opener``
+    keeps the legacy HTTP-only classification (test seam).
+
+    A privileged port (<1024 as non-root) fails the bind with
+    PermissionError and falls through to HTTP → busy (conservative).
+    An IPv6-only listener elsewhere does not affect this verdict:
+    uvicorn binds 127.0.0.1 explicitly, so IPv4 bindability is the
+    operative question.
     """
     if opener is None:
-        if _tcp_refused(port, timeout):
+        if _can_bind(port):
             return PROBE_FREE
         open_fn = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
     else:
