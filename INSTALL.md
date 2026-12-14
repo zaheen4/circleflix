@@ -71,7 +71,7 @@ non-SAC machines that want no installer.
 
 ### Portable zip
 
-`CircleFlix-Portable-<version>.zip` contains the same app with no
+`CircleFlix-Portable-<version>-windows.zip` contains the same app with no
 installer step:
 
 1. Unzip it anywhere.

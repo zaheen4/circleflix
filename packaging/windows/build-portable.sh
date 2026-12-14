@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Assemble the portable zip: PyInstaller onedir output + portable.txt
-# marker + staged licenses (+ bundled mpv when staged), zipped as
-# dist/CircleFlix-Portable-<version>.zip.
+# marker + staged licenses (+ bundled mpv on Windows builds), zipped as
+# dist/CircleFlix-Portable-<version>-windows.zip or
+# dist/CircleFlix-Portable-<version>-linux.zip (platform-suffixed so the
+# Windows and Linux release jobs can never overwrite each other).
 #
 # Prerequisites: the PyInstaller build has run (dist/CircleFlix exists;
 # on Windows that tree already contains aria2c beside the exe) and
@@ -34,10 +36,16 @@ cp -R "$ONEDIR"/* "$STAGE"/
 : > "$STAGE/portable.txt"
 mkdir -p "$STAGE/licenses"
 cp -R packaging/staging/licenses/. "$STAGE/licenses"/
-if [ -d packaging/staging/mpv ]; then
-  mkdir -p "$STAGE/mpv"
-  cp -R packaging/staging/mpv/. "$STAGE/mpv"/
-fi
+# Bundled mpv ships only in Windows builds: the staged tree holds the
+# Windows mpv.exe, which is dead weight in the Linux zip.
+case "$EXE_NAME" in
+  *.exe)
+    if [ -d packaging/staging/mpv ]; then
+      mkdir -p "$STAGE/mpv"
+      cp -R packaging/staging/mpv/. "$STAGE/mpv"/
+    fi
+    ;;
+esac
 # aria2c beside the exe: the onedir build already places it there on
 # Windows; copy from staging when the onedir tree does not have it yet.
 case "$EXE_NAME" in
@@ -53,8 +61,12 @@ case "$EXE_NAME" in
     ;;
 esac
 
+case "$EXE_NAME" in
+  *.exe) PLATFORM_SUFFIX="windows" ;;
+  *) PLATFORM_SUFFIX="linux" ;;
+esac
 mkdir -p dist
-OUT="dist/CircleFlix-Portable-$VERSION.zip"
+OUT="dist/CircleFlix-Portable-$VERSION-$PLATFORM_SUFFIX.zip"
 rm -f "$OUT"
 python3 -m zipfile -c "$OUT" "$STAGE"
 echo "wrote $OUT"

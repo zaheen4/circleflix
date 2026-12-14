@@ -23,7 +23,7 @@ Supported platforms: **Windows** and **Linux** (macOS is unsupported
 in v1). For a packaged install, see [INSTALL.md](INSTALL.md):
 
 - **Windows:** download `CircleFlix-Setup-<version>.exe` from the
-  GitHub release (`CircleFlix-Portable-<version>.zip` is the
+  GitHub release (`CircleFlix-Portable-<version>-windows.zip` is the
   no-installer alternative) — [INSTALL.md Windows](INSTALL.md#windows).
 - **Linux:** run `packaging/linux/install.sh` from a checkout —
   [INSTALL.md Linux](INSTALL.md#linux).
