@@ -75,7 +75,7 @@ jobs:
               Write-Host "portable exe exited early with code $($proc.ExitCode)"
             } else {
               Write-Host '--- py-spy dump (portable exe still running) ---'
-              uvx py-spy dump --pid $proc.Id 2>&1 | Out-String | Write-Host
+              uvx py-spy dump --native --pid $proc.Id 2>&1 | Out-String | Write-Host
             }
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 1
@@ -105,7 +105,7 @@ jobs:
               Write-Host "installed exe exited early with code $($proc.ExitCode)"
             } else {
               Write-Host '--- py-spy dump (installed exe still running) ---'
-              uvx py-spy dump --pid $proc.Id 2>&1 | Out-String | Write-Host
+              uvx py-spy dump --native --pid $proc.Id 2>&1 | Out-String | Write-Host
               Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
               Start-Sleep -Seconds 1
             }
