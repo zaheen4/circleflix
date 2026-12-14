@@ -56,7 +56,7 @@ function guessMovie(filename: string): { name: string; year: string } {
 }
 
 function episodeLabel(suggestion: ImportScanItemOut["suggestions"][number]): string {
-  // Movie suggestions (backend Task 7) carry no season/episode numbers.
+  // Movie suggestions carry no season/episode numbers.
   if (suggestion.season_number == null && suggestion.number == null) {
     return suggestion.title_name;
   }

@@ -163,8 +163,10 @@ lives in the page's `?url=` query parameter so back/refresh works). For
 safety the list endpoint only fetches `http`/`https` URLs on
 `circleftp.net` or a subdomain of it — anything else is rejected with
 `400`, and upstream fetch failures surface as `502` with the reason.
-From any folder, **Add this folder** jumps to the Add page prefilled with
-that folder's URL and auto-resolves it.
+Folder rows show the immediate child count when the server provides
+one, and drill rows indent by folder depth. From any folder, **Add
+this folder** jumps to the Add page prefilled with that folder's URL
+and auto-resolves it.
 
 ## CircleFTP bridge
 
@@ -256,9 +258,8 @@ as a playlist with the same per-episode tracking as it advances.
 Any other player falls back to a plain launch plus the manual
 resume-position marker on the episode row (labeled in the overflow menu).
 Home also gains discovery rows when your data supports them:
-*Recently watched*,
-— sections simply omit when there's nothing
-real to show.
+*Recently watched* —
+sections simply omit when there's nothing real to show.
 
 ## Importing files you already have
 
@@ -294,9 +295,11 @@ downloads for the title are cancelled first, best-effort.
 
 `GET /api/library/stats` reports library bytes (actual sizes of
 complete-download files present inside the library), free/total disk
-space, and title/downloaded/watched counts. The Home page shows a slim
-stats line with a usage bar above the library grid, and the Downloads
-page shows free space under the Download limits panel.
+space, and title/downloaded/watched counts, plus watched-downloaded
+and unwatched-downloaded file pools (count and bytes each). The Home
+page shows a slim stats line with a usage bar above the library grid,
+and the Downloads page Library Storage card breaks its library bytes
+down by those pools.
 
 ## Home, search and library views
 
@@ -315,7 +318,7 @@ page shows free space under the Download limits panel.
   post. `GET /api/search?q=…` powers it (remote failures degrade to
   library-only results with a muted note).
 - **Library filters:** All/Unwatched/Downloaded chips and a sort select
-  (Recently added, A–Z, Year) sit beside the kind filter;
+  (Recently added, Top rated, A–Z, Year) sit beside the kind filter;
   `GET /api/titles?filter=…&sort=…` does the work server-side.
 - **Episodes:** rows show a still image and runtime (`48m`) when
   metadata has them (re-match a title to backfill). **Up Next** picks
@@ -325,7 +328,8 @@ page shows free space under the Download limits panel.
 - **Mobile nav:** under 768px a bottom tab bar (Home · Browse ·
   raised centre Add · Downloads with a live active-download badge ·
   Import) replaces the top links; the top bar keeps the wordmark and
-  search. At 768px and up the desktop top nav is unchanged.
+  search. At 768px and up a sidebar replaces the top links (full labels at
+1100px and up, icon rail below that).
 
 ## Home, search and title pages
 
@@ -343,7 +347,7 @@ page shows free space under the Download limits panel.
   results). Library hits open the title; CircleFTP hits open the Add
   modal for that post. Esc/outside-click closes.
 - **Filters & sort:** library chips All/Unwatched/Downloaded and a
-  sort select (Recently added, A–Z, Year), wired to
+  sort select (Recently added, Top rated, A–Z, Year), wired to
   `GET /api/titles?filter=…&sort=…`.
 - **Episodes:** rows show a still image and runtime (`48m`) when
   metadata has them; **Up Next** (TV only) surfaces the next unwatched
@@ -380,15 +384,16 @@ page shows free space under the Download limits panel.
 Under 768px a bottom tab bar (Home · Browse · raised centre **Add** ·
 Downloads with a live active-download badge · Import) replaces the
 top links; the top bar keeps the wordmark and search. At 768px and up
-the desktop top nav is unchanged. Content gets bottom padding so
-nothing hides behind the bar.
+a sidebar replaces the top links (full labels at 1100px and up, icon
+rail below that). Content gets bottom padding so nothing hides behind
+the bar.
 
 ## Navigation & links
 
 View state lives in the URL, so Back/Forward, refresh, and copied
 links all reproduce the same view at any viewport width:
 
-- **Home library:** `/?q=<search>&kind=tv|movie&filter=unwatched|downloaded&sort=az|year_desc|year_asc`
+- **Home library:** `/?q=<search>&kind=tv|movie&filter=unwatched|downloaded&sort=rating_desc|az|year_desc|year_asc`
   (defaults omitted from the URL). Filter/search state survives a
   trip to a title page and back, scroll position included.
 - **Title pages:** `/title/<id>?season=<n>&episode=<episodeId>&filter=downloaded|unwatched`.
@@ -420,8 +425,16 @@ and **Play** on completed jobs (launches your default player via the
 same endpoint as episode rows). **Clear finished** (top right, only
 when finished jobs exist) deletes finished job *rows* only —
 downloaded files are never touched; use it to tidy test-download
-history. The limits panel sits below Finished with speed presets
-(Unlimited / 2 / 5 / 10 MB/s) feeding the same field as the manual
+history. On wide screens the page is two columns — the queue on the
+left and a sticky rail on the right holding the **Library Storage**
+card, the limits panel, and a link to Settings; below that width
+everything stacks storage-first, then the queue, limits, and the
+settings link. The storage card shows library/free space with a
+segmented usage bar (watched files in accent, unwatched downloaded
+files in success green) and per-scope rows with **Delete** actions
+that remove the loose files while keeping library entries and watch
+history (episodes become re-downloadable). The limits panel's speed
+presets (Unlimited / 2 / 5 / 10 MB/s) feed the same field as the manual
 KB/s input. Download state is also visible in context: episode rows
 show live progress with Pause/Resume/Retry inline, poster cards get a
 thin bottom progress strip while downloading, and the Continue
@@ -431,6 +444,20 @@ downloads — all from one shared SSE feed, no polling.
 Downloaded episodes launch with **Play** (filled triangle) buttons on
 episode rows, the Continue Watching billboard/banners, and Up Next —
 the old folder-style "Open" affordance is gone.
+
+## Settings page
+
+The **Settings** page (`/settings`) groups the app's configuration in
+one place: **Playback** (detected player and tracked state, player
+mode and path override with a test action), **Library** (current path,
+folder picker, change with restart-required notice; changes are
+blocked while downloads are active), **Metadata** (TMDB API key —
+write-only, the page only ever shows whether one is configured),
+**Updates** (weekly update-check toggle and manual check), a read-only
+**Downloads** limits summary linking to the Downloads page, and
+**About** (version, platform, config/state/log paths). Saved player,
+library, and TMDB changes take effect on the next restart; the update
+toggle applies immediately.
 
 ## Battery behavior
 
@@ -462,15 +489,15 @@ every 5 s. CPU came from
 
 | Metric | Measured | Gate |
 | --- | --- | --- |
-| Avg CPU (one core) | **0.12 %** (7 ticks = 0.07 CPU-s in 60.0 s; per-interval 0.0–0.2 %) | < 0.5 % ✅ |
-| RSS | **80,900 KiB = 79.0 MiB**, constant across all 13 samples (PSS 70,308 KiB = 68.7 MiB) | < 80 MB ✅ |
+| Avg CPU (one core) | **0.12 %** (7 ticks = 0.07 CPU-s in 60.0 s; per-interval 0.0–0.2 %) | < 0.5 % — Pass |
+| RSS | **80,900 KiB = 79.0 MiB**, constant across all 13 samples (PSS 70,308 KiB = 68.7 MiB) | < 80 MB — Pass |
 
 Sensitivity: the first API request after startup (anyio thread-pool
 thread + connection setup) raises steady-state RSS to 82,284 KiB
 (80.4 MiB; PSS 70.0 MiB), and a few more requests leave it around
 82–83 MiB — so in-use idle is ~1–3 MiB above the fresh-start number.
-Before the Task 8 lazy-import fix (deferring `httpx`/`bs4` to first
-real use) the same post-request RSS was 86,976 KiB (84.9 MiB). CPU
+Before `httpx`/`bs4` imports were deferred to first real use, the
+same post-request RSS was 86,976 KiB (84.9 MiB). CPU
 stays ~0.1–0.2 % of one core in all of these states: the residual
 ticks are event-loop/socket housekeeping at the kernel's 10 ms
 accounting granularity, not polling loops.

@@ -136,7 +136,7 @@ export function usePostSearch(query: string) {
   });
 }
 
-/** Unified search (Task 2): library + remote groups; remote failures ride
+/** Unified search: library + remote groups; remote failures ride
  * along as `remote_error` and never fail the whole query. */
 export function useGlobalSearch(query: string) {
   const trimmed = query.trim();
@@ -764,7 +764,7 @@ export function useSetTitleWatched() {
 }
 
 /**
- * Taste Task 4: CircleFTP poster fallback for a title with no poster.
+ * CircleFTP poster fallback for a title with no poster.
  * A non-null result updates the stored poster server-side, so invalidate
  * the title (hero) plus home/titles (grid cards) to surface it. A null
  * result is a successful "no match" for the caller to toast — no
@@ -789,7 +789,7 @@ export function usePosterFallback() {
 }
 
 /**
- * Taste Task 4b: lazy enrichment. Fire-and-forget from TitlePage's mount
+ * Lazy enrichment. Fire-and-forget from TitlePage's mount
  * effect; the caller decides on the one-shot refetch for "scheduled" and
  * stays silent for every other outcome (see TitlePage).
  */

@@ -19,10 +19,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Windows tray application: single-instance launch (a second launch opens the browser), `--background` autostart mode, `--console` foreground debug mode, tray menu (Open CircleFlix, Open Library Folder, View Log, Check for Updates, Restart, Quit), and rotating log file in the state directory.
 - Download-complete desktop notifications (Windows toast, Linux `notify-send`, best-effort; disable with `CIRCLEFLIX_NOTIFICATIONS=0`).
 - `INSTALL.md` end-user install guide (Windows installer/portable, Linux scripts, requirements, security, troubleshooting).
+- Dedicated Settings page (`/settings`) with Playback, Library, Metadata, Updates, Downloads, and About sections; player/library/TMDB/update settings moved there from the Downloads page.
+- Sidebar navigation on desktop: collapsible 240px sidebar with Library smart views (All titles / Downloaded / Unwatched), a Downloads badge, an Add title button, and the app version; a 72px icon rail at tablet widths; the mobile header and bottom tab bar are unchanged. The desktop header strip is slim (56px) with a contextual page label, and stale sidebar collapse preference is persisted across reloads.
+- Downloads page overhaul: two-column desktop layout (queue main column; sticky rail with the Library Storage card, download limits, and a settings link), stacked single-column layout below that width.
+- Library Storage card with watched/unwatched downloaded-file counts and sizes, a segmented usage bar, and bulk delete for both scopes; deleting files keeps library entries and watch history, and episodes return to an available (re-downloadable) state.
+- Generalized file-cleanup endpoint (`POST /api/library/delete-files` with a `watched`/`unwatched` scope, optionally scoped to a title/season) and matching watched/unwatched fields in library stats.
+- Browse folder listings show immediate child counts for subfolders, and drill rows indent by folder depth.
+- Continue Watching billboard rotates through the first three entries (8s interval, paused on hover/focus, hidden tab, or reduced motion) with overlaid indicator dots; the Recently watched row is suppressed when it would exactly duplicate the Library grid's visible set.
+- Motion polish: animated sidebar collapse, shared page/dialog entrance animations, button press feedback, and poster hover zoom — all inert under reduced motion.
+- Clearer iconography: labeled resume-position and play-from-here episode actions behind a row overflow menu, a distinct file-delete glyph separate from remove-title, a drive-download glyph for the Downloaded view, and a larger downloaded-state poster badge glyph.
 
 ### Changed
 
 - Packaged installs store configuration and state in platform directories (above) instead of the repository checkout; the developer `run.sh` flow is unchanged.
+- Title actions (Play, downloads, mark-season-watched, overflow menu) now render inside the title hero over its artwork scrim; the match-metadata panel sits below the hero. Episode rows are denser: smaller thumbnails, single-line metadata, and secondary episode actions behind a labeled overflow menu.
+- Downloads page layout and settings placement: download limits and the settings link moved into the right rail (stacked below the queue on smaller screens); library storage stats moved from the header into the Library Storage card.
+- Settings page content is capped at a 672px measure with tighter section rhythm.
+- Raised the surface token one step and strengthened the border token so panels separate from the background without artwork; all other design tokens unchanged.
+- Episode-row and title-overflow delete actions use a file-delete glyph distinct from the remove-title trash glyph.
+
+### Fixed
+
+- Library grid now always follows the URL view parameters (filter/sort/kind/search) on client-side navigation and Back/Forward, fixing a stale filtered grid after deep-linking to a filtered view and clicking a sidebar smart view.
+- Library filter/sort controls are hidden on a truly empty library (kept for filtered-empty views of a non-empty library).
+- Queue-wide Pause all / Resume all buttons are disabled when no jobs can be acted on.
+- Page load failures present plain-language headings (for example “Could not load downloads.”) with the raw HTTP status demoted to a muted detail line.
+- Loading placeholders on Home and Downloads now mirror the geometry of the content they replace (billboard and job-card silhouettes), reducing layout shift on arrival.
+- Global search results stay closed while the Add page's own search is in use, so the two searches never open at the same time.
+- Hero artwork on title pages is clipped to the card so scaled poster art cannot bleed past its bounds, while the title actions menu still opens unclipped below the card.
 
 ## 0.1.0 (next release, not yet tagged)
 

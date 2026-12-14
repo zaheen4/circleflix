@@ -29,8 +29,8 @@ export interface TitleOut {
   name: string;
   year: number | null;
   synopsis: string | null;
-  // Majors UX additive fields (backend in parallel); optional so the UI
-  // tolerates the pre-integration server, which omits them.
+  // Additive fields; optional so the UI tolerates older servers that
+  // omit them.
   genres?: string[];
   rating?: number | null;
   // Queue+Streaming pinned aggregates (backend in parallel); optional so
@@ -39,8 +39,8 @@ export interface TitleOut {
   watched_episodes?: number;
   total_episodes?: number;
   downloaded_episodes?: number;
-  // Judges' fix Task 1 (backend in parallel); optional so the UI tolerates
-  // the pre-integration server, which omits it (treat as 0).
+  // Watch-progress aggregates; optional so the UI tolerates older
+  // servers that omit them (treat as 0).
   watch_progress_fraction?: number;
   last_watched_at?: string | null;
   poster_relpath: string | null;
@@ -49,19 +49,19 @@ export interface TitleOut {
   tmdb_id: number | null;
   source_url: string | null;
   created_at: string;
-  // Taste Task 4b (backend 3a160c7): always present in serialized output.
+  // Always present in serialized output.
   // Required here; UI checks `=== false` so stale-cached payloads that
   // predate the field simply never trigger lazy enrichment.
   metadata_complete: boolean;
 }
 
-/** POST /api/titles/{id}/poster-fallback outcome (Taste Task 4). */
+/** POST /api/titles/{id}/poster-fallback outcome. */
 export interface PosterFallbackResult {
   poster_relpath: string | null;
   source_post_id: number | null;
 }
 
-/** POST /api/titles/{id}/enrich outcome (Taste Task 4b). */
+/** POST /api/titles/{id}/enrich outcome. */
 export type EnrichStatus =
   | "scheduled"
   | "already_complete"
@@ -94,7 +94,7 @@ export interface EpisodeOut {
   status: EpisodeStatus;
   watched_at: string | null;
   progress_seconds: number;
-  // Majors UX additive fields; optional pre-integration (see TitleOut).
+  // Additive fields; optional on older servers (see TitleOut).
   runtime_seconds?: number | null;
   thumb_relpath?: string | null;
 }
@@ -111,8 +111,8 @@ export interface DownloadJobOut {
   error: string | null;
   created_at: string;
   updated_at: string;
-  // Downloads-v2 server-resolved display labels (backend Task 2); optional
-  // so the UI tolerates the pre-integration server, which omits them.
+  // Server-resolved display labels; optional so the UI tolerates older
+  // servers that omit them.
   title_name?: string | null;
   episode_code?: string | null;
   episode_name?: string | null;
@@ -271,7 +271,7 @@ export interface PostSearchOut {
   results: PostSummaryOut[];
 }
 
-/** GET /api/search payload (Task 2): unified library + CircleFTP groups. */
+/** GET /api/search payload: unified library + CircleFTP groups. */
 export interface GlobalSearchOut {
   library: TitleOut[];
   remote: PostSummaryOut[];
@@ -341,8 +341,8 @@ export interface EpisodePatchRequest {
 export interface ContinueWatchingOut {
   title: TitleOut;
   episode: EpisodeOut;
-  // Majors UX (Task 2, backend in parallel): optional so the UI tolerates
-  // the pre-integration server, which returns neither field.
+  // Additive fields; optional so the UI tolerates older servers,
+  // which return neither field.
   runtime_seconds?: number | null;
   progress_fraction?: number | null;
 }
@@ -603,7 +603,7 @@ export class ApiError extends Error {
 
 /**
  * Muted detail line for page-level load failures: the raw HTTP status,
- * shown under the plain-language heading (H-04). Undefined for
+ * shown under the plain-language heading. Undefined for
  * non-ApiError failures, whose message callers already phrase plainly.
  */
 export function apiErrorDetail(error: unknown): string | undefined {

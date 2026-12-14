@@ -889,7 +889,7 @@ export function TitlePage() {
     // the scroll/highlight must be re-attempted against the new season.
   }, [highlightedEpisodeId, data, selectedSeason]);
 
-  // Taste Task 4b: lazy enrichment, exactly once per mount per title.
+  // Lazy enrichment, exactly once per mount per title.
   // Ref guard absorbs StrictMode's double effect; the backend also
   // dedupes ("already_running"). Only "scheduled" earns a single
   // one-shot refetch after 15s (no polling); every other outcome and

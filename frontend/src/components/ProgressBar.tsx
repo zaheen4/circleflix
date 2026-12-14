@@ -4,9 +4,9 @@ export type ProgressBarTone = "accent" | "success" | "danger";
 
 interface ProgressBarProps {
   /**
-   * Pinned judges-fix API: fraction 0-1, or null for indeterminate.
-   * The pre-existing legacy `percent` prop (0-100) is still accepted for
-   * compatibility; `value` wins when both are supplied.
+   * Fraction 0–1, or null for indeterminate. The legacy `percent`
+   * prop (0-100) is still accepted for compatibility; `value` wins
+   * when both are supplied.
    */
   value?: number | null;
   /** Legacy 0-100 percent prop; prefer `value` (0-1). */

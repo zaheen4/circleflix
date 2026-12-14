@@ -245,7 +245,7 @@ function ContinueWatchingBillboard({
   // No backdrop: blurred poster fill as the ground (never the crisp poster
   // as a cover). backdropUrl is null unless backdrop_relpath is set.
   const poster = cover ? null : posterUrl(entry.title);
-  // Additive Task 2 payload fields; absent on the pre-integration server.
+  // Additive payload fields; absent on older servers.
   const fraction = entry.progress_fraction ?? null;
   const clampedFraction =
     fraction != null && Number.isFinite(fraction)
@@ -605,6 +605,33 @@ export function HomePage() {
     }, 300);
     return () => window.clearTimeout(timer);
   }, [query, qParam, setSearchParams]);
+
+  // External URL changes (sidebar smart-view clicks, Back/Forward, deep
+  // links) must re-derive view state from the params — the state above is
+  // only seeded from the URL once at mount. Internal writes set the same
+  // values back, so the functional updates bail out without a loop; the
+  // query sync preserves in-progress typing (trailing spaces) when the
+  // URL merely mirrors the current trimmed query.
+  useEffect(() => {
+    setKindFilter((prev) => {
+      const next = kindFromParam(searchParams.get("kind"));
+      return next === prev ? prev : next;
+    });
+    setLibraryFilter((prev) => {
+      const next = libraryFilterFromParam(searchParams.get("filter"));
+      return next === prev ? prev : next;
+    });
+    setSort((prev) => {
+      const next = sortFromParam(searchParams.get("sort"));
+      return next === prev ? prev : next;
+    });
+  }, [searchParams]);
+
+  useEffect(() => {
+    const next = qParam.trim();
+    setQuery((prev) => (prev.trim() === next ? prev : qParam));
+    setDebouncedQuery((prev) => (prev === next ? prev : next));
+  }, [qParam]);
 
   const titles = useTitles({
     kind: kindFilter === "all" ? undefined : kindFilter,
