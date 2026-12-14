@@ -458,14 +458,57 @@ def _copy_tree_atomic(src_dir: Path, dest_dir: Path, *, state_dir: Path) -> bool
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _pid_alive_windows(pid: int) -> bool:
+    """Win32 liveness probe (never os.kill — see _pid_alive).
+
+    OpenProcess with QUERY_LIMITED_INFORMATION: a null handle with
+    ERROR_ACCESS_DENIED means the process exists (other user/integrity
+    level); ERROR_INVALID_PARAMETER means no such pid. A valid handle
+    is queried with GetExitCodeProcess (STILL_ACTIVE == running) and
+    always closed. Any ctypes/OS failure fails safe to False.
+    """
+    try:
+        import ctypes
+
+        windll = getattr(ctypes, "windll", None)
+        if windll is None:
+            return False
+        kernel32 = windll.kernel32
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        ERROR_ACCESS_DENIED = 5
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            get_last_error = getattr(ctypes, "get_last_error", None)
+            return bool(get_last_error) and get_last_error() == ERROR_ACCESS_DENIED
+        try:
+            exit_code = ctypes.c_ulong(0)
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return False
+            return exit_code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:  # noqa: BLE001 - a probe must never raise
+        return False
+
+
 def _pid_alive(pid: int) -> bool:
-    """Liveness probe via signal 0: no exception = alive,
-    ProcessLookupError = dead, PermissionError = alive (other user's).
-    POSIX semantics; Windows has no signal-0 probe, so classification
-    there may over-report dead — the stale+dead double condition and
-    owner-token release still bound any damage to duplicate work."""
+    """Process liveness probe.
+
+    POSIX: os.kill(pid, 0) — no exception = alive, ProcessLookupError
+    = dead, PermissionError = alive (other user's).
+
+    Windows: os.kill must NEVER be used for this. Signal 0 there is
+    CTRL_C_EVENT (signal.CTRL_C_EVENT, usable only with os.kill), so
+    os.kill(pid, 0) delivers a Ctrl-C console event to the target —
+    probing our own pid interrupts ourselves, and probing another
+    CircleFlix instance interrupts it. Use the Win32
+    OpenProcess/GetExitCodeProcess probe instead.
+    """
     if pid <= 0:
         return False
+    if os.name == "nt":
+        return _pid_alive_windows(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

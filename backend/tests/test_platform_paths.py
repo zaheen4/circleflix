@@ -633,6 +633,25 @@ def test_stale_claim_with_dead_pid_is_broken(tmp_path, monkeypatch):
     assert not (settings.state_dir / ".migration-claim").exists()
 
 
+def test_pid_alive_current_pid_true_and_returns():
+    # On Windows pre-fix this dispatched a real Ctrl-C event to the
+    # pytest process itself (os.kill(pid, 0) == CTRL_C_EVENT there).
+    assert _pid_alive(os.getpid()) is True
+
+
+def test_pid_alive_dead_pid_false():
+    import subprocess
+
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait(timeout=10)
+    assert _pid_alive(child.pid) is False
+
+
+def test_pid_alive_nonpositive_false():
+    assert _pid_alive(0) is False
+    assert _pid_alive(-1) is False
+
+
 def test_claim_heartbeat_touches_mtime_between_pieces(tmp_path, monkeypatch):
     import app.config as config_module
 
