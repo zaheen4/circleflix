@@ -22,8 +22,6 @@ Continue Watching. No accounts, no remote service: backend, database,
 and library stay local — built for a battery-powered laptop, so idle
 cost matters.
 
-![CircleFlix home screen](packaging/assets/readme/home.png)
-
 ## Get started
 
 Supported platforms: **Windows** and **Linux** (macOS is unsupported
@@ -39,107 +37,10 @@ in v1).
   (installs a systemd user service) — details in
   [INSTALL.md/Linux](INSTALL.md#linux).
 
-Below: the developer checkout workflow (`uv`, `run.sh`, services).
+Signed releases: currently unsigned — see the signing note near the
+end of this document.
 
-**Contents**
-
-- [Get started](#get-started)
-- [Features](#features)
-- [Screenshots](#screenshots)
-- [Code signing policy](#code-signing-policy)
-- [Privacy](#privacy)
-- [Prerequisites](#prerequisites)
-- [Run](#run)
-- [Library layout](#library-layout)
-- [Downloads and the speed limiter](#downloads-and-the-speed-limiter)
-- [Browsing CircleFTP folders](#browsing-circleftp-folders)
-- [CircleFTP bridge](#circleftp-bridge)
-- [Queue control & automation](#queue-control--automation)
-- [Watching (tracked playback)](#watching-tracked-playback)
-- [Importing files you already have](#importing-files-you-already-have)
-- [Removing a title](#removing-a-title)
-- [Storage stats](#storage-stats)
-- [Home, search and title pages](#home-search-and-title-pages)
-- [Poster fallback & lazy enrichment](#poster-fallback--lazy-enrichment)
-- [Navigation & links](#navigation--links)
-- [Downloads page](#downloads-page)
-- [Settings page](#settings-page)
-- [Battery behavior](#battery-behavior)
-- [Backup](#backup)
-- [Troubleshooting](#troubleshooting)
-- [Design system](#design-system)
-- [Development](#development)
-- [Support](#support)
-- [License](#license)
-
-## Features
-
-| Feature | What it does |
-| --- | --- |
-| Search & browse CircleFTP | Search posts in-app or browse folders directly, then add by URL. |
-| Downloads | aria2 downloads with speed/concurrency limits, priorities, and auto-retry. |
-| Library cleanup | Delete watched or unwatched downloaded files while keeping library entries and watch history. |
-| Watched tracking | Mark episodes watched and keep a resume position per episode. |
-| Tracked playback | VLC and mpv tracked playback, plus MPC when its web interface is enabled; progress tracking and resume. |
-| Continue Watching | Rotating billboard plus a Recently Watched row on Home. |
-| Import existing files | Scan a local folder and move files you already have into the library. |
-| Jellyfin-compatible layout | Files land in `TV/<Show> (<year>)/Season NN/…` naming Jellyfin picks up as-is. |
-| Local-first | No accounts, no telemetry — backend, database, and library stay on your machine. |
-| Near-zero idle cost | Event-driven worker and SSE updates; no polling loops when idle. |
-
-## Screenshots
-
-![CircleFlix downloads page](packaging/assets/readme/downloads.png)
-
-Downloads page: queue and library storage in a two-column layout, with download limits in the rail.
-
-![CircleFlix title page](packaging/assets/readme/title.png)
-
-Title page: hero artwork and actions over episode rows with download and watched state.
-
-Screenshots show the Blender Foundation open movies *Big Buck Bunny*,
-*Sintel*, and *Tears of Steel*; artwork © Blender Foundation, CC BY 3.0,
-via Wikimedia Commons.
-
-## Code signing policy
-
-Releases are currently unsigned: CircleFlix was declined for the
-[SignPath Foundation](https://signpath.org) free code-signing program
-(insufficient public visibility; reapplication is possible later), so
-SmartScreen may warn on first run (see
-[INSTALL.md](INSTALL.md#smartscreen)).
-
-Until signing is adopted:
-
-- Verify downloads against the published SHA-256 checksums
-  (`SHA256SUMS.txt` per release), covered by GitHub build-provenance
-  attestations.
-- Bundled third-party components (aria2, mpv) are included unsigned
-  under their own licenses (see the license kit in each release);
-  only CircleFlix's own executables would be signed.
-
-If CircleFlix is admitted, signing will be provided via
-[SignPath.io](https://about.signpath.io), with certificates by SignPath
-Foundation, under these roles:
-
-- Committers and reviewers: [zaheen4](https://github.com/zaheen4)
-- Approvers: [zaheen4](https://github.com/zaheen4) — every signed
-  release is manually approved before signing.
-
-## Privacy
-
-CircleFlix is local-first: no accounts, no telemetry; your library
-and database stay on the machine. Network activity is limited to
-requests you initiate — CircleFTP fetches (search, browse, downloads,
-artwork), metadata lookups to TVmaze and (only with a configured TMDB
-token) TMDB, and a weekly GitHub Releases check for new versions
-(disable in Settings → Updates; it sends no library data). Third-party
-services apply their own privacy policies:
-[GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),
-[TVmaze](https://www.tvmaze.com/privacy),
-[TMDB](https://www.themoviedb.org/privacy-policy).
-
-## Prerequisites
+### Prerequisites
 
 - **uv** — the only Python toolchain you need. `uv run …` creates and
   uses the project venv (Python ≥ 3.12) automatically.
@@ -164,7 +65,7 @@ Optional metadata key:
   uses Bearer auth. With no key, TMDB contributes no candidates and
   nothing breaks.
 
-## Run
+### Run (from source)
 
 ```sh
 cd circleflix
@@ -207,6 +108,62 @@ env vars (see `.env.example`).
   clear bind error (fail-fast by design). Set a free `CIRCLEFLIX_PORT`
   in `.env`; find the squatter with `ss -ltnp 'sport = :18765'`.
 
+**Contents**
+
+- [Get started](#get-started)
+- [Features](#features)
+- [Library layout](#library-layout)
+- [Downloads and the speed limiter](#downloads-and-the-speed-limiter)
+- [Browsing CircleFTP folders](#browsing-circleftp-folders)
+- [CircleFTP bridge](#circleftp-bridge)
+- [Queue control & automation](#queue-control--automation)
+- [Watching (tracked playback)](#watching-tracked-playback)
+- [Importing files you already have](#importing-files-you-already-have)
+- [Removing a title](#removing-a-title)
+- [Home, search and title pages](#home-search-and-title-pages)
+- [Poster fallback & lazy enrichment](#poster-fallback--lazy-enrichment)
+- [Settings page](#settings-page)
+- [Battery behavior](#battery-behavior)
+- [Backup](#backup)
+- [Troubleshooting](#troubleshooting)
+- [Design system](#design-system)
+- [Navigation & links](#navigation--links)
+- [Development](#development)
+- [Privacy](#privacy)
+- [Support](#support)
+- [License](#license)
+
+## Features
+
+| Feature | What it does |
+| --- | --- |
+| Search & browse CircleFTP | Search posts in-app or browse folders directly, then add by URL. |
+| Downloads | aria2 downloads with speed/concurrency limits, priorities, and auto-retry. |
+| Library cleanup | Delete watched or unwatched downloaded files while keeping library entries and watch history. |
+| Watched tracking | Mark episodes watched and keep a resume position per episode. |
+| Tracked playback | VLC and mpv tracked playback, plus MPC when its web interface is enabled; progress tracking and resume. |
+| Continue Watching | Rotating billboard plus a Recently Watched row on Home. |
+| Import existing files | Scan a local folder and move files you already have into the library. |
+| Jellyfin-compatible layout | Files land in `TV/<Show> (<year>)/Season NN/…` naming Jellyfin picks up as-is. |
+| Local-first | No accounts, no telemetry — backend, database, and library stay on your machine. |
+| Near-zero idle cost | Event-driven worker and SSE updates; no polling loops when idle. |
+
+### Screenshots
+
+![CircleFlix home screen](packaging/assets/readme/home.png)
+
+![CircleFlix downloads page](packaging/assets/readme/downloads.png)
+
+Downloads page: queue and library storage in a two-column layout, with download limits in the rail.
+
+![CircleFlix title page](packaging/assets/readme/title.png)
+
+Title page: hero artwork and actions over episode rows with download and watched state.
+
+Screenshots show the Blender Foundation open movies *Big Buck Bunny*,
+*Sintel*, and *Tears of Steel*; artwork © Blender Foundation, CC BY 3.0,
+via Wikimedia Commons.
+
 ## Library layout
 
 Downloads land under `~/Videos/CircleLibrary` (override with
@@ -233,6 +190,15 @@ detail carries raw byte counts; the UI shows them humanized, e.g.
 start. Episodes with unknown sizes skip their own bytes in the
 guardrail; their downloads still record the real total once aria2
 reports it.
+
+### Storage stats
+
+`GET /api/library/stats` reports library bytes (actual sizes of
+complete-download files inside the library), free/total disk space,
+and title/downloaded/watched counts, plus watched-downloaded and
+unwatched-downloaded file pools (count and bytes each). Home shows a
+slim stats line with a usage bar above the library grid; the Downloads
+page Library Storage card breaks library bytes down by those pools.
 
 ## Downloads and the speed limiter
 
@@ -261,6 +227,38 @@ env `CIRCLEFLIX_MAX_DOWNLOAD_KBPS` etc. only seed the defaults):
 - **Overall speed limit (KB/s):** `0` = unlimited, otherwise capped.
 - **Concurrent downloads:** 1–4 (default 1).
 - **Connections per file:** 1–16 (default 8).
+
+### Downloads page
+
+The Downloads page groups jobs into **Downloading** (active and
+paused), **Queued**, and **Finished** (complete and error, newest
+first). Each card shows artwork, the server-resolved
+`Title — S01E02 name` heading, a status pill, a progress bar, and
+speed/ETA/size/destination meta. Actions by state: Pause/Resume,
+Cancel (ghost — partials stay resumable), Retry (danger) on errors,
+and **Play** on completed jobs (launches your default player via the
+same endpoint as episode rows). **Clear finished** (top right, only
+when finished jobs exist) deletes finished job *rows* only —
+downloaded files are never touched; use it to tidy test-download
+history. On wide screens the page is two columns — the queue on the
+left and a sticky rail on the right holding the **Library Storage**
+card, the limits panel, and a link to Settings; below that width,
+everything stacks storage-first, then queue, limits, and settings
+link. The storage card shows library/free space with a
+segmented usage bar (watched files in accent, unwatched downloaded
+files in success green) and per-scope rows with **Delete** actions
+that remove the loose files while keeping library entries and watch
+history (episodes become re-downloadable). The limits panel's speed
+presets (Unlimited / 2 / 5 / 10 MB/s) feed the same field as the manual
+KB/s input. Download state is also visible in context: episode rows
+show live progress with Pause/Resume/Retry inline, poster cards get a
+thin bottom progress strip while downloading, and the Continue
+Watching billboard switches to download progress while its episode
+downloads — all from one shared SSE feed, no polling.
+
+Downloaded episodes launch with **Play** (filled triangle) on
+episode rows, the Continue Watching billboard/banners, and Up Next —
+the old folder-style "Open" affordance is gone.
 
 ## Browsing CircleFTP folders
 
@@ -398,15 +396,6 @@ also unlink completed-download files — only files inside the library
 folder are removed; anything resolving outside it is left alone.
 Active downloads for the title are cancelled first, best-effort.
 
-## Storage stats
-
-`GET /api/library/stats` reports library bytes (actual sizes of
-complete-download files inside the library), free/total disk space,
-and title/downloaded/watched counts, plus watched-downloaded and
-unwatched-downloaded file pools (count and bytes each). Home shows a
-slim stats line with a usage bar above the library grid; the Downloads
-page Library Storage card breaks library bytes down by those pools.
-
 ## Home, search and title pages
 
 - **Billboard Continue Watching:** the first Continue Watching item is
@@ -463,63 +452,6 @@ page Library Storage card breaks library bytes down by those pools.
   on the next refetch after a one-shot 15s timer — no polling.
   Unmatched titles are never auto-matched; re-matching manually also
   backfills everything.
-
-## Navigation & links
-
-View state lives in the URL, so Back/Forward, refresh, and copied
-links all reproduce the same view at any viewport width:
-
-- **Home library:** `/?q=<search>&kind=tv|movie&filter=unwatched|downloaded&sort=rating_desc|az|year_desc|year_asc`
-  (defaults omitted from the URL). Filter/search state survives a
-  trip to a title page and back, scroll position included.
-- **Title pages:** `/title/<id>?season=<n>&episode=<episodeId>&filter=downloaded|unwatched`.
-  Switching season tab is a real history entry (Back returns to the
-  previous season); an `episode=` deep link without a matching
-  season derives the season from the episode itself and rewrites the
-  param, so copied links always land on the highlighted row.
-- **Add:** `/add?tab=url&url=<folderUrl>` auto-resolves the folder;
-  `/add?post=<postId>` (global-search hits) opens the preview modal.
-  The preview modal is a history entry: Back closes it in place
-  (your search/results stay put), Forward reopens it, and Esc/Cancel
-  dismisses it for good (no Forward resurrection). The resume-position
-  and delete/remove confirm dialogs behave the same way — Back
-  closes the dialog instead of leaving the page.
-- **Browse:** `/browse?url=<folderUrl>` restores the exact folder on
-  refresh/share; browser Back/Forward walk the folder depth.
-- Unknown URLs render an in-app "Page not found" page inside the
-  normal navigation chrome (never a bare framework error page).
-
-## Downloads page
-
-The Downloads page groups jobs into **Downloading** (active and
-paused), **Queued**, and **Finished** (complete and error, newest
-first). Each card shows artwork, the server-resolved
-`Title — S01E02 name` heading, a status pill, a progress bar, and
-speed/ETA/size/destination meta. Actions by state: Pause/Resume,
-Cancel (ghost — partials stay resumable), Retry (danger) on errors,
-and **Play** on completed jobs (launches your default player via the
-same endpoint as episode rows). **Clear finished** (top right, only
-when finished jobs exist) deletes finished job *rows* only —
-downloaded files are never touched; use it to tidy test-download
-history. On wide screens the page is two columns — the queue on the
-left and a sticky rail on the right holding the **Library Storage**
-card, the limits panel, and a link to Settings; below that width,
-everything stacks storage-first, then queue, limits, and settings
-link. The storage card shows library/free space with a
-segmented usage bar (watched files in accent, unwatched downloaded
-files in success green) and per-scope rows with **Delete** actions
-that remove the loose files while keeping library entries and watch
-history (episodes become re-downloadable). The limits panel's speed
-presets (Unlimited / 2 / 5 / 10 MB/s) feed the same field as the manual
-KB/s input. Download state is also visible in context: episode rows
-show live progress with Pause/Resume/Retry inline, poster cards get a
-thin bottom progress strip while downloading, and the Continue
-Watching billboard switches to download progress while its episode
-downloads — all from one shared SSE feed, no polling.
-
-Downloaded episodes launch with **Play** (filled triangle) on
-episode rows, the Continue Watching billboard/banners, and Up Next —
-the old folder-style "Open" affordance is gone.
 
 ## Settings page
 
@@ -654,6 +586,31 @@ billboard switches to download progress while its episode downloads.
 All of it reads one app-wide SSE feed (`LiveJobsProvider`); the
 Downloads page remains the management surface for limits and history.
 
+## Navigation & links
+
+View state lives in the URL, so Back/Forward, refresh, and copied
+links all reproduce the same view at any viewport width:
+
+- **Home library:** `/?q=<search>&kind=tv|movie&filter=unwatched|downloaded&sort=rating_desc|az|year_desc|year_asc`
+  (defaults omitted from the URL). Filter/search state survives a
+  trip to a title page and back, scroll position included.
+- **Title pages:** `/title/<id>?season=<n>&episode=<episodeId>&filter=downloaded|unwatched`.
+  Switching season tab is a real history entry (Back returns to the
+  previous season); an `episode=` deep link without a matching
+  season derives the season from the episode itself and rewrites the
+  param, so copied links always land on the highlighted row.
+- **Add:** `/add?tab=url&url=<folderUrl>` auto-resolves the folder;
+  `/add?post=<postId>` (global-search hits) opens the preview modal.
+  The preview modal is a history entry: Back closes it in place
+  (your search/results stay put), Forward reopens it, and Esc/Cancel
+  dismisses it for good (no Forward resurrection). The resume-position
+  and delete/remove confirm dialogs behave the same way — Back
+  closes the dialog instead of leaving the page.
+- **Browse:** `/browse?url=<folderUrl>` restores the exact folder on
+  refresh/share; browser Back/Forward walk the folder depth.
+- Unknown URLs render an in-app "Page not found" page inside the
+  normal navigation chrome (never a bare framework error page).
+
 ## Development
 
 ```sh
@@ -673,6 +630,24 @@ manual (see git history), never part of the suite.
 Project process and history live in [CONTRIBUTING.md](CONTRIBUTING.md),
 [CHANGELOG.md](CHANGELOG.md), and [AGENTS.md](AGENTS.md).
 
+## Privacy
+
+CircleFlix is local-first: no accounts, no telemetry; your library
+and database stay on the machine. Network activity is limited to
+requests you initiate — CircleFTP fetches (search, browse, downloads,
+artwork), metadata lookups to TVmaze and (only with a configured TMDB
+token) TMDB, and a weekly GitHub Releases check for new versions
+(disable in Settings → Updates; it sends no library data). Third-party
+services apply their own privacy policies:
+[GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),
+[TVmaze](https://www.tvmaze.com/privacy),
+[TMDB](https://www.themoviedb.org/privacy-policy).
+
+**Code signing.** Releases are currently unsigned; signed builds will
+be adopted if the project is later admitted to the SignPath Foundation
+program. Each release publishes SHA-256 checksums (`SHA256SUMS.txt`)
+with GitHub build-provenance attestations.
+
 ## Support
 
 - Questions and general discussion:
@@ -688,3 +663,4 @@ Project process and history live in [CONTRIBUTING.md](CONTRIBUTING.md),
 ## License
 
 CircleFlix is released under the MIT License — see [LICENSE](LICENSE).
+

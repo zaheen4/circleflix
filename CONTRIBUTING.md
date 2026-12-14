@@ -100,34 +100,18 @@ Require both `uv run pytest -q` and `npm run build` green. Tests
 are offline: fake or inject aria2, HTTP transports, and metadata
 clients.
 
-## Commit conventions
-
-- Small, focused commits with a conventional prefix: `feat:`,
-  `fix:`, `docs:`, `build:`, `refactor:`, `test:`, `chore:`.
-- Each commit leaves the tree green (suite + frontend build pass).
-- `main` always stays shippable. Do not rewrite history after pushing.
-- Releases use `vX.Y.Z` tags. The version is single-sourced in
-  `pyproject.toml` (`project.version`) — bump it there only.
-- Messages are factual and self-contained (see Ground rule 10).
-
-## Testing expectations
-
-- Tests ship with features; fixes ship with a regression test.
-- Suite + frontend build green before every commit.
-- A flaky test is a bug: fix it on sight, do not skip or retry around
-  it silently.
-- UI changes are verified at desktop (1440) and mobile (390) widths
-  with screenshots before merge.
-
 ## Ground rules
 
 These rules are binding for this project.
 
 1. **Repository and history.** `main` is always shippable (suite and
-   build green per commit). Commits are small, focused, and use
-   conventional prefixes. No rewriting after push. Releases are
-   tagged `vX.Y.Z`; the version is single-sourced in
-   `pyproject.toml`.
+   build green per commit — each commit leaves the tree green).
+   Commits are small, focused, and use conventional prefixes
+   (`feat:`, `fix:`, `docs:`, `build:`, `refactor:`, `test:`,
+   `chore:`). No rewriting after push. Releases are tagged `vX.Y.Z`;
+   the version is single-sourced in `pyproject.toml` — bump it there
+   only. Commit messages are factual and self-contained (see Ground
+   rule 10).
 2. **Versioning and changelog.** Semantic Versioning (the 0.x series
    until 1.0.0 is declared stable; the current release is 0.1.0).
    `CHANGELOG.md` follows
@@ -145,7 +129,8 @@ These rules are binding for this project.
    (docs-only pushes skip CI; checks: backend suite, lint, format,
    frontend build). Run the same documented local checks before
    committing. Ship tests with features and regression tests with
-   fixes; treat flakes as bugs and fix them on sight.
+   fixes; treat flakes as bugs and fix them on sight — never skip or
+   retry around a flaky test silently.
 5. **Security and secrets.** Nothing secret is committed or logged.
    `uv.lock` is committed and installs use `--frozen`. Dependabot runs
    twice monthly (1st and 15th; see `.github/dependabot.yml`), grouped,

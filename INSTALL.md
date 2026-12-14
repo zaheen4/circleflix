@@ -28,11 +28,11 @@ macOS is unsupported in v1.
 
 ## Which install should I choose?
 
-| | Setup.exe | Portable zip | Linux script |
+| | Setup.exe | Portable zip (Windows) | Linux script |
 | --- | --- | --- | --- |
-| Best for | Everyday Windows use: per-user install with shortcuts and a tray icon. | Trying CircleFlix without installing, or keeping everything in one folder. | Linux desktops: runs as a systemd user service. |
+| Best for | Everyday Windows use: per-user install with shortcuts and a tray icon. | Trying CircleFlix without installing, or keeping everything in one folder. | Linux desktops: runs as a systemd user service; or the no-installer `CircleFlix-Portable-<version>-linux.zip`. |
 | Defaults | Library `%USERPROFILE%\Videos\CircleLibrary` (chosen in the wizard); start-at-sign-in and desktop shortcut checked; aria2 bundled, mpv an optional component. | Config and state beside the exe under `data\`; nothing registered with Windows; no autostart or shortcuts. | systemd user service (linger reminder at install; see below); desktop entry; library default `~/Videos/CircleLibrary`. |
-| Needs | Windows 10/11; per-user install, no administrator rights needed. | Windows 10/11; unzip anywhere and run `CircleFlix.exe`. | systemd-based Linux; your distribution's `aria2` package. |
+| Needs | Windows 10/11; per-user install, no administrator rights needed. | Windows 10/11; unzip anywhere and run `CircleFlix.exe`. | Linux script: systemd-based Linux. Portable zip: any Linux desktop. Both need your distribution's `aria2` package — the portable zip does not bundle aria2c. |
 
 ## Windows
 
@@ -335,13 +335,4 @@ exe) — config and state then live under the portable base directory
 
 ## Support
 
-- Questions and general discussion:
-  [GitHub Discussions](https://github.com/zaheen4/circleflix/discussions).
-- Bugs:
-  [open an issue with the bug report template](https://github.com/zaheen4/circleflix/issues/new?template=bug_report.yml)
-  — it asks for your version, platform, and logs with secrets removed.
-- Vulnerabilities: please report privately via
-  [GitHub security advisories](https://github.com/zaheen4/circleflix/security/advisories/new)
-  (see [SECURITY.md](SECURITY.md)); do not open a public issue.
-- Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md) for the
-  development setup and the project's ground rules.
+Support: see the Support section in [README.md](README.md#support).
