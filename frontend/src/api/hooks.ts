@@ -190,7 +190,7 @@ function optimisticEpisode(
   episode: EpisodeOut,
   watched: boolean,
 ): EpisodeOut {
-  // Mirrors the backend (fix round 1): watched state is watched_at only.
+  // Mirrors the backend: watched state is watched_at only.
   // Status (e.g. downloaded) and progress_seconds are never overwritten.
   return {
     ...episode,
