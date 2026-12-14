@@ -89,7 +89,7 @@ def _is_allowed_hostname(hostname: str, *, lan: bool) -> bool:
 
 
 def _origin_allowed(origin: str, host: str, *, lan: bool) -> bool:
-    """I-3 guard for mutating requests carrying an Origin header.
+    """Guard for mutating requests carrying an Origin header.
 
     Allowed iff the Origin hostname and the Host hostname are each in the
     allowed set (loopback/testserver always; private-literal IPs only in
@@ -210,7 +210,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def validate_mutating_origin(request: Request, call_next):
-        # I-3: the unauthenticated loopback API must not be drivable by a
+        # The unauthenticated loopback API must not be drivable by a
         # browser on another origin (DNS rebinding / cross-origin simple
         # requests), including /open. No Origin -> curl/native/tests pass.
         # GET/HEAD/OPTIONS are unaffected.

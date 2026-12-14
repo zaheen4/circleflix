@@ -38,7 +38,7 @@ def test_parse_season_folders_from_series_root():
 
 
 def test_parse_season_folders_keeps_alternate_quality_same_season():
-    """I-5: ALL season folders survive (dedupe exact URL only), including
+    """ALL season folders survive (dedupe exact URL only), including
     two Season 1 folders at different qualities."""
     from app.scraper.listing import DirEntry
 
@@ -62,7 +62,7 @@ def test_parse_season_folders_keeps_alternate_quality_same_season():
 
 
 def test_resolve_series_root_fetches_alternate_quality_season_folders():
-    """I-5: a root with Season 1 720p + Season 1 1080p resolves BOTH."""
+    """A root with Season 1 720p + Season 1 1080p resolves BOTH."""
     root_html = """
     <html><body><table>
       <tr><td><a href="Season%201%20720p/">Season 1 720p</a></td></tr>

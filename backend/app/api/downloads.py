@@ -196,7 +196,7 @@ async def stream_downloads(request: Request):
         try:
             yield f"data: {json.dumps(worker.snapshot())}\n\n"
             while True:
-                # I-2: a dropped (too-slow) subscriber's generator ends;
+                # A dropped (too-slow) subscriber's generator ends;
                 # EventSource then reconnects and gets a fresh snapshot.
                 get_task = asyncio.ensure_future(queue.get())
                 drop_task = asyncio.ensure_future(dropped.wait())

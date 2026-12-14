@@ -669,7 +669,7 @@ def test_battery_low_blocks_start_until_next_job_event(tmp_path):
                 with open_session(settings) as s:
                     assert s.get(DownloadJob, job_id).status == DownloadJobStatus.QUEUED
                 assert server.added == {}
-                assert worker.is_idle  # I-4: deferred-only counts as idle
+                assert worker.is_idle  # deferred-only counts as idle
                 assert not rpc.running
 
                 battery["value"] = (80, True)  # charged again
@@ -1117,7 +1117,7 @@ def test_concurrency_limit_gates_starts_until_raised(tmp_path):
         _wait_for(lambda: len(server.added) == 2)
 
 
-# ------------------------------------------------- final fix wave I-1/I-2/I-4
+# ------- Restart reconciliation, subscriber broadcast, battery-idle regressions
 
 
 def _make_direct_worker(settings, tmp_path, server, rpc=None, battery=(90, False)):
@@ -1166,7 +1166,7 @@ async def _async_wait_for(predicate, timeout=3.0):
 
 
 def test_worker_start_reconciles_queued_and_active_jobs(tmp_path):
-    """I-1(a): start() demotes active (clear gid, keep bytes) and enqueues
+    """Start() demotes active (clear gid, keep bytes) and enqueues
     both queued and demoted jobs through the normal scheduler."""
     settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
     init_db(settings)
@@ -1220,7 +1220,7 @@ def test_worker_start_reconciles_queued_and_active_jobs(tmp_path):
 
 
 def test_resume_active_job_without_poller_requeues_and_completes(tmp_path):
-    """I-1(b): resume on an active row with no live poller must not no-op."""
+    """Resume on an active row with no live poller must not no-op."""
     settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
     init_db(settings)
     try:
@@ -1257,7 +1257,7 @@ def test_resume_active_job_without_poller_requeues_and_completes(tmp_path):
 
 
 def test_worker_start_sweep_recovers_orphans_added_after_start(tmp_path):
-    """I-1(a) continued: start() on an already-running worker sweeps
+    """Start() on an already-running worker sweeps
     untracked queued/active orphans without duplicating tracked jobs."""
     settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
     init_db(settings)
@@ -1295,7 +1295,7 @@ def test_worker_start_sweep_recovers_orphans_added_after_start(tmp_path):
 
 
 def test_worker_poll_apply_status_exception_recovers_next_tick(tmp_path):
-    """I-1(c): a transient _apply_status exception logs and polling
+    """A transient _apply_status exception logs and polling
     continues (job completes) instead of wedging in active forever."""
     settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
     init_db(settings)
@@ -1335,7 +1335,7 @@ def test_worker_poll_apply_status_exception_recovers_next_tick(tmp_path):
 
 
 def test_poll_broadcasts_only_on_snapshot_change(tmp_path):
-    """I-2: unchanged tellStatus across polls -> no broadcast; changed
+    """Unchanged tellStatus across polls -> no broadcast; changed
     bytes -> broadcast."""
     settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
     init_db(settings)
@@ -1385,7 +1385,7 @@ def test_poll_broadcasts_only_on_snapshot_change(tmp_path):
 
 
 def test_slow_subscriber_dropped_at_bound_healthy_keeps_receiving(tmp_path):
-    """I-2: subscriber queues are bounded (64); a never-draining subscriber
+    """Subscriber queues are bounded (64); a never-draining subscriber
     is dropped at the bound while a draining one keeps receiving."""
     settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
     init_db(settings)
@@ -1416,7 +1416,7 @@ def test_slow_subscriber_dropped_at_bound_healthy_keeps_receiving(tmp_path):
 
 
 def test_battery_park_stops_aria2_when_no_active_and_resumes_on_ac(tmp_path):
-    """I-4: jobs parked for battery with nothing active stop aria2 (idle
+    """Jobs parked for battery with nothing active stop aria2 (idle
     True, jobs stay queued); AC + next job event restarts them."""
     settings = Settings(db_path=tmp_path / "t.db", library_path=tmp_path / "library")
     init_db(settings)
@@ -1961,7 +1961,7 @@ def test_retryable_failure_reschedules_with_backoff_and_starts_after_due(tmp_pat
                     assert "503" in job.error
                     assert s.get(Episode, episode_id).status == EpisodeStatus.AVAILABLE
                 assert len(server.added) == 1
-                # C1 fix: the failure path itself parked the job (no
+                # The failure path itself parked the job (no
                 # enqueue() rescue involved at any point below).
                 assert job_id in worker._retry_waiting
 
@@ -2055,10 +2055,10 @@ def test_manual_retry_resets_attempts_and_clears_retry_at(tmp_path):
         assert done["attempts"] == 0
 
 
-# --------------------------------------- C1 fix-round: retry promotion
+# --------------------------------------- retry promotion
 
 def test_retry_promotes_without_enqueue_and_scheduler_does_not_spin(tmp_path, monkeypatch):
-    """C1 regression (real clock, short backoff): a transient failure
+    """Regression (real clock, short backoff): a transient failure
     must restart on its own when retry_at comes due — NO enqueue()
     call and NO manual wake after the initial enqueue. The scheduler
     timeout fires by itself, loop-top DB promotion requeues the job.
@@ -2130,7 +2130,7 @@ def test_retry_promotes_without_enqueue_and_scheduler_does_not_spin(tmp_path, mo
 
 
 def test_next_retry_timeout_never_zero_and_due_is_none(tmp_path):
-    """C1 unit bound: _next_retry_timeout returns None (never 0.0)
+    """_next_retry_timeout returns None (never 0.0)
     when nothing is pending AND when the earliest retry is already
     due; a future retry yields its positive remaining seconds."""
     from datetime import datetime, timedelta, timezone
@@ -2161,7 +2161,7 @@ def test_next_retry_timeout_never_zero_and_due_is_none(tmp_path):
 
 
 def test_due_retry_with_full_concurrency_does_not_spin(tmp_path):
-    """C1 spin state: a due retry waiting behind a full concurrency
+    """A due retry waiting behind a full concurrency
     slot must block on the wake event (timeout None), not loop. It is
     promoted onto the internal queue exactly once."""
     from datetime import datetime, timedelta, timezone
@@ -2205,7 +2205,7 @@ def test_due_retry_with_full_concurrency_does_not_spin(tmp_path):
 
 
 def test_queue_paused_due_retry_does_not_spin_then_starts_on_resume_all(tmp_path):
-    """C1 spin state: queue_paused blocks indefinitely (bounded loop
+    """While queue_paused is set, a due retry blocks indefinitely (bounded loop
     iterations, retry queued exactly once, nothing started); resume-all
     then starts the due retry through the normal gates."""
     from datetime import datetime, timedelta, timezone
@@ -2253,7 +2253,7 @@ def test_queue_paused_due_retry_does_not_spin_then_starts_on_resume_all(tmp_path
 
 
 def test_battery_deferred_due_retry_does_not_spin(tmp_path):
-    """C1 spin state: a due retry parked by the battery guard stays
+    """A due retry parked by the battery guard stays
     deferred (DB-driven promotion must skip deferred jobs, not
     re-enqueue them every loop pass) and the scheduler blocks; the
     next job event after AC restarts it."""

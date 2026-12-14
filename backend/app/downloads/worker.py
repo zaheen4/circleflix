@@ -11,8 +11,8 @@ Design:
 * aria2 is lazily started on the first job and stopped when the queue
   drains (stop-when-idle). ``is_idle`` is true when the queue is empty and
   no job is active; battery-deferred jobs alone count as idle (aria2 is
-  stopped while parked — I-4).
-* Restart reconciliation (I-1): ``start()`` demotes DB-active jobs to
+  stopped while parked).
+* Restart reconciliation: ``start()`` demotes DB-active jobs to
   queued (dead gid cleared, byte counters kept) and enqueues queued +
   demoted jobs through the scheduler, so a server restart never wedges
   jobs in queued/active with no poller.
@@ -23,7 +23,7 @@ Design:
   and discharging, jobs are not started; they are parked in a deferred
   set (DB status stays ``queued``) and only re-checked when the next job
   event arrives (enqueue/resume) — never by polling. When parked jobs are
-  all that remain, aria2 is stopped (I-4); the AC-resume start fresh-
+  all that remain, aria2 is stopped; the AC-resume start fresh-
   addUri's them (dead-gid handling in ``_try_start``).
 * On complete: episode -> ``downloaded``. On error: episode ->
   ``available`` (retryable); the partial file and aria2 control file stay
@@ -31,7 +31,7 @@ Design:
   SAME DownloadJob row to ``queued`` (documented choice) with the old gid
   removed and cleared.
 * Progress: snapshots (list of DownloadJobOut dicts) broadcast to SSE
-  subscribers only when the snapshot changed (I-2: per-poll before/after
+  subscribers only when the snapshot changed (per-poll before/after
   projection of bytes/speed/status/error fields; subscriber queues are
   bounded and slow subscribers are dropped). aria2 field names never
   leave this module — snapshots use DB/API names only.
@@ -629,13 +629,13 @@ class DownloadWorker:
 
     @property
     def is_idle(self) -> bool:
-        # I-4: battery-deferred jobs alone are idle (nothing active or
+        # Battery-deferred jobs alone are idle (nothing active or
         # running; aria2 is stopped while parked).
         queue_empty = self._queue is None or self._queue.empty()
         return queue_empty and not self._active
 
     def _reconcile_on_start(self) -> list[int]:
-        """I-1(a): demote DB-active jobs to queued (clear the dead gid,
+        """Demote DB-active jobs to queued (clear the dead gid,
         keep byte counters) and return queued+demoted ids in DB order.
         Jobs already tracked (in the internal queue, battery-deferred, or
         with a live poller) are skipped, so calling start() on a running
@@ -774,7 +774,7 @@ class DownloadWorker:
         self._subscriber_dropped.pop(queue, None)
 
     def subscriber_dropped_event(self, queue: asyncio.Queue) -> asyncio.Event:
-        """Event set when ``queue`` is dropped for falling behind (I-2);
+        """Event set when ``queue`` is dropped for falling behind;
         the SSE generator races its queue read against this event."""
         event = self._subscriber_dropped.get(queue)
         if event is None:
@@ -814,7 +814,7 @@ class DownloadWorker:
         This is the low-frequency, event-driven path (enqueue/pause/
         resume/cancel/retry/fail/start). The high-frequency poll path
         gates on the before/after projection comparison in _poll_job
-        (I-2) and only calls this when a job actually changed.
+        and only calls this when a job actually changed.
         A subscriber whose bounded queue is full is dropped.
         """
         if not self._subscribers:
@@ -853,7 +853,7 @@ class DownloadWorker:
     def _promote_due_retries(self) -> None:
         """Move due auto-retries back onto the internal queue.
 
-        DB-driven (C1 fix): the DB is the source of truth, so promotion
+        DB-driven: the DB is the source of truth, so promotion
         works for every failure path — poll-status terminal failures,
         ``_fail_job``, start failures, and jobs seeded/left queued
         across a restart — regardless of whether the in-memory
@@ -932,7 +932,7 @@ class DownloadWorker:
         """Seconds until the earliest future retry_at among queued jobs,
         or None when nothing is awaiting a timed retry.
 
-        C1 fix: when the earliest ``retry_at`` is already due this
+        When the earliest ``retry_at`` is already due this
         returns None, NEVER 0.0. Due jobs are promoted by the
         scheduler loop top (``_promote_due_retries``) on the current
         iteration; a 0-second ``wait_for`` timeout would instead
@@ -1045,7 +1045,7 @@ class DownloadWorker:
             poll_task = self._poll_tasks.get(job_id)
             if poll_task is not None and not poll_task.done():
                 return self._job_out(job_id)  # live poller: resume is idempotent
-            # I-1(b): orphaned active row (restart / dead poller) — demote
+            # Orphaned active row (restart / dead poller) — demote
             # to queued (dead gid cleared, byte counters kept) and requeue
             # through the scheduler's battery/concurrency gates.
             session = self._open()
@@ -1481,7 +1481,7 @@ class DownloadWorker:
             )
             job.status = DownloadJobStatus.QUEUED
             job.aria2_gid = None
-            # Register at failure time (C1 fix): the normal failure
+            # Register at failure time: the normal failure
             # paths never re-enqueue the job, so without this the
             # parked set stayed empty and promotion depended on a
             # later enqueue() rescue. The caller commits; DB-driven
@@ -1654,7 +1654,7 @@ class DownloadWorker:
                 should_break = False
                 terminal = False
                 try:
-                    # I-2: compare the projected snapshot before/after this
+                    # Compare the projected snapshot before/after this
                     # poll and broadcast only on change.
                     before = self._snapshot_projection()
                     session = self._open()
@@ -1675,7 +1675,7 @@ class DownloadWorker:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # noqa: BLE001
-                    # I-1(c): a per-poll failure (transient DB/RPC/apply
+                    # A per-poll failure (transient DB/RPC/apply
                     # error) must not wedge the job in active with no
                     # poller. Retry next tick; only after repeated
                     # consecutive failures fail the JOB to a retryable

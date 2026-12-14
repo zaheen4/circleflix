@@ -773,7 +773,7 @@ def test_add_quality_omitted_dedupes_keeping_largest_and_filter_first(
 
 
 def test_add_two_quality_season_folders_dedupes_and_filters(client, monkeypatch):
-    """I-5 downstream: two Season 1 folders (720p + 1080p) reach add-title.
+    """Two Season 1 folders (720p + 1080p) reach add-title.
     Quality omitted -> dedupe keeps the largest (1080p) rows; quality=720p
     -> only the 720p rows import."""
     low_url = MR_ROBOT_SOURCE_URL + "Season%201%20720p/"

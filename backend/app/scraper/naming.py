@@ -124,7 +124,7 @@ def parse_season_folders(entries: list[DirEntry]) -> list[tuple[int, DirEntry]]:
     """Directory entries that look like season folders, sorted by season.
 
     Returns ``[(season_number, entry), ...]`` for ALL season-folder
-    entries, de-duplicated by exact URL only (I-5): alternate-quality
+    entries, de-duplicated by exact URL only: alternate-quality
     folders for the same season (``Season 1 720p`` + ``Season 1 1080p``)
     all survive, in listing order within a season, so the resolver
     fetches every one and downstream quality filtering/dedupe can choose.

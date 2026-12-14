@@ -1,4 +1,4 @@
-"""Fix-round regression tests: SSRF redirects, bounded scan walk, import
+"""Regression tests: SSRF redirects, bounded scan walk, import
 rollback cleanup, delete ordering."""
 
 import asyncio
@@ -42,7 +42,7 @@ def _patch_listing_fetch(monkeypatch, handler):
     monkeypatch.setattr(sources_api, "fetch_folder_listing", fake)
 
 
-# --------------------------------------------------------------------- C1
+# ------------------------------------------------------- browse redirect guard
 
 
 def test_browse_redirect_to_loopback_blocked_and_never_fetched(client, monkeypatch):

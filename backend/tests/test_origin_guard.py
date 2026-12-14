@@ -1,4 +1,4 @@
-"""I-3: mutating requests with a browser Origin are validated against
+"""Mutating requests with a browser Origin are validated against
 Host (DNS-rebinding / cross-origin protection). No Origin (curl/native/
 tests) is allowed; GET is unaffected."""
 
