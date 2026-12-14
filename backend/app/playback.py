@@ -1007,6 +1007,7 @@ class PlaybackService:
         mpc_status_fetcher=None,
         which_fn=None,
         mime_query_fn=None,
+        platform_name=None,
         poll_interval: float = 5.0,
         terminate_timeout: float = 5.0,
         on_episode_watched: Callable[[int], None] | None = None,
@@ -1026,6 +1027,10 @@ class PlaybackService:
         self.mpc_status_fetcher = mpc_status_fetcher or _default_mpc_status_fetcher
         self.which_fn = which_fn or shutil.which
         self.mime_query_fn = mime_query_fn or _default_mime_query
+        # Detection platform seam (None = host platform): tests simulating
+        # a Linux desktop inject "linux" so xdg-mime simulation is
+        # hermetic on any host OS.
+        self.platform_name = platform_name
         self.poll_interval = poll_interval
         self.terminate_timeout = terminate_timeout
         # Optional keep-next hook: invoked (best-effort, after commit)
@@ -1119,6 +1124,7 @@ class PlaybackService:
                 player_path=self._player_path(),
                 which_fn=self.which_fn,
                 mime_query_fn=self.mime_query_fn,
+                platform_name=self.platform_name,
             )
 
             if mode is None:
@@ -1252,6 +1258,7 @@ class PlaybackService:
                 player_path=self._player_path(),
                 which_fn=self.which_fn,
                 mime_query_fn=self.mime_query_fn,
+                platform_name=self.platform_name,
             )
 
             if mode is None:
