@@ -85,6 +85,7 @@ var
   DirPath: String;
   RootPath: String;
   FreeSpace: Int64;
+  TotalSpace: Int64;
 begin
   DirPath := LibPage.Values[0];
   RootPath := ExtractFileDrive(DirPath);
@@ -92,7 +93,7 @@ begin
     RootPath := DirPath;
   if Copy(RootPath, Length(RootPath), 1) <> '\' then
     RootPath := RootPath + '\';
-  if GetSpaceOnDisk64(RootPath, FreeSpace) then
+  if GetSpaceOnDisk64(RootPath, FreeSpace, TotalSpace) then
     LibFreeLabel.Caption := IntToStr(FreeSpace div 1048576) + ' MB free on this drive'
   else
     LibFreeLabel.Caption := '';
