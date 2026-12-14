@@ -107,7 +107,7 @@ begin
     WizardForm.ComponentsList.OnClick := @ComponentsListClick;
     WizardForm.ComponentsList.Height := WizardForm.ComponentsList.Height - 72;
     DescMemo := TNewMemo.Create(WizardForm);
-    DescMemo.Parent := WizardForm.SelectComponentsPage.Surface;
+    DescMemo.Parent := WizardForm.ComponentsList.Parent;
     DescMemo.Left := WizardForm.ComponentsList.Left;
     DescMemo.Top := WizardForm.ComponentsList.Top + WizardForm.ComponentsList.Height + 8;
     DescMemo.Width := WizardForm.ComponentsList.Width;
@@ -130,7 +130,7 @@ begin
     False, '');
   LibPage.Add(ExpandConstant('{userprofile}\Videos\CircleLibrary'));
   LibFreeLabel := TLabel.Create(LibPage);
-  LibFreeLabel.Parent := LibPage.Surface;
+  LibFreeLabel.Parent := LibPage.FolderEdit.Parent;
   LibFreeLabel.Left := LibPage.FolderEdit.Left;
   LibFreeLabel.Top := LibPage.FolderEdit.Top + LibPage.FolderEdit.Height + 10;
   LibPage.OnActivate := @UpdateLibraryFreeSpace;
