@@ -738,3 +738,92 @@ def test_signal_handler_requests_shutdown():
     coordinator = shell.ShutdownCoordinator()
     shell._signal_handler(15, None, coordinator)
     assert coordinator.event.is_set()
+
+
+# ------------------------------------------------------- _tcp_refused completion
+
+
+class _FakeConnectSocket:
+    def __init__(self, connect_err, so_error=None):
+        self._connect_err = connect_err
+        self._so_error = so_error
+        self.blocking = None
+        self.getsockopt_calls = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def setblocking(self, flag):
+        self.blocking = flag
+
+    def connect_ex(self, addr):
+        return self._connect_err
+
+    def getsockopt(self, level, option):
+        self.getsockopt_calls += 1
+        return self._so_error
+
+
+def _install_fake_socket(monkeypatch, fake, *, writable=True):
+    monkeypatch.setattr(shell.socket, "socket", lambda *a, **k: fake)
+
+    def fake_select(rlist, wlist, xlist, timeout=None):
+        if writable:
+            return [], list(wlist), []
+        return [], [], []
+
+    monkeypatch.setattr(shell.select, "select", fake_select)
+
+
+def test_tcp_refused_wouldblock_then_so_error_refused(monkeypatch):
+    import errno
+
+    fake = _FakeConnectSocket(errno.EWOULDBLOCK, so_error=errno.ECONNREFUSED)
+    _install_fake_socket(monkeypatch, fake)
+    assert shell._tcp_refused(18765, 1.0) is True
+    assert fake.blocking is False
+    assert fake.getsockopt_calls == 1
+
+
+def test_tcp_refused_wouldblock_then_so_error_zero_is_listening(monkeypatch):
+    import errno
+
+    fake = _FakeConnectSocket(errno.EWOULDBLOCK, so_error=0)
+    _install_fake_socket(monkeypatch, fake)
+    assert shell._tcp_refused(18765, 1.0) is False
+
+
+def test_tcp_refused_select_timeout_is_not_refused(monkeypatch):
+    import errno
+
+    fake = _FakeConnectSocket(errno.EWOULDBLOCK, so_error=errno.ECONNREFUSED)
+    _install_fake_socket(monkeypatch, fake, writable=False)
+    assert shell._tcp_refused(18765, 1.0) is False
+    assert fake.getsockopt_calls == 0  # verdict never read on timeout
+
+
+def test_tcp_refused_immediate_listening_skips_select(monkeypatch):
+    fake = _FakeConnectSocket(0)
+
+    def explode_select(*a, **k):
+        raise AssertionError("select must not be consulted on immediate connect")
+
+    _install_fake_socket(monkeypatch, fake)
+    monkeypatch.setattr(shell.select, "select", explode_select)
+    assert shell._tcp_refused(18765, 1.0) is False
+
+
+def test_tcp_refused_real_closed_port():
+    import socket
+
+    try:
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        closed_port = sock.getsockname()[1]
+        sock.close()
+    except OSError as exc:
+        pytest.skip(f"loopback bind unavailable: {exc}")
+    assert shell._tcp_refused(closed_port, 2.0) is True

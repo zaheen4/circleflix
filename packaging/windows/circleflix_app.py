@@ -35,6 +35,7 @@ import errno
 import json
 import logging
 import os
+import select
 import signal
 import socket
 import subprocess
@@ -172,11 +173,29 @@ def _tcp_refused(port: int, timeout: float) -> bool:
     (timeout, unreachable, socket failure) return False here; the
     caller then falls through to HTTP classification, which ends at
     busy unless a real health payload answers.
+
+    The connect must be completed explicitly: with a timeout set,
+    Windows `connect_ex` flips the socket non-blocking and returns
+    WSAEWOULDBLOCK (10035) immediately even for a refused port — the
+    ECONNREFUSED only surfaces afterwards as SO_ERROR once select
+    reports the socket writable (confirmed on windows-latest CI: a
+    closed loopback port returned 10035, never 10061). POSIX timeout
+    mode has the same shape (EINPROGRESS/EAGAIN first, verdict via
+    SO_ERROR), so one canonical pattern serves both.
     """
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.settimeout(timeout)
-            return sock.connect_ex(("127.0.0.1", port)) == errno.ECONNREFUSED
+            sock.setblocking(False)
+            err = sock.connect_ex(("127.0.0.1", port))
+            if err == 0:
+                return False  # listening
+            if err not in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EINPROGRESS):
+                return err == errno.ECONNREFUSED
+            _readable, writable, _exceptional = select.select([], [sock], [], timeout)
+            if not writable:
+                return False  # connect still pending: not provably refused
+            so_err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            return so_err == errno.ECONNREFUSED
     except OSError:
         return False
 
