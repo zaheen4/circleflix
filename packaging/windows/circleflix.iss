@@ -304,7 +304,7 @@ var
   ConfigDir: String;
   StateDir: String;
 begin
-  if CurUninstallStep = ssUninstall then
+  if CurUninstallStep = usUninstall then
   begin
     CloseRunningCircleFlix;
     DeleteAutostartTask;
