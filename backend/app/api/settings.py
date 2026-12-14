@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -129,6 +130,27 @@ def _safe_resolve(path) -> Path | None:
         return None
 
 
+def _is_writable_dir(path: Path) -> bool:
+    """Deterministic writability of an existing directory: stat must
+    succeed and show a directory, the owner-write bit must be present
+    in the mode, and os.access(W_OK) must agree. The mode bit is the
+    portable signal: Windows os.access ignores the readonly attribute,
+    while POSIX mode bits are exposed by stat on both OSes (a chmod
+    0o555 ancestor reads read-only everywhere)."""
+    try:
+        st = path.stat()
+    except (OSError, ValueError):
+        return False
+    if not stat.S_ISDIR(st.st_mode):
+        return False
+    if not (st.st_mode & stat.S_IWRITE):
+        return False
+    try:
+        return bool(os.access(path, os.W_OK))
+    except (OSError, ValueError):
+        return False
+
+
 def _library_info(library_path) -> dict:
     """Filesystem facts about the configured library path. Never raises:
     an unresolvable path (e.g. symlink loop) reads as all-neutral
@@ -150,13 +172,28 @@ def _library_info(library_path) -> dict:
             "writable": False,
         }
     try:
-        exists = target.exists()
+        target_stat = target.stat()
     except (OSError, ValueError):
+        # Exists-but-unstattable (symlink loop / broken link: lstat
+        # succeeds, stat fails with ELOOP) reads all-neutral — never
+        # fall through to a writable parent verdict. A merely missing
+        # path continues to the ancestor probes below.
+        try:
+            lexists = os.path.lexists(target)
+        except (OSError, ValueError):
+            lexists = False
+        if lexists:
+            return {
+                "exists": False,
+                "is_dir": False,
+                "free_bytes": None,
+                "writable": False,
+            }
         exists = False
-    try:
-        is_dir = target.is_dir()
-    except (OSError, ValueError):
         is_dir = False
+    else:
+        exists = True
+        is_dir = stat.S_ISDIR(target_stat.st_mode)
     ancestor = _existing_ancestor(target)
     try:
         free_bytes = shutil.disk_usage(ancestor).free
@@ -170,10 +207,7 @@ def _library_info(library_path) -> dict:
         writable = False
     else:
         probe = target if is_dir else ancestor
-        try:
-            writable = os.access(probe, os.W_OK)
-        except OSError:
-            writable = False
+        writable = _is_writable_dir(probe)
     return {
         "exists": bool(exists),
         "is_dir": bool(is_dir),
@@ -426,7 +460,7 @@ def patch_library_settings(
             detail="Nearest existing parent of the library path is a "
             f"file, not a directory: {ancestor}",
         )
-    if not os.access(ancestor, os.W_OK):
+    if not _is_writable_dir(ancestor):
         raise HTTPException(
             status_code=422,
             detail="Nearest existing parent of the library path is not "
