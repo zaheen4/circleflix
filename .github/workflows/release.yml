@@ -58,7 +58,7 @@ jobs:
           if (-not (Test-Path (Join-Path $exe.DirectoryName 'portable.txt'))) { throw 'portable.txt missing beside exe' }
           Write-Host '--- pre-launch port diagnostic ---'
           Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -eq 18765 } | Format-Table -AutoSize | Out-String | Write-Host
-          uv run python -c "import socket, errno; s = socket.socket(); s.settimeout(1.0); print('connect_ex closed-port errno:', s.connect_ex(('127.0.0.1', 18765)), 'ECONNREFUSED:', errno.ECONNREFUSED, 'WSAECONNREFUSED:', getattr(errno, 'WSAECONNREFUSED', None))"
+          uv run python -c "import socket, errno, select; s = socket.socket(); s.setblocking(False); e = s.connect_ex(('127.0.0.1', 18765)); print('connect_ex closed-port:', e); select.select([], [s], [], 1.0); print('SO_ERROR:', s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR), 'ECONNREFUSED:', errno.ECONNREFUSED)"
           $proc = Start-Process $exe.FullName -ArgumentList '--console' -WorkingDirectory $exe.DirectoryName -PassThru
           try {
             $healthy = $false
