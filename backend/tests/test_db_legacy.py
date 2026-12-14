@@ -1,4 +1,4 @@
-"""Legacy episode-status normalization in init_db (Task 8 ruling 1).
+"""Legacy episode-status normalization in init_db.
 
 Pre-fix rows may have episodes.status='watched'. The server no longer
 assigns that status (watched-ness is watched_at only), so init_db must

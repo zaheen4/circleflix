@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 
-# httpx imported lazily at first real use (idle server stays lean, Task 8).
+# httpx imported lazily at first real use (idle server stays lean).
 if TYPE_CHECKING:
     import httpx
 

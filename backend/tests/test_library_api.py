@@ -92,7 +92,7 @@ def test_lan_startup_warning_for_env_lan(tmp_path, monkeypatch, caplog):
 
 
 # --------------------------------------------------------------------------
-# Task 4: library + watch-state API (add-by-URL, preview, candidates, home)
+# library + watch-state API (add-by-URL, preview, candidates, home)
 # All network collaborators are monkeypatched fakes; no live calls.
 # --------------------------------------------------------------------------
 
@@ -680,8 +680,8 @@ def test_home_continue_watching_includes_downloaded_title(client, monkeypatch):
     e11 = _episode(detail, 1, 1)
     assert client.get("/api/home").json()["continue_watching"] == []
 
-    # Set status directly in the DB (download completion is Task 5's job;
-    # here we only pin the home-feed started-check).
+    # Set status directly in the DB (download completion happens
+    # elsewhere; here we only pin the home-feed started-check).
     from app.db import get_session_factory
     from app.models import Episode
 

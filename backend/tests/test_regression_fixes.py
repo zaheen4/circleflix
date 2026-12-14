@@ -1,4 +1,4 @@
-"""Backend quirk-backlog fixes (2026-12-12): start-failure auto-retry,
+"""Regression fixes: start-failure auto-retry,
 cache bounds + single-flight, streamed poster caps, resolver helpers.
 
 All offline: fake aria2 clients / httpx.MockTransport only.
@@ -741,7 +741,7 @@ def test_import_suggestions_ignore_full_parent_path_tokens(tmp_path):
     init_db(settings)
     session = get_session_factory(settings)()
     try:
-        for name in ("Eyepatch", "Clip"):
+        for name in ("Someuser", "Clip"):
             title = Title(kind=TitleKind.MOVIE, name=name, year=None)
             session.add(title)
             session.flush()
@@ -756,11 +756,11 @@ def test_import_suggestions_ignore_full_parent_path_tokens(tmp_path):
             )
         session.commit()
 
-        path = Path("/home/eyepatch/Downloads/clip.mkv")
+        path = tmp_path / "someuser" / "Downloads" / "clip.mkv"
         suggestions = _movie_suggestions(session, path)
         titles = [s.title_name for s in suggestions]
-        assert titles == ["Clip"]  # filename hit only; "Eyepatch" (username
-        # token from the full absolute parent) is not inflated in.
+        assert titles == ["Clip"]  # filename hit only; the "someuser"
+        # parent-directory token is not inflated in.
     finally:
         session.close()
         reset_engine()

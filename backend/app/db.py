@@ -78,7 +78,7 @@ def _ensure_download_speed_column(engine: Engine) -> None:
 
 
 def _ensure_metadata_columns(engine: Engine) -> None:
-    """Additive migration for Majors-UX metadata fields (mirrors
+    """Additive migration for metadata fields (mirrors
     :func:`_ensure_download_speed_column`): ``create_all`` never alters
     existing tables, so add any missing column by guarded ALTER TABLE.
     Idempotent: columns already present are skipped."""

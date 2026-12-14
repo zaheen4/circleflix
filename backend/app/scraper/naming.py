@@ -128,8 +128,8 @@ def parse_season_folders(entries: list[DirEntry]) -> list[tuple[int, DirEntry]]:
     folders for the same season (``Season 1 720p`` + ``Season 1 1080p``)
     all survive, in listing order within a season, so the resolver
     fetches every one and downstream quality filtering/dedupe can choose.
-    This is the helper Task 4 can use on ``SourceFolder.entries`` of a
-    series-root folder, and the resolver uses it to decide when to recurse.
+    Callers can use this helper on ``SourceFolder.entries`` of a
+    series-root folder; the resolver uses it to decide when to recurse.
     """
     seasons: list[tuple[int, DirEntry]] = []
     seen_urls: set[str] = set()

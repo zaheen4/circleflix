@@ -1,4 +1,4 @@
-"""Task 2 (Majors UX): unified search, title filter/sort, progress fraction.
+"""Unified search, title filter/sort, progress fraction.
 
 All offline: ``search_posts`` is monkeypatched at its endpoint-module
 binding (``app.api.sources.search_posts``, same pattern as the existing

@@ -1,6 +1,6 @@
 """Download worker: single scheduler task over an asyncio.Queue.
 
-Design (Task 5 + runtime-limits scope addition):
+Design:
 
 * One scheduler task blocks on an internal wake event (never sleep-polls
   when idle). ``enqueue(job_ids)`` puts job ids on the queue and wakes it.

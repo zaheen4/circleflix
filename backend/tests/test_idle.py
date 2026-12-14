@@ -1,4 +1,4 @@
-"""Idle smoke test (Task 8): skipped unless RUN_IDLE_TEST=1.
+"""Idle smoke test: skipped unless RUN_IDLE_TEST=1.
 
 Boots the app via TestClient (lifespan runs the download worker), waits
 ~2s with no jobs, and asserts the worker is idle (blocked on its queue,

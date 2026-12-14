@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 # httpx is imported lazily in start(): the idle server must not pay its
-# import cost (measured Task 8); annotations use TYPE_CHECKING only.
+# import cost (measured); annotations use TYPE_CHECKING only.
 if TYPE_CHECKING:
     import httpx
 

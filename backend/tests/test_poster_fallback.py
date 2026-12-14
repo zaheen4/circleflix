@@ -1,4 +1,4 @@
-"""Task 4 (taste polish): poster fallback via CircleFTP posts name-search.
+"""Poster fallback via CircleFTP posts name-search.
 
 All offline: ``search_posts`` / ``fetch_poster_bytes`` /
 ``fetch_post_detail`` are monkeypatched fakes; posters land in tmp dirs.

@@ -21,7 +21,7 @@ import time
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
-# httpx imported lazily at first real use (idle server stays lean, Task 8).
+# httpx imported lazily at first real use (idle server stays lean).
 if TYPE_CHECKING:
     import httpx
 

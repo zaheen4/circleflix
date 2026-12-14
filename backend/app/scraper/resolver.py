@@ -50,7 +50,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
-# httpx imported lazily at first real use (idle server stays lean, Task 8).
+# httpx imported lazily at first real use (idle server stays lean).
 if TYPE_CHECKING:
     import httpx
 

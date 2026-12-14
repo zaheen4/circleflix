@@ -1,4 +1,4 @@
-"""Task 1 (Majors UX): richer metadata capture.
+"""Richer metadata capture.
 
 Episode runtime/stills + title genres/rating: TVmaze/TMDB parsing,
 apply_metadata, library enrichment downloads, schemas, and the additive

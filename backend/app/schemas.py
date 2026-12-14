@@ -317,7 +317,7 @@ def _download_job_label_values(title, episode) -> dict:
 
 
 class DownloadJobOut(BaseModel):
-    """Frontend contract for a download job (Task 5/6).
+    """Frontend contract for a download job.
 
     aria2 internals never cross this boundary: aria2 ``tellStatus`` fields
     are translated to ``bytes_downloaded`` / ``total_bytes`` /
@@ -480,7 +480,7 @@ class SourceOut(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Task 4: library / watch-state API
+# library / watch-state API
 # ---------------------------------------------------------------------------
 
 

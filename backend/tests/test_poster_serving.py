@@ -1,4 +1,4 @@
-"""Task 7 backend additions: poster serving, episode-open, SPA deep links."""
+"""Poster serving, episode-open, SPA deep links."""
 
 from fastapi.testclient import TestClient
 

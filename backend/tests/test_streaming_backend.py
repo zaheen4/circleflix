@@ -1,4 +1,4 @@
-"""Task 4 backend: TitleOut aggregates + playlist-play endpoint (offline)."""
+"""TitleOut aggregates + playlist-play endpoint (offline)."""
 
 import time
 from datetime import datetime, timezone

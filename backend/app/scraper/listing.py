@@ -21,7 +21,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 # bs4 is imported lazily in parse_listing: directory parsing only happens
 # on add-by-URL, and keeping bs4 out of the import graph keeps the idle
-# server ~2 MB lighter (measured Task 8).
+# server ~2 MB lighter (measured).
 
 _SIZE_RE = re.compile(
     r"^\s*(\d+(?:\.\d+)?)\s*([KMGTPE]B?)?\s*$", re.IGNORECASE

@@ -1,4 +1,4 @@
-"""Task 4b (taste polish): lazy auto-enrichment on title open (backend).
+"""Lazy auto-enrichment on title open (backend).
 
 All offline: TVmaze show/episodes + still downloads are monkeypatched
 fakes. Background tasks are awaited by polling the detail endpoint with

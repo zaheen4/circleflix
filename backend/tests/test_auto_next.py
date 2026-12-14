@@ -1,4 +1,4 @@
-"""Task 3: keep-next-episode-ready automation (offline fakes only)."""
+"""Keep-next-episode-ready automation (offline fakes only)."""
 
 import time
 from datetime import datetime, timezone

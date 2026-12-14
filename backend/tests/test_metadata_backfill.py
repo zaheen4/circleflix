@@ -1,6 +1,5 @@
-"""Judges' fix plan backend: watch_progress_fraction (1a), TMDB backdrop
-backfill for TV (1b), import movie suggestions (Task 7-backend). Offline
-only (MockTransport; no live external requests)."""
+"""Watch progress fraction, TMDB backdrop backfill for TV, and import
+movie suggestions. Offline only (MockTransport; no live external requests)."""
 
 import asyncio
 from datetime import datetime, timezone
@@ -54,7 +53,7 @@ def _by_name(titles, name):
     return next(t for t in titles if t["name"] == name)
 
 
-# --------------------------------------------------------------------- 1a
+# ------------------------------------------------------- watch progress fraction
 
 def test_watch_progress_fraction_helper():
     class Ep:
@@ -117,7 +116,7 @@ def test_watch_progress_fraction_validator_fallback(client):
         session.close()
 
 
-# --------------------------------------------------------------------- 1b
+# ------------------------------------------------------- TMDB backdrop backfill
 
 def _make_session(tmp_path):
     settings = Settings(
@@ -351,7 +350,7 @@ def test_find_tmdb_id_by_external_cached(tmp_path):
     assert sum(1 for c in calls if "/find/" in c) == 1
 
 
-# ------------------------------------------------------------------ Task 7
+# ------------------------------------------------------- import movie suggestions
 
 @pytest.fixture()
 def home(tmp_path, monkeypatch):

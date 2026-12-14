@@ -1,4 +1,4 @@
-"""Task 5: download manager (aria2c worker, guardrail, SSE progress).
+"""Download manager (aria2c worker, guardrail, SSE progress).
 
 Offline only: aria2 JSON-RPC is faked with httpx.MockTransport and the
 aria2c process spawn is faked with a recording process factory. No real
@@ -1724,7 +1724,7 @@ def _positions_by_id(client):
 
 
 def test_pause_all_blocks_starts_then_resume_all_starts_moved_job_first(tmp_path):
-    """Task 1: pause-all pauses the active job and blocks queued starts
+    """Pause-all pauses the active job and blocks queued starts
     even with a free slot; priority moves rewrite scheduler order;
     resume-all makes paused jobs eligible and the moved-up job (not the
     originally-first) is the next addUri."""
@@ -1918,7 +1918,7 @@ def test_retryable_error_classification_table():
 
 
 def test_retryable_failure_reschedules_with_backoff_and_starts_after_due(tmp_path):
-    """Task 2: a transient error parks the job queued with attempts=1
+    """A transient error parks the job queued with attempts=1
     and retry_at=now+30s (fake clock); the scheduler does not start it
     early, and starts it once the clock passes retry_at."""
     from datetime import datetime, timedelta, timezone
@@ -2034,7 +2034,7 @@ def test_retry_attempts_exhausted_goes_terminal(tmp_path):
 
 
 def test_manual_retry_resets_attempts_and_clears_retry_at(tmp_path):
-    """Task 2: manual retry (existing error/paused-only behavior) also
+    """Manual retry (existing error/paused-only behavior) also
     resets the auto-retry budget."""
     server = FakeAria2(default_script=[
         _entry("error", completed=10, total=1000, error="boom")
