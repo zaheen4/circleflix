@@ -117,6 +117,99 @@ def test_probe_timeout_is_busy_not_free():
     assert shell.default_health_probe(18765, opener=opener) == "busy"
 
 
+def _patch_production_opener(monkeypatch, open_fn):
+    """Make the production (opener=None) HTTP fetch use `open_fn`."""
+    import types as _types
+
+    monkeypatch.setattr(
+        shell.urllib.request,
+        "build_opener",
+        lambda *a, **k: _types.SimpleNamespace(open=open_fn),
+    )
+
+
+def test_probe_refused_precheck_short_circuits_http(monkeypatch):
+    monkeypatch.setattr(shell, "_tcp_refused", lambda port, timeout: True)
+    calls = []
+
+    def failing_open(url, timeout=None):
+        calls.append(url)
+        raise urllib.error.URLError(TimeoutError("proxy timeout"))
+
+    _patch_production_opener(monkeypatch, failing_open)
+    assert shell.default_health_probe(18765) == "free"
+    assert calls == []
+
+
+def test_probe_not_refused_falls_through_to_http(monkeypatch):
+    monkeypatch.setattr(shell, "_tcp_refused", lambda port, timeout: False)
+    _patch_production_opener(
+        monkeypatch, _opener_returning({"status": "ok", "port": 18765})
+    )
+    assert shell.default_health_probe(18765) == "circleflix"
+
+
+def test_probe_not_refused_http_error_is_busy(monkeypatch):
+    monkeypatch.setattr(shell, "_tcp_refused", lambda port, timeout: False)
+
+    def opener(url, timeout=None):
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+    _patch_production_opener(monkeypatch, opener)
+    assert shell.default_health_probe(18765) == "busy"
+
+
+def test_probe_real_socket_listening_and_closed_ports():
+    import http.server
+    import socket
+    import threading
+
+    try:
+        probe_sock = socket.socket()
+        probe_sock.bind(("127.0.0.1", 0))
+        closed_port = probe_sock.getsockname()[1]
+        probe_sock.close()
+    except OSError as exc:
+        pytest.skip(f"loopback bind unavailable: {exc}")
+
+    # Closed port: raw connect refused → free, no HTTP consulted.
+    assert shell.default_health_probe(closed_port, timeout=2.0) == "free"
+
+    # Listening dummy HTTP server answering the health payload for its
+    # own port → circleflix classification over the real socket path.
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps(
+                {"status": "ok", "port": self.server.server_address[1]}
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    try:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    except OSError as exc:
+        pytest.skip(f"loopback bind unavailable: {exc}")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        assert shell.default_health_probe(port, timeout=2.0) == "circleflix"
+        closed2 = socket.socket()
+        closed2.bind(("127.0.0.1", 0))
+        unused_port = closed2.getsockname()[1]
+        closed2.close()
+        assert shell.default_health_probe(unused_port, timeout=2.0) == "free"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_wait_until_ready_polls_then_succeeds():
     answers = iter(["busy", "busy", "circleflix"])
     sleeps = []

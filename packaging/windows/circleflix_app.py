@@ -31,10 +31,12 @@ runtime with PIL (dark rounded square, white play triangle).
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
 import os
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -163,6 +165,22 @@ PROBE_BUSY = "busy"
 PROBE_FREE = "free"
 
 
+def _tcp_refused(port: int, timeout: float) -> bool:
+    """Raw loopback TCP precheck: True only on ECONNREFUSED.
+
+    A successful connect (something listening) and every other error
+    (timeout, unreachable, socket failure) return False here; the
+    caller then falls through to HTTP classification, which ends at
+    busy unless a real health payload answers.
+    """
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            return sock.connect_ex(("127.0.0.1", port)) == errno.ECONNREFUSED
+    except OSError:
+        return False
+
+
 def default_health_probe(
     port: int, *, timeout: float = 1.0, opener: Callable | None = None
 ) -> str:
@@ -170,9 +188,25 @@ def default_health_probe(
 
     ``circleflix``: JSON health payload for this port. ``busy``: anything
     else answering (HTTP or a timeout — never assume free). ``free``:
-    connection refused only.
+    the port refused a raw TCP connection.
+
+    Production path (``opener=None``) probes with a raw socket first:
+    urllib honors environment proxies and wraps loopback failures
+    differently per platform (proxy errors, timeouts, other OSErrors
+    instead of a clean ConnectionRefusedError), which previously
+    classified a genuinely free port as busy and refused to start.
+    A refused raw connect is free immediately, without consulting
+    HTTP. When something is listening, HTTP classification runs over
+    a proxy-free opener so proxy env can never hijack the loopback
+    health request. An injected ``opener`` keeps the legacy HTTP-only
+    classification (test seam).
     """
-    open_fn = opener or urllib.request.urlopen
+    if opener is None:
+        if _tcp_refused(port, timeout):
+            return PROBE_FREE
+        open_fn = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+    else:
+        open_fn = opener
     url = f"http://127.0.0.1:{port}/api/health"
     try:
         with open_fn(url, timeout=timeout) as response:
