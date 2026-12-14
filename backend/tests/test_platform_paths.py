@@ -57,8 +57,8 @@ def test_windows_dirs_use_appdata_env():
     }
     config_dir = resolve_config_dir(env, home=r"C:\Users\tester", platform_name="win32")
     state_dir = resolve_state_dir(env, home=r"C:\Users\tester", platform_name="win32")
-    assert str(config_dir).endswith(r"AppData\Roaming/CircleFlix")
-    assert str(state_dir).endswith(r"AppData\Local/CircleFlix")
+    assert str(config_dir).replace("\\", "/").endswith("AppData/Roaming/CircleFlix")
+    assert str(state_dir).replace("\\", "/").endswith("AppData/Local/CircleFlix")
 
 
 def test_windows_dirs_fall_back_to_home_appdata():
@@ -178,7 +178,7 @@ def test_settings_json_alias_key_wins_over_field_name(tmp_path, monkeypatch):
         ),
         encoding="utf-8",
     )
-    assert Settings().player_path == "/opt/from-alias"
+    assert Path(Settings().player_path) == Path("/opt/from-alias")
 
     (config_dir / "settings.json").write_text(
         json.dumps({"player_path": "  /opt/from-name  "}), encoding="utf-8"
@@ -511,12 +511,18 @@ def test_migration_waits_for_claim_release_then_proceeds(tmp_path, monkeypatch):
 
     def release_later():
         time.sleep(0.3)
-        shutil.rmtree(claim, ignore_errors=True)
+        # Retry: on Windows the waiter's stat/read handles can transiently
+        # block directory removal; a single rmtree race must not strand
+        # the waiter until its full claim timeout.
+        deadline = time.monotonic() + 5
+        while claim.exists() and time.monotonic() < deadline:
+            shutil.rmtree(claim, ignore_errors=True)
+            time.sleep(0.05)
 
     releaser = threading.Thread(target=release_later)
     releaser.start()
     try:
-        assert migrate_legacy_state(settings) is True
+        assert migrate_legacy_state(settings, claim_wait_seconds=10) is True
         assert _marker_values(settings.db_path) == [("kept",)]
     finally:
         releaser.join(timeout=5)

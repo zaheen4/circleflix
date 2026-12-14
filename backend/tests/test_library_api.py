@@ -5,7 +5,9 @@ def test_health_and_defaults(client):
     from app.config import Settings
 
     assert Settings().port == 18765
-    assert str(Settings().library_path).endswith("Videos/CircleLibrary")
+    from pathlib import Path
+
+    assert Path(Settings().library_path).parts[-2:] == ("Videos", "CircleLibrary")
 
 
 def test_bind_address_resolves_env_file_port(tmp_path, monkeypatch):
