@@ -862,3 +862,69 @@ def test_main_guard_logs_and_returns_1_on_settings_failure(monkeypatch, caplog):
     assert rc == 1
     assert "unhandled error in CircleFlix main" in caplog.text
     assert "settings-boom" in caplog.text
+
+
+# ------------------------------------------------- null stdio + uvicorn log config
+
+
+def test_ensure_stdio_replaces_none_streams(monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    shell._ensure_stdio()
+    try:
+        assert sys.stdout is not None
+        assert sys.stderr is not None
+        assert sys.stdout.write("probe\n") > 0
+        assert sys.stderr.write("probe\n") > 0
+    finally:
+        sys.stdout.close()
+        sys.stderr.close()
+
+
+def test_ensure_stdio_leaves_real_streams_untouched():
+    import sys
+
+    before_out, before_err = sys.stdout, sys.stderr
+    shell._ensure_stdio()
+    assert sys.stdout is before_out
+    assert sys.stderr is before_err
+
+
+def test_default_server_factory_disables_uvicorn_log_config(monkeypatch):
+    captured = {}
+
+    class _FakeConfig:
+        def __init__(self, app, host=None, port=None, log_config="unset"):
+            captured.update(
+                {"app": app, "host": host, "port": port, "log_config": log_config}
+            )
+
+    class _FakeServer:
+        def __init__(self, config):
+            self.config = config
+
+    monkeypatch.setattr(shell.uvicorn, "Config", _FakeConfig)
+    monkeypatch.setattr(shell.uvicorn, "Server", _FakeServer)
+    app_obj = object()
+    server = shell._default_server_factory(app_obj, "127.0.0.1", 18765)
+    assert captured == {
+        "app": app_obj,
+        "host": "127.0.0.1",
+        "port": 18765,
+        "log_config": None,
+    }
+    assert isinstance(server, _FakeServer)
+
+
+def test_uvicorn_config_with_null_stdout_and_no_log_config(monkeypatch):
+    # Exact CI crash shape: windowed build, sys.stdout is None,
+    # uvicorn's default logging config formatter calls isatty() on it.
+    import sys
+
+    monkeypatch.setattr(sys, "stdout", None)
+    config = shell.uvicorn.Config(
+        object(), host="127.0.0.1", port=18765, log_config=None
+    )
+    assert config.log_config is None

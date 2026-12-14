@@ -600,7 +600,12 @@ def run_tray(controller: TrayController, *, pystray_module: Any = None) -> bool:
 
 
 def _default_server_factory(app: Any, host: str, port: int):
-    return uvicorn.Server(uvicorn.Config(app, host=host, port=port))
+    # log_config=None: setup_logging already owns the handlers (state log
+    # file always; stdout in console mode) and uvicorn's loggers
+    # propagate to root. uvicorn's own dictConfig formatter assumes a
+    # real terminal stream and crashes on null stdio in the windowed
+    # build (sys.stdout is None → formatter isatty AttributeError).
+    return uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_config=None))
 
 
 def start_server_thread(
@@ -681,6 +686,20 @@ def run_app(
         restore_signal_handlers(previous_handlers)
 
 
+def _ensure_stdio() -> None:
+    """Replace null stdio streams (windowed frozen build) with devnull.
+
+    Only None streams are replaced — real stdout/stderr are never
+    touched. This protects setup_logging's console StreamHandler,
+    uvicorn's logging setup, and every print(..., file=sys.stderr)
+    call site, all of which assume real stream objects.
+    """
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w")
+
+
 def _thread_excepthook(args) -> None:
     """Route unhandled thread exceptions to the app log.
 
@@ -727,6 +746,7 @@ def main(
     from app.config import resolved_bind_address
     from app.main import LAN_WARNING, create_app as _create_app
 
+    _ensure_stdio()
     _install_thread_excepthook()
     user_argv = list(sys.argv[1:] if argv is None else argv)
     mode = resolve_mode(user_argv)
