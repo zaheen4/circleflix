@@ -62,10 +62,10 @@ Filename: "{app}\CircleFlix.exe"; Description: "Launch CircleFlix"; Flags: nowai
 
 [Code]
 var
-  LibPage: TInputDirPage;
+  LibPage: TInputDirWizardPage;
   LibFreeLabel: TLabel;
   DescMemo: TNewMemo;
-  WipePage: TInputOptionPage;
+  WipePage: TInputOptionWizardPage;
 
 function DefaultUncheckedMpv(): Boolean;
 begin
