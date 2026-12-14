@@ -54,18 +54,17 @@ ICON_PATH = REPO_ROOT / "packaging" / "assets" / "circleflix.ico"
 VERSION_FILE = REPO_ROOT / "packaging" / "windows" / "version_info.txt"
 
 # uvicorn selects loop/protocol/lifespan implementations dynamically;
-# pystray and plyer select backends dynamically at import. Collect their
-# submodules wholesale. winreg is a stdlib extension module imported by
-# name inside playback discovery — PyInstaller's analysis sees that
-# import on Windows directly, no hidden import entry is needed (listed
-# explicitly on win32 only as a guard).
-hiddenimports = (
-    collect_submodules("uvicorn")
-    + collect_submodules("pystray")
-    + collect_submodules("plyer")
-)
+# plyer selects backends dynamically at import. Collect their submodules
+# wholesale. pystray is collected only on Windows: the tray is
+# Windows-only, and collecting it on a headless Linux builder makes
+# pystray probe X11 (DisplayNameError noise, no benefit). winreg is a
+# stdlib extension module imported by name inside playback discovery —
+# PyInstaller's analysis sees that import on Windows directly, no
+# hidden import entry is needed (listed explicitly on win32 only as a
+# guard).
+hiddenimports = collect_submodules("uvicorn") + collect_submodules("plyer")
 if IS_WINDOWS:
-    hiddenimports += ["winreg"]
+    hiddenimports += collect_submodules("pystray") + ["winreg"]
 
 datas = [
     (str(STATIC_DIR), "app/_static"),
