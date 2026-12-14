@@ -766,6 +766,7 @@ class _FakeBindSocket:
 
 def test_can_bind_success_sets_reuseaddr(monkeypatch):
     fake = _FakeBindSocket()
+    monkeypatch.setattr("os.name", "posix")
     monkeypatch.setattr(shell.socket, "socket", lambda *a, **k: fake)
     assert shell._can_bind(18765) is True
     assert fake.reuseaddr == 1
