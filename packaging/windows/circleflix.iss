@@ -269,7 +269,7 @@ begin
   { Wipe page: danger checkbox, unchecked by default. Preservation is the
     default uninstall behaviour; this page is the only path to deletion. }
   WipePage := CreateInputOptionPage(
-    wpUninstall,
+    wpWelcome,
     'Remove CircleFlix data',
     'Choose what to remove',
     'By default, uninstalling keeps your library, settings, and database. '
