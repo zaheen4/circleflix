@@ -772,6 +772,18 @@ def test_can_bind_success_sets_reuseaddr(monkeypatch):
     assert fake.bound_addr == ("127.0.0.1", 18765)
 
 
+@pytest.mark.parametrize(
+    ("fake_name", "expect_reuseaddr"),
+    [("nt", False), ("posix", True)],
+)
+def test_can_bind_reuseaddr_only_off_windows(monkeypatch, fake_name, expect_reuseaddr):
+    fake = _FakeBindSocket()
+    monkeypatch.setattr(shell.socket, "socket", lambda *a, **k: fake)
+    monkeypatch.setattr("os.name", fake_name)
+    assert shell._can_bind(18765) is True
+    assert (fake.reuseaddr is not None) is expect_reuseaddr
+
+
 def test_can_bind_failure_is_false(monkeypatch):
     fake = _FakeBindSocket(bind_error=OSError(98, "address already in use"))
     monkeypatch.setattr(shell.socket, "socket", lambda *a, **k: fake)

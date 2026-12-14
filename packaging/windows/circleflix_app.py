@@ -173,15 +173,22 @@ def _can_bind(port: int) -> bool:
     SO_ERROR=0), so no connect pattern can distinguish free from
     filtered there. Bind success is definitive and immediate on every
     platform. SO_REUSEADDR lets the test succeed over a just-closed
-    listener's TIME_WAIT, matching what uvicorn's own bind accepts.
-    The tiny TOCTOU window before the server binds is acceptable:
+    listener's TIME_WAIT, matching what uvicorn's own bind accepts —
+    but only off Windows: there, SO_REUSEADDR permits binding a port
+    that already has an active listener, so the probe would report a
+    running server's port as free. On Windows the test therefore uses
+    a plain bind, whose failure exactly predicts the server's own
+    bind failure there (and, in TIME_WAIT, the probe reports busy
+    until TIME_WAIT clears, exactly when the server's bind would fail
+    equally). The tiny TOCTOU window before the server binds is acceptable:
     uvicorn's bind remains the final arbiter, and when something is
     already listening the bind fails and the caller classifies via
     HTTP (already-running CircleFlix is detected there, never here).
     """
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if os.name != "nt":
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(("127.0.0.1", port))
             return True
     except OSError:
