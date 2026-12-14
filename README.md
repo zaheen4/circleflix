@@ -5,7 +5,7 @@
 # CircleFlix
 
 Personal local web app for managing CircleFTP series/movie downloads on
-this machine (built for a battery-powered laptop, so idle cost matters).
+your own machine (built for a battery-powered laptop, so idle cost matters).
 
 Add a title by searching CircleFTP posts in-app or pasting a CircleFTP
 URL (direct `ftp*`/`index*` folder links, or a
@@ -66,7 +66,7 @@ cd frontend && npm install && npm run build && cd ..
 ./run.sh            # http://localhost:18765
 ```
 
-On this machine the server normally runs as a systemd **user**
+With the Linux installer, the server runs as a systemd **user**
 service (`~/.config/systemd/user/circleflix.service`, linger enabled
 so it starts at boot before login):
 
@@ -114,9 +114,9 @@ pick the files up as-is. Illegal filename characters are sanitized to
 ### Storage warning
 
 1080p TV is big. For scale, one season of 1080p TV is roughly
-(listing sizes are estimates from the FTP pages). One season is roughly
-one season ≈ **40–54 GB**, the full 44-episode series ≈ **185 GB**
-(172 GiB) — check free space before queueing a season. The storage guardrail exists for
+**40–54 GB** and a full 44-episode series can reach **185 GB**
+(172 GiB) (listing sizes are estimates from the FTP pages) — check
+free space before queueing a season. The storage guardrail exists for
 exactly this: enqueueing more known-bytes than the library filesystem
 has free is rejected with `409` showing both numbers
 (the API detail carries raw byte counts; the UI displays them
@@ -187,8 +187,8 @@ Posts-API limits to know:
   listing once (sequentially, at most 12 folders) and fills sizes by
   exact filename match; a folder that fails leaves sizes unknown —
   never fabricated.
-- A post **may miss the newest season** (e.g. a post lists
-  Seasons 1–3 while the direct folder also has Season 4). Posts are the
+- A post **may miss the newest season** (a post may list Seasons 1–3
+  while the direct folder also has Season 4). Posts are the
   discovery index; a direct folder URL remains the complete source.
   `singleVideo` posts (content = one direct file link) resolve the same
   way, enriched from that file's parent folder.
@@ -256,10 +256,9 @@ watched; stopping early keeps the resume point. **Play season** /
 **Play from here** hand the player the remaining downloaded episodes
 as a playlist with the same per-episode tracking as it advances.
 Any other player falls back to a plain launch plus the manual
-resume-position marker on the episode row (labeled in the overflow menu).
-Home also gains discovery rows when your data supports them:
-*Recently watched* —
-sections simply omit when there's nothing real to show.
+resume-position marker in the episode row's overflow menu.
+Home also shows a *Recently watched* row when your data supports it —
+the section simply omits when there's nothing real to show.
 
 ## Importing files you already have
 
@@ -282,8 +281,8 @@ files and moves them into the library:
 
 ## Removing a title
 
-Each title page has a **Remove** button at the far right of the actions
-row under the hero. It opens a confirmation dialog: removing a title
+Each title page's hero **More** menu contains **Remove from library**.
+It opens a confirmation dialog: removing a title
 deletes its Title/Season/Episode/DownloadJob/Source rows and unlinks
 its poster and backdrop artwork, but keeps downloaded files by default.
 Tick *Also delete downloaded files* in the confirmation dialog to also
@@ -301,58 +300,31 @@ page shows a slim stats line with a usage bar above the library grid,
 and the Downloads page Library Storage card breaks its library bytes
 down by those pools.
 
-## Home, search and library views
-
-- **Billboard Continue Watching:** the first Continue Watching item
-  becomes a full-width hero (key art, episode, one primary action —
-  Open when that episode is downloaded, otherwise View title). The
-  progress bar is **per-episode**: `progress_seconds / runtime_seconds`
-  of the next unwatched episode (for a movie, that episode is the film
-  itself). Runtime comes from TVmaze metadata — frequently the show
-  average rather than the exact file runtime, so the fraction is
-  approximate; titles added before runtime capture show the fallback
-  "Resume at m:ss" text until re-matched on their title page.
-- **Global search:** the nav search box (or press `/`) searches your
-  library and CircleFTP in one grouped panel. Library hits navigate to
-  the title; CircleFTP hits open the Add-page preview modal for that
-  post. `GET /api/search?q=…` powers it (remote failures degrade to
-  library-only results with a muted note).
-- **Library filters:** All/Unwatched/Downloaded chips and a sort select
-  (Recently added, Top rated, A–Z, Year) sit beside the kind filter;
-  `GET /api/titles?filter=…&sort=…` does the work server-side.
-- **Episodes:** rows show a still image and runtime (`48m`) when
-  metadata has them (re-match a title to backfill). **Up Next** picks
-  the first unwatched episode (downloaded preferred) with Open/Download
-  actions. **More Like This** appears only when at least two other
-  library titles share a genre.
-- **Mobile nav:** under 768px a bottom tab bar (Home · Browse ·
-  raised centre Add · Downloads with a live active-download badge ·
-  Import) replaces the top links; the top bar keeps the wordmark and
-  search. At 768px and up a sidebar replaces the top links (full labels at
-1100px and up, icon rail below that).
-
 ## Home, search and title pages
 
 - **Billboard Continue Watching:** the first Continue Watching item is
   a full-width hero (key art, episode, one primary action — Open when
   that episode is downloaded, otherwise View title; the whole banner
-  is clickable). The progress bar is **per-episode**
-  (`progress_seconds / runtime_seconds` of the next unwatched
-  episode — for a movie that episode is the film). Runtime comes from
-  TVmaze metadata (often the show average rather than the exact file
-  runtime), so the fraction is approximate; without runtime it falls
-  back to "Resume at m:ss".
-- **Global search:** the nav search box (or the `/` key) searches your
-  library and CircleFTP together (`GET /api/search?q=…`, grouped
-  results). Library hits open the title; CircleFTP hits open the Add
-  modal for that post. Esc/outside-click closes.
-- **Filters & sort:** library chips All/Unwatched/Downloaded and a
-  sort select (Recently added, Top rated, A–Z, Year), wired to
-  `GET /api/titles?filter=…&sort=…`.
+  is clickable). The progress bar is **per-episode**:
+  `progress_seconds / runtime_seconds` of the next unwatched episode
+  (for a movie, that episode is the film itself). Runtime comes from
+  TVmaze metadata — frequently the show average rather than the exact
+  file runtime, so the fraction is approximate; titles added before
+  runtime capture show the fallback "Resume at m:ss" text until
+  re-matched on their title page.
+- **Global search:** the nav search box (or press `/`) searches your
+  library and CircleFTP in one grouped panel. Library hits navigate to
+  the title; CircleFTP hits open the Add-page preview modal for that
+  post. `GET /api/search?q=…` powers it; Esc/outside-click closes.
+  Remote failures degrade to library-only results with a muted note.
+- **Filters & sort:** library chips All/Unwatched/Downloaded and a sort
+  select (Recently added, Top rated, A–Z, Year) sit beside the kind
+  filter; `GET /api/titles?filter=…&sort=…` does the work server-side.
 - **Episodes:** rows show a still image and runtime (`48m`) when
-  metadata has them; **Up Next** (TV only) surfaces the next unwatched
-  episode with Open/Download/View; **More Like This** appears only
-  when at least two other library titles share a genre.
+  metadata has them (re-match a title to backfill). **Up Next** (TV
+  only) picks the first unwatched episode (downloaded preferred) with
+  Open/Download/View actions. **More Like This** appears only when at
+  least two other library titles share a genre.
 - **Honest heroes:** title/billboard heroes use a real backdrop image
   only when one exists (TMDB-sourced `backdrop_relpath`); otherwise
   the hero is a clean solid surface with the poster as the artwork
@@ -361,6 +333,12 @@ down by those pools.
 - **Typography:** Inter Variable is self-hosted/bundled (no webfont
   requests leave the machine); the billboard title uses a display
   size, section headings one consistent step.
+- **Mobile nav:** under 768px a bottom tab bar (Home · Browse ·
+  raised centre Add · Downloads with a live active-download badge ·
+  Import) replaces the top links; the top bar keeps the wordmark and
+  search. At 768px and up a sidebar replaces the top links (full labels
+  at 1100px and up, icon rail below that). Content gets bottom padding
+  so nothing hides behind the bar.
 
 ## Poster fallback & lazy enrichment
 
@@ -378,15 +356,6 @@ down by those pools.
   on the next refetch after a one-shot 15s timer — no polling.
   Unmatched titles are never auto-matched; re-matching manually also
   backfills everything.
-
-## Mobile navigation
-
-Under 768px a bottom tab bar (Home · Browse · raised centre **Add** ·
-Downloads with a live active-download badge · Import) replaces the
-top links; the top bar keeps the wordmark and search. At 768px and up
-a sidebar replaces the top links (full labels at 1100px and up, icon
-rail below that). Content gets bottom padding so nothing hides behind
-the bar.
 
 ## Navigation & links
 
@@ -478,14 +447,12 @@ toggle applies immediately.
 
 ### Idle power (measured 2026-12-11)
 
-Measured on a low-power laptop on AC
-power during the run:
+Measured on a low-power laptop on AC power during the run:
 server started via `./run.sh` (built frontend served), **no browser
 tab and no HTTP requests during the window** (readiness was checked
 via the listening socket only), 60 s sample of the uvicorn process
-every 5 s. CPU came from
-`/proc/<pid>/stat` (`utime`+`stime`, 100 ticks/s) and RSS from
-`/proc/<pid>/status` `VmRSS`, cross-checked with `ps -o rss=`.
+every 5 s. CPU came from `/proc/<pid>/stat` (`utime`+`stime`, 100 ticks/s)
+and RSS from `/proc/<pid>/status` `VmRSS`, cross-checked with `ps -o rss=`.
 
 | Metric | Measured | Gate |
 | --- | --- | --- |
@@ -529,8 +496,8 @@ SQLite WAL files are checkpointed into the main database file.
   folder URL when you can get one — see *CircleFTP bridge* above.
 - **Port busy:** intentional fail-fast with a clear bind error — see
   *Run* above.
-- **`503` on download:** aria2c is not installed/found — see
-  *Prerequisites* (your distribution's `aria2` package).
+- **`503` on download:** aria2c is not installed/found — your
+  distribution's `aria2` package (see *Prerequisites*).
 - **No TMDB candidates:** almost always the key format — you need the
   long Read Access Token (Bearer), not a v3 API key. TVmaze results
   should still appear without any key.

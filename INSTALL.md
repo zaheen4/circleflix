@@ -118,7 +118,7 @@ Setup on upgrade.
 CircleFlix detects your player automatically (explicit setting, then
 the Windows default association, then `PATH`, then standard install
 locations, then the bundled mpv if you selected it). To override it,
-open the **Settings → Playback**: choose a
+open **Settings → Playback**: choose a
 *Player mode* (Auto / VLC / mpv / MPC / None), optionally set a
 *Player path*, then use **Test** and **Save player**. The panel shows
 what was detected and whether playback will be tracked.
@@ -295,7 +295,8 @@ exe), which places config and state under the portable base directory
   created `.env`; re-running the installer does not rewrite an
   existing one.) A second launch of the Windows tray app while
   CircleFlix is running simply opens the browser.
-- **No player detected.** Open **Settings → Playback**: set *Player mode* and, if needed, the exact *Player path*,
+- **No player detected.** Open **Settings → Playback**: set
+  *Player mode* and, if needed, the exact *Player path*,
   then **Test** to verify it, then **Save player**. On Windows you can
   also re-run Setup and check the bundled-mpv component. For MPC
   tracking, enable the web interface in MPC's preferences first

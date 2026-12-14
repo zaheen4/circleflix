@@ -130,9 +130,10 @@ These rules are binding for this project.
    documented commands. Tests ship with features, regression tests
    with fixes; flakes are bugs fixed on sight.
 5. **Security and secrets.** Nothing secret is committed or logged.
-   `uv.lock` is committed and installs use `--frozen`. Dependabot is
-   weekly, grouped, with a cooldown and no auto-merge without green
-   CI. See `SECURITY.md`.
+   `uv.lock` is committed and installs use `--frozen`. Dependabot runs
+   twice monthly (1st and 15th; see `.github/dependabot.yml`), grouped,
+   with a 3-day cooldown and no auto-merge without green CI. See
+   `SECURITY.md`.
 6. **Performance charter.** Idle cost is near-zero (no polling loops;
    SSE/event-driven only) and CircleFTP politeness (sequential
    fetches, descriptive User-Agent, caches, backoff, guarded
