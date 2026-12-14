@@ -548,7 +548,7 @@ def test_watched_toggle_and_progress(client, monkeypatch):
     assert r.json()["status"] == "available"
     assert r.json()["watched_at"] is None
 
-    # Fix round 1: watched is watched_at only; status stays "available"
+    # Watched is watched_at only; status stays "available"
     # (previously asserted status=="watched" here).
     r = client.post(f"/api/episodes/{ep_id}/watched", json={"watched": True})
     assert r.status_code == 200, r.text
@@ -669,11 +669,11 @@ def test_match_tmdb_candidate_skips_tvmaze_enrichment(client, monkeypatch):
     assert r.json()["synopsis"] == "TMDB overview."
 
 
-# ------------------------------------------------------- fix round 1: reviewer
+# --------------------------------------- home started-check and add-title quality dedupe
 
 
 def test_home_continue_watching_includes_downloaded_title(client, monkeypatch):
-    """Finding 1: downloaded (not watched, no progress) counts as started."""
+    """Downloaded (not watched, no progress) counts as started."""
     _patch_resolve(monkeypatch)
     title_id = _add_mr_robot(client).json()["id"]
     detail = client.get(f"/api/titles/{title_id}").json()
@@ -705,7 +705,7 @@ def test_home_continue_watching_includes_downloaded_title(client, monkeypatch):
 def test_add_quality_omitted_dedupes_keeping_largest_and_filter_first(
     client, monkeypatch
 ):
-    """Finding 2: no quality -> one row per (season, number), largest wins.
+    """No quality -> one row per (season, number), largest wins.
 
     None size counts as smallest; equal sizes keep the first encountered.
     With quality="720p" the filter applies first and only the 720p row
@@ -820,7 +820,7 @@ def test_add_two_quality_season_folders_dedupes_and_filters(client, monkeypatch)
     assert {e["size_bytes"] for e in body["episodes"]} == {800_000_000, 810_000_000}
 
 
-# ------------------------------------------- fix round 1: watched independent
+# ------------------------------------------- watched toggle preserves episode status
 # Watched-ness is watched_at only; the status enum must never be overwritten
 # by the watched toggle (downloaded+watched is the common state).
 

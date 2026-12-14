@@ -488,7 +488,7 @@ def test_migration_adds_columns_to_legacy_db_idempotently(tmp_path):
 
 
 # ------------------------------------------- bounded-concurrency still downloads
-# Fix round: enrichment must not download stills strictly sequentially (one
+# Enrichment must not download stills strictly sequentially (one
 # fresh AsyncClient, one episode at a time) inside the add/match request.
 # Bounded to 4 concurrent downloads over ONE shared client; semantics
 # (runtime fill, skip-known-thumb, per-item failure swallow, single commit)

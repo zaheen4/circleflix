@@ -134,7 +134,7 @@ def test_index_tree_redirect_to_loopback_blocked_falls_back():
     assert any(g.name == "Movies" for g in groups)  # embedded fallback
 
 
-# --------------------------------------------------------------------- I1
+# ------------------------------------------------------- import scan depth limit
 
 
 @pytest.fixture()
@@ -165,7 +165,7 @@ def test_scan_depth_limit_and_symlink_escape_excluded(client, home):
     assert names == {"top.mkv", "depth3.mkv"}
 
 
-# --------------------------------------------------------------------- I2
+# ------------------------------------------------------- import rollback cleanup
 
 
 def _seed_episode():
@@ -233,7 +233,7 @@ def test_import_mid_move_failure_cleans_partial_dest_and_retry(
     assert not src.exists()
 
 
-# --------------------------------------------------------------------- I3
+# ------------------------------------------------------- delete commit-before-unlink ordering
 
 
 def test_delete_unlinks_only_after_rows_committed(client, tmp_path, monkeypatch):

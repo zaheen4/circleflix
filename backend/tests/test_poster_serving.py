@@ -15,7 +15,7 @@ def _make_client(tmp_path, monkeypatch, *, posters_dir=None, dist_dir=None, lan=
     if dist_dir is not None:
         monkeypatch.setattr("app.main.FRONTEND_DIST", dist_dir)
     settings = Settings(
-        db_path=tmp_path / "task7.db",
+        db_path=tmp_path / "poster.db",
         library_path=tmp_path / "library",
         lan=lan,
     )

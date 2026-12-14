@@ -414,7 +414,7 @@ def test_unknown_size_skips_guardrail_and_estimates_null(tmp_path):
 
 
 def test_guardrail_mixed_known_oversized_plus_unknown_rejected(tmp_path):
-    """Finding 1: known bytes alone overfill the disk -> 409 even when
+    """Known bytes alone overfill the disk -> 409 even when
     another queued episode's size is unknown (unknown bytes are skipped,
     known bytes are not)."""
     with _harness(tmp_path, free=90 * GB) as h:
@@ -431,7 +431,7 @@ def test_guardrail_mixed_known_oversized_plus_unknown_rejected(tmp_path):
 
 
 def test_guardrail_mixed_known_fits_plus_unknown_201_estimated_null(tmp_path):
-    """Finding 1 counterpart: known bytes fit -> 201, estimated_bytes null."""
+    """Counterpart: known bytes fit -> 201, estimated_bytes null."""
     with _harness(tmp_path, free=2000) as h:
         _t1, known_id = _seed(h.settings, size=1000, filename="known.mkv")
         _t2, unknown_id = _seed(h.settings, size=None, filename="mystery.mkv")
@@ -772,7 +772,7 @@ def test_api_pause_resume_cancel(tmp_path):
 
 
 def test_api_resume_unpauses_live_gid_without_new_adduri(tmp_path):
-    """Finding 2: resuming a paused job whose gid is still live in a running
+    """Resuming a paused job whose gid is still live in a running
     aria2 must unpause THAT gid (no second addUri, no orphan, one poller).
     A second active job keeps aria2 running so stop-when-idle cannot fire."""
     server = FakeAria2(default_script=ACTIVE_SCRIPT)

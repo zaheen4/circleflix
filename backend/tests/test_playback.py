@@ -882,7 +882,7 @@ def test_exit_final_fetch_for_next_episode_is_discarded(tmp_path):
 
 
 def test_playlist_sustained_implausible_advancement_accepted(tmp_path):
-    """I1 deadlock regression: ep2 at 1700/2823 (<92%), then ep3 polls at
+    """Deadlock regression: ep2 at 1700/2823 (<92%), then ep3 polls at
     pos900/905. ep3's DB progress is 0, so 900 > 0+60 is implausible vs
     ep3 and ep2 is not finished — the old plausibility gate discarded
     every ep3 poll forever and the session stuck on ep2. Two consecutive
@@ -921,7 +921,7 @@ def test_playlist_sustained_implausible_advancement_accepted(tmp_path):
 
 
 def test_playlist_single_implausible_poll_then_back_does_not_advance(tmp_path):
-    """I1 guardrail: ONE implausible ep3 poll, then ep2 file again (twice,
+    """Guardrail: ONE implausible ep3 poll, then ep2 file again (twice,
     so a non-resetting counter would wrongly combine the two singles and
     advance on the second) must NOT advance. ep3 stays untouched."""
     settings = _init(tmp_path, player="vlc")

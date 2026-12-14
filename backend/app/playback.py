@@ -56,7 +56,7 @@ PERSIST_MIN_DELTA_SECONDS = 5
 # progress) or the previous episode is essentially finished; otherwise the
 # poll is treated as a shutdown/next-item artifact and discarded.
 ADVANCE_NEW_POSITION_SLACK_SECONDS = 60
-# I1 sustained-change rule: a mapped poll to a different episode that
+# Sustained-change rule: a mapped poll to a different episode that
 # fails the plausibility gates above does not advance on its own (it may
 # be a shutdown/next-item artifact), but that rejection must not deadlock
 # the session. After this many CONSECUTIVE mapped polls to the same
@@ -1537,7 +1537,7 @@ class PlaybackService:
           advancement when plausible (see ``_advance_plausible``): the
           previous episode is finalized from its own last attributed
           position first, then the poll is noted against the new
-          episode. Sustained-change rule (I1): a mapped poll that fails
+          episode. Sustained-change rule: a mapped poll that fails
           plausibility is discarded only temporarily — after
           ``ADVANCE_SUSTAINED_POLLS`` consecutive mapped polls to the
           same different episode the advancement is accepted regardless
@@ -1619,7 +1619,7 @@ class PlaybackService:
                     # Implausible vs the previous episode right now, but
                     # track it: ADVANCE_SUSTAINED_POLLS consecutive mapped
                     # polls to this same episode accept the advancement
-                    # regardless (I1 deadlock fix). This poll is not
+                    # regardless (deadlock fix). This poll is not
                     # noted against either episode yet.
                     if session.pending_advance_index == mapped:
                         session.pending_advance_count += 1
