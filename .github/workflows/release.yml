@@ -56,6 +56,9 @@ jobs:
           $exe = Get-ChildItem -Path $dest -Recurse -Filter CircleFlix.exe | Select-Object -First 1
           if (-not $exe) { throw 'portable exe not found in zip' }
           if (-not (Test-Path (Join-Path $exe.DirectoryName 'portable.txt'))) { throw 'portable.txt missing beside exe' }
+          Write-Host '--- pre-launch port diagnostic ---'
+          Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -eq 18765 } | Format-Table -AutoSize | Out-String | Write-Host
+          uv run python -c "import socket, errno; s = socket.socket(); s.settimeout(1.0); print('connect_ex closed-port errno:', s.connect_ex(('127.0.0.1', 18765)), 'ECONNREFUSED:', errno.ECONNREFUSED, 'WSAECONNREFUSED:', getattr(errno, 'WSAECONNREFUSED', None))"
           $proc = Start-Process $exe.FullName -ArgumentList '--console' -WorkingDirectory $exe.DirectoryName -PassThru
           try {
             $healthy = $false
