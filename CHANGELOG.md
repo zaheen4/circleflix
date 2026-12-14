@@ -68,3 +68,6 @@ Summary of the pre-public development history:
 - View state synced to URL search params; history-aware dialogs and scroll restoration.
 - Fixed remove-title dialog placement, thumbnail placeholders, preview totals, and candidate poster fallback on mobile.
 - Tracked VLC playback spawned with `--no-one-instance` to prevent forwarding into an untracked instance.
+
+[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/zaheen4/circleflix/releases/tag/v0.1.0

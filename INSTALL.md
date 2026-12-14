@@ -4,6 +4,16 @@ CircleFlix is a local app: the server, database, and media library all
 live on your machine. There is no account system. See
 [Security](#security) before enabling any network access.
 
+**Contents**
+
+- [Requirements](#requirements)
+- [Which install should I choose?](#which-install-should-i-choose)
+- [Windows](#windows)
+- [Linux](#linux)
+- [Security](#security)
+- [Troubleshooting](#troubleshooting)
+- [Support](#support)
+
 ## Requirements
 
 | Requirement | Details |
@@ -15,6 +25,14 @@ live on your machine. There is no account system. See
 | Disk space | Large. One season of 1080p TV is roughly 40 GiB and up. The storage guardrail rejects a download that needs more known bytes than the library drive has free (`409`, showing needed vs. free), and re-checks before every download starts. |
 
 macOS is unsupported in v1.
+
+## Which install should I choose?
+
+| | Setup.exe | Portable zip | Linux script |
+| --- | --- | --- | --- |
+| Best for | Everyday Windows use: per-user install with shortcuts and a tray icon. | Trying CircleFlix without installing, or keeping everything in one folder. | Linux desktops: runs as a systemd user service from boot. |
+| Defaults | Library `%USERPROFILE%\Videos\CircleLibrary` (chosen in the wizard); start-at-sign-in and desktop shortcut checked; aria2 bundled, mpv an optional component. | Config and state beside the exe under `data\`; nothing registered with Windows; no autostart or shortcuts. | systemd user service with linger (starts at boot); desktop entry; library default `~/Videos/CircleLibrary`. |
+| Needs | Windows 10/11; per-user install, no administrator rights needed. | Windows 10/11; unzip anywhere and run `CircleFlix.exe`. | systemd-based Linux; your distribution's `aria2` package. |
 
 ## Windows
 
@@ -322,3 +340,14 @@ exe), which places config and state under the portable base directory
   Install your distribution's `aria2` package on Linux (the Windows
   installer/portable bundle it), or set `CIRCLEFLIX_ARIA2C_PATH` to
   its full path in the config `.env`.
+
+## Support
+
+- Questions and general discussion:
+  [GitHub Discussions](https://github.com/zaheen4/circleflix/discussions).
+- Bugs:
+  [open an issue with the bug report template](https://github.com/zaheen4/circleflix/issues/new?template=bug_report.yml)
+  — it asks for your version, platform, and logs with secrets removed.
+- Vulnerabilities: please report privately via
+  [GitHub security advisories](https://github.com/zaheen4/circleflix/security/advisories/new)
+  (see [SECURITY.md](SECURITY.md)); do not open a public issue.

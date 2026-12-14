@@ -1,35 +1,103 @@
 <p align="center">
-  <img src="packaging/assets/circleflix.png" width="96" alt="CircleFlix" />
+  <img src="packaging/assets/circleflix.png" width="128" alt="CircleFlix" />
 </p>
 
-# CircleFlix
+<h1 align="center">CircleFlix</h1>
 
-Personal local web app for managing CircleFTP series/movie downloads on
-your own machine (built for a battery-powered laptop, so idle cost matters).
+<p align="center">A local-first media library manager for movies and series downloaded from CircleFTP.</p>
+
+<p align="center">
+  <a href="https://github.com/zaheen4/circleflix/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zaheen4/circleflix/actions/workflows/ci.yml/badge.svg" /></a>
+  <img alt="Latest release" src="https://img.shields.io/github/v/release/zaheen4/circleflix" />
+  <img alt="License: MIT" src="https://img.shields.io/github/license/zaheen4/circleflix" />
+  <img alt="Platforms: Windows | Linux" src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-blue" />
+</p>
 
 Add a title by searching CircleFTP posts in-app or pasting a CircleFTP
-URL (direct `ftp*`/`index*` folder links, or a
-`new.circleftp.net/content/<id>` page). CircleFlix resolves
-the folder listing into seasons/episodes, enriches it with metadata
-(TVmaze first, TMDB optional), downloads files with aria2 into a
-Jellyfin-compatible library layout, and tracks watched state /
-Continue Watching. The nav search (or `/` key) searches your library
-and CircleFTP together. There is no account system and no remote
-service: the backend, database, and library all live locally.
+URL (direct folder links, or a `new.circleftp.net/content/<id>` page).
+CircleFlix resolves the folder into seasons/episodes, enriches it with
+TVmaze metadata (TMDB optional), downloads files with aria2 into a
+Jellyfin-compatible library layout, and tracks watched state and
+Continue Watching. There are no accounts and no remote service: the
+backend, database, and library all live locally on your own machine —
+built for a battery-powered laptop, so idle cost matters.
 
-## Install
+![CircleFlix home screen](packaging/assets/readme/home.png)
+
+**Contents**
+
+- [Get started](#get-started)
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Code signing policy](#code-signing-policy)
+- [Privacy](#privacy)
+- [Prerequisites](#prerequisites)
+- [Run](#run)
+- [Library layout](#library-layout)
+- [Downloads and the speed limiter](#downloads-and-the-speed-limiter)
+- [Browsing CircleFTP folders](#browsing-circleftp-folders)
+- [CircleFTP bridge](#circleftp-bridge)
+- [Queue control & automation](#queue-control--automation)
+- [Watching (tracked playback)](#watching-tracked-playback)
+- [Importing files you already have](#importing-files-you-already-have)
+- [Removing a title](#removing-a-title)
+- [Storage stats](#storage-stats)
+- [Home, search and title pages](#home-search-and-title-pages)
+- [Poster fallback & lazy enrichment](#poster-fallback--lazy-enrichment)
+- [Navigation & links](#navigation--links)
+- [Downloads page](#downloads-page)
+- [Settings page](#settings-page)
+- [Battery behavior](#battery-behavior)
+- [Backup](#backup)
+- [Troubleshooting](#troubleshooting)
+- [Design system](#design-system)
+- [Development](#development)
+- [Support](#support)
+- [License](#license)
+
+## Get started
 
 Supported platforms: **Windows** and **Linux** (macOS is unsupported
-in v1). For a packaged install, see [INSTALL.md](INSTALL.md):
+in v1).
 
 - **Windows:** download `CircleFlix-Setup-<version>.exe` from the
-  GitHub release (`CircleFlix-Portable-<version>-windows.zip` is the
-  no-installer alternative) — [INSTALL.md Windows](INSTALL.md#windows).
-- **Linux:** run `packaging/linux/install.sh` from a checkout —
-  [INSTALL.md Linux](INSTALL.md#linux).
+  [latest release](https://github.com/zaheen4/circleflix/releases/latest)
+  (`CircleFlix-Portable-<version>-windows.zip` is the no-installer
+  alternative) and run it — details in
+  [INSTALL.md/Windows](INSTALL.md#windows). Releases are currently
+  unsigned, so SmartScreen may warn on first run; see
+  [INSTALL.md](INSTALL.md#windows).
+- **Linux:** from a checkout, run `bash packaging/linux/install.sh`
+  (installs a systemd user service) — details in
+  [INSTALL.md/Linux](INSTALL.md#linux).
 
-The sections below this one are the developer checkout workflow
-(`uv`, `run.sh`, services).
+Everything below the installers describes the developer checkout
+workflow (`uv`, `run.sh`, services).
+
+## Features
+
+| Feature | What it does |
+| --- | --- |
+| Search & browse CircleFTP | Search posts in-app or browse folders directly, then add by URL. |
+| Downloads | aria2 downloads with speed/concurrency limits, priorities, and auto-retry. |
+| Library cleanup | Delete watched or unwatched downloaded files while keeping library entries and watch history. |
+| Watched tracking | Mark episodes watched and keep a resume position per episode. |
+| Tracked playback | VLC, mpv, and MPC playback with progress tracking and resume. |
+| Continue Watching | Rotating billboard plus a Recently Watched row on Home. |
+| Import existing files | Scan a local folder and move files you already have into the library. |
+| Jellyfin-compatible layout | Files land in `TV/<Show> (<year>)/Season NN/…` naming Jellyfin picks up as-is. |
+| Local-first | No accounts, no telemetry — backend, database, and library stay on your machine. |
+| Near-zero idle cost | Event-driven worker and SSE updates; no polling loops when idle. |
+
+## Screenshots
+
+![CircleFlix downloads page](packaging/assets/readme/downloads.png)
+
+Downloads page: queue and library storage in a two-column layout, with download limits in the rail.
+
+![CircleFlix title page](packaging/assets/readme/title.png)
+
+Title page: hero artwork and actions over episode rows with download and watched state.
 
 ## Code signing policy
 
@@ -577,4 +645,20 @@ cd frontend && npm run build                    # production build into frontend
 
 Tests are offline: aria2 JSON-RPC/process spawn, HTTP transports, and
 metadata clients are faked or injected. The one real-network check is
-manual (see the git history / task reports), never part of the suite.
+manual (see the git history), never part of the suite.
+
+## Support
+
+- Questions and general discussion:
+  [GitHub Discussions](https://github.com/zaheen4/circleflix/discussions).
+- Bugs and feature requests:
+  [open an issue](https://github.com/zaheen4/circleflix/issues/new/choose)
+  — the templates ask for your version, platform, and logs with secrets
+  removed.
+- Vulnerabilities: please report privately via
+  [GitHub security advisories](https://github.com/zaheen4/circleflix/security/advisories/new)
+  (see [SECURITY.md](SECURITY.md)); do not open a public issue.
+
+## License
+
+CircleFlix is released under the MIT License — see [LICENSE](LICENSE).

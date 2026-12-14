@@ -1,5 +1,9 @@
 # Contributing to CircleFlix
 
+For contributors working from a checkout: [README.md](README.md)
+documents features and usage, [INSTALL.md](INSTALL.md) covers packaged
+installs, and the ground rules below are binding.
+
 ## Supported platforms
 
 CircleFlix supports **Windows** and **Linux**. macOS is unsupported
@@ -42,6 +46,17 @@ git clone <this repository>
 cd circleflix
 Copy-Item .env.example .env  # optional; edit port/library/TMDB key as needed
 ```
+
+### Commands
+
+| Task | Command | Details |
+| --- | --- | --- |
+| Setup | `cp .env.example .env` (optional) | [Development setup](#development-setup) |
+| Run (dev) | `./run.sh` after one frontend build | [Run](#run) |
+| Frontend dev loop | `cd frontend && npm run dev` | [Run](#run) |
+| Backend tests | `uv run pytest -q` | [Test and build](#test-and-build) |
+| Frontend build | `cd frontend && npm run build` | [Test and build](#test-and-build) |
+| Format Python | `uv run ruff format <files>` | [Test and build](#test-and-build) |
 
 ## Run
 
