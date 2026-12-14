@@ -130,6 +130,22 @@ def _safe_resolve(path) -> Path | None:
         return None
 
 
+def _existing_but_unstattable(path: Path) -> bool:
+    """True when lstat succeeds but stat fails (symlink loop / broken
+    link): the path exists as a link yet cannot be used. Deterministic
+    on every Python version — does not depend on resolve() raising,
+    which differs between releases for looped links."""
+    try:
+        path.stat()
+        return False
+    except (OSError, ValueError):
+        pass
+    try:
+        return bool(os.path.lexists(path))
+    except (OSError, ValueError):
+        return False
+
+
 def _is_writable_dir(path: Path) -> bool:
     """Deterministic writability of an existing directory: stat must
     succeed and show a directory, the owner-write bit must be present
@@ -171,24 +187,21 @@ def _library_info(library_path) -> dict:
             "free_bytes": None,
             "writable": False,
         }
+    if _existing_but_unstattable(target):
+        # Exists-but-unstattable (symlink loop / broken link: lstat
+        # succeeds, stat fails with ELOOP) reads all-neutral — never
+        # fall through to a writable parent verdict.
+        return {
+            "exists": False,
+            "is_dir": False,
+            "free_bytes": None,
+            "writable": False,
+        }
     try:
         target_stat = target.stat()
     except (OSError, ValueError):
-        # Exists-but-unstattable (symlink loop / broken link: lstat
-        # succeeds, stat fails with ELOOP) reads all-neutral — never
-        # fall through to a writable parent verdict. A merely missing
-        # path continues to the ancestor probes below.
-        try:
-            lexists = os.path.lexists(target)
-        except (OSError, ValueError):
-            lexists = False
-        if lexists:
-            return {
-                "exists": False,
-                "is_dir": False,
-                "free_bytes": None,
-                "writable": False,
-            }
+        # Merely missing (or otherwise unstattable-but-absent): the
+        # ancestor probes below still apply.
         exists = False
         is_dir = False
     else:
@@ -428,7 +441,9 @@ def patch_library_settings(
         )
     settings = _settings_for(request)
     resolved = _safe_resolve(Path(raw_path).expanduser())
-    if resolved is None:
+    if resolved is None or _existing_but_unstattable(resolved):
+        # Unresolvable (symlink loop / broken link): resolve() raising
+        # is version-dependent, the lexists+stat check is not.
         raise HTTPException(
             status_code=422,
             detail=f"Library path cannot be resolved: {raw_path}",

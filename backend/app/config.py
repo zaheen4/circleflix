@@ -560,7 +560,9 @@ def _acquire_migration_claim(
     threshold), then recheck destinations under their own claim and skip
     pieces that now exist. A claim is broken as stale only when it is
     older than the stale threshold *and* its owner pid is dead (or
-    missing/unparseable, judged by mtime alone). If the wait expires
+    missing/unparseable, judged by mtime alone); a claim that cannot
+    be removed after bounded break attempts also raises rather than
+    looping forever. If the wait expires
     with a provably live holder, RuntimeError is raised: starting anyway
     would create a fresh dest DB the holder then silently discards its
     snapshot against, diverging state forever — the startup abort is
@@ -570,6 +572,11 @@ def _acquire_migration_claim(
     claim = state_dir / _MIGRATION_CLAIM_NAME
     wait = _MIGRATION_CLAIM_WAIT_SECONDS if wait_seconds is None else wait_seconds
     deadline = time.monotonic() + wait
+    # Bounded break attempts: breaking a stale/expired claim whose
+    # removal keeps failing (e.g. Windows handle contention from the
+    # very polling done here) must terminate in RuntimeError, never
+    # loop forever re-attempting the same rmtree past the deadline.
+    break_attempts = 0
     while True:
         try:
             os.mkdir(claim)
@@ -588,30 +595,30 @@ def _acquire_migration_claim(
                 time.sleep(_MIGRATION_CLAIM_POLL_SECONDS)
                 continue
             holder_alive = pid is not None and _pid_alive(pid)
-            if age > _MIGRATION_CLAIM_STALE_SECONDS and not holder_alive:
+            past_deadline = time.monotonic() >= deadline
+            if past_deadline and holder_alive:
+                raise RuntimeError(
+                    "another CircleFlix instance is migrating state "
+                    f"(claim {claim} held by pid {pid}); refusing to "
+                    "start against possibly-incomplete migrated state"
+                ) from None
+            stale_breakable = age > _MIGRATION_CLAIM_STALE_SECONDS and not holder_alive
+            if stale_breakable or past_deadline:
+                break_attempts += 1
+                if break_attempts > 3:
+                    raise RuntimeError(
+                        "another CircleFlix instance is migrating state "
+                        f"(migration claim {claim} could not be acquired "
+                        "or removed); refusing to start against "
+                        "possibly-incomplete migrated state"
+                    ) from None
                 logger.warning(
-                    "Breaking stale migration claim %s (age %.0fs, "
-                    "owner pid=%s not alive)",
+                    "Breaking migration claim %s (age %.0fs, owner pid=%s "
+                    "not alive, attempt %s)",
                     claim,
                     age,
                     pid,
-                )
-                shutil.rmtree(claim, ignore_errors=True)
-                if claim.exists():
-                    time.sleep(_MIGRATION_CLAIM_POLL_SECONDS)
-                continue
-            if time.monotonic() >= deadline:
-                if holder_alive:
-                    raise RuntimeError(
-                        "another CircleFlix instance is migrating state "
-                        f"(claim {claim} held by pid {pid}); refusing to "
-                        "start against possibly-incomplete migrated state"
-                    ) from None
-                logger.warning(
-                    "Breaking migration claim %s at wait expiry "
-                    "(owner pid=%s not alive)",
-                    claim,
-                    pid,
+                    break_attempts,
                 )
                 shutil.rmtree(claim, ignore_errors=True)
                 if claim.exists():
