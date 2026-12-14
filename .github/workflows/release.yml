@@ -20,9 +20,9 @@ jobs:
     name: windows installer + portable
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -95,7 +95,7 @@ jobs:
           if (-not (Test-Path (Join-Path $library 'sentinel.txt'))) { throw 'library sentinel was deleted by uninstall' }
           if (-not (Test-Path $stateDb)) { throw 'state database was deleted by uninstall' }
           Write-Host 'windows smoke passed: data preserved across uninstall'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-assets
           path: |
@@ -106,9 +106,9 @@ jobs:
     name: wheel + portable (linux)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -123,7 +123,7 @@ jobs:
         run: uv run --with pyinstaller pyinstaller packaging/windows/circleflix.spec --noconfirm
       - name: Build portable zip
         run: bash packaging/windows/build-portable.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-assets
           path: |
@@ -140,7 +140,7 @@ jobs:
       attestations: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
           path: assets
@@ -150,7 +150,7 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: 'assets/*'
       - name: Create release
