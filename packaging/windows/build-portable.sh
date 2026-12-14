@@ -15,8 +15,19 @@ cd "$(dirname "$0")/../.."
 
 VERSION="$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")"
 ONEDIR="${1:-dist/CircleFlix}"
-EXE_NAME="CircleFlix.exe"
-[ -f "$ONEDIR/CircleFlix" ] && EXE_NAME="CircleFlix"
+# Check the .exe name FIRST: under Git Bash on Windows, testing for the
+# extensionless name also matches CircleFlix.exe, which previously
+# misclassified Windows builds as linux (wrong zip suffix, no mpv).
+if [ -f "$ONEDIR/CircleFlix.exe" ]; then
+  EXE_NAME="CircleFlix.exe"
+  PLATFORM_SUFFIX="windows"
+elif [ -f "$ONEDIR/CircleFlix" ]; then
+  EXE_NAME="CircleFlix"
+  PLATFORM_SUFFIX="linux"
+else
+  EXE_NAME="CircleFlix.exe"
+  PLATFORM_SUFFIX="windows"
+fi
 
 if [ ! -f "$ONEDIR/$EXE_NAME" ]; then
   echo "error: onedir build not found at $ONEDIR/$EXE_NAME" >&2
