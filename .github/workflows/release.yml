@@ -71,12 +71,18 @@ jobs:
             if (-not $healthy) { throw 'portable health endpoint never became ready' }
           } finally {
             $proc.Refresh()
-            if ($proc.HasExited) { Write-Host "portable exe exited early with code $($proc.ExitCode)" }
+            if ($proc.HasExited) {
+              Write-Host "portable exe exited early with code $($proc.ExitCode)"
+            } else {
+              Write-Host '--- py-spy dump (portable exe still running) ---'
+              uvx py-spy dump --pid $proc.Id 2>&1 | Out-String | Write-Host
+            }
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
             Get-ChildItem -Path $dest -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
               Write-Host "--- app log: $($_.FullName) ---"
               Get-Content $_.FullName -Tail 80 -ErrorAction SilentlyContinue
             }
-            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
           }
       - name: Silent install, launch, health, uninstall, data-preservation smoke
         shell: pwsh
@@ -95,7 +101,14 @@ jobs:
           }
           if (-not $healthy) {
             $proc.Refresh()
-            if ($proc.HasExited) { Write-Host "installed exe exited early with code $($proc.ExitCode)" }
+            if ($proc.HasExited) {
+              Write-Host "installed exe exited early with code $($proc.ExitCode)"
+            } else {
+              Write-Host '--- py-spy dump (installed exe still running) ---'
+              uvx py-spy dump --pid $proc.Id 2>&1 | Out-String | Write-Host
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+              Start-Sleep -Seconds 1
+            }
             Get-ChildItem -Path "$env:LOCALAPPDATA\CircleFlix" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
               Write-Host "--- app log: $($_.FullName) ---"
               Get-Content $_.FullName -Tail 80 -ErrorAction SilentlyContinue
