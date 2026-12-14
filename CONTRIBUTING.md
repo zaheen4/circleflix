@@ -125,7 +125,8 @@ These rules are binding for this project.
    justification and a lockfile pin; prefer stdlib, then existing
    dependencies, then new ones.
 4. **Testing gates.** Suite + frontend build green before commit. CI
-   runs on every push and pull request on Linux and Windows (backend
+   runs on every push and pull request on Linux and Windows
+   (docs-only pushes skip CI; backend
    suite, lint, format, frontend build); the same checks run locally
    with the documented commands before committing. Tests ship with
    features, regression tests
