@@ -681,6 +681,36 @@ def run_app(
         restore_signal_handlers(previous_handlers)
 
 
+def _thread_excepthook(args) -> None:
+    """Route unhandled thread exceptions to the app log.
+
+    In the windowed (console=False) frozen build a dying thread's
+    traceback goes to a null sys.stderr and is lost forever — the
+    server thread can die silently while the main thread waits on the
+    coordinator. Logging through the module logger lands it in the
+    state-dir log file instead. Never raises.
+    """
+    try:
+        thread_name = getattr(args.thread, "name", None) or "<unknown>"
+        # threading.ExceptHookArgs fields are exc_type/exc_value/
+        # exc_traceback/thread (not .value).
+        exc_value = getattr(args, "exc_value", None)
+        if exc_value is None:
+            exc_value = getattr(args, "value", None)
+        logger.error(
+            "unhandled exception in thread %s",
+            thread_name,
+            exc_info=(args.exc_type, exc_value, args.exc_traceback),
+        )
+    except Exception:  # noqa: BLE001 - the hook itself must never raise
+        pass
+
+
+def _install_thread_excepthook() -> None:
+    """Install _thread_excepthook process-globally (idempotent)."""
+    threading.excepthook = _thread_excepthook
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -697,53 +727,58 @@ def main(
     from app.config import resolved_bind_address
     from app.main import LAN_WARNING, create_app as _create_app
 
+    _install_thread_excepthook()
     user_argv = list(sys.argv[1:] if argv is None else argv)
     mode = resolve_mode(user_argv)
     apply_lan_flag(user_argv)
-    settings = (settings_factory or _Settings)()
-    host, port = resolved_bind_address(settings)
-    url = f"http://127.0.0.1:{port}/"
-    probe = probe_fn or default_health_probe
-    browser_open = browser_open_fn or webbrowser.open
+    try:
+        settings = (settings_factory or _Settings)()
+        host, port = resolved_bind_address(settings)
+        url = f"http://127.0.0.1:{port}/"
+        probe = probe_fn or default_health_probe
+        browser_open = browser_open_fn or webbrowser.open
 
-    log_path = setup_logging(settings, console=(mode == MODE_CONSOLE))
-    if host == "0.0.0.0":
-        logger.warning(LAN_WARNING)
-        print(LAN_WARNING, file=sys.stderr)
+        log_path = setup_logging(settings, console=(mode == MODE_CONSOLE))
+        if host == "0.0.0.0":
+            logger.warning(LAN_WARNING)
+            print(LAN_WARNING, file=sys.stderr)
 
-    existing = probe(port)
-    if existing == PROBE_CIRCLEFLIX:
-        logger.info("CircleFlix is already running on port %s", port)
-        if mode != MODE_BACKGROUND:
-            try:
-                browser_open(url)
-            except Exception:  # noqa: BLE001 - best-effort
-                logger.warning("browser open failed", exc_info=True)
-        return 0
-    if existing == PROBE_BUSY:
-        message = (
-            f"CircleFlix could not start: port {port} is already in use by "
-            "another application. Free that port (or set CIRCLEFLIX_PORT) "
-            f"and try again. Details: {log_path}"
+        existing = probe(port)
+        if existing == PROBE_CIRCLEFLIX:
+            logger.info("CircleFlix is already running on port %s", port)
+            if mode != MODE_BACKGROUND:
+                try:
+                    browser_open(url)
+                except Exception:  # noqa: BLE001 - best-effort
+                    logger.warning("browser open failed", exc_info=True)
+            return 0
+        if existing == PROBE_BUSY:
+            message = (
+                f"CircleFlix could not start: port {port} is already in use by "
+                "another application. Free that port (or set CIRCLEFLIX_PORT) "
+                f"and try again. Details: {log_path}"
+            )
+            logger.error(message)
+            print(message, file=sys.stderr)
+            return 1
+
+        return run_app(
+            settings,
+            mode=mode,
+            url=url,
+            port=port,
+            coordinator=coordinator or ShutdownCoordinator(),
+            app_factory=app_factory or _create_app,
+            server_factory=server_factory or _default_server_factory,
+            probe_fn=probe,
+            browser_open_fn=browser_open,
+            tray_runner=tray_runner or run_tray,
+            install_signals=install_signals,
+            argv=user_argv,
         )
-        logger.error(message)
-        print(message, file=sys.stderr)
+    except Exception:  # noqa: BLE001 - log it, exit nonzero, never windowed-dialog only
+        logger.exception("unhandled error in CircleFlix main")
         return 1
-
-    return run_app(
-        settings,
-        mode=mode,
-        url=url,
-        port=port,
-        coordinator=coordinator or ShutdownCoordinator(),
-        app_factory=app_factory or _create_app,
-        server_factory=server_factory or _default_server_factory,
-        probe_fn=probe,
-        browser_open_fn=browser_open,
-        tray_runner=tray_runner or run_tray,
-        install_signals=install_signals,
-        argv=user_argv,
-    )
 
 
 if __name__ == "__main__":

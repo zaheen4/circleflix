@@ -797,3 +797,68 @@ def test_can_bind_real_closed_and_listening_ports():
         assert shell._can_bind(listening_port) is False
     finally:
         listener.close()
+
+
+# ------------------------------------------------------- thread exception logging
+
+
+def test_thread_excepthook_logs_with_thread_name(caplog):
+    import sys
+    from types import SimpleNamespace
+
+    try:
+        raise RuntimeError("boom-thread")
+    except RuntimeError:
+        exc_type, exc_value, exc_traceback = sys.exc_info()
+    args = SimpleNamespace(
+        thread=SimpleNamespace(name="ServerThread"),
+        exc_type=exc_type,
+        exc_value=exc_value,
+        exc_traceback=exc_traceback,
+    )
+    with caplog.at_level(logging.ERROR, logger="circleflix_app"):
+        shell._thread_excepthook(args)  # must not raise
+        shell._thread_excepthook(
+            SimpleNamespace(
+                thread=None,
+                exc_type=exc_type,
+                exc_value=exc_value,
+                exc_traceback=exc_traceback,
+            )
+        )
+    assert "ServerThread" in caplog.text
+    assert "boom-thread" in caplog.text
+    assert "<unknown>" in caplog.text
+    assert any(record.levelno == logging.ERROR for record in caplog.records)
+
+
+def test_installed_thread_excepthook_logs_real_thread_failure(caplog):
+    previous = threading.excepthook
+    shell._install_thread_excepthook()
+    try:
+
+        def boom():
+            raise RuntimeError("thread-boom-marker")
+
+        thread = threading.Thread(target=boom, name="BoomThread")
+        with caplog.at_level(logging.ERROR, logger="circleflix_app"):
+            thread.start()
+            thread.join(timeout=5)
+        assert not thread.is_alive()
+    finally:
+        threading.excepthook = previous
+    assert "BoomThread" in caplog.text
+    assert "thread-boom-marker" in caplog.text
+
+
+def test_main_guard_logs_and_returns_1_on_settings_failure(monkeypatch, caplog):
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+
+    def failing_factory():
+        raise RuntimeError("settings-boom")
+
+    with caplog.at_level(logging.ERROR, logger="circleflix_app"):
+        rc = shell.main([], settings_factory=failing_factory, install_signals=False)
+    assert rc == 1
+    assert "unhandled error in CircleFlix main" in caplog.text
+    assert "settings-boom" in caplog.text
