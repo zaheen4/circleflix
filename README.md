@@ -97,6 +97,10 @@ Downloads page: queue and library storage in a two-column layout, with download 
 
 Title page: hero artwork and actions over episode rows with download and watched state.
 
+Screenshots show the Blender Foundation open movies *Big Buck Bunny*,
+*Sintel*, and *Tears of Steel*; artwork © Blender Foundation, CC BY 3.0,
+via Wikimedia Commons.
+
 ## Code signing policy
 
 Releases are currently unsigned: CircleFlix was declined for the
