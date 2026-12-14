@@ -2,6 +2,7 @@
 library-change 409 guard, TMDB write-only behavior, player test probe."""
 
 import json
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -54,6 +55,35 @@ def _client_ctx(tmp_path, **settings_kwargs):
 def _clean_player_env(monkeypatch):
     for key in _ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
+
+
+def _make_fake_player(
+    directory, name="fake-player", *, stdout_line=None, stderr_line=None, exit_code=0
+):
+    """Executable fake player for the test endpoint: .bat on Windows
+    (shebang scripts are not executable there), POSIX sh otherwise."""
+    directory.mkdir(parents=True, exist_ok=True)
+    if sys.platform.startswith("win"):
+        script = directory / f"{name}.bat"
+        lines = ["@echo off"]
+        if stdout_line:
+            lines.append(f"echo {stdout_line}")
+        if stderr_line:
+            lines.append(f"echo {stderr_line} 1>&2")
+        lines.append(f"exit /b {exit_code}")
+        script.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+    else:
+        script = directory / name
+        lines = ["#!/bin/sh"]
+        if stdout_line:
+            lines.append(f"echo {stdout_line}")
+        if stderr_line:
+            lines.append(f"echo {stderr_line} >&2")
+        if exit_code:
+            lines.append(f"exit {exit_code}")
+        script.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        script.chmod(0o755)
+    return script
 
 
 def _read_json(settings):
@@ -212,9 +242,7 @@ def test_patch_tmdb_write_only_and_clear(tmp_path, monkeypatch):
 
 
 def test_player_test_ok_and_bad_path(tmp_path, monkeypatch):
-    script = tmp_path / "fake-player"
-    script.write_text("#!/bin/sh\necho FakePlayer 1.2.3\n", encoding="utf-8")
-    script.chmod(0o755)
+    script = _make_fake_player(tmp_path, stdout_line="FakePlayer 1.2.3")
 
     with _client_ctx(tmp_path) as (client, _app, _settings):
         ok = client.post(
@@ -305,14 +333,15 @@ def test_player_test_none_mode_is_disabled_without_probing(tmp_path):
 def test_player_test_expanduser_tilde(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
-    script = home / "fake-player"
-    script.write_text("#!/bin/sh\necho TildePlayer 3.0\n", encoding="utf-8")
-    script.chmod(0o755)
+    script = _make_fake_player(home, stdout_line="TildePlayer 3.0")
     monkeypatch.setenv("HOME", str(home))
+    # Windows expanduser reads USERPROFILE, not HOME.
+    monkeypatch.setenv("USERPROFILE", str(home))
 
     with _client_ctx(tmp_path) as (client, _app, _settings):
         r = client.post(
-            "/api/settings/player/test", json={"player_path": "~/fake-player"}
+            "/api/settings/player/test",
+            json={"player_path": "~/" + script.name},
         )
         assert r.status_code == 200, r.text
         body = r.json()
@@ -321,15 +350,33 @@ def test_player_test_expanduser_tilde(tmp_path, monkeypatch):
         assert body["version_first_line"] == "TildePlayer 3.0"
 
 
-def test_player_test_undecodable_version_output(tmp_path):
-    script = tmp_path / "bad-utf8-player"
-    script.write_text(
-        "#!/usr/bin/env python3\n"
-        "import sys\n"
-        "sys.stdout.buffer.write(b'Bad\\xffName 2.0\\n')\n",
-        encoding="utf-8",
-    )
-    script.chmod(0o755)
+def test_player_test_undecodable_version_output(tmp_path, monkeypatch):
+    if sys.platform.startswith("win"):
+        # A .bat cannot emit raw invalid UTF-8 bytes; pin the endpoint's
+        # pass-through of replacement characters with a faked run instead
+        # (the real decode-with-replace path is exercised on POSIX below).
+        import subprocess as subprocess_module
+
+        script = tmp_path / "bad-utf8-player"
+        script.write_bytes(b"x")  # run is faked; never executed
+        monkeypatch.setattr(
+            "app.api.settings.subprocess.run",
+            lambda *a, **k: subprocess_module.CompletedProcess(
+                args=a[0] if a else [],
+                returncode=0,
+                stdout="Bad\ufffdName 2.0\n",
+                stderr="",
+            ),
+        )
+    else:
+        script = tmp_path / "bad-utf8-player"
+        script.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "sys.stdout.buffer.write(b'Bad\\xffName 2.0\\n')\n",
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
 
     with _client_ctx(tmp_path) as (client, _app, _settings):
         r = client.post(
@@ -443,15 +490,12 @@ def test_patch_player_accepts_existing_executable_and_clears(tmp_path):
 
 
 def test_player_test_failure_carries_stderr_tail(tmp_path):
-    script = tmp_path / "failing-player"
-    script.write_text(
-        "#!/usr/bin/env python3\n"
-        "import sys\n"
-        "sys.stderr.write('diagnostic marker xyz\\n')\n"
-        "sys.exit(1)\n",
-        encoding="utf-8",
+    script = _make_fake_player(
+        tmp_path,
+        name="failing-player",
+        stderr_line="diagnostic marker xyz",
+        exit_code=1,
     )
-    script.chmod(0o755)
 
     with _client_ctx(tmp_path) as (client, _app, _settings):
         r = client.post("/api/settings/player/test", json={"player_path": str(script)})

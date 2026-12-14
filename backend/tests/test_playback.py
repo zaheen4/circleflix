@@ -1,6 +1,8 @@
 """Playback sessions: offline fakes only (no real vlc/mpv/xdg-open)."""
 
 import asyncio
+import os
+import sys
 import time
 
 import pytest
@@ -127,6 +129,7 @@ def _service(
     mime=None,
     which=_which,
     on_episode_watched=None,
+    platform_name=None,
 ):
     return PlaybackService(
         settings,
@@ -136,6 +139,7 @@ def _service(
         mpv_position_fetcher=mpv_fetcher or sequence_fetcher([(0, 1000)]),
         which_fn=which,
         mime_query_fn=mime or (lambda mimetype: ""),
+        platform_name=platform_name,
         poll_interval=0.01,
         terminate_timeout=1.0,
         on_episode_watched=on_episode_watched,
@@ -145,6 +149,24 @@ def _service(
 async def _wait_stopped(service):
     task = service.active_session.poll_task
     await asyncio.wait_for(task, timeout=3)
+
+
+async def _wait_until(predicate, timeout=3.0):
+    """Poll a sync predicate until true (bounded). Replaces fixed sleeps,
+    which race poll completion on slower hosts (Windows CI)."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        if predicate():
+            return
+        await asyncio.sleep(0.005)
+    raise AssertionError("condition not met within timeout")
+
+
+def _capture_startfile(monkeypatch):
+    started = []
+    monkeypatch.setattr(os, "startfile", lambda p: started.append(p), raising=False)
+    return started
 
 
 def _media(tmp_path, name="ep.mkv"):
@@ -172,15 +194,21 @@ def test_detect_player_modes():
     assert detect_player("mpv", which_fn=_which) == ("mpv", "/usr/bin/mpv")
     assert detect_player("vlc", which_fn=lambda name: None) == (None, None)
     assert detect_player("none", which_fn=_which) == (None, None)
-    assert detect_player("auto", which_fn=_which, mime_query_fn=vlc_mime) == (
+    assert detect_player(
+        "auto", which_fn=_which, mime_query_fn=vlc_mime, platform_name="linux"
+    ) == (
         "vlc",
         "/usr/bin/vlc",
     )
-    assert detect_player("auto", which_fn=_which, mime_query_fn=mpv_mime) == (
+    assert detect_player(
+        "auto", which_fn=_which, mime_query_fn=mpv_mime, platform_name="linux"
+    ) == (
         "mpv",
         "/usr/bin/mpv",
     )
-    assert detect_player("auto", which_fn=_which, mime_query_fn=unknown_mime) == (
+    assert detect_player(
+        "auto", which_fn=_which, mime_query_fn=unknown_mime, platform_name="linux"
+    ) == (
         None,
         None,
     )
@@ -225,7 +253,9 @@ def test_auto_vlc_desktop_launches_vlc(tmp_path):
     settings = _init(tmp_path, player="auto")
     episode_id = _seed_episode(progress=0, runtime=1000)
     recorder = SpawnRecorder()
-    service = _service(settings, recorder, mime=lambda mt: "vlc.desktop")
+    service = _service(
+        settings, recorder, mime=lambda mt: "vlc.desktop", platform_name="linux"
+    )
 
     async def main():
         result = await service.play(episode_id, _media(tmp_path))
@@ -413,11 +443,22 @@ def test_mpv_playlist_start_arg_is_plain_seconds_1724(tmp_path):
     assert _episode_row(ep2)["progress"] == 0
 
 
+# The xdg-open spawn itself is the Linux mechanism under test; Windows
+# fallback coverage lives in the platform-branched tests below it.
+@pytest.mark.skipif(
+    sys.platform.startswith("win"),
+    reason="xdg-open fallback launch is POSIX-only by construction",
+)
 def test_unknown_default_falls_back_to_xdg_open(tmp_path):
     settings = _init(tmp_path, player="auto")
     episode_id = _seed_episode(progress=0, runtime=1000)
     recorder = SpawnRecorder()
-    service = _service(settings, recorder, mime=lambda mt: "totem.desktop")
+    service = _service(
+        settings,
+        recorder,
+        mime=lambda mt: "totem.desktop",
+        platform_name="linux",
+    )
     path = _media(tmp_path)
 
     async def main():
@@ -430,7 +471,8 @@ def test_unknown_default_falls_back_to_xdg_open(tmp_path):
     asyncio.run(main())
 
 
-def test_missing_binary_and_none_fall_back(tmp_path):
+def test_missing_binary_and_none_fall_back(tmp_path, monkeypatch):
+    started = _capture_startfile(monkeypatch)
     settings = _init(tmp_path, player="vlc")
     episode_id = _seed_episode(progress=500, runtime=1000)
     recorder = SpawnRecorder()
@@ -441,7 +483,11 @@ def test_missing_binary_and_none_fall_back(tmp_path):
         result = await service.play(episode_id, path)
         assert result.mode == "fallback"
         assert result.resumed_from == 500
-        assert recorder.calls == [["xdg-open", str(path)]]
+        if sys.platform.startswith("win"):
+            assert started == [str(path)]
+            assert recorder.calls == []
+        else:
+            assert recorder.calls == [["xdg-open", str(path)]]
 
     asyncio.run(main())
     reset_engine()
@@ -454,7 +500,11 @@ def test_missing_binary_and_none_fall_back(tmp_path):
     async def main_none():
         result = await service.play(episode_id, path)
         assert result.mode == "fallback"
-        assert recorder.calls == [["xdg-open", str(path)]]
+        if sys.platform.startswith("win"):
+            assert started == [str(path), str(path)]
+            assert recorder.calls == []
+        else:
+            assert recorder.calls == [["xdg-open", str(path)]]
         assert service.active() is None
 
     asyncio.run(main_none())
@@ -562,7 +612,8 @@ def _install_service(app, settings, recorder, **kwargs):
     return service
 
 
-def test_play_endpoint_fallback(tmp_path):
+def test_play_endpoint_fallback(tmp_path, monkeypatch):
+    started = _capture_startfile(monkeypatch)
     app, settings = _make_app(tmp_path, player="none")
     episode_id, derived = _seed_downloaded(tmp_path)
     recorder = SpawnRecorder()
@@ -576,7 +627,11 @@ def test_play_endpoint_fallback(tmp_path):
                 "episode_id": episode_id,
                 "resumed_from": 0,
             }
-            assert recorder.calls == [["xdg-open", str(derived)]]
+            if sys.platform.startswith("win"):
+                assert started == [str(derived)]
+                assert recorder.calls == []
+            else:
+                assert recorder.calls == [["xdg-open", str(derived)]]
             active = client.get("/api/playback/active")
             assert active.status_code == 200
             assert active.json() == {"session": None}
@@ -734,7 +789,8 @@ def test_vlc_playlist_argv_and_basename_advancement(tmp_path):
     assert _episode_row(ep2)["watched_at"] is None
 
 
-def test_playlist_fallback_opens_first_file_only(tmp_path):
+def test_playlist_fallback_opens_first_file_only(tmp_path, monkeypatch):
+    started = _capture_startfile(monkeypatch)
     settings = _init(tmp_path, player="none")
     ep1 = _seed_episode(progress=0, runtime=1000, number=1)
     ep2 = _seed_episode(progress=0, runtime=1000, number=2)
@@ -748,7 +804,11 @@ def test_playlist_fallback_opens_first_file_only(tmp_path):
         assert result.mode == "fallback"
         assert result.episode_ids == [ep1, ep2]
         assert result.player_episodes_started == 1
-        assert recorder.calls == [["xdg-open", str(p1)]]
+        if sys.platform.startswith("win"):
+            assert started == [str(p1)]
+            assert recorder.calls == []
+        else:
+            assert recorder.calls == [["xdg-open", str(p1)]]
         assert service.active() is None
         await service.shutdown()
 
@@ -874,7 +934,13 @@ def test_exit_final_fetch_for_next_episode_is_discarded(tmp_path):
 
     async def main():
         await service.play_playlist([(ep2, p2), (ep3, p3)])
-        await asyncio.sleep(0.05)
+        # Wait until the first poll is attributed before flipping the
+        # flag: after that the poll loop is in its wait state, so the
+        # flip + exit below (no await between) cannot be interleaved
+        # by a regular poll reading the post-exit fetcher value.
+        await _wait_until(
+            lambda: (service.active() or {}).get("position_seconds") == 2700
+        )
         state["exited"] = True
         recorder.procs[0].exit()
         await _wait_stopped(service)
@@ -909,7 +975,12 @@ def test_playlist_sustained_implausible_advancement_accepted(tmp_path):
 
     async def main():
         await service.play_playlist([(ep2, p2), (ep3, p3)])
-        await asyncio.sleep(0.05)
+        await _wait_until(
+            lambda: (
+                (service.active() or {}).get("episode_id") == ep3
+                and service.active()["position_seconds"] == 905
+            )
+        )
         active = service.active()
         assert active["episode_id"] == ep3
         assert active["playlist_index"] == 1
