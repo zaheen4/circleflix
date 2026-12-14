@@ -130,9 +130,9 @@ begin
     False, '');
   LibPage.Add(ExpandConstant('{userprofile}\Videos\CircleLibrary'));
   LibFreeLabel := TLabel.Create(LibPage);
-  LibFreeLabel.Parent := LibPage.FolderEdit.Parent;
-  LibFreeLabel.Left := LibPage.FolderEdit.Left;
-  LibFreeLabel.Top := LibPage.FolderEdit.Top + LibPage.FolderEdit.Height + 10;
+  LibFreeLabel.Parent := LibPage.Surface;
+  LibFreeLabel.Left := LibPage.Edits[0].Left;
+  LibFreeLabel.Top := LibPage.Edits[0].Top + LibPage.Edits[0].Height + 10;
   LibPage.OnActivate := @UpdateLibraryFreeSpace;
 end;
 
