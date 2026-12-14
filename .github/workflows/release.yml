@@ -88,9 +88,18 @@ jobs:
         shell: pwsh
         run: |
           $setup = Get-ChildItem dist\CircleFlix-Setup-*.exe | Select-Object -First 1
-          Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          $installLog = Join-Path $env:RUNNER_TEMP 'install.log'
+          $setupProc = Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$installLog" -Wait -PassThru
+          Write-Host "setup exit code: $($setupProc.ExitCode)"
+          if (Test-Path $installLog) {
+            Write-Host '--- Inno install log (tail) ---'
+            Get-Content $installLog -Tail 40
+          }
           $exe = "$env:LOCALAPPDATA\Programs\CircleFlix\CircleFlix.exe"
-          if (-not (Test-Path $exe)) { throw "installed exe missing: $exe" }
+          if (-not (Test-Path $exe)) {
+            Get-ChildItem -Path $env:LOCALAPPDATA -Recurse -Filter CircleFlix.exe -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "found CircleFlix.exe at: $($_.FullName)" }
+            throw "installed exe missing: $exe"
+          }
           $proc = Start-Process $exe -ArgumentList '--background' -PassThru
           $healthy = $false
           foreach ($i in 1..50) {
