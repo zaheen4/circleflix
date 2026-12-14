@@ -80,7 +80,7 @@ begin
     DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead.';
 end;
 
-procedure UpdateLibraryFreeSpace(Sender: TObject);
+procedure UpdateLibraryFreeSpace(Sender: TWizardPage);
 var
   DirPath: String;
   RootPath: String;
