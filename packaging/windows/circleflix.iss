@@ -272,8 +272,7 @@ begin
     wpWelcome,
     'Remove CircleFlix data',
     'Choose what to remove',
-    'By default, uninstalling keeps your library, settings, and database. '
-    'Check the box below only if you want them deleted permanently.',
+    'By default, uninstalling keeps your library, settings, and database. Check the box below only if you want them deleted permanently.',
     True, False);
   WipePage.Add('Delete my CircleFlix library, settings, and database (cannot be undone)');
 end;
