@@ -50,6 +50,7 @@ import uvicorn
 
 logger = logging.getLogger("circleflix_app")
 
+
 def _tray_icon_candidates() -> list[Path]:
     """Packaged icon locations, in preference order: bundle ``assets/``
     (PyInstaller datas), beside this file (legacy), repo assets (dev),
@@ -62,7 +63,9 @@ def _tray_icon_candidates() -> list[Path]:
     candidates.append(here.parent / "circleflix.ico")
     candidates.append(here.parents[1] / "assets" / "circleflix.png")
     candidates.append(here.parents[1] / "assets" / "circleflix.ico")
-    candidates.append(Path(sys.executable).resolve().parent / "assets" / "circleflix.png")
+    candidates.append(
+        Path(sys.executable).resolve().parent / "assets" / "circleflix.png"
+    )
     return candidates
 
 
