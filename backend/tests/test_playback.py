@@ -730,7 +730,7 @@ def test_mpv_playlist_argv_and_advancement_finalizes_previous(tmp_path):
         argv = recorder.calls[0]
         assert argv[0] == "/usr/bin/mpv"
         assert argv[-2:] == [str(p1), str(p2)]  # all files, in order
-        await asyncio.sleep(0.05)
+        await _wait_until(lambda: (service.active() or {}).get("episode_id") == ep2)
         active = service.active()
         assert active["episode_id"] == ep2
         assert active["playlist_episode_ids"] == [ep1, ep2]
@@ -898,7 +898,7 @@ def test_playlist_wrong_episode_poll_never_regresses_previous_episode(tmp_path):
 
     async def main():
         await service.play_playlist([(ep2, p2), (ep3, p3)])
-        await asyncio.sleep(0.05)
+        await _wait_until(lambda: _episode_row(ep2)["progress"] == 1700)
         assert _episode_row(ep2)["progress"] == 1700
         recorder.procs[0].exit()
         await _wait_stopped(service)
@@ -1022,7 +1022,7 @@ def test_playlist_single_implausible_poll_then_back_does_not_advance(tmp_path):
 
     async def main():
         await service.play_playlist([(ep2, p2), (ep3, p3)])
-        await asyncio.sleep(0.05)
+        await _wait_until(lambda: _episode_row(ep2)["progress"] == 1705)
         active = service.active()
         assert active["episode_id"] == ep2
         assert active["playlist_index"] == 0
@@ -1109,7 +1109,12 @@ def test_playlist_advancement_finalizes_finished_and_tracks_next(tmp_path):
 
     async def main():
         await service.play_playlist([(ep2, p2), (ep3, p3)])
-        await asyncio.sleep(0.05)
+        await _wait_until(
+            lambda: (
+                (service.active() or {}).get("episode_id") == ep3
+                and service.active()["position_seconds"] == 10
+            )
+        )
         active = service.active()
         assert active["episode_id"] == ep3
         assert active["playlist_index"] == 1
@@ -1143,7 +1148,7 @@ def test_same_episode_seek_back_persists_lower_position(tmp_path):
 
     async def main():
         await service.play_playlist([(ep2, p2), (ep3, p3)])
-        await asyncio.sleep(0.05)
+        await _wait_until(lambda: _episode_row(ep2)["progress"] == 600)
         assert _episode_row(ep2)["progress"] == 600
         recorder.procs[0].exit()
         await _wait_stopped(service)
@@ -1221,7 +1226,7 @@ def test_playlist_keyless_polls_stop_at_current_length(tmp_path):
 
     async def main():
         await service.play_playlist([(ep2, p2), (ep3, p3)])
-        await asyncio.sleep(0.05)
+        await _wait_until(lambda: _episode_row(ep2)["progress"] == 900)
         assert _episode_row(ep2)["progress"] == 900
         recorder.procs[0].exit()
         await _wait_stopped(service)
@@ -1274,7 +1279,7 @@ def test_mpv_playlist_advancement_by_playlist_index(tmp_path):
 
     async def main():
         await service.play_playlist([(ep2, p2), (ep3, p3)])
-        await asyncio.sleep(0.05)
+        await _wait_until(lambda: _episode_row(ep3)["progress"] == 100)
         active = service.active()
         assert active["episode_id"] == ep3
         assert active["playlist_index"] == 1

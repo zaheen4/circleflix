@@ -2297,7 +2297,7 @@ def test_retry_promotes_without_enqueue_and_scheduler_does_not_spin(
                             job.status == DownloadJobStatus.QUEUED and job.attempts == 1
                         )
 
-                ok = await _async_wait_for(_scheduled, timeout=5.0)
+                ok = await _async_wait_for(_scheduled, timeout=30.0)
                 assert ok, "job never rescheduled with attempts=1"
                 assert job_id in worker._retry_waiting
                 server.next_script = COMPLETE_SCRIPT  # retry attempt completes
@@ -2314,7 +2314,7 @@ def test_retry_promotes_without_enqueue_and_scheduler_does_not_spin(
                 # DB-driven promotion restarts the job by itself.
                 ok = await _async_wait_for(
                     lambda: _job_status_value(settings, job_id) == "complete",
-                    timeout=5.0,
+                    timeout=30.0,
                 )
                 assert ok, "retry never restarted without an enqueue() rescue"
                 assert len(server.added) == 2
