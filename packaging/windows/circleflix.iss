@@ -100,17 +100,13 @@ begin
 end;
 
 function DefaultLibraryDir(): String;
-var
-  DocPath: String;
 begin
-  { Inno has no user-profile constant; the profile folder is the
-    parent of the user's Documents (Shell Folders\Personal). }
-  if RegQueryStringValue(HKEY_CURRENT_USER,
-      'Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders',
-      'Personal', DocPath) then
-    Result := ExtractFileDir(DocPath) + '\Videos\CircleLibrary'
-  else
-    Result := ExpandConstant('{userappdata}\..\..\Videos\CircleLibrary');
+  { Inno has no user-profile constant, and the Shell Folders
+    registry value comes back unexpanded (%USERPROFILE%\...),
+    which the wizard page validation rejects. %APPDATA% sits at
+    <profile>\AppData\Roaming, so the profile is two levels up. }
+  Result := ExtractFileDir(ExtractFileDir(
+      ExpandConstant('{userappdata}'))) + '\Videos\CircleLibrary';
 end;
 
 procedure InitializeWizard;
