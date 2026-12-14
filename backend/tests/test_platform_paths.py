@@ -183,7 +183,7 @@ def test_settings_json_alias_key_wins_over_field_name(tmp_path, monkeypatch):
     (config_dir / "settings.json").write_text(
         json.dumps({"player_path": "  /opt/from-name  "}), encoding="utf-8"
     )
-    assert Settings().player_path == "/opt/from-name"
+    assert Path(Settings().player_path) == Path("/opt/from-name")
 
 
 def test_dotenv_config_dir_wins_over_project_fallback(tmp_path, monkeypatch):
@@ -511,13 +511,21 @@ def test_migration_waits_for_claim_release_then_proceeds(tmp_path, monkeypatch):
 
     def release_later():
         time.sleep(0.3)
-        # Retry: on Windows the waiter's stat/read handles can transiently
-        # block directory removal; a single rmtree race must not strand
-        # the waiter until its full claim timeout.
-        deadline = time.monotonic() + 5
+        # Retry well past the waiter's 10s claim wait: on Windows the
+        # waiter's repeated stat/read handles can transiently block
+        # directory removal, and a single rmtree race must not strand
+        # the waiter until expiry. Unlink the owner file first, then
+        # rmdir, retrying either until the claim dir is gone.
+        deadline = time.monotonic() + 15
         while claim.exists() and time.monotonic() < deadline:
-            shutil.rmtree(claim, ignore_errors=True)
-            time.sleep(0.05)
+            try:
+                (claim / "owner").unlink(missing_ok=True)
+            except OSError:
+                pass
+            try:
+                claim.rmdir()
+            except OSError:
+                time.sleep(0.05)
 
     releaser = threading.Thread(target=release_later)
     releaser.start()
@@ -579,6 +587,32 @@ def test_stale_claim_with_live_pid_is_not_broken(tmp_path, monkeypatch):
     assert not settings.db_path.exists()
     assert claim.is_dir()
     assert "token=live-holder" in owner.read_text(encoding="utf-8")
+
+
+def test_claim_expiry_with_unremovable_claim_raises_bounded(tmp_path, monkeypatch):
+    # Regression: expiry/stale break attempts must be terminal. With
+    # rmtree persistently failing (Windows handle contention), the
+    # acquire loop previously cycled forever past the deadline.
+    import subprocess
+
+    _legacy_layout(tmp_path, monkeypatch)
+    settings = Settings()
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait(timeout=10)
+    assert not _pid_alive(child.pid)
+    claim, _owner = _write_claim(settings.state_dir, pid=child.pid, token="dead-holder")
+    real_rmtree = shutil.rmtree
+    monkeypatch.setattr("app.config.shutil.rmtree", lambda *a, **k: None)
+
+    started = time.monotonic()
+    try:
+        with pytest.raises(RuntimeError, match="migrating state"):
+            migrate_legacy_state(settings, claim_wait_seconds=0.3)
+    finally:
+        real_rmtree(claim, ignore_errors=True)
+
+    assert time.monotonic() - started < 5
+    assert not settings.db_path.exists()
 
 
 def test_stale_claim_with_dead_pid_is_broken(tmp_path, monkeypatch):
