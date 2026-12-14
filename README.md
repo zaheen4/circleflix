@@ -13,14 +13,14 @@
   <img alt="Platforms: Windows | Linux" src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-blue" />
 </p>
 
-Add a title by searching CircleFTP posts in-app or pasting a CircleFTP
-URL (direct folder links, or a `new.circleftp.net/content/<id>` page).
+Add a title in-app: search CircleFTP posts or paste a CircleFTP URL
+(a direct folder link, or a `new.circleftp.net/content/<id>` page).
 CircleFlix resolves the folder into seasons/episodes, enriches it with
-TVmaze metadata (TMDB optional), downloads files with aria2 into a
+TVmaze metadata (TMDB optional), downloads with aria2 into a
 Jellyfin-compatible library layout, and tracks watched state and
-Continue Watching. There are no accounts and no remote service: the
-backend, database, and library all live locally on your own machine —
-built for a battery-powered laptop, so idle cost matters.
+Continue Watching. No accounts, no remote service: backend, database,
+and library stay local — built for a battery-powered laptop, so idle
+cost matters.
 
 ![CircleFlix home screen](packaging/assets/readme/home.png)
 
@@ -33,15 +33,13 @@ in v1).
   [latest release](https://github.com/zaheen4/circleflix/releases/latest)
   (`CircleFlix-Portable-<version>-windows.zip` is the no-installer
   alternative) and run it — details in
-  [INSTALL.md/Windows](INSTALL.md#windows). Releases are currently
-  unsigned, so SmartScreen may warn on first run; see
-  [INSTALL.md](INSTALL.md#windows).
+  [INSTALL.md/Windows](INSTALL.md#windows). Releases are unsigned, so
+  SmartScreen may warn on first run.
 - **Linux:** from a checkout, run `bash packaging/linux/install.sh`
   (installs a systemd user service) — details in
   [INSTALL.md/Linux](INSTALL.md#linux).
 
-Everything below the installers describes the developer checkout
-workflow (`uv`, `run.sh`, services).
+Below: the developer checkout workflow (`uv`, `run.sh`, services).
 
 **Contents**
 
@@ -101,24 +99,23 @@ Title page: hero artwork and actions over episode rows with download and watched
 
 ## Code signing policy
 
-Releases are currently unsigned. CircleFlix has not been admitted to
-the [SignPath Foundation](https://signpath.org) free code-signing
-program — its application was declined for insufficient public
-visibility, and reapplication is possible later — so Windows
-SmartScreen may warn on first run (see the SmartScreen instructions
-in [INSTALL.md](INSTALL.md#smartscreen)).
+Releases are currently unsigned: CircleFlix was declined for the
+[SignPath Foundation](https://signpath.org) free code-signing program
+(insufficient public visibility; reapplication is possible later), so
+SmartScreen may warn on first run (see
+[INSTALL.md](INSTALL.md#smartscreen)).
 
 Until signing is adopted:
 
 - Verify downloads against the published SHA-256 checksums
-  (`SHA256SUMS.txt` in each release), which are covered by GitHub
-  build-provenance attestations.
+  (`SHA256SUMS.txt` per release), covered by GitHub build-provenance
+  attestations.
 - Bundled third-party components (aria2, mpv) are included unsigned
   under their own licenses (see the license kit in each release);
   only CircleFlix's own executables would be signed.
 
 If CircleFlix is admitted, signing will be provided via
-[SignPath.io](https://about.signpath.io) with certificate by SignPath
+[SignPath.io](https://about.signpath.io), with certificates by SignPath
 Foundation, under these roles:
 
 - Committers and reviewers: [zaheen4](https://github.com/zaheen4)
@@ -127,13 +124,12 @@ Foundation, under these roles:
 
 ## Privacy
 
-CircleFlix is local-first: no accounts, no telemetry, and your
-library and database stay on your machine. Network activity is
-limited to requests you initiate: CircleFTP fetches (search,
-browse, downloads, artwork), metadata lookups to TVmaze and —
-only if you configure a TMDB token — TMDB, and a weekly check of
-GitHub Releases for newer versions (disable it in
-Settings → Updates; it sends no library data). Third-party
+CircleFlix is local-first: no accounts, no telemetry; your library
+and database stay on the machine. Network activity is limited to
+requests you initiate — CircleFTP fetches (search, browse, downloads,
+artwork), metadata lookups to TVmaze and (only with a configured TMDB
+token) TMDB, and a weekly GitHub Releases check for new versions
+(disable in Settings → Updates; it sends no library data). Third-party
 services apply their own privacy policies:
 [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),
 [TVmaze](https://www.tvmaze.com/privacy),
@@ -148,21 +144,21 @@ services apply their own privacy policies:
   serves the built frontend and does not build it for you.
 - **aria2c** — the download engine:
   `sudo pacman -S aria2` (Arch-based distributions; `apt install aria2` on Debian).
-  The app **boots and browses fine without it**, but downloads are
-  unavailable: `POST /api/downloads` returns `503` with "aria2c is not
-  installed …" guidance until aria2 is installed. Set
-  `CIRCLEFLIX_ARIA2C_PATH` if aria2c lives off `PATH`.
+  The app **boots and browses fine without it**; downloads are
+  unavailable (`POST /api/downloads` returns `503` with "aria2c is not
+  installed …" guidance) until aria2 is installed. Set
+  `CIRCLEFLIX_ARIA2C_PATH` if aria2c is not on `PATH`.
 
 Optional metadata key:
 
 - **TVmaze needs no key** (it is the primary source and works out of
   the box).
-- **TMDB is an optional supplement.** To enable it, paste a TMDB
+- **TMDB is an optional supplement.** Enable it by pasting a TMDB
   **Read Access Token** (the long Bearer JWT from TMDB account
   settings, starting `eyJ…`) into `.env` as `TMDB_API_KEY=…`. A v3 API
-  key (the short 32-character hex key) will **not** work — TMDB search
-  here uses Bearer auth. With no key set, TMDB simply contributes no
-  candidates and nothing breaks.
+  key (the short 32-character hex key) will **not** work: search here
+  uses Bearer auth. With no key, TMDB contributes no candidates and
+  nothing breaks.
 
 ## Run
 
@@ -176,9 +172,9 @@ cd frontend && npm install && npm run build && cd ..
 
 With the Linux installer, the server runs as a systemd **user**
 service (`~/.config/systemd/user/circleflix.service`). The installer
-does not enable linger itself — it checks the state and prints a
-reminder; run `sudo loginctl enable-linger $USER` once so the service
-starts at boot before login:
+does not enable linger; it checks the state and prints a reminder.
+Run `sudo loginctl enable-linger $USER` once so the service starts at
+boot, before login:
 
 ```sh
 systemctl --user status circleflix      # state + recent log lines
@@ -187,25 +183,25 @@ systemctl --user stop circleflix        # stop (then ./run.sh works again)
 journalctl --user -u circleflix -f      # live logs
 ```
 
-While the service is running, a manual `./run.sh` fails fast on the
-busy port by design — stop the service first if you want the manual
-process. Idle cost under the service measures the same ~0.1–0.2% CPU
-as the manual launch.
+While the service runs, a manual `./run.sh` fails fast on the busy
+port — stop the service first for a manual run. Idle CPU under the
+service is the same ~0.1–0.2% as a manual launch.
 
 `./run.sh` binds per Settings (shell env + project `.env`), default
 `127.0.0.1:18765`, port **18765**. Copy `.env.example` to `.env` to
 override port/library/limits/TMDB key; all settings use `CIRCLEFLIX_*`
 env vars (see `.env.example`).
 
-- **LAN mode:** `./run.sh --lan` binds `0.0.0.0` so other devices on
-  your network can open it — with a startup warning, because there is
-  **no auth in v1: anyone on the network can use the app**. Don't
-  port-forward it. (Local file-open playback is disabled
-  in LAN mode.) In LAN mode use the literal IP (`http://192.168.x.x:18765`) — `hostname.local` is not supported by design (DNS-rebinding protection: mutating requests from non-loopback Origins/Hosts are rejected with `403`).
+- **LAN mode:** `./run.sh --lan` binds `0.0.0.0` for other devices on
+  your network, with a startup warning: **no auth in v1 — anyone on
+  the network can use the app**. Don't port-forward it. (Local
+  file-open playback is off in LAN mode.) Use the literal IP
+  (`http://192.168.x.x:18765`): `hostname.local` is unsupported by
+  design (DNS-rebinding protection rejects mutating requests from
+  non-loopback Origins/Hosts with `403`).
 - **Port busy:** if 18765 is taken, uvicorn exits immediately with a
-  clear bind error. That fail-fast behavior is intentional — set a
-  free `CIRCLEFLIX_PORT` in `.env` (find the squatter with
-  `ss -ltnp 'sport = :18765'`).
+  clear bind error (fail-fast by design). Set a free `CIRCLEFLIX_PORT`
+  in `.env`; find the squatter with `ss -ltnp 'sport = :18765'`.
 
 ## Library layout
 
@@ -223,34 +219,33 @@ pick the files up as-is. Illegal filename characters are sanitized to
 
 ### Storage warning
 
-1080p TV is big. For scale, one season of 1080p TV is roughly
-**40–54 GiB** and a full 44-episode series can reach about **172 GiB**
-(listing sizes are estimates from the FTP pages) — check
-free space before queueing a season. The storage guardrail exists for
-exactly this: enqueueing more known-bytes than the library filesystem
-has free is rejected with `409` showing both numbers
-(the API detail carries raw byte counts; the UI displays them
-humanized, e.g. "needs 167 GiB, free 82 GiB"), and the worker
-re-checks before every single start. Episodes with unknown sizes skip
-their own bytes in the guardrail (their download still records the
-real total once aria2 reports it).
+1080p TV is big: one season is roughly **40–54 GiB**; a full
+44-episode series can reach about **172 GiB** (listing sizes are
+estimates from the FTP pages). Check free space before queueing a
+season. The guardrail rejects enqueueing more known bytes than the
+library filesystem has free, with `409` showing both numbers (the API
+detail carries raw byte counts; the UI shows them humanized, e.g.
+"needs 167 GiB, free 82 GiB"), and the worker re-checks before every
+start. Episodes with unknown sizes skip their own bytes in the
+guardrail; their downloads still record the real total once aria2
+reports it.
 
 ## Downloads and the speed limiter
 
 Enqueue episodes from a title page (or `POST /api/downloads` with
-episode ids). Progress streams live to the Downloads page over SSE —
-snapshots are sent only when a job actually changes (bytes/speed/
-status/error), never on every poll; a subscriber that falls too far
-behind is dropped and its EventSource reconnects with a fresh snapshot.
-Queued jobs left by a server restart are re-enqueued automatically on
-startup (active jobs are demoted to queued and restarted). Pause /
-resume / cancel / retry are per-job:
+episode ids). Progress streams live to the Downloads page over SSE:
+snapshots go out only when a job changes (bytes/speed/status/error),
+never on every poll. A subscriber that falls too far behind is dropped
+and reconnects (via EventSource) with a fresh snapshot. On startup,
+queued jobs from before a restart are re-enqueued automatically
+(active jobs are demoted to queued and restarted). Pause/resume/
+cancel/retry are per-job:
 
-- **Cancel** lands the job in `error` ("cancelled by user" — there is
-  no separate cancelled status) and makes the episode available and
-  retryable again. The partial file and aria2 control file stay on disk, so
-  a **retry resumes** where it left off; delete the partials manually
-  if you want the space back.
+- **Cancel** puts the job in `error` ("cancelled by user" — no
+  separate cancelled status) and makes the episode available and
+  retryable again. The partial file and aria2 control file stay on
+  disk, so a **retry resumes** where it left off; delete the partials
+  manually to reclaim space.
 - **Retry** resets the same job row and resumes via aria2's control
   file rather than starting over.
 
@@ -266,17 +261,16 @@ env `CIRCLEFLIX_MAX_DOWNLOAD_KBPS` etc. only seed the defaults):
 ## Browsing CircleFTP folders
 
 The **Browse** page (`/browse`) lists the grouped CircleFTP index roots
-(`GET /api/sources/roots` — the live index-links tree, falling back to an
-embedded grouped copy when offline). Opening a root or subfolder lists it
-via `GET /api/sources/list?url=…` (folders first, files after; the URL
-lives in the page's `?url=` query parameter so back/refresh works). For
-safety the list endpoint only fetches `http`/`https` URLs on
-`circleftp.net` or a subdomain of it — anything else is rejected with
-`400`, and upstream fetch failures surface as `502` with the reason.
-Folder rows show the immediate child count when the server provides
-one, and drill rows indent by folder depth. From any folder, **Add
-this folder** jumps to the Add page prefilled with that folder's URL
-and auto-resolves it.
+(`GET /api/sources/roots`: the live index-links tree, falling back to
+an embedded grouped copy offline). Opening a root or subfolder lists
+it via `GET /api/sources/list?url=…` (folders first, files after; the
+URL is in the page's `?url=` parameter, so Back/refresh works). The
+endpoint fetches only `http`/`https` URLs on `circleftp.net` or a
+subdomain — anything else gets `400`, and upstream fetch failures
+surface as `502` with the reason. Folder rows show the immediate
+child count when the server provides one; drill rows indent by folder
+depth. From any folder, **Add this folder** jumps to the Add page,
+prefilled with that folder's URL, and auto-resolves it.
 
 ## CircleFTP bridge
 
@@ -288,7 +282,7 @@ results with poster thumbnails (served same-origin via
 `/api/sources/thumb`, so the politeness controls below apply), year, quality, type
 (Series/Movie/Other) and categories. Picking a result feeds
 `new.circleftp.net/content/<id>` into the normal resolve → preview →
-quality → Add flow, so no copy-pasting URLs from a browser is needed.
+quality → Add flow — no browser copy-paste needed.
 
 Posts-API limits to know:
 
@@ -309,8 +303,9 @@ Politeness (CircleFlix is a guest on someone else's server):
   `User-Agent: CircleFlix/0.2 (personal local media organizer - sequential listing fetches)`
   and remains **sequential** — no parallel scraping, ever.
 - All fetches (search, detail, enrichment, posters, listings) go through
-  the guarded-redirect helper: the circleftp allowlist is re-validated on
-  every redirect hop, and `429`/`5xx` responses retry **once** after 2s.
+  the guarded-redirect helper, which re-validates the circleftp
+  allowlist on every redirect hop; `429`/`5xx` responses retry
+  **once** after 2s.
 - In-memory TTL caches: search results **5 minutes** (successful
   responses only, including empty lists; errors are not cached) and the
   index-links tree **1 hour** (successful live payloads only; the
@@ -331,8 +326,7 @@ Poster fallback & duplicate awareness:
 
 ## Queue control & automation
 
-The download queue runs itself within the limits you set — your job is
-steering, not babysitting:
+The queue runs itself within your limits; you steer it:
 
 - **Pause all / Resume all** (Downloads header) stop and restart the
   whole queue. The paused state persists across restarts; per-job
@@ -361,15 +355,15 @@ steering, not babysitting:
 when enabled in MPC's preferences — auto-detected, override with
 `CIRCLEFLIX_PLAYER=auto|vlc|mpv|mpc|none`) from your saved position. While it
 plays, the backend polls position every few seconds and persists
-`progress_seconds` (and the file's real runtime), so Continue
-Watching shows a true progress bar. At ≥92% the episode marks itself
+`progress_seconds` and the file's real runtime, so Continue Watching
+shows true progress. At ≥92% the episode marks itself
 watched; stopping early keeps the resume point. **Play season** /
 **Play from here** hand the player the remaining downloaded episodes
 as a playlist with the same per-episode tracking as it advances.
-Any other player falls back to a plain launch plus the manual
-resume-position marker in the episode row's overflow menu.
-Home also shows a *Recently watched* row when your data supports it —
-the section simply omits when there's nothing real to show.
+Any other player falls back to a plain launch, plus the manual
+resume-position marker in the episode row's overflow menu. Home shows
+a *Recently watched* row only when your data supports it; otherwise
+the section is omitted.
 
 ## Importing files you already have
 
@@ -383,33 +377,31 @@ files and moves them into the library:
   episodes (same season/episode number plus title-token overlap with the
   filename/parent path).
 - `POST /api/import/commit` takes exactly one target per file — an
-  existing `episode_id`, or a `new_movie` `{name, year}` — and moves the
-  file into the Jellyfin layout (`TV/…/Season NN/…` via the download
-  worker's path helper, or `Movies/<Name> (<year>)/…` for new movies),
-  recording a complete download job and marking the episode downloaded.
-  Destination-exists and other per-file problems come back as per-item
-  errors without stopping the rest of the batch.
+  existing `episode_id` or a `new_movie` `{name, year}` — and moves
+  the file into the Jellyfin layout (`TV/…/Season NN/…` via the
+  download worker's path helper, or `Movies/<Name> (<year>)/…` for new
+  movies), recording a complete download job and marking the episode
+  downloaded. Destination-exists and other per-file problems return
+  as per-item errors; the rest of the batch continues.
 
 ## Removing a title
 
-Each title page's hero **More** menu contains **Remove from library**.
-It opens a confirmation dialog: removing a title
-deletes its Title/Season/Episode/DownloadJob/Source rows and unlinks
-its poster and backdrop artwork, but keeps downloaded files by default.
-Tick *Also delete downloaded files* in the confirmation dialog to also
-unlink completed-download files — only files inside the library folder
-are removed; anything resolving outside it is left alone. Active
-downloads for the title are cancelled first, best-effort.
+Open **Remove from library** in a title page's hero **More** menu and
+confirm: removal deletes its Title/Season/Episode/DownloadJob/Source
+rows and unlinks its poster and backdrop artwork, but keeps
+downloaded files by default. Tick *Also delete downloaded files* to
+also unlink completed-download files — only files inside the library
+folder are removed; anything resolving outside it is left alone.
+Active downloads for the title are cancelled first, best-effort.
 
 ## Storage stats
 
 `GET /api/library/stats` reports library bytes (actual sizes of
-complete-download files present inside the library), free/total disk
-space, and title/downloaded/watched counts, plus watched-downloaded
-and unwatched-downloaded file pools (count and bytes each). The Home
-page shows a slim stats line with a usage bar above the library grid,
-and the Downloads page Library Storage card breaks its library bytes
-down by those pools.
+complete-download files inside the library), free/total disk space,
+and title/downloaded/watched counts, plus watched-downloaded and
+unwatched-downloaded file pools (count and bytes each). Home shows a
+slim stats line with a usage bar above the library grid; the Downloads
+page Library Storage card breaks library bytes down by those pools.
 
 ## Home, search and title pages
 
@@ -419,10 +411,10 @@ down by those pools.
   is clickable). The progress bar is **per-episode**:
   `progress_seconds / runtime_seconds` of the next unwatched episode
   (for a movie, that episode is the film itself). Runtime comes from
-  TVmaze metadata — frequently the show average rather than the exact
-  file runtime, so the fraction is approximate; titles added before
-  runtime capture show the fallback "Resume at m:ss" text until
-  re-matched on their title page.
+  TVmaze metadata — often the show average, not the exact file
+  runtime — so the fraction is approximate. Titles added before
+  runtime capture show the fallback "Resume at m:ss" until re-matched
+  on their title page.
 - **Global search:** the nav search box (or press `/`) searches your
   library and CircleFTP in one grouped panel. Library hits navigate to
   the title; CircleFTP hits open the Add-page preview modal for that
@@ -436,11 +428,11 @@ down by those pools.
   only) picks the first unwatched episode (downloaded preferred) with
   Open/Download/View actions. **More Like This** appears only when at
   least two other library titles share a genre.
-- **Honest heroes:** title/billboard heroes use a real backdrop image
-  only when one exists (TMDB-sourced `backdrop_relpath`); otherwise
-  the hero is a clean solid surface with the poster as the artwork
-  anchor — never a stretched poster. Adding a TMDB token (see
-  Prerequisites) unlocks real backdrops; nothing else changes.
+- **Honest heroes:** title/billboard heroes use a real backdrop only
+  when one exists (TMDB-sourced `backdrop_relpath`); otherwise the
+  hero is a clean solid surface with the poster as artwork anchor —
+  never a stretched poster. Adding a TMDB token (see Prerequisites)
+  unlocks real backdrops; nothing else changes.
 - **Typography:** Inter Variable is self-hosted/bundled (no webfont
   requests leave the machine); the billboard title uses a display
   size, section headings one consistent step.
@@ -457,8 +449,8 @@ down by those pools.
   button calls `POST /api/titles/{id}/poster-fallback`, which finds an
   exact name+year+type posts-API match and downloads its `/uploads`
   image locally (`data/posters/circleftp-<postid>.jpg`). Movies also
-  auto-try this once at add time. No match/failure leaves the poster
-  empty (200 with nulls) — it never errors the page.
+  auto-try once at add time. No match/failure leaves the poster empty
+  (200 with nulls); the page never errors.
 - **Lazy auto-enrichment:** opening a matched TV title whose metadata
   is incomplete (no genres/runtime/stills) triggers one background
   enrichment (`POST /api/titles/{id}/enrich` → 202), deduped and
@@ -507,9 +499,9 @@ when finished jobs exist) deletes finished job *rows* only —
 downloaded files are never touched; use it to tidy test-download
 history. On wide screens the page is two columns — the queue on the
 left and a sticky rail on the right holding the **Library Storage**
-card, the limits panel, and a link to Settings; below that width
-everything stacks storage-first, then the queue, limits, and the
-settings link. The storage card shows library/free space with a
+card, the limits panel, and a link to Settings; below that width,
+everything stacks storage-first, then queue, limits, and settings
+link. The storage card shows library/free space with a
 segmented usage bar (watched files in accent, unwatched downloaded
 files in success green) and per-scope rows with **Delete** actions
 that remove the loose files while keeping library entries and watch
@@ -521,40 +513,40 @@ thin bottom progress strip while downloading, and the Continue
 Watching billboard switches to download progress while its episode
 downloads — all from one shared SSE feed, no polling.
 
-Downloaded episodes launch with **Play** (filled triangle) buttons on
+Downloaded episodes launch with **Play** (filled triangle) on
 episode rows, the Continue Watching billboard/banners, and Up Next —
 the old folder-style "Open" affordance is gone.
 
 ## Settings page
 
-The **Settings** page (`/settings`) groups the app's configuration in
-one place: **Playback** (detected player and tracked state, player
-mode and path override with a test action), **Library** (current path,
-folder picker, change with restart-required notice; changes are
-blocked while downloads are active), **Metadata** (TMDB API key —
-write-only, the page only ever shows whether one is configured),
-**Updates** (weekly update-check toggle and manual check), a read-only
-**Downloads** limits summary linking to the Downloads page, and
-**About** (version, platform, config/state/log paths). Saved player,
-library, and TMDB changes take effect on the next restart; the update
-toggle applies immediately.
+The **Settings** page (`/settings`) groups app configuration in one
+place: **Playback** (detected player and tracked state; player mode
+and path override, with a test action), **Library** (current path,
+folder picker, change with restart-required notice; blocked while
+downloads are active), **Metadata** (TMDB API key — write-only; the
+page shows only whether one is configured), **Updates** (weekly
+update-check toggle and manual check), a read-only **Downloads**
+limits summary linking to the Downloads page, and **About** (version,
+platform, config/state/log paths). Saved player, library, and TMDB
+changes take effect at the next restart; the update toggle applies
+immediately.
 
 ## Battery behavior
 
 - **Idle is near-zero** (measured numbers below): the download worker
-  blocks on an internal event when idle — it never sleep-polls — and
-  SSE only sends on actual job changes (no heartbeats).
-- **aria2 runs only while downloading.** It is spawned lazily on the
-  first job and stopped as soon as the queue drains — and also stopped
-  while jobs are battery-parked with nothing active (see below), so it
-  is not kept alive indefinitely by deferred jobs.
+  blocks on an internal event when idle (never sleep-polls), and SSE
+  sends only on actual job changes (no heartbeats).
+- **aria2 runs only while downloading.** Spawned lazily on the first
+  job, stopped as soon as the queue drains, and also stopped while
+  jobs are battery-parked with nothing active (see below) — never
+  kept alive indefinitely by deferred jobs.
 - **Low-battery pause:** with `CIRCLEFLIX_PAUSE_ON_LOW_BATTERY` on
   (default), while on battery below 30% new downloads are **not
-  started**. Parked jobs stay queued, aria2 stops if nothing else is
-  active, and parked jobs are re-checked only at the next job event
-  (enqueue/resume) after power returns — never by polling. Downloads
-  already active are not force-paused by this guard — pause them
-  manually if needed.
+  started**. Parked jobs stay queued; aria2 stops if nothing else is
+  active. Re-check parked jobs only at the next job event
+  (enqueue/resume) after power returns — never by polling. This guard
+  does not force-pause active downloads; pause them manually if
+  needed.
 
 ### Idle power (measured 2026-12-11)
 
@@ -576,14 +568,14 @@ thread + connection setup) raises steady-state RSS to 82,284 KiB
 82–83 MiB — so in-use idle is ~1–3 MiB above the fresh-start number.
 Before `httpx`/`bs4` imports were deferred to first real use, the
 same post-request RSS was 86,976 KiB (84.9 MiB). CPU
-stays ~0.1–0.2 % of one core in all of these states: the residual
-ticks are event-loop/socket housekeeping at the kernel's 10 ms
-accounting granularity, not polling loops.
+stays ~0.1–0.2 % of one core in all states: residual ticks are
+event-loop/socket housekeeping at the kernel's 10 ms accounting
+granularity, not polling.
 
 ## Backup
 
-Stop the server first — so the SQLite WAL files are checkpointed into
-the main database file — then copy the files for your install type
+Stop the server first — checkpointing the SQLite WAL files into the
+main database file — then copy the files for your install type
 (see the path tables in [INSTALL.md](INSTALL.md#windows) and
 [INSTALL.md/Linux](INSTALL.md#where-files-live-linux)):
 
@@ -611,12 +603,11 @@ checkout: `./run.sh`).
   becomes retryable. Re-resolve another mirror or paste a direct
   folder URL from a living `ftp*` host in Add — direct folder URLs are
   the most robust input.
-- **`content/<id>` links:** these resolve through the site's posts
-  API and work; file sizes are enriched best-effort from the parent
-  folder listings (so the storage guardrail can still miss episodes
-  whose folder listing failed), and a post **may miss the latest
-  season** (some posts only list earlier seasons). Prefer a direct
-  folder URL when you can get one — see *CircleFTP bridge* above.
+- **`content/<id>` links:** these resolve via the posts API; file
+  sizes enrich best-effort from parent folder listings (the storage
+  guardrail can still miss episodes whose listing failed), and a post
+  **may miss the latest season** (some posts list only earlier
+  seasons). Prefer a direct folder URL — see *CircleFTP bridge* above.
 - **Port busy:** intentional fail-fast with a clear bind error — see
   *Run* above.
 - **`503` on download:** aria2c is not installed/found — your
@@ -656,8 +647,8 @@ on the Downloads page: episode rows show bar/%/speed with Pause,
 queued and error/Retry states inline; poster cards carry a thin
 bottom progress strip while downloading; the Continue Watching
 billboard switches to download progress while its episode downloads.
-All of it reads one app-wide SSE feed (`LiveJobsProvider`) — the
-Downloads page remains the management surface (limits, history).
+All of it reads one app-wide SSE feed (`LiveJobsProvider`); the
+Downloads page remains the management surface for limits and history.
 
 ## Development
 
@@ -671,9 +662,9 @@ cd frontend && npm install && npm run dev       # Vite dev server (proxies /api 
 cd frontend && npm run build                    # production build into frontend/dist
 ```
 
-Tests are offline: aria2 JSON-RPC/process spawn, HTTP transports, and
-metadata clients are faked or injected. The one real-network check is
-manual (see the git history), never part of the suite.
+Tests are offline: fake or inject aria2 JSON-RPC/process spawn, HTTP
+transports, and metadata clients. The one real-network check is
+manual (see git history), never part of the suite.
 
 Project process and history live in [CONTRIBUTING.md](CONTRIBUTING.md),
 [CHANGELOG.md](CHANGELOG.md), and [AGENTS.md](AGENTS.md).

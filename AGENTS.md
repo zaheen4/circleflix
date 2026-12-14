@@ -29,14 +29,12 @@ CONTRIBUTING.md wins.
   `uv run ruff format --check backend/` →
   `uv run pytest -q` → `npm run build` (in `frontend/`).
   After editing Python, run `uv run ruff format <files>` first
-  or the format gate fails. Ruff hooks are also configured in
-  `.pre-commit-config.yaml`.
+  or the format gate fails (Ruff hooks: `.pre-commit-config.yaml`).
 - Focused test: `uv run pytest -q backend/tests/<file>::<test>`.
   The suite is fully offline (transports faked); the idle smoke
   test additionally requires `RUN_IDLE_TEST=1`.
-- Pyright has a pre-existing baseline and is non-blocking in
-  CI: do not add new errors; do not mass-fix the baseline in
-  feature commits.
+- Pyright has a pre-existing, non-blocking CI baseline: add no new
+  errors, and do not mass-fix the baseline in feature commits.
 - Docs-only pushes skip CI (`paths-ignore: **.md` in
   `.github/workflows/ci.yml`) — missing checks on a docs commit
   are expected.

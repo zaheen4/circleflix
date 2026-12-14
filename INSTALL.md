@@ -1,8 +1,8 @@
 # Installing CircleFlix
 
-CircleFlix is a local app: the server, database, and media library all
-live on your machine. There is no account system. See
-[Security](#security) before enabling any network access.
+CircleFlix is local: server, database, and media library live on
+your machine, with no account system. See [Security](#security)
+before enabling any network access.
 
 **Contents**
 
@@ -21,7 +21,7 @@ live on your machine. There is no account system. See
 | Operating system | Windows 10/11, or Linux on a systemd-based distribution |
 | Download engine (aria2) | Bundled in the Windows installer and portable zip. On Linux, install your distribution's `aria2` package (`sudo apt install aria2`, `sudo pacman -S aria2`, or `sudo dnf install aria2`). Without it the app opens but downloads return `503`. |
 | Video player (optional) | Any default player works for untracked playback. VLC, mpv, and MPC-HC/MPC-BE are tracked (resume position + watched state). The Windows installer can bundle mpv. |
-| TMDB API key (optional) | Bring your own TMDB Read Access Token if you want TMDB metadata; enter it in the in-app Settings panel. TVmaze works with no key. |
+| TMDB API key (optional) | For TMDB metadata, enter your own TMDB Read Access Token in the in-app Settings panel. TVmaze needs no key. |
 | Disk space | Large. One season of 1080p TV is roughly 40–54 GiB. The storage guardrail rejects a download that needs more known bytes than the library drive has free (`409`, showing needed vs. free), and re-checks before every download starts. |
 
 macOS is unsupported in v1.
@@ -30,8 +30,8 @@ macOS is unsupported in v1.
 
 | | Setup.exe | Portable zip | Linux script |
 | --- | --- | --- | --- |
-| Best for | Everyday Windows use: per-user install with shortcuts and a tray icon. | Trying CircleFlix without installing, or keeping everything in one folder. | Linux desktops: runs as a systemd user service from boot. |
-| Defaults | Library `%USERPROFILE%\Videos\CircleLibrary` (chosen in the wizard); start-at-sign-in and desktop shortcut checked; aria2 bundled, mpv an optional component. | Config and state beside the exe under `data\`; nothing registered with Windows; no autostart or shortcuts. | systemd user service with linger (starts at boot); desktop entry; library default `~/Videos/CircleLibrary`. |
+| Best for | Everyday Windows use: per-user install with shortcuts and a tray icon. | Trying CircleFlix without installing, or keeping everything in one folder. | Linux desktops: runs as a systemd user service. |
+| Defaults | Library `%USERPROFILE%\Videos\CircleLibrary` (chosen in the wizard); start-at-sign-in and desktop shortcut checked; aria2 bundled, mpv an optional component. | Config and state beside the exe under `data\`; nothing registered with Windows; no autostart or shortcuts. | systemd user service (linger reminder at install; see below); desktop entry; library default `~/Videos/CircleLibrary`. |
 | Needs | Windows 10/11; per-user install, no administrator rights needed. | Windows 10/11; unzip anywhere and run `CircleFlix.exe`. | systemd-based Linux; your distribution's `aria2` package. |
 
 ## Windows
@@ -54,9 +54,8 @@ The wizard pages, in order:
    (default `CircleFlix`).
 6. **Select Components** — one optional component:
    *Bundled mpv player (~35 MB download): tracked playback with resume
-   via the mpv IPC pipe. Leave unchecked to use your own installed
-   VLC/mpv/MPC instead.* It is unchecked by default; check it only if
-   you have no suitable player installed.
+   via the mpv IPC pipe.* Unchecked by default; check it only if you
+   have no suitable VLC/mpv/MPC installed.
 7. **Select Additional Tasks** — under *Additional shortcuts:*, both
    *Start CircleFlix at sign-in (background tray)* and *Create a
    desktop shortcut* are checked by default; uncheck either to skip it.
@@ -79,13 +78,13 @@ warning:
 1. Click **More info**.
 2. Click **Run anyway**.
 
-You will see it once per new version. Some PCs with Smart App Control
+You see it once per new version. Some PCs with Smart App Control
 (SAC) enabled block unsigned apps outright, with no "Run anyway"
-override. The portable zip below contains the same unsigned binary
-and is likewise blocked under SAC — it is not a bypass. On an SAC
-machine the options are to wait for a signed release or to use the
-Linux install on a Linux machine; the portable zip remains useful on
-non-SAC machines that want no installer.
+override — including the portable zip below, which carries the same
+unsigned binary and is not a bypass. On an SAC machine, wait for a
+signed release or use the Linux install on a Linux machine. On
+non-SAC machines, the portable zip remains useful if you want no
+installer.
 
 ### Portable zip
 
@@ -95,17 +94,16 @@ installer step:
 1. Unzip it anywhere.
 2. Run `CircleFlix.exe` beside `portable.txt`.
 3. The `portable.txt` marker keeps config and data **beside the exe**
-   in a `data\` folder (instead of the usual per-user folders below).
+   in `data\`, instead of the usual per-user folders below.
 
-To uninstall a portable install, quit the app and delete the folder.
-Nothing is registered with Windows.
+Uninstall a portable install by quitting the app and deleting the
+folder; nothing is registered with Windows.
 
 ### Tray app
 
-The installed app runs as a tray icon (second launch while it is
-running just opens the browser). Right-click the tray icon for the
-menu below, or launch CircleFlix from its Start menu shortcut. The
-tray menu offers:
+The installed app runs as a tray icon; launching it again while
+running just opens the browser. Right-click the tray icon for the
+menu below, or launch CircleFlix from its Start menu shortcut:
 
 - **Open CircleFlix** — open the app in your browser.
 - **Open Library Folder** — open your library folder in Explorer.
@@ -133,13 +131,13 @@ Setup on upgrade.
 
 ### Players
 
-CircleFlix detects your player automatically (explicit setting, then
-the Windows default association, then `PATH`, then standard install
-locations, then the bundled mpv if you selected it). To override it,
-open **Settings → Playback**: choose a
-*Player mode* (Auto / VLC / mpv / MPC / None), optionally set a
-*Player path*, then use **Test** and **Save player**. The panel shows
-what was detected and whether playback will be tracked.
+CircleFlix detects your player automatically, in this order:
+explicit setting, Windows default association, `PATH`, standard
+install locations, then bundled mpv if you selected it. To override:
+open **Settings → Playback**, choose a *Player mode* (Auto / VLC /
+mpv / MPC / None), optionally set a *Player path*, then **Test** and
+**Save player**. The panel shows the detected player and whether
+playback will be tracked.
 
 - **VLC** — tracked via its HTTP interface.
 - **mpv** — tracked via IPC, including resume from your saved position.
@@ -147,20 +145,19 @@ what was detected and whether playback will be tracked.
   enable it in MPC's preferences (Options → Player → Web Interface).
   Without it, MPC falls back to plain untracked launch.
 - **Any other player** (PotPlayer, SMPlayer, Windows Media Player, …)
-  plays untracked: the file opens in your default player, but
-  position/watched tracking stays off. The panel copy says so
-  plainly ("Playback starts in your default player without progress
+  plays untracked: the file opens in your default player, with
+  position/watched tracking off. The panel says so plainly
+  ("Playback starts in your default player without progress
   tracking").
 
 ### Updates
 
-Download the new version's Setup and run it over the old install;
-your config, state, and library are kept. The app also checks GitHub
-Releases at most once a week at startup and notifies you in-app (and
-in the tray menu) when a newer release exists — installing it is
-always manual. Turn the check off, or check immediately, in
-**Settings → Updates** (**Check now**), or via
-the tray's **Check for Updates**.
+Download the new Setup and run it over the old install; config,
+state, and library are kept. At startup, the app checks GitHub
+Releases at most once a week and notifies you in-app and in the tray
+menu when a newer release exists — installing stays manual. Turn the
+check off or check immediately in **Settings → Updates** (**Check
+now**) or via the tray's **Check for Updates**.
 
 ### Uninstall
 
@@ -175,19 +172,18 @@ undone)**. Check it only if you want everything permanently deleted.
 ## Linux
 
 Requires a systemd user session (the normal graphical login). The
-installer lives in the repository at `packaging/linux/install.sh`; it
-installs the `circleflix` command with `uv tool`, creates a systemd
-**user** service plus a desktop entry (the applications-menu entry
-opens the app URL on the configured port, default `18765`), and health-checks
-`/api/health` before finishing.
+installer at `packaging/linux/install.sh` installs the `circleflix`
+command with `uv tool`, creates a systemd **user** service plus a
+desktop entry (the applications-menu entry opens the app URL on the
+configured port, default `18765`), and health-checks `/api/health`
+before finishing.
 
 ```sh
 # from a repository checkout, installing a release wheel you downloaded:
 bash packaging/linux/install.sh --wheel /path/to/circleflix-<version>-py3-none-any.whl
 ```
 
-Omit `--wheel` to install the latest GitHub release wheel, or pass
-`--wheel` with a local wheel file as above.
+Omit `--wheel` to install the latest GitHub release wheel.
 
 Preview everything first with `--dry-run` (prints every action and
 file contents, changes nothing):
@@ -210,19 +206,17 @@ Options (`bash packaging/linux/install.sh --help`):
 If `uv` is missing, the script shows the exact bootstrap command and
 asks for confirmation (or uses `--yes`); it never bootstraps silently.
 `python3` and `curl` must be present. If `aria2c` is missing, the
-script prints an install hint for your distribution (it does not
-install it for you) — the app still runs, downloads return `503`
-until aria2 is installed.
+script prints a distribution install hint (it does not install aria2
+for you); the app still runs, and downloads return `503` until aria2
+is installed.
 
-Re-running the installer is safe (upgrades): an existing config
-`~/.config/circleflix/.env` is kept, and an unchanged unit is left
-alone.
+Re-running the installer is safe (it upgrades): it keeps an existing
+`~/.config/circleflix/.env` and leaves an unchanged unit alone.
 
 ### Boot autostart and linger
 
-`systemctl --user enable` makes the service start at *login*. To also
-start it at *boot, before login*, your user needs lingering enabled,
-which requires `sudo` once:
+`systemctl --user enable` starts the service at *login*. For start
+at *boot, before login*, enable lingering once with `sudo`:
 
 ```sh
 sudo loginctl enable-linger $USER
@@ -246,10 +240,9 @@ where available (disable with `CIRCLEFLIX_NOTIFICATIONS=0`).
 
 ### Update
 
-Download the new wheel and re-run the installer with `--wheel`; your
+Download the new wheel and re-run the installer with `--wheel`;
 config and library are preserved. The weekly in-app update check
-(Settings → Updates) will also tell you when a new release
-exists.
+(Settings → Updates) also tells you when a new release exists.
 
 ### Uninstall
 
@@ -274,12 +267,12 @@ deleted by the uninstaller**; it prints the retained library path.
 | Desktop entry | `~/.local/share/applications/circleflix.desktop` |
 | Media library | Chosen at install (default `~/Videos/CircleLibrary`) |
 
-These locations follow XDG defaults. The app also honors
-`XDG_CONFIG_HOME` / `XDG_STATE_HOME`, the `CIRCLEFLIX_CONFIG_DIR` /
-`CIRCLEFLIX_STATE_DIR` environment overrides, and portable mode
+Locations follow XDG defaults. The app also honors
+`XDG_CONFIG_HOME`/`XDG_STATE_HOME`, the `CIRCLEFLIX_CONFIG_DIR`/
+`CIRCLEFLIX_STATE_DIR` overrides, and portable mode
 (`CIRCLEFLIX_PORTABLE=1`, or a `portable.txt` marker beside a frozen
-exe), which places config and state under the portable base directory
-(`data/` and `data/state/` respectively).
+exe) — config and state then live under the portable base directory
+(`data/` and `data/state/`, respectively).
 
 ## Security
 
@@ -289,35 +282,34 @@ exe), which places config and state under the portable base directory
 - **LAN mode is not authenticated.** Binding `0.0.0.0`
   (`CIRCLEFLIX_LAN=1` in the config `.env`, or `--lan` for dev runs)
   makes the app usable by anyone on your network. Do not
-  port-forward it, and use the literal IP address in LAN mode.
-- **Weekly update check.** At startup, at most once a week, the app
+  port-forward it; use the literal IP address in LAN mode.
+- **Weekly update check.** At most once a week at startup, the app
   asks the GitHub Releases API whether a newer release exists.
-  Toggle it in **Settings → Updates**, or check
-  on demand with **Check now**. No library data leaves the machine.
-- **Secrets.** The config `.env` may hold your TMDB token; the Linux
-  installer creates it mode `0600`. Treat the CircleFlix config
-  folder like a password store: do not commit it, share it, or paste
-  its contents into bug reports. See `SECURITY.md` for reporting
+  Toggle it in **Settings → Updates** or check on demand with
+  **Check now**. No library data leaves the machine.
+- **Secrets.** The config `.env` may hold your TMDB token (the Linux
+  installer creates it mode `0600`). Treat the CircleFlix config
+  folder like a password store: never commit it, share it, or paste
+  its contents into bug reports. See `SECURITY.md` to report
   vulnerabilities.
 
 ## Troubleshooting
 
 - **Port already in use.** The app fails fast with a clear bind error
   when the configured port (default `18765`) is taken. Pick a free
-  port in the config: on Linux set `CIRCLEFLIX_PORT=<n>` in
+  port in the config. Linux: set `CIRCLEFLIX_PORT=<n>` in
   `~/.config/circleflix/.env`, then run
-  `systemctl --user restart circleflix`; on Windows set
+  `systemctl --user restart circleflix`. Windows: set
   `CIRCLEFLIX_PORT` in `%APPDATA%\CircleFlix\.env` and restart the
-  app. (The Linux installer's `--port` flag only seeds a newly
-  created `.env`; re-running the installer does not rewrite an
-  existing one.) A second launch of the Windows tray app while
-  CircleFlix is running simply opens the browser.
-- **No player detected.** Open **Settings → Playback**: set
-  *Player mode* and, if needed, the exact *Player path*,
-  then **Test** to verify it, then **Save player**. On Windows you can
-  also re-run Setup and check the bundled-mpv component. For MPC
-  tracking, enable the web interface in MPC's preferences first
-  (above).
+  app. (The Linux installer's `--port` only seeds a newly created
+  `.env`; re-running the installer does not rewrite an existing one.)
+  Launching the Windows tray app again while it runs simply opens the
+  browser.
+- **No player detected.** Open **Settings → Playback** and set
+  *Player mode* and, if needed, the exact *Player path*; **Test** to
+  verify, then **Save player**. On Windows, you can also re-run Setup
+  and check the bundled-mpv component. For MPC tracking, first
+  enable the web interface in MPC's preferences (above).
 - **Where are the logs?** Windows installed:
   `%LOCALAPPDATA%\CircleFlix\logs\circleflix.log` (or tray → View
   Log). Windows portable:
@@ -331,8 +323,8 @@ exe), which places config and state under the portable base directory
   ```
 
   The installed build is a windowed exe with no attached console, so
-  console output may not be visible there. The reliable diagnostic
-  path is the log file, written in every mode: tray → **View Log**,
+  console output may not show. Use the log file instead — written in
+  every mode: tray → **View Log**,
   or `%LOCALAPPDATA%\CircleFlix\logs\circleflix.log` (portable:
   `<exe folder>\data\state\logs\circleflix.log`).
 

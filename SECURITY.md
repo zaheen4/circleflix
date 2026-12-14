@@ -2,8 +2,8 @@
 
 ## Supported versions
 
-Only the latest release is supported. Fixes land in the next release;
-older versions do not receive backports.
+Only the latest release is supported: fixes land in the next
+release, with no backports to older versions.
 
 ## Scope
 
@@ -22,10 +22,10 @@ Out of scope:
 
 ## Reporting a vulnerability
 
-Report vulnerabilities privately: use GitHub private vulnerability
-reporting on this repository ("Report a vulnerability" under the
-Security tab). Do not open a public issue for a vulnerability, and do
-not attach secrets (`.env`, API tokens, database files) to any report.
+Report privately via GitHub private vulnerability reporting on this
+repository ("Report a vulnerability" under the Security tab). Never
+open a public issue for a vulnerability, and never attach secrets
+(`.env`, API tokens, database files) to any report.
 
 Support is best-effort with no response-time SLA.
 
@@ -37,5 +37,5 @@ Support is best-effort with no response-time SLA.
 - Never log secrets. Settings responses must not echo a configured
   key, only whether one is set.
 - CircleFlix has no account system and no authentication in v1, and
-  binds to localhost by default. LAN mode (`--lan` / `0.0.0.0`) makes
-  the app usable by anyone on the network; do not port-forward it.
+  binds to localhost by default. In LAN mode (`--lan`/`0.0.0.0`),
+  anyone on the network can use the app — do not port-forward it.
