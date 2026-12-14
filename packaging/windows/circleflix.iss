@@ -139,7 +139,8 @@ begin
     'Where should CircleFlix store downloaded media?',
     'Choose the folder for downloaded series and movies.',
     False, '');
-  LibPage.Add(DefaultLibraryDir());
+  LibPage.Add('Library folder:');
+  LibPage.Values[0] := DefaultLibraryDir();
   LibFreeLabel := TLabel.Create(LibPage);
   LibFreeLabel.Parent := LibPage.Surface;
   LibFreeLabel.Left := LibPage.Edits[0].Left;
