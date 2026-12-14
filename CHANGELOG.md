@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Windows installer (`CircleFlix-Setup-<version>.exe`, per-user): components page with an optional bundled-mpv component (unchecked by default), library-folder page (default `%USERPROFILE%\Videos\CircleLibrary`, with free space shown), start-at-sign-in option (checked by default), Start menu and optional desktop shortcuts, and launch-on-finish.
-- Portable Windows zip (`CircleFlix-Portable-<version>.zip`): the `portable.txt` marker keeps config and state beside the exe under `data\`; deleting the folder uninstalls it.
+- Portable Windows zip (`CircleFlix-Portable-<version>-windows.zip`): the `portable.txt` marker keeps config and state beside the exe under `data\`; deleting the folder uninstalls it.
 - Linux install and uninstall scripts (`packaging/linux/install.sh` / `uninstall.sh`): `uv tool` install with `--wheel`/`--library`/`--port`/`--no-autostart`/`--yes`/`--dry-run` options, systemd user service, desktop entry, and health smoke; uninstall preserves config, state, and library by default, with `--purge` deleting config and state only (the library is never deleted).
 - Platform configuration/state directories for packaged installs (Windows `%APPDATA%\CircleFlix` / `%LOCALAPPDATA%\CircleFlix`; Linux XDG config/state), with one-time migration of an existing repository `data/` database, posters, and download limits (originals preserved).
 - In-app settings: detected player and tracked/untracked state, player mode and path override with a test action, library path display and change, TMDB API key save/clear (never echoed back), and weekly update-check toggle with manual check.
@@ -50,9 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Global search results stay closed while the Add page's own search is in use, so the two searches never open at the same time.
 - Hero artwork on title pages is clipped to the card so scaled poster art cannot bleed past its bounds, while the title actions menu still opens unclipped below the card.
 
-### Pre-public development history
+### Development history before 0.1.0
 
-Summary of the pre-public development history:
+Development before the 0.1.0 release:
 
 - Scaffold FastAPI application with Settings-bound host/port and SQLite WAL schema.
 - CircleFTP listing scraper, episode-name parser, URL resolver, and TVmaze/TMDB metadata clients.

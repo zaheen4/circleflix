@@ -127,8 +127,9 @@ These rules are binding for this project.
    conventional prefixes. No rewriting after push. Releases are
    tagged `vX.Y.Z`; the version is single-sourced in
    `pyproject.toml`.
-2. **Versioning and changelog.** Semantic Versioning (0.x until the
-   first friend release, then 1.0.0). `CHANGELOG.md` follows
+2. **Versioning and changelog.** Semantic Versioning (the 0.x series
+   until 1.0.0 is declared stable; the current release is 0.1.0).
+   `CHANGELOG.md` follows
    Keep a Changelog, with a standing `Unreleased` section updated for
    every user-facing change. Data-format or library-layout changes
    always ship with a migration.

@@ -24,6 +24,25 @@ built for a battery-powered laptop, so idle cost matters.
 
 ![CircleFlix home screen](packaging/assets/readme/home.png)
 
+## Get started
+
+Supported platforms: **Windows** and **Linux** (macOS is unsupported
+in v1).
+
+- **Windows:** download `CircleFlix-Setup-<version>.exe` from the
+  [latest release](https://github.com/zaheen4/circleflix/releases/latest)
+  (`CircleFlix-Portable-<version>-windows.zip` is the no-installer
+  alternative) and run it — details in
+  [INSTALL.md/Windows](INSTALL.md#windows). Releases are currently
+  unsigned, so SmartScreen may warn on first run; see
+  [INSTALL.md](INSTALL.md#windows).
+- **Linux:** from a checkout, run `bash packaging/linux/install.sh`
+  (installs a systemd user service) — details in
+  [INSTALL.md/Linux](INSTALL.md#linux).
+
+Everything below the installers describes the developer checkout
+workflow (`uv`, `run.sh`, services).
+
 **Contents**
 
 - [Get started](#get-started)
@@ -55,25 +74,6 @@ built for a battery-powered laptop, so idle cost matters.
 - [Support](#support)
 - [License](#license)
 
-## Get started
-
-Supported platforms: **Windows** and **Linux** (macOS is unsupported
-in v1).
-
-- **Windows:** download `CircleFlix-Setup-<version>.exe` from the
-  [latest release](https://github.com/zaheen4/circleflix/releases/latest)
-  (`CircleFlix-Portable-<version>-windows.zip` is the no-installer
-  alternative) and run it — details in
-  [INSTALL.md/Windows](INSTALL.md#windows). Releases are currently
-  unsigned, so SmartScreen may warn on first run; see
-  [INSTALL.md](INSTALL.md#windows).
-- **Linux:** from a checkout, run `bash packaging/linux/install.sh`
-  (installs a systemd user service) — details in
-  [INSTALL.md/Linux](INSTALL.md#linux).
-
-Everything below the installers describes the developer checkout
-workflow (`uv`, `run.sh`, services).
-
 ## Features
 
 | Feature | What it does |
@@ -82,7 +82,7 @@ workflow (`uv`, `run.sh`, services).
 | Downloads | aria2 downloads with speed/concurrency limits, priorities, and auto-retry. |
 | Library cleanup | Delete watched or unwatched downloaded files while keeping library entries and watch history. |
 | Watched tracking | Mark episodes watched and keep a resume position per episode. |
-| Tracked playback | VLC, mpv, and MPC playback with progress tracking and resume. |
+| Tracked playback | VLC and mpv tracked playback, plus MPC when its web interface is enabled; progress tracking and resume. |
 | Continue Watching | Rotating billboard plus a Recently Watched row on Home. |
 | Import existing files | Scan a local folder and move files you already have into the library. |
 | Jellyfin-compatible layout | Files land in `TV/<Show> (<year>)/Season NN/…` naming Jellyfin picks up as-is. |
@@ -101,16 +101,29 @@ Title page: hero artwork and actions over episode rows with download and watched
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io),
-certificate by [SignPath Foundation](https://signpath.org).
+Releases are currently unsigned. CircleFlix has not been admitted to
+the [SignPath Foundation](https://signpath.org) free code-signing
+program — its application was declined for insufficient public
+visibility, and reapplication is possible later — so Windows
+SmartScreen may warn on first run (see the SmartScreen instructions
+in [INSTALL.md](INSTALL.md#smartscreen)).
+
+Until signing is adopted:
+
+- Verify downloads against the published SHA-256 checksums
+  (`SHA256SUMS.txt` in each release), which are covered by GitHub
+  build-provenance attestations.
+- Bundled third-party components (aria2, mpv) are included unsigned
+  under their own licenses (see the license kit in each release);
+  only CircleFlix's own executables would be signed.
+
+If CircleFlix is admitted, signing will be provided via
+[SignPath.io](https://about.signpath.io) with certificate by SignPath
+Foundation, under these roles:
 
 - Committers and reviewers: [zaheen4](https://github.com/zaheen4)
 - Approvers: [zaheen4](https://github.com/zaheen4) — every signed
   release is manually approved before signing.
-
-Only CircleFlix's own executables are signed; bundled third-party
-components (aria2, mpv) are included unsigned under their own
-licenses (see the license kit in each release).
 
 ## Privacy
 
@@ -162,8 +175,10 @@ cd frontend && npm install && npm run build && cd ..
 ```
 
 With the Linux installer, the server runs as a systemd **user**
-service (`~/.config/systemd/user/circleflix.service`, linger enabled
-so it starts at boot before login):
+service (`~/.config/systemd/user/circleflix.service`). The installer
+does not enable linger itself — it checks the state and prints a
+reminder; run `sudo loginctl enable-linger $USER` once so the service
+starts at boot before login:
 
 ```sh
 systemctl --user status circleflix      # state + recent log lines
@@ -209,8 +224,8 @@ pick the files up as-is. Illegal filename characters are sanitized to
 ### Storage warning
 
 1080p TV is big. For scale, one season of 1080p TV is roughly
-**40–54 GB** and a full 44-episode series can reach **185 GB**
-(172 GiB) (listing sizes are estimates from the FTP pages) — check
+**40–54 GiB** and a full 44-episode series can reach about **172 GiB**
+(listing sizes are estimates from the FTP pages) — check
 free space before queueing a season. The storage guardrail exists for
 exactly this: enqueueing more known-bytes than the library filesystem
 has free is rejected with `409` showing both numbers
@@ -342,8 +357,9 @@ steering, not babysitting:
 ## Watching (tracked playback)
 
 **Play** on a downloaded episode launches your default player
-(VLC via its HTTP interface, mpv via IPC — auto-detected, override
-with `CIRCLEFLIX_PLAYER=vlc|mpv`) from your saved position. While it
+(VLC via its HTTP interface, mpv via IPC, MPC via its web interface
+when enabled in MPC's preferences — auto-detected, override with
+`CIRCLEFLIX_PLAYER=auto|vlc|mpv|mpc|none`) from your saved position. While it
 plays, the backend polls position every few seconds and persists
 `progress_seconds` (and the file's real runtime), so Continue
 Watching shows a true progress bar. At ≥92% the episode marks itself
@@ -566,16 +582,28 @@ accounting granularity, not polling loops.
 
 ## Backup
 
-Stop the server, then copy:
+Stop the server first — so the SQLite WAL files are checkpointed into
+the main database file — then copy the files for your install type
+(see the path tables in [INSTALL.md](INSTALL.md#windows) and
+[INSTALL.md/Linux](INSTALL.md#where-files-live-linux)):
 
-- `data/circleflix.db` — titles, episodes, jobs, watch state.
-- `data/download-limits.json` — the Downloads-page limiter settings
-  (optional; without it, limits fall back to `.env`/defaults).
+- **Windows installed:** state `%LOCALAPPDATA%\CircleFlix\circleflix.db`
+  (titles, episodes, jobs, watch state), config
+  `%APPDATA%\CircleFlix\settings.json` and `.env`, plus
+  `download-limits.json` (optional; without it, limits fall back to
+  `.env`/defaults) and `posters\` (downloaded artwork) in the state
+  folder.
+- **Windows portable:** `<exe folder>\data\state\circleflix.db`,
+  `<exe folder>\data\settings.json`, plus `download-limits.json` and
+  `posters\` under `<exe folder>\data\state\`.
+- **Linux:** state `~/.local/state/circleflix/circleflix.db`, config
+  `~/.config/circleflix/settings.json` and `.env`, plus
+  `download-limits.json` and `posters/` in the state directory.
+- **Dev checkout:** `data/circleflix.db`, `data/settings.json`, plus
+  `data/download-limits.json` (optional) and `data/posters/`.
 
-(`data/posters/` holds downloaded artwork; copy it too if you want
-posters without re-downloading.) Restore by putting the files back
-and starting `./run.sh`. Copy while the server is stopped so the
-SQLite WAL files are checkpointed into the main database file.
+Restore by putting the files back and starting the app again (dev
+checkout: `./run.sh`).
 
 ## Troubleshooting
 
@@ -646,6 +674,9 @@ cd frontend && npm run build                    # production build into frontend
 Tests are offline: aria2 JSON-RPC/process spawn, HTTP transports, and
 metadata clients are faked or injected. The one real-network check is
 manual (see the git history), never part of the suite.
+
+Project process and history live in [CONTRIBUTING.md](CONTRIBUTING.md),
+[CHANGELOG.md](CHANGELOG.md), and [AGENTS.md](AGENTS.md).
 
 ## Support
 

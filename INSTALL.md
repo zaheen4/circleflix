@@ -22,7 +22,7 @@ live on your machine. There is no account system. See
 | Download engine (aria2) | Bundled in the Windows installer and portable zip. On Linux, install your distribution's `aria2` package (`sudo apt install aria2`, `sudo pacman -S aria2`, or `sudo dnf install aria2`). Without it the app opens but downloads return `503`. |
 | Video player (optional) | Any default player works for untracked playback. VLC, mpv, and MPC-HC/MPC-BE are tracked (resume position + watched state). The Windows installer can bundle mpv. |
 | TMDB API key (optional) | Bring your own TMDB Read Access Token if you want TMDB metadata; enter it in the in-app Settings panel. TVmaze works with no key. |
-| Disk space | Large. One season of 1080p TV is roughly 40 GiB and up. The storage guardrail rejects a download that needs more known bytes than the library drive has free (`409`, showing needed vs. free), and re-checks before every download starts. |
+| Disk space | Large. One season of 1080p TV is roughly 40–54 GiB. The storage guardrail rejects a download that needs more known bytes than the library drive has free (`409`, showing needed vs. free), and re-checks before every download starts. |
 
 macOS is unsupported in v1.
 
@@ -351,3 +351,5 @@ exe), which places config and state under the portable base directory
 - Vulnerabilities: please report privately via
   [GitHub security advisories](https://github.com/zaheen4/circleflix/security/advisories/new)
   (see [SECURITY.md](SECURITY.md)); do not open a public issue.
+- Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md) for the
+  development setup and the project's ground rules.
