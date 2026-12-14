@@ -31,6 +31,33 @@ in v1). For a packaged install, see [INSTALL.md](INSTALL.md):
 The sections below this one are the developer checkout workflow
 (`uv`, `run.sh`, services).
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io),
+certificate by [SignPath Foundation](https://signpath.org).
+
+- Committers and reviewers: [zaheen4](https://github.com/zaheen4)
+- Approvers: [zaheen4](https://github.com/zaheen4) — every signed
+  release is manually approved before signing.
+
+Only CircleFlix's own executables are signed; bundled third-party
+components (aria2, mpv) are included unsigned under their own
+licenses (see the license kit in each release).
+
+## Privacy
+
+CircleFlix is local-first: no accounts, no telemetry, and your
+library and database stay on your machine. Network activity is
+limited to requests you initiate: CircleFTP fetches (search,
+browse, downloads, artwork), metadata lookups to TVmaze and —
+only if you configure a TMDB token — TMDB, and a weekly check of
+GitHub Releases for newer versions (disable it in
+Settings → Updates; it sends no library data). Third-party
+services apply their own privacy policies:
+[GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),
+[TVmaze](https://www.tvmaze.com/privacy),
+[TMDB](https://www.themoviedb.org/privacy-policy).
+
 ## Prerequisites
 
 - **uv** — the only Python toolchain you need. `uv run …` creates and
