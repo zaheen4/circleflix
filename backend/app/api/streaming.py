@@ -6,6 +6,9 @@ browser-native MP4 directly (Range via ``FileResponse``), otherwise
 remuxes on the fly with one managed ffmpeg child per episode: video
 stream-copy into fragmented MP4 plus audio transcoded to AAC, honoring
 ``?start=<seconds>`` (input seek) and ``?audio=<stream index>``.
+``GET .../stream.mp4?audio=<stream index>`` is the seekable variant:
+the whole file is remuxed once to a cache file (+faststart) and served
+via ``FileResponse`` so native Range seeking is frame-accurate.
 ``GET .../subtitles/{track_index}.vtt`` extracts one subtitle stream to
 WebVTT. File resolution reuses ``resolve_episode_file`` exactly like the
 external-player routes; no user-supplied paths are accepted.
@@ -39,6 +42,9 @@ IDLE_TIMEOUT_SECONDS = 30.0
 
 #: ffprobe results keyed by (path, mtime_ns, size); a changed file re-probes.
 _probe_cache: dict[tuple[str, int, int], dict[str, Any]] = {}
+
+#: Per-key locks so concurrent file-remux requests share one ffmpeg run.
+_remux_locks: dict[str, asyncio.Lock] = {}
 
 
 async def _terminate_proc(proc: asyncio.subprocess.Process) -> None:
@@ -307,6 +313,149 @@ async def _stream_generator(
             read_task.cancel()
             await asyncio.gather(read_task, return_exceptions=True)
         await manager.retire(episode_id, proc)
+
+
+def _stream_cache_dir(request: Request) -> Path:
+    settings = _settings_for(request)
+    state_dir = getattr(settings, "state_dir", None)
+    base = Path(state_dir) if state_dir else Path.cwd() / "state"
+    return base / "stream-cache"
+
+
+def _evict_other_episode_remuxes(
+    cache_dir: Path, episode_id: int, keep_name: str
+) -> None:
+    """Spike eviction: drop this episode's cache files for other keys.
+
+    Production would need a total-size/LRU policy across episodes;
+    per-episode replacement is enough for the spike.
+    """
+    prefix = f"ep{episode_id}-"
+    for candidate in cache_dir.glob(f"{prefix}*.mp4"):
+        if candidate.name == keep_name:
+            continue
+        try:
+            candidate.unlink()
+        except OSError:
+            logger.warning("could not evict stale remux %s", candidate)
+
+
+async def _exec_remux(
+    cmd: list[str],
+    manager: StreamSessionManager | None = None,
+    episode_id: int | None = None,
+) -> int:
+    """Run one file-remux ffmpeg command; seam tests wrap/count this."""
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    registered = manager is not None and episode_id is not None
+    if registered:
+        assert manager is not None and episode_id is not None
+        await manager.register(episode_id, proc)
+    try:
+        await proc.communicate()
+    finally:
+        if registered:
+            assert manager is not None and episode_id is not None
+            await manager.retire(episode_id, proc)
+    return int(proc.returncode) if proc.returncode is not None else -1
+
+
+async def _ensure_file_remux(
+    *,
+    cache_dir: Path,
+    episode_id: int,
+    audio_index: int | None,
+    source_path: Path,
+    ffmpeg: str,
+    manager: StreamSessionManager,
+) -> Path:
+    try:
+        stat = source_path.stat()
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=404, detail="Downloaded file not found on disk"
+        ) from exc
+    audio_key = str(audio_index) if audio_index is not None else "none"
+    name = f"ep{episode_id}-a{audio_key}-{stat.st_mtime_ns}-{stat.st_size}.mp4"
+    final = cache_dir / name
+    partial = cache_dir / (name + ".partial")
+    if final.is_file() and final.stat().st_size > 0:
+        return final
+    lock = _remux_locks.setdefault(name, asyncio.Lock())
+    async with lock:
+        if final.is_file() and final.stat().st_size > 0:
+            return final
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        _evict_other_episode_remuxes(cache_dir, episode_id, name)
+        cmd = [ffmpeg, "-y", "-i", str(source_path), "-map", "0:v:0"]
+        if audio_index is not None:
+            cmd += [
+                "-map",
+                f"0:{audio_index}",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "160k",
+            ]
+        else:
+            cmd += ["-an"]
+        cmd += [
+            "-c:v",
+            "copy",
+            "-movflags",
+            "+faststart",
+            "-f",
+            "mp4",
+            str(partial),
+        ]
+        try:
+            returncode = await _exec_remux(cmd, manager, episode_id)
+        except OSError as exc:
+            partial.unlink(missing_ok=True)
+            raise HTTPException(
+                status_code=503, detail="Could not remux media file"
+            ) from exc
+        if returncode != 0 or not partial.is_file() or partial.stat().st_size == 0:
+            partial.unlink(missing_ok=True)
+            raise HTTPException(status_code=503, detail="Could not remux media file")
+        partial.replace(final)
+        return final
+
+
+@router.get("/api/playback/{episode_id}/stream.mp4", response_model=None)
+async def stream_episode_file(
+    episode_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    audio: int | None = Query(None),
+) -> FileResponse:
+    """Seekable variant: remux whole file to cache, serve with Range."""
+    path = _resolve(request, session, episode_id)
+    probe = await _probe(path)
+    if _is_browser_native(probe):
+        return FileResponse(path, media_type="video/mp4")
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise HTTPException(
+            status_code=503, detail="ffmpeg is not available on this host"
+        )
+    audio_stream = _pick_audio(probe, audio)
+    audio_index = (
+        int(audio_stream.get("index") or 0) if audio_stream is not None else None
+    )
+    final = await _ensure_file_remux(
+        cache_dir=_stream_cache_dir(request),
+        episode_id=episode_id,
+        audio_index=audio_index,
+        source_path=path,
+        ffmpeg=ffmpeg,
+        manager=_manager(request),
+    )
+    return FileResponse(final, media_type="video/mp4")
 
 
 @router.get("/api/playback/{episode_id}/stream", response_model=None)
