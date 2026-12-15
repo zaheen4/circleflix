@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "circleflix"
-version = "0.1.0"
+version = "0.2.0"
 description = "Personal local web app managing CircleFTP series downloads"
 license = "MIT"
 license-files = ["LICENSE"]

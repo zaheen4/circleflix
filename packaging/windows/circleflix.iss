@@ -10,7 +10,7 @@
 ; Windows CI release smoke); Pascal details flagged below remain
 ; compile-reviewed where Wine/CI cannot exercise interactive pages.
 
-#define AppVersion "0.1.0"
+#define AppVersion "0.2.0"
 ; AppVersion must be bumped together with pyproject.toml [project] version,
 ; then packaging/windows/version_info.txt regenerated via packaging/make_icon.py.
 
