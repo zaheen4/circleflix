@@ -150,10 +150,12 @@ jobs:
           if (-not (Test-Path $ffprobeExe)) { throw 'bundled ffprobe.exe missing after component install' }
           $mpvExe = Join-Path $compDir 'mpv\mpv.exe'
           if (-not (Test-Path $mpvExe)) { throw 'bundled mpv.exe missing after component install' }
-          & $ffprobeExe -version | Select-Object -First 1
+          $ffprobeOut = & $ffprobeExe -version
           if ($LASTEXITCODE -ne 0) { throw "bundled ffprobe.exe -version exit code $LASTEXITCODE" }
-          & $ffmpegExe -version | Select-Object -First 1
+          Write-Host $ffprobeOut[0]
+          $ffmpegOut = & $ffmpegExe -version
           if ($LASTEXITCODE -ne 0) { throw "bundled ffmpeg.exe -version exit code $LASTEXITCODE" }
+          Write-Host $ffmpegOut[0]
           $compUnins = Join-Path $compDir 'unins000.exe'
           $compUninsProc = Start-Process $compUnins -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
           if ($compUninsProc.ExitCode -ne 0) { throw "component uninstall exit code $($compUninsProc.ExitCode)" }
