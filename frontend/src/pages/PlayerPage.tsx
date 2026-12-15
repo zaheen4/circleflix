@@ -26,6 +26,7 @@ import {
 import {
   playSuccessMessage,
   saveProgressKeepalive,
+  useEpisode,
   usePlaybackTracks,
   usePlayEpisode,
   useSetProgress,
@@ -140,12 +141,50 @@ function unsupportedVideoCodecLabel(videoCodec: string | null): string | null {
   return mimes.some(mimeSupported) ? null : label;
 }
 
-function trackLabel(track: PlaybackTrackOut, kind: "Audio" | "Subtitle"): string {
-  const parts = [track.title, track.language, track.codec]
+const LANGUAGE_NAMES: Record<string, string> = {
+  eng: "English",
+  spa: "Spanish",
+  fre: "French",
+  fra: "French",
+  ger: "German",
+  deu: "German",
+  ita: "Italian",
+  por: "Portuguese",
+  jpn: "Japanese",
+  kor: "Korean",
+  chi: "Chinese",
+  zho: "Chinese",
+  rus: "Russian",
+  ara: "Arabic",
+  hin: "Hindi",
+  dut: "Dutch",
+  nld: "Dutch",
+  swe: "Swedish",
+  nor: "Norwegian",
+  dan: "Danish",
+  fin: "Finnish",
+  pol: "Polish",
+  tur: "Turkish",
+  ukr: "Ukrainian",
+};
+
+function languageName(language: string | null): string | null {
+  if (!language) return null;
+  const trimmed = language.trim();
+  if (!trimmed) return null;
+  return LANGUAGE_NAMES[trimmed.toLowerCase()] ?? trimmed;
+}
+
+function trackLabel(
+  track: PlaybackTrackOut,
+  kind: "Audio" | "Subtitle",
+  ordinal: number,
+): string {
+  const parts = [track.title, languageName(track.language)]
     .map((part) => part?.trim())
     .filter((part): part is string => Boolean(part));
   const unique = [...new Set(parts)];
-  return unique.length > 0 ? unique.join(" · ") : `${kind} ${track.index + 1}`;
+  return unique.length > 0 ? unique.join(" · ") : `${kind} ${ordinal}`;
 }
 
 function srclangFor(language: string | null): string {
@@ -181,7 +220,7 @@ const selectClassName =
   "mt-1 block min-h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent sm:w-auto";
 
 /**
- * Built-in browser player (spike): native controls over the seekable
+ * Built-in browser player: native controls over the seekable
  * file-mode stream (`/stream.mp4`, Range-served), subtitle/audio track
  * selectors, and reuse of the existing progress/watched/external-play
  * APIs. The served file's timeline is the content timeline, so the
@@ -207,6 +246,7 @@ export function PlayerPage() {
   const titleIdValid = titleId != null && Number.isFinite(titleId);
 
   const titleQuery = useTitle(titleIdValid ? titleId : null);
+  const episodeQuery = useEpisode(episodeIdValid ? episodeId : null);
   const tracksQuery = usePlaybackTracks(episodeIdValid ? episodeId : null);
   const setProgress = useSetProgress();
   const setWatched = useSetWatched();
@@ -229,7 +269,9 @@ export function PlayerPage() {
     }
     return null;
   }, [episodeId, episodeIdValid, queryClient, titleQuery.data]);
-  const episode = resolved?.episode ?? null;
+  // Direct /play/:id loads (no ?title=, cold query cache) resolve the
+  // episode through its own endpoint so resume state is never guessed.
+  const episode = resolved?.episode ?? episodeQuery.data ?? null;
   const title = resolved?.title ?? null;
 
   const tracks = tracksQuery.data;
@@ -273,8 +315,13 @@ export function PlayerPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [selectedSub, setSelectedSub] = useState<string>("off");
 
-  const episodeGatePending =
-    titleIdValid && titleQuery.isPending && !resolved;
+  // Stream init (and therefore any progress save) waits until the
+  // episode — and with it the saved resume position — is resolved.
+  // Initializing against resume 0 would overwrite saved progress.
+  const episodeResolutionPending =
+    episodeIdValid && !episode && episodeQuery.isPending;
+  const episodeResolutionFailed =
+    episodeIdValid && !episode && episodeQuery.isError;
 
   // Only server-convertible subtitle tracks can be offered/rendered;
   // pre-flag responses (convertible undefined) count as convertible.
@@ -284,13 +331,16 @@ export function PlayerPage() {
   );
 
   useEffect(() => {
-    if (!episodeIdValid || !tracks || episodeGatePending) return;
+    if (!episodeIdValid || !tracks || episodeResolutionPending) return;
     if (streamInitForRef.current === episodeId) return;
+    // Never initialize (or mark resume applied) before the episode's
+    // saved position has been captured.
+    if (resumeRef.current == null) return;
     streamInitForRef.current = episodeId;
     const unsupportedCodec = unsupportedVideoCodecLabel(tracks.video_codec);
     if (unsupportedCodec) {
       setCodecError(
-        `Your browser can't decode ${unsupportedCodec} video (this file uses ${tracks.video_codec}), so it can't play in the browser.`,
+        `Your browser can't decode ${unsupportedCodec} video, so this file can't play in the browser.`,
       );
       return;
     }
@@ -310,7 +360,13 @@ export function PlayerPage() {
     setStreamState({ audio: defaultAudioIndex, key: 0 });
     setIsPreparing(true);
     setStreamInitialized(true);
-  }, [defaultAudioIndex, episodeGatePending, episodeId, episodeIdValid, tracks]);
+  }, [
+    defaultAudioIndex,
+    episodeResolutionPending,
+    episodeId,
+    episodeIdValid,
+    tracks,
+  ]);
 
   const currentPosition = useCallback((): number => {
     return videoRef.current?.currentTime ?? 0;
@@ -409,6 +465,15 @@ export function PlayerPage() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== " " && event.key !== "k" && event.key !== "K") return;
+      // Never hijack modified shortcuts (Ctrl/Cmd/Alt+K) or key-repeat.
+      if (
+        event.repeat ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      ) {
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -596,17 +661,32 @@ export function PlayerPage() {
     );
   }
 
-  const tracksErrorDetail = tracksQuery.isError
-    ? tracksQuery.error instanceof ApiError &&
-      tracksQuery.error.status === 503
-      ? "The browser player isn't available for this file yet (503)."
-      : (apiErrorDetail(tracksQuery.error) ??
+  // Missing ffmpeg/ffprobe is a prerequisite problem, not a codec
+  // problem: the backend names the tool in the 503 detail, and the UI
+  // shows install guidance instead of a codec-style failure + Retry.
+  const tracksErrorRawDetail =
+    tracksQuery.isError && tracksQuery.error instanceof ApiError
+      ? tracksQuery.error.detail
+      : null;
+  const missingTool = tracksErrorRawDetail?.includes("not available on this host")
+    ? tracksErrorRawDetail.includes("ffprobe")
+      ? "ffprobe"
+      : "ffmpeg"
+    : null;
+  const tracksErrorDetail =
+    tracksQuery.isError && !missingTool
+      ? (apiErrorDetail(tracksQuery.error) ??
         (tracksQuery.error instanceof Error
           ? tracksQuery.error.message
           : "The track list couldn't be loaded."))
+      : null;
+  const resolutionDetail = episodeResolutionFailed
+    ? "This episode couldn't be found."
     : null;
-  const fatalDetail = codecError ?? videoError ?? tracksErrorDetail;
-  const showPlayer = streamInitialized && tracks && !fatalDetail;
+  const fatalDetail =
+    codecError ?? resolutionDetail ?? videoError ?? tracksErrorDetail;
+  const showPlayer =
+    streamInitialized && tracks && !fatalDetail && !missingTool;
 
   const code =
     episode && title?.kind === "tv" ? episodeCode(episode) : "";
@@ -616,22 +696,17 @@ export function PlayerPage() {
   const backTo =
     title != null
       ? `/title/${title.id}?episode=${episodeId}`
-      : titleIdValid
-        ? `/title/${titleId}?episode=${episodeId}`
-        : null;
-  const streamInfo = tracks
-    ? [
-        tracks.container ? `Container ${tracks.container}` : null,
-        tracks.video_codec ? `Video ${tracks.video_codec}` : null,
-      ].filter((part): part is string => Boolean(part))
-    : [];
+      : episode
+        ? `/title/${episode.title_id}?episode=${episodeId}`
+        : titleIdValid
+          ? `/title/${titleId}?episode=${episodeId}`
+          : null;
   const statusParts = [
     watched
       ? "Watched"
       : resume > 0
         ? `Resuming at ${formatResumeAt(resume)}`
         : null,
-    ...streamInfo,
   ].filter((part): part is string => Boolean(part));
 
   return (
@@ -679,12 +754,11 @@ export function PlayerPage() {
         )}
       </div>
 
-      {fatalDetail ? (
+      {missingTool ? (
         <div className="rounded-xl border border-border bg-surface">
           <ErrorState
-            message="Couldn't play this file in the browser"
-            detail={fatalDetail}
-            onRetry={!codecError && videoError ? handleRetry : undefined}
+            message="Browser player isn't available"
+            detail={`This install is missing ${missingTool}, which the built-in browser player needs to play this file. External players work without it.`}
           />
           <div className="-mt-6 flex flex-col items-center gap-2 px-6 pb-8">
             <Button
@@ -694,7 +768,7 @@ export function PlayerPage() {
               icon={
                 <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
               }
-              aria-label="Play in your external player instead"
+              aria-label="Play in your player"
             >
               {playEpisode.isPending ? "Starting…" : "Play in your player"}
             </Button>
@@ -705,11 +779,50 @@ export function PlayerPage() {
             ) : null}
           </div>
         </div>
+      ) : fatalDetail ? (
+        <div className="rounded-xl border border-border bg-surface">
+          <ErrorState
+            message={
+              resolutionDetail
+                ? "Couldn't load this episode"
+                : "Couldn't play this file in the browser"
+            }
+            detail={fatalDetail}
+            onRetry={
+              !codecError && videoError
+                ? handleRetry
+                : tracksErrorDetail
+                  ? () => void tracksQuery.refetch()
+                  : undefined
+            }
+          />
+          {resolutionDetail ? null : (
+            <div className="-mt-6 flex flex-col items-center gap-2 px-6 pb-8">
+              <Button
+                variant="primary"
+                loading={playEpisode.isPending}
+                onClick={handleExternalPlay}
+                icon={
+                  <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
+                }
+                aria-label="Play in your player"
+              >
+                {playEpisode.isPending ? "Starting…" : "Play in your player"}
+              </Button>
+              {actionError ? (
+                <p role="alert" className="max-w-md text-center text-xs text-danger">
+                  {actionError}
+                </p>
+              ) : null}
+            </div>
+          )}
+        </div>
       ) : showPlayer ? (
         <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black">
           <video
             key={`${episodeId}:${streamState.key}`}
             ref={videoRef}
+            aria-label={episodeLabel}
             className="h-full w-full bg-black"
             src={streamUrl(episodeId, streamState.audio, defaultAudioIndex)}
             controls
@@ -724,11 +837,11 @@ export function PlayerPage() {
             onEnded={handleEnded}
             onError={handleVideoError}
           >
-            {selectableSubtitles.map((subtitle) => (
+            {selectableSubtitles.map((subtitle, subtitleIdx) => (
               <track
                 key={subtitle.index}
                 kind="subtitles"
-                label={trackLabel(subtitle, "Subtitle")}
+                label={trackLabel(subtitle, "Subtitle", subtitleIdx + 1)}
                 src={`/api/playback/${episodeId}/subtitles/${subtitle.index}.vtt`}
                 srcLang={srclangFor(subtitle.language)}
                 default={String(subtitle.index) === selectedSub}
@@ -750,6 +863,7 @@ export function PlayerPage() {
           ) : isPaused ? (
             <button
               type="button"
+              tabIndex={-1}
               onClick={togglePlayback}
               aria-label={isEnded ? "Replay" : "Play"}
               className="absolute top-1/2 left-1/2 flex size-16 min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white transition hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-accent"
@@ -782,14 +896,13 @@ export function PlayerPage() {
             <label className="min-w-44 flex-1 text-xs text-muted sm:flex-none">
               Audio
               <select
-                aria-label="Audio track"
                 value={streamState.audio ?? defaultAudioIndex ?? tracks.audio[0].index}
                 onChange={handleAudioChange}
                 className={selectClassName}
               >
-                {tracks.audio.map((track) => (
+                {tracks.audio.map((track, audioIdx) => (
                   <option key={track.index} value={track.index}>
-                    {trackLabel(track, "Audio")}
+                    {trackLabel(track, "Audio", audioIdx + 1)}
                     {track.default ? " (default)" : ""}
                   </option>
                 ))}
@@ -800,15 +913,14 @@ export function PlayerPage() {
             <label className="min-w-44 flex-1 text-xs text-muted sm:flex-none">
               Subtitles
               <select
-                aria-label="Subtitle track"
                 value={selectedSub}
                 onChange={handleSubtitleChange}
                 className={selectClassName}
               >
                 <option value="off">Off</option>
-                {selectableSubtitles.map((track) => (
+                {selectableSubtitles.map((track, subtitleIdx) => (
                   <option key={track.index} value={track.index}>
-                    {trackLabel(track, "Subtitle")}
+                    {trackLabel(track, "Subtitle", subtitleIdx + 1)}
                     {track.default ? " (default)" : ""}
                   </option>
                 ))}
@@ -826,7 +938,7 @@ export function PlayerPage() {
               onClick={handleExternalPlay}
               icon={<MonitorPlay aria-hidden="true" className="size-4 shrink-0" />}
               className="w-full shrink-0 sm:w-auto"
-              aria-label="Play in your external player instead"
+              aria-label="Play in your player (external player)"
             >
               {playEpisode.isPending ? "Starting…" : "External player"}
             </Button>
@@ -834,16 +946,18 @@ export function PlayerPage() {
         </div>
       ) : null}
 
-      {actionError && !fatalDetail ? (
+      {actionError && !fatalDetail && !missingTool ? (
         <p role="alert" className="text-xs text-danger">
           {actionError}
         </p>
       ) : null}
 
-      <p className="text-xs text-muted">
-        Space or K toggles playback. Progress saves automatically while you
-        watch.
-      </p>
+      {showPlayer ? (
+        <p className="text-xs text-muted">
+          Space or K toggles playback. Progress saves automatically while you
+          watch.
+        </p>
+      ) : null}
     </section>
   );
 }

@@ -830,7 +830,7 @@ function LibraryStorageCard({
               {(stats.stream_cache_max_bytes ?? 0) > 0
                 ? ` of ${formatBytes(stats.stream_cache_max_bytes ?? 0)}`
                 : ""}{" "}
-              · cleared automatically after 7 days unused
+              · unused files are cleaned up automatically
             </p>
           ) : null}
           <p className="text-xs text-muted">

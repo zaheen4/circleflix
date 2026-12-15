@@ -116,6 +116,20 @@ export function useTitle(id: number | null | undefined) {
   });
 }
 
+export const episodeQueryKey = (id: number | null | undefined) =>
+  ["episode", id ?? -1] as const;
+
+/** Single-episode read so direct /play/:id links can resolve resume
+ * state and title without relying on the ?title= parameter or
+ * query-cache contents from earlier navigation. */
+export function useEpisode(id: number | null | undefined) {
+  return useQuery<EpisodeOut>({
+    queryKey: episodeQueryKey(id ?? -1),
+    queryFn: () => api<EpisodeOut>(`/api/episodes/${id}`),
+    enabled: id != null && Number.isFinite(id),
+  });
+}
+
 export function useDownloads() {
   return useQuery<DownloadJobOut[]>({
     queryKey: downloadsQueryKey,

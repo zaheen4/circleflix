@@ -114,7 +114,19 @@ export function EpisodeRow({
   const resumeDescriptionId = `resume-description-${episode.id}`;
   const resumeInputId = `resume-position-${episode.id}`;
   const [rowMenuOpen, setRowMenuOpen] = useState(false);
+  const [rowMenuFlipped, setRowMenuFlipped] = useState(false);
   const rowMenuRef = useRef<HTMLDivElement>(null);
+  const toggleRowMenu = (event: {
+    currentTarget: HTMLButtonElement;
+  }) => {
+    if (!rowMenuOpen) {
+      // Flip upward when the menu would run under the fixed mobile
+      // bottom nav / off the viewport bottom (common for last rows).
+      const rect = event.currentTarget.getBoundingClientRect();
+      setRowMenuFlipped(window.innerHeight - rect.bottom < 220);
+    }
+    setRowMenuOpen((open) => !open);
+  };
   useEffect(() => {
     if (!rowMenuOpen) return;
     const focusTrigger = () =>
@@ -604,7 +616,7 @@ export function EpisodeRow({
                 id={resumeTriggerId}
                 variant="secondary"
                 size="sm"
-                onClick={() => setRowMenuOpen((open) => !open)}
+                onClick={toggleRowMenu}
                 aria-label={`More actions for ${episodeAriaLabel}`}
                 aria-haspopup="menu"
                 aria-expanded={rowMenuOpen}
@@ -619,7 +631,9 @@ export function EpisodeRow({
                 <div
                   role="menu"
                   aria-label={`More actions for ${episodeAriaLabel}`}
-                  className="absolute top-full right-0 z-30 mt-1 w-56 rounded-md border border-border bg-surface p-1 shadow-xl"
+                  className={`absolute right-0 z-50 w-56 rounded-md border border-border bg-surface p-1 shadow-xl ${
+                    rowMenuFlipped ? "bottom-full mb-1" : "top-full mt-1"
+                  }`}
                 >
                   <button
                     type="button"
