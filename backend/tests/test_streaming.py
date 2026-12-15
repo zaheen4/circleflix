@@ -1,4 +1,4 @@
-"""Built-in player streaming spike: real ffmpeg on tiny lavfi clips."""
+"""Built-in player streaming: real ffmpeg on tiny lavfi clips."""
 
 import asyncio
 import json

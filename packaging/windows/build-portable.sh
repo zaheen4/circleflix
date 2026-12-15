@@ -7,8 +7,9 @@
 #
 # Prerequisites: the PyInstaller build has run (dist/CircleFlix exists;
 # on Windows that tree already contains aria2c beside the exe) and
-# packaging/download_components.py has staged licenses (required) and
-# optionally mpv. The version is read from pyproject.toml.
+# packaging/download_components.py has staged licenses + ffmpeg tools
+# (both required) and optionally mpv. The version is read from
+# pyproject.toml.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -62,16 +63,20 @@ esac
 # built-in player works with no system ffmpeg on PATH.
 case "$EXE_NAME" in
   *.exe)
-    if [ -d packaging/staging/ffmpeg ]; then
-      mkdir -p "$STAGE/ffmpeg"
-      cp -R packaging/staging/ffmpeg/. "$STAGE/ffmpeg/"
+    if [ ! -d packaging/staging/ffmpeg ]; then
+      echo "error: packaging/staging/ffmpeg missing; run packaging/download_components.py first" >&2
+      exit 1
     fi
+    mkdir -p "$STAGE/ffmpeg"
+    cp -R packaging/staging/ffmpeg/. "$STAGE/ffmpeg/"
     ;;
   *)
-    if [ -d packaging/staging/ffmpeg-linux ]; then
-      mkdir -p "$STAGE/ffmpeg"
-      cp -R packaging/staging/ffmpeg-linux/. "$STAGE/ffmpeg/"
+    if [ ! -d packaging/staging/ffmpeg-linux ]; then
+      echo "error: packaging/staging/ffmpeg-linux missing; run packaging/download_components.py first" >&2
+      exit 1
     fi
+    mkdir -p "$STAGE/ffmpeg"
+    cp -R packaging/staging/ffmpeg-linux/. "$STAGE/ffmpeg/"
     ;;
 esac
 # aria2c beside the exe: the onedir build already places it there on

@@ -5,10 +5,10 @@
 ;   - packaging\staging\mpv\       bundled mpv runtime files (download_components.py)
 ;   - packaging\staging\ffmpeg\    bundled ffmpeg/ffprobe binaries (download_components.py)
 ;   - packaging\staging\licenses\  third-party license texts + NOTICE.txt
-; Compile with ISCC.exe (Windows CI job; not available on Linux hosts).
-; Structural note: this script is compile-reviewed but has not yet been
-; compiled by ISCC in this Linux environment — first Windows CI compile
-; is the authority for Pascal-level details flagged below.
+; Compile with ISCC.exe (Windows CI job). This script has been compiled
+; and silent-installed end-to-end (ISCC 6.7.4 under Wine, plus the
+; Windows CI release smoke); Pascal details flagged below remain
+; compile-reviewed where Wine/CI cannot exercise interactive pages.
 
 #define AppVersion "0.1.0"
 ; AppVersion must be bumped together with pyproject.toml [project] version,
@@ -83,9 +83,12 @@ var
 
 procedure ComponentsListClick(Sender: TObject);
 begin
-  { Keep the optional-component descriptions visible under the list. }
-  if WizardForm.ComponentsList.ItemIndex >= 0 then
-    DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead. Bundled FFmpeg tools (~120 MB download): enables the built-in browser player (file probing and remuxing). Leave unchecked if you only use external players or already have ffmpeg installed.';
+  { Show only the selected component's description. ItemIndex follows
+    [Components] definition order: 0 = mpv, 1 = ffmpeg. }
+  if WizardForm.ComponentsList.ItemIndex = 0 then
+    DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead.';
+  if WizardForm.ComponentsList.ItemIndex = 1 then
+    DescMemo.Text := 'Bundled FFmpeg tools (~120 MB download): enables the built-in browser player (file probing and remuxing). Leave unchecked if you only use external players or already have ffmpeg installed.';
 end;
 
 procedure UpdateLibraryFreeSpace(Sender: TWizardPage);
@@ -132,7 +135,7 @@ begin
     DescMemo.Width := WizardForm.ComponentsList.Width;
     DescMemo.Height := 64;
     DescMemo.ReadOnly := True;
-    DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead. Bundled FFmpeg tools (~120 MB download): enables the built-in browser player (file probing and remuxing). Leave unchecked if you only use external players or already have ffmpeg installed.';
+    DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead.';
   end;
 
   { Library folder page: defaults to the user's Videos folder (the same

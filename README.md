@@ -142,6 +142,7 @@ env vars (see `.env.example`).
 | Library cleanup | Delete watched or unwatched downloaded files while keeping library entries and watch history. |
 | Watched tracking | Mark episodes watched and keep a resume position per episode. |
 | Tracked playback | VLC and mpv tracked playback, plus MPC when its web interface is enabled; progress tracking and resume. |
+| Built-in browser player | Opt-in playback in the browser (episode row **More → Play in browser**) for browser-decodable files, with resume, subtitle/audio track selection, and progress saving. Needs `ffmpeg`/`ffprobe` (optional bundled Windows installer component, included in portable zips; distro package on Linux script installs). External players stay the default. |
 | Continue Watching | Rotating billboard plus a Recently Watched row on Home. |
 | Import existing files | Scan a local folder and move files you already have into the library. |
 | Jellyfin-compatible layout | Files land in `TV/<Show> (<year>)/Season NN/…` naming Jellyfin picks up as-is. |

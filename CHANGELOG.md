@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Built-in browser player (opt-in, episode row **More → Play in browser**): the server remuxes a downloaded file once to a bounded, expiring MP4 cache (video stream-copy, audio transcoded to AAC) served with HTTP Range, so native seeking, resume, subtitle/audio switching, and progress saving work in the browser. Files the browser cannot decode (e.g. HEVC where unsupported) are refused up front with a one-click external-player fallback. Needs `ffmpeg`/`ffprobe`: optional Windows installer component, included in portable zips, distro package on Linux script installs.
+- Stream-cache usage (bytes and cap) in library stats and the Downloads Library Storage card.
+
 ## 0.1.0 — 2026-12-14
 
 ### Added

@@ -30,6 +30,7 @@ import sys
 import tarfile
 import urllib.request
 import zipfile
+from collections.abc import Iterable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -173,12 +174,28 @@ def stage_mpv(archive: Path, manifest: dict) -> list[Path]:
     return staged
 
 
+def _relative_member_map(named_contents: Iterable[tuple[str, bytes]]) -> dict[str, bytes]:
+    """Map archive members by path relative to their top-level folder
+    (e.g. ``bin/ffmpeg.exe``), rejecting duplicate relative paths with
+    differing content instead of silently taking the last one."""
+    members: dict[str, bytes] = {}
+    for name, data in named_contents:
+        parts = Path(name).parts
+        relative = "/".join(parts[1:]) if len(parts) > 1 else name
+        if relative in members and members[relative] != data:
+            raise SystemExit(f"ffmpeg archive: duplicate member {relative}")
+        members[relative] = data
+    return members
+
+
 def _stage_ffmpeg_members(
     members: dict[str, bytes], manifest: dict, dest_name: str
 ) -> tuple[list[Path], Path]:
     """Write ffmpeg/ffprobe binaries + the GPLv3 license text.
 
-    ``members`` maps archive member basenames to content. Binaries land
+    ``members`` maps archive-relative paths to content (see
+    ``_relative_member_map``); manifest ``runtime_files`` entries are
+    matched by their full relative path, not basename. Binaries land
     in ``staging/<dest_name>/``; the license lands in staging/licenses
     under its ffmpeg-binary dest name (shared by both platform
     archives, which carry the identical GPLv3 text).
@@ -191,9 +208,9 @@ def _stage_ffmpeg_members(
     license_dest: Path | None = None
     for relative in manifest["runtime_files"]:
         wanted = Path(relative).name
-        data = members.get(wanted)
+        data = members.get(relative)
         if data is None:
-            raise SystemExit(f"ffmpeg archive: member {wanted} not found")
+            raise SystemExit(f"ffmpeg archive: member {relative} not found")
         dest = dest_binary_dir / wanted
         dest.write_bytes(data)
         if not wanted.endswith(".exe"):
@@ -214,20 +231,24 @@ def _stage_ffmpeg_members(
 
 def stage_ffmpeg(archive: Path, manifest: dict) -> tuple[list[Path], Path]:
     with zipfile.ZipFile(archive) as zf:
-        by_suffix = {Path(member).name: zf.read(member) for member in zf.namelist()}
-    return _stage_ffmpeg_members(by_suffix, manifest, "ffmpeg")
+        named = [
+            (member, zf.read(member))
+            for member in zf.namelist()
+            if not member.endswith("/")
+        ]
+    return _stage_ffmpeg_members(_relative_member_map(named), manifest, "ffmpeg")
 
 
 def stage_ffmpeg_linux(archive: Path, manifest: dict) -> tuple[list[Path], Path]:
-    members: dict[str, bytes] = {}
+    named: list[tuple[str, bytes]] = []
     with tarfile.open(archive, "r:xz") as tf:
         for member in tf.getmembers():
             if not member.isfile():
                 continue
             extracted = tf.extractfile(member)
             if extracted is not None:
-                members[Path(member.name).name] = extracted.read()
-    return _stage_ffmpeg_members(members, manifest, "ffmpeg-linux")
+                named.append((member.name, extracted.read()))
+    return _stage_ffmpeg_members(_relative_member_map(named), manifest, "ffmpeg-linux")
 
 
 def stage_licenses(manifest: dict) -> list[tuple[Path, str, str]]:

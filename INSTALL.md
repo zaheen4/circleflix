@@ -58,8 +58,8 @@ The wizard pages, in order:
    via the mpv IPC pipe.* Check it only if you have no suitable
    VLC/mpv/MPC installed. *Bundled FFmpeg tools (~120 MB download):
    enables the built-in browser player (file probing and remuxing).*
-   Check it only if you want to play in the browser, or already have
-   ffmpeg installed.
+   Check it only if you want to play in the browser and don't
+   already have ffmpeg installed.
 7. **Select Additional Tasks** — under *Additional shortcuts:*, both
    *Start CircleFlix at sign-in (background tray)* and *Create a
    desktop shortcut* are checked by default; uncheck either to skip it.
