@@ -1,0 +1,172 @@
+{
+  "description": "Rows seeded into the golden DB (raw SQLite values; datetimes as stored). dest_path uses the <MEDIA_FILE> placeholder.",
+  "media_file": {
+    "placeholder": "<MEDIA_FILE>",
+    "basename": "SpikeTest.S01E01.mkv",
+    "size_bytes": 7128438,
+    "requested_basename": "e_h264_aac_subs.mkv",
+    "requested_path_existed": false,
+    "note": "Requested spike clip is MEDIA_CANDIDATES[1] in capture.py; when absent the script falls back to MEDIA_CANDIDATES[2] (same h264/aac/subrip shape) or PARITY_MEDIA_FILE."
+  },
+  "ids": {
+    "tv_title_id": 1,
+    "movie_title_id": 2,
+    "tv_episode1_id": 1,
+    "tv_episode2_id": 2,
+    "movie_episode_id": 3,
+    "tv_job_id": 1,
+    "movie_job_id": 2
+  },
+  "tables": {
+    "titles": [
+      {
+        "id": 1,
+        "kind": "tv",
+        "name": "Parity Show",
+        "year": 2026,
+        "synopsis": "A parity-fixture television series.",
+        "genres": "[\"Drama\", \"Sci-Fi\"]",
+        "rating": 8.5,
+        "poster_relpath": null,
+        "backdrop_relpath": null,
+        "tvmaze_id": 999001,
+        "tmdb_id": null,
+        "source_url": "https://example.invalid/parity-show",
+        "auto_download_next": 0,
+        "created_at": "2026-01-01 12:00:00.000000"
+      },
+      {
+        "id": 2,
+        "kind": "movie",
+        "name": "Parity Movie",
+        "year": 2025,
+        "synopsis": "A parity-fixture film.",
+        "genres": "[\"Comedy\"]",
+        "rating": 7.25,
+        "poster_relpath": null,
+        "backdrop_relpath": null,
+        "tvmaze_id": null,
+        "tmdb_id": 999002,
+        "source_url": "https://example.invalid/parity-movie",
+        "auto_download_next": 0,
+        "created_at": "2026-01-03 12:00:00.000000"
+      }
+    ],
+    "seasons": [
+      {
+        "id": 1,
+        "title_id": 1,
+        "number": 1
+      },
+      {
+        "id": 2,
+        "title_id": 2,
+        "number": 1
+      }
+    ],
+    "episodes": [
+      {
+        "id": 1,
+        "title_id": 1,
+        "season_number": 1,
+        "number": 1,
+        "name": "Pilot",
+        "airdate": "2026-01-01",
+        "filename": "Parity.Show.S01E01.1080p.mkv",
+        "file_url": "https://example.invalid/parity-show/Parity.Show.S01E01.1080p.mkv",
+        "size_bytes": 7128438,
+        "quality": "1080p",
+        "host": "example.invalid",
+        "status": "downloaded",
+        "watched_at": "2026-01-02 12:00:00.000000",
+        "progress_seconds": 2700,
+        "runtime_seconds": 3600,
+        "thumb_relpath": null
+      },
+      {
+        "id": 2,
+        "title_id": 1,
+        "season_number": 1,
+        "number": 2,
+        "name": "Second",
+        "airdate": "2026-01-08",
+        "filename": "Parity.Show.S01E02.1080p.mkv",
+        "file_url": "https://example.invalid/parity-show/Parity.Show.S01E02.1080p.mkv",
+        "size_bytes": 7128438,
+        "quality": "1080p",
+        "host": "example.invalid",
+        "status": "available",
+        "watched_at": null,
+        "progress_seconds": 0,
+        "runtime_seconds": 3600,
+        "thumb_relpath": null
+      },
+      {
+        "id": 3,
+        "title_id": 2,
+        "season_number": 1,
+        "number": 1,
+        "name": "Parity Movie",
+        "airdate": "2025-06-01",
+        "filename": "Parity.Movie.2025.1080p.mkv",
+        "file_url": "https://example.invalid/parity-movie/Parity.Movie.2025.1080p.mkv",
+        "size_bytes": 7128438,
+        "quality": "1080p",
+        "host": "example.invalid",
+        "status": "downloaded",
+        "watched_at": null,
+        "progress_seconds": 0,
+        "runtime_seconds": 5400,
+        "thumb_relpath": null
+      }
+    ],
+    "download_jobs": [
+      {
+        "id": 1,
+        "episode_id": 1,
+        "title_id": 1,
+        "url": "https://example.invalid/parity-show/Parity.Show.S01E01.1080p.mkv",
+        "dest_path": "<MEDIA_FILE>",
+        "aria2_gid": "parity-gid-ep1",
+        "status": "complete",
+        "bytes_downloaded": 7128438,
+        "total_bytes": 7128438,
+        "download_speed_bps": 0,
+        "error": null,
+        "priority": 0,
+        "attempts": 0,
+        "retry_at": null,
+        "created_at": "2026-01-04 12:00:00.000000",
+        "updated_at": "2026-01-04 12:00:00.000000"
+      },
+      {
+        "id": 2,
+        "episode_id": 3,
+        "title_id": 2,
+        "url": "https://example.invalid/parity-movie/Parity.Movie.2025.1080p.mkv",
+        "dest_path": "<MEDIA_FILE>",
+        "aria2_gid": "parity-gid-movie",
+        "status": "complete",
+        "bytes_downloaded": 7128438,
+        "total_bytes": 7128438,
+        "download_speed_bps": 0,
+        "error": null,
+        "priority": 0,
+        "attempts": 0,
+        "retry_at": null,
+        "created_at": "2026-01-04 12:00:00.000000",
+        "updated_at": "2026-01-04 12:00:00.000000"
+      }
+    ],
+    "sources": [
+      {
+        "id": 1,
+        "title_id": 1,
+        "base_url": "https://example.invalid/parity-show/",
+        "host": "example.invalid",
+        "quality": "1080p",
+        "is_preferred": 1
+      }
+    ]
+  }
+}

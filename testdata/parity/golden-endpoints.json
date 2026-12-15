@@ -1,0 +1,388 @@
+{
+  "description": "Golden responses from the Python app (TestClient, seeded tmp DB). Re-running capture.py must reproduce this file byte-for-byte after formatting (json indent=2, keys in insertion order).",
+  "normalization": {
+    "<TMP>": "hermetic run root (go-phase0-qa/parity-run)",
+    "<MEDIA_FILE>": "absolute path of the probed spike media file",
+    "<VOLATILE_FREE_BYTES>": "host free-disk bytes at capture time",
+    "<VOLATILE_TOTAL_BYTES>": "host total-disk bytes at capture time",
+    "<APP_VERSION>": "importlib.metadata version of `circleflix`"
+  },
+  "seed": {
+    "tv_title_id": 1,
+    "movie_title_id": 2,
+    "tv_episode1_id": 1,
+    "tv_episode2_id": 2,
+    "movie_episode_id": 3,
+    "settings_port": 18765,
+    "settings_player": "none (deterministic detected block)",
+    "tmdb_configured": true,
+    "tmdb_key_in_fixture": false,
+    "stream_cache_max_bytes_env": 3221225472
+  },
+  "cases": [
+    {
+      "id": "health",
+      "method": "GET",
+      "path": "/api/health",
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "port": 18765
+      }
+    },
+    {
+      "id": "titles-list",
+      "method": "GET",
+      "path": "/api/titles",
+      "status": 200,
+      "body": [
+        {
+          "id": 2,
+          "kind": "movie",
+          "name": "Parity Movie",
+          "year": 2025,
+          "synopsis": "A parity-fixture film.",
+          "genres": [
+            "Comedy"
+          ],
+          "rating": 7.25,
+          "poster_relpath": null,
+          "backdrop_relpath": null,
+          "tvmaze_id": null,
+          "tmdb_id": 999002,
+          "source_url": "https://example.invalid/parity-movie",
+          "auto_download_next": false,
+          "watched_episodes": 0,
+          "total_episodes": 1,
+          "downloaded_episodes": 1,
+          "last_watched_at": null,
+          "watch_progress_fraction": 0.0,
+          "created_at": "2026-01-03T12:00:00",
+          "metadata_complete": true
+        },
+        {
+          "id": 1,
+          "kind": "tv",
+          "name": "Parity Show",
+          "year": 2026,
+          "synopsis": "A parity-fixture television series.",
+          "genres": [
+            "Drama",
+            "Sci-Fi"
+          ],
+          "rating": 8.5,
+          "poster_relpath": null,
+          "backdrop_relpath": null,
+          "tvmaze_id": 999001,
+          "tmdb_id": null,
+          "source_url": "https://example.invalid/parity-show",
+          "auto_download_next": false,
+          "watched_episodes": 1,
+          "total_episodes": 2,
+          "downloaded_episodes": 1,
+          "last_watched_at": "2026-01-02T12:00:00",
+          "watch_progress_fraction": 0.5,
+          "created_at": "2026-01-01T12:00:00",
+          "metadata_complete": true
+        }
+      ]
+    },
+    {
+      "id": "title-detail-tv",
+      "method": "GET",
+      "path": "/api/titles/1",
+      "status": 200,
+      "body": {
+        "id": 1,
+        "kind": "tv",
+        "name": "Parity Show",
+        "year": 2026,
+        "synopsis": "A parity-fixture television series.",
+        "genres": [
+          "Drama",
+          "Sci-Fi"
+        ],
+        "rating": 8.5,
+        "poster_relpath": null,
+        "backdrop_relpath": null,
+        "tvmaze_id": 999001,
+        "tmdb_id": null,
+        "source_url": "https://example.invalid/parity-show",
+        "auto_download_next": false,
+        "watched_episodes": 1,
+        "total_episodes": 2,
+        "downloaded_episodes": 1,
+        "last_watched_at": "2026-01-02T12:00:00",
+        "watch_progress_fraction": 0.5,
+        "created_at": "2026-01-01T12:00:00",
+        "metadata_complete": true,
+        "seasons": [
+          {
+            "id": 1,
+            "title_id": 1,
+            "number": 1
+          }
+        ],
+        "episodes": [
+          {
+            "id": 1,
+            "title_id": 1,
+            "season_number": 1,
+            "number": 1,
+            "name": "Pilot",
+            "airdate": "2026-01-01",
+            "filename": "Parity.Show.S01E01.1080p.mkv",
+            "file_url": "https://example.invalid/parity-show/Parity.Show.S01E01.1080p.mkv",
+            "size_bytes": 7128438,
+            "quality": "1080p",
+            "host": "example.invalid",
+            "status": "downloaded",
+            "watched_at": "2026-01-02T12:00:00",
+            "progress_seconds": 2700,
+            "runtime_seconds": 3600,
+            "thumb_relpath": null
+          },
+          {
+            "id": 2,
+            "title_id": 1,
+            "season_number": 1,
+            "number": 2,
+            "name": "Second",
+            "airdate": "2026-01-08",
+            "filename": "Parity.Show.S01E02.1080p.mkv",
+            "file_url": "https://example.invalid/parity-show/Parity.Show.S01E02.1080p.mkv",
+            "size_bytes": 7128438,
+            "quality": "1080p",
+            "host": "example.invalid",
+            "status": "available",
+            "watched_at": null,
+            "progress_seconds": 0,
+            "runtime_seconds": 3600,
+            "thumb_relpath": null
+          }
+        ],
+        "sources": [
+          {
+            "id": 1,
+            "title_id": 1,
+            "base_url": "https://example.invalid/parity-show/",
+            "host": "example.invalid",
+            "quality": "1080p",
+            "is_preferred": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "title-detail-movie",
+      "method": "GET",
+      "path": "/api/titles/2",
+      "status": 200,
+      "body": {
+        "id": 2,
+        "kind": "movie",
+        "name": "Parity Movie",
+        "year": 2025,
+        "synopsis": "A parity-fixture film.",
+        "genres": [
+          "Comedy"
+        ],
+        "rating": 7.25,
+        "poster_relpath": null,
+        "backdrop_relpath": null,
+        "tvmaze_id": null,
+        "tmdb_id": 999002,
+        "source_url": "https://example.invalid/parity-movie",
+        "auto_download_next": false,
+        "watched_episodes": 0,
+        "total_episodes": 1,
+        "downloaded_episodes": 1,
+        "last_watched_at": null,
+        "watch_progress_fraction": 0.0,
+        "created_at": "2026-01-03T12:00:00",
+        "metadata_complete": true,
+        "seasons": [
+          {
+            "id": 2,
+            "title_id": 2,
+            "number": 1
+          }
+        ],
+        "episodes": [
+          {
+            "id": 3,
+            "title_id": 2,
+            "season_number": 1,
+            "number": 1,
+            "name": "Parity Movie",
+            "airdate": "2025-06-01",
+            "filename": "Parity.Movie.2025.1080p.mkv",
+            "file_url": "https://example.invalid/parity-movie/Parity.Movie.2025.1080p.mkv",
+            "size_bytes": 7128438,
+            "quality": "1080p",
+            "host": "example.invalid",
+            "status": "downloaded",
+            "watched_at": null,
+            "progress_seconds": 0,
+            "runtime_seconds": 5400,
+            "thumb_relpath": null
+          }
+        ],
+        "sources": []
+      }
+    },
+    {
+      "id": "episode-detail-watched",
+      "method": "GET",
+      "path": "/api/episodes/1",
+      "status": 200,
+      "body": {
+        "id": 1,
+        "title_id": 1,
+        "season_number": 1,
+        "number": 1,
+        "name": "Pilot",
+        "airdate": "2026-01-01",
+        "filename": "Parity.Show.S01E01.1080p.mkv",
+        "file_url": "https://example.invalid/parity-show/Parity.Show.S01E01.1080p.mkv",
+        "size_bytes": 7128438,
+        "quality": "1080p",
+        "host": "example.invalid",
+        "status": "downloaded",
+        "watched_at": "2026-01-02T12:00:00",
+        "progress_seconds": 2700,
+        "runtime_seconds": 3600,
+        "thumb_relpath": null
+      }
+    },
+    {
+      "id": "library-stats",
+      "method": "GET",
+      "path": "/api/library/stats",
+      "status": 200,
+      "body": {
+        "library_bytes": 0,
+        "free_bytes": "<VOLATILE_FREE_BYTES>",
+        "total_bytes": "<VOLATILE_TOTAL_BYTES>",
+        "title_count": 2,
+        "downloaded_episodes": 2,
+        "watched_episodes": 1,
+        "watched_downloaded_bytes": 0,
+        "watched_downloaded_count": 1,
+        "unwatched_downloaded_bytes": 0,
+        "unwatched_downloaded_count": 1,
+        "stream_cache_bytes": 0,
+        "stream_cache_max_bytes": 3221225472
+      }
+    },
+    {
+      "id": "downloads-list",
+      "method": "GET",
+      "path": "/api/downloads",
+      "status": 200,
+      "body": [
+        {
+          "id": 1,
+          "episode_id": 1,
+          "title_id": 1,
+          "status": "complete",
+          "dest_path": "<MEDIA_FILE>",
+          "bytes_downloaded": 7128438,
+          "total_bytes": 7128438,
+          "download_speed_bps": 0,
+          "error": null,
+          "priority": 0,
+          "queue_position": null,
+          "attempts": 0,
+          "retry_at": null,
+          "created_at": "2026-01-04T12:00:00",
+          "updated_at": "2026-01-04T12:00:00",
+          "title_name": "Parity Show",
+          "episode_code": "S01E01",
+          "episode_name": "Pilot",
+          "thumb_relpath": null
+        },
+        {
+          "id": 2,
+          "episode_id": 3,
+          "title_id": 2,
+          "status": "complete",
+          "dest_path": "<MEDIA_FILE>",
+          "bytes_downloaded": 7128438,
+          "total_bytes": 7128438,
+          "download_speed_bps": 0,
+          "error": null,
+          "priority": 0,
+          "queue_position": null,
+          "attempts": 0,
+          "retry_at": null,
+          "created_at": "2026-01-04T12:00:00",
+          "updated_at": "2026-01-04T12:00:00",
+          "title_name": "Parity Movie",
+          "episode_code": null,
+          "episode_name": "Parity Movie",
+          "thumb_relpath": null
+        }
+      ]
+    },
+    {
+      "id": "settings",
+      "method": "GET",
+      "path": "/api/settings",
+      "status": 200,
+      "body": {
+        "player_mode": "none",
+        "player_path": null,
+        "detected": {
+          "default_player": null,
+          "tracked": false,
+          "binary": null,
+          "source": null
+        },
+        "library_path": "<TMP>/library",
+        "library_info": {
+          "exists": true,
+          "is_dir": true,
+          "free_bytes": "<VOLATILE_FREE_BYTES>",
+          "writable": true
+        },
+        "tmdb_configured": true,
+        "queue_paused": false,
+        "app_version": "<APP_VERSION>",
+        "platform": "linux",
+        "config_dir": "<TMP>/config",
+        "state_dir": "<TMP>/state",
+        "log_file": "<TMP>/state/logs/circleflix.log"
+      }
+    },
+    {
+      "id": "playback-tracks",
+      "method": "GET",
+      "path": "/api/playback/1/tracks",
+      "status": 200,
+      "body": {
+        "audio": [
+          {
+            "index": 1,
+            "codec": "aac",
+            "language": null,
+            "title": null,
+            "default": false
+          }
+        ],
+        "subtitles": [
+          {
+            "index": 2,
+            "codec": "subrip",
+            "language": "eng",
+            "title": "English forced test",
+            "default": false,
+            "convertible": true
+          }
+        ],
+        "video_codec": "h264",
+        "container": "mkv"
+      }
+    }
+  ]
+}
