@@ -32,6 +32,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from pathlib import PurePosixPath
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -1290,6 +1291,7 @@ def delete_episode_files(
     title_id: int | None = None,
     season: int | None = None,
     library_path=None,
+    stream_manager: Any | None = None,
 ) -> dict:
     """Delete files of downloaded episodes in one watched scope.
 
@@ -1366,11 +1368,15 @@ def delete_episode_files(
                 and path.is_file()
             ):
                 has_usable_job_dest = True
-            dests.setdefault(key, {"path": path, "bytes": 0})
+            dests.setdefault(key, {"path": path, "bytes": 0, "episode_ids": set()})[
+                "episode_ids"
+            ].add(episode.id)
         if not has_usable_job_dest:
             derived = _derived_library_dest(session, episode, library_root)
             if derived is not None:
-                dests.setdefault(str(derived), {"path": derived, "bytes": 0})
+                dests.setdefault(
+                    str(derived), {"path": derived, "bytes": 0, "episode_ids": set()}
+                )["episode_ids"].add(episode.id)
             elif not jobs:
                 skipped += 1  # no complete job/dest and no derived file
             # else: unusable job dests are counted skipped in the
@@ -1423,6 +1429,7 @@ def delete_episode_files(
 
     deleted_files = 0
     freed_bytes = 0
+    cache_purge_ids: set[int] = set()
     for entry in deletable:
         try:
             entry["path"].unlink()
@@ -1434,6 +1441,15 @@ def delete_episode_files(
             continue
         deleted_files += 1
         freed_bytes += int(entry["bytes"])
+        cache_purge_ids.update(entry.get("episode_ids") or set())
+
+    # Derived remux cache for episodes whose source file was actually
+    # deleted goes with it (best-effort; never fails the file delete).
+    if stream_manager is not None and cache_purge_ids:
+        try:
+            stream_manager.purge_all(sorted(cache_purge_ids))
+        except Exception:  # noqa: BLE001 - cache purge is best-effort
+            logger.warning("stream cache purge failed", exc_info=True)
 
     return {
         "deleted_files": deleted_files,
@@ -1465,6 +1481,7 @@ def delete_files(
         title_id=payload.title_id,
         season=payload.season,
         library_path=_library_root(request),
+        stream_manager=getattr(request.app.state, "stream_sessions", None),
     )
     worker = getattr(request.app.state, "download_worker", None)
     if worker is not None:
@@ -1541,6 +1558,11 @@ async def delete_title(
     poster_relpath = title.poster_relpath
     backdrop_relpath = title.backdrop_relpath
     title_pk = title.id
+    # Collected before row deletion: derived stream-cache files are
+    # keyed by episode id and purged below regardless of delete_files.
+    episode_ids = [
+        row[0] for row in session.query(Episode.id).filter_by(title_id=title_pk).all()
+    ]
 
     worker = getattr(request.app.state, "download_worker", None)
     if worker is not None:
@@ -1583,6 +1605,15 @@ async def delete_title(
                     files_deleted += 1
             except OSError:
                 logger.warning("failed to delete library file %s", dest, exc_info=True)
+
+    # Stream cache is a derived derivative of now-dead episode rows:
+    # purge it even when library files were kept (delete_files=false).
+    stream_manager = getattr(request.app.state, "stream_sessions", None)
+    if stream_manager is not None and episode_ids:
+        try:
+            stream_manager.purge_all(episode_ids)
+        except Exception:  # noqa: BLE001 - cache purge is best-effort
+            logger.warning("stream cache purge failed", exc_info=True)
 
     _settings_posters = _settings_for(request).posters_dir
     _unlink_artwork(poster_relpath, posters_dir=_settings_posters)

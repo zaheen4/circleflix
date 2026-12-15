@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -15,7 +17,14 @@ from app.api import streaming as streaming_module
 from app.config import Settings
 from app.db import get_session, get_session_factory, init_db, reset_engine
 from app.main import create_app
-from app.models import DownloadJob, DownloadJobStatus, Episode, Title, TitleKind
+from app.models import (
+    DownloadJob,
+    DownloadJobStatus,
+    Episode,
+    EpisodeStatus,
+    Title,
+    TitleKind,
+)
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -218,6 +227,7 @@ def test_tracks_lists_subtitle_stream(tmp_path, clips):
             assert sub["codec"] == "subrip"
             assert sub["language"] == "eng"
             assert sub["title"] == "English spike"
+            assert sub["convertible"] is True
     finally:
         reset_engine()
 
@@ -428,12 +438,14 @@ def test_file_mode_remux_complete_then_cache_hit(tmp_path, clips, monkeypatch):
                 ("audio", "aac"),
                 ("video", "h264"),
             ]
-            mtime_ns = cache_file.stat().st_mtime_ns
+            # LRU touch: age the entry, cache-hit serve refreshes mtime.
+            old_ns = 10**18
+            os.utime(cache_file, ns=(old_ns, old_ns))
             again = client.get(f"/api/playback/{episode_id}/stream.mp4")
             assert again.status_code == 200
             assert again.content == r.content
             assert len(calls) == 1  # cache hit: ffmpeg not re-run
-            assert cache_file.stat().st_mtime_ns == mtime_ns
+            assert cache_file.stat().st_mtime_ns > old_ns
     finally:
         reset_engine()
 
@@ -553,3 +565,351 @@ def test_evict_other_episode_remuxes_keeps_current(tmp_path):
     assert other_ep.is_file()
     assert partial.is_file()  # never evict in-flight partials
     assert not stale.exists()
+
+
+# ------------------------------------------- cache cap / purge / convertible
+
+
+def _seed_cache_file(tmp_path, name, size=10, mtime_ns=None):
+    path = tmp_path / "state" / "stream-cache" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+    if mtime_ns is not None:
+        os.utime(path, ns=(mtime_ns, mtime_ns))
+    return path
+
+
+def test_stream_cache_max_bytes_env_parsing(monkeypatch):
+    default = streaming_module.DEFAULT_STREAM_CACHE_MAX_BYTES
+    monkeypatch.setenv("CIRCLEFLIX_STREAM_CACHE_MAX_BYTES", "12345")
+    assert streaming_module._stream_cache_max_bytes_from_env() == 12345
+    for invalid in ("0", "-5", "abc", "", "1.5"):
+        monkeypatch.setenv("CIRCLEFLIX_STREAM_CACHE_MAX_BYTES", invalid)
+        assert streaming_module._stream_cache_max_bytes_from_env() == default
+    monkeypatch.delenv("CIRCLEFLIX_STREAM_CACHE_MAX_BYTES", raising=False)
+    assert streaming_module._stream_cache_max_bytes_from_env() == default
+    # Manager init reads the env when no explicit cap is given.
+    monkeypatch.setenv("CIRCLEFLIX_STREAM_CACHE_MAX_BYTES", "777")
+    manager = streaming_module.StreamSessionManager(cache_dir=Path("unused-cache"))
+    assert manager.max_bytes == 777
+
+
+def test_enforce_cap_evicts_lru_keeps_active_and_current(tmp_path):
+    cache_dir = tmp_path / "stream-cache"
+    cache_dir.mkdir(parents=True)
+    manager = streaming_module.StreamSessionManager(cache_dir=cache_dir, max_bytes=100)
+
+    def _seed(name, mtime):
+        path = cache_dir / name
+        path.write_bytes(b"x" * 60)
+        os.utime(path, ns=(mtime, mtime))
+        return path
+
+    inflight = _seed("ep9-a1-1-60.mp4", 1_000)
+    old1 = _seed("ep1-a1-1-60.mp4", 2_000)
+    old2 = _seed("ep2-a1-1-60.mp4", 3_000)
+    keep = _seed("ep3-a1-1-60.mp4", 4_000)
+    manager.mark_active(inflight.name)
+    manager.enforce_cap(keep_name=keep.name)
+    # 240B total, cap 100: LRU victims old1+old2 evicted (120B left);
+    # in-flight and current are protected even though still over cap.
+    assert not old1.exists()
+    assert not old2.exists()
+    assert inflight.is_file()
+    assert keep.is_file()
+
+
+def test_enforce_cap_stops_once_under_cap(tmp_path):
+    cache_dir = tmp_path / "stream-cache"
+    cache_dir.mkdir(parents=True)
+    manager = streaming_module.StreamSessionManager(cache_dir=cache_dir, max_bytes=150)
+
+    def _seed(name, mtime, size):
+        path = cache_dir / name
+        path.write_bytes(b"x" * size)
+        os.utime(path, ns=(mtime, mtime))
+        return path
+
+    old1 = _seed("ep1-a1-1-60.mp4", 1_000, 60)
+    old2 = _seed("ep2-a1-1-60.mp4", 2_000, 60)
+    keep = _seed("ep3-a1-1-60.mp4", 3_000, 60)
+    manager.enforce_cap(keep_name=keep.name)
+    # 180B -> evict oldest (120B <= 150) and stop.
+    assert not old1.exists()
+    assert old2.is_file()
+    assert keep.is_file()
+
+
+def test_startup_sweep_removes_leftover_partials(tmp_path):
+    cache_dir = tmp_path / "stream-cache"
+    cache_dir.mkdir(parents=True)
+    (cache_dir / "ep1-a1-1-2.mp4.partial").write_bytes(b"partial")
+    kept = cache_dir / "ep1-a1-1-2.mp4"
+    kept.write_bytes(b"done")
+    streaming_module.StreamSessionManager(cache_dir=cache_dir, max_bytes=100)
+    assert not (cache_dir / "ep1-a1-1-2.mp4.partial").exists()
+    assert kept.is_file()
+
+
+def test_purge_episode_only_that_episode_and_active_kept(tmp_path):
+    cache_dir = tmp_path / "state" / "stream-cache"
+    manager = streaming_module.StreamSessionManager(
+        cache_dir=cache_dir, max_bytes=10**9
+    )
+    ep1 = _seed_cache_file(tmp_path, "ep1-a1-1-2.mp4")
+    ep1_partial = _seed_cache_file(tmp_path, "ep1-a2-1-2.mp4.partial")
+    ep1_active = _seed_cache_file(tmp_path, "ep1-a9-1-2.mp4")
+    ep12 = _seed_cache_file(tmp_path, "ep12-a1-1-2.mp4")
+    manager.mark_active(ep1_active.name)
+    removed = manager.purge_episode(1)
+    assert removed == 2
+    assert not ep1.exists()
+    assert not ep1_partial.exists()
+    assert ep1_active.is_file()  # in-flight protected
+    assert ep12.is_file()  # ep12- is not ep1-
+
+
+def test_purge_all_by_ids_and_everything(tmp_path):
+    cache_dir = tmp_path / "state" / "stream-cache"
+    manager = streaming_module.StreamSessionManager(
+        cache_dir=cache_dir, max_bytes=10**9
+    )
+    paths = [_seed_cache_file(tmp_path, f"ep{i}-a1-1-2.mp4") for i in (1, 2, 3)]
+    assert manager.purge_all([1, 3]) == 2
+    assert not paths[0].exists()
+    assert paths[1].is_file()
+    assert not paths[2].exists()
+    assert manager.purge_all() == 1
+    assert _cache_files(tmp_path) == []
+
+
+def test_subtitle_convertible_matrix_via_fake_probe(tmp_path, clips, monkeypatch):
+    app = _make_app(tmp_path)
+    episode_id = _seed_episode(clips["mkv"])
+    codecs = [
+        "subrip",
+        "ass",
+        "ssa",
+        "mov_text",
+        "webvtt",
+        "text",
+        "pgssub",
+        "hdmv_pgsub",
+        "unknownxyz",
+        "",
+    ]
+    payload = {
+        "streams": [
+            {"index": 0, "codec_name": "h264", "codec_type": "video"},
+            {"index": 1, "codec_name": "aac", "codec_type": "audio"},
+        ]
+        + [
+            {"index": 2 + i, "codec_name": codec, "codec_type": "subtitle"}
+            for i, codec in enumerate(codecs)
+        ],
+        "format": {"format_name": "matroska,webm"},
+    }
+
+    async def fake_probe(path):
+        return payload
+
+    monkeypatch.setattr(streaming_module, "_probe", fake_probe)
+    try:
+        with TestClient(app) as client:
+            r = client.get(f"/api/playback/{episode_id}/tracks")
+            assert r.status_code == 200, r.text
+            subs = r.json()["subtitles"]
+            assert [s["convertible"] for s in subs] == [True] * 6 + [False] * 4
+            assert "convertible" not in r.json()["audio"][0]
+    finally:
+        reset_engine()
+
+
+def _seed_downloaded_in_library(tmp_path):
+    lib_file = tmp_path / "library" / "TV" / "Show" / "a.mkv"
+    lib_file.parent.mkdir(parents=True, exist_ok=True)
+    lib_file.write_bytes(b"x" * 100)
+    session = get_session_factory()()
+    try:
+        title = Title(kind=TitleKind.TV, name="Show", year=2026)
+        session.add(title)
+        session.flush()
+        episode = Episode(
+            title_id=title.id,
+            season_number=1,
+            number=1,
+            name="eps1",
+            filename="a.mkv",
+            status=EpisodeStatus.DOWNLOADED,
+        )
+        session.add(episode)
+        session.commit()
+        session.refresh(episode)
+        session.refresh(title)
+        session.add(
+            DownloadJob(
+                episode_id=episode.id,
+                title_id=title.id,
+                url="http://ftp6.example/a.mkv",
+                dest_path=str(lib_file),
+                status=DownloadJobStatus.COMPLETE,
+            )
+        )
+        session.commit()
+        return title.id, episode.id, lib_file
+    finally:
+        session.close()
+
+
+def test_delete_files_purges_stream_cache(tmp_path):
+    app = _make_app(tmp_path)
+    title_id, episode_id, lib_file = _seed_downloaded_in_library(tmp_path)
+    cache_file = _seed_cache_file(tmp_path, f"ep{episode_id}-a1-111-222.mp4")
+    try:
+        with TestClient(app) as client:
+            r = client.post(
+                "/api/library/delete-files",
+                json={"scope": "unwatched", "title_id": title_id},
+            )
+            assert r.status_code == 200, r.text
+            assert r.json()["deleted_files"] == 1
+            assert not lib_file.exists()
+            assert not cache_file.exists()
+        session = get_session_factory()()
+        try:
+            ep = session.get(Episode, episode_id)
+            assert str(getattr(ep.status, "value", ep.status)) == "available"
+        finally:
+            session.close()
+    finally:
+        reset_engine()
+
+
+def test_delete_title_purges_cache_even_when_files_kept(tmp_path):
+    app = _make_app(tmp_path)
+    title_id, episode_id, lib_file = _seed_downloaded_in_library(tmp_path)
+    cache_file = _seed_cache_file(tmp_path, f"ep{episode_id}-a1-111-222.mp4")
+    other_cache = _seed_cache_file(tmp_path, "ep999-a1-111-222.mp4")
+    try:
+        with TestClient(app) as client:
+            r = client.delete(f"/api/titles/{title_id}")
+            assert r.status_code == 200, r.text
+            assert r.json() == {"deleted": True, "files_deleted": 0}
+            assert lib_file.is_file()  # files kept by default...
+            assert not cache_file.exists()  # ...but derived cache purged
+            assert other_cache.is_file()
+            assert client.get(f"/api/titles/{title_id}").status_code == 404
+    finally:
+        reset_engine()
+
+
+def _sleep_ffmpeg_script(tmp_path):
+    script = tmp_path / "fake-ffmpeg-sleep.py"
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        "out = Path(sys.argv[-1])\n"
+        "out.parent.mkdir(parents=True, exist_ok=True)\n"
+        "out.write_bytes(b'partial')\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return str(script)
+
+
+@pytest.mark.skipif(
+    sys.platform.startswith("win"), reason="sleep script is POSIX-executable only"
+)
+def test_remux_disconnect_reaps_child_and_cleans_partial(tmp_path, clips, monkeypatch):
+    app = _make_app(tmp_path)
+    episode_id = _seed_episode(clips["mkv"])
+    manager = app.state.stream_sessions
+    script = _sleep_ffmpeg_script(tmp_path)
+    real_which = shutil.which
+    monkeypatch.setattr(
+        shutil,
+        "which",
+        lambda name, *a, **kw: (
+            script if name == "ffmpeg" else real_which(name, *a, **kw)
+        ),
+    )
+    try:
+
+        async def main():
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://testserver"
+            ) as client:
+                task = asyncio.create_task(
+                    client.get(f"/api/playback/{episode_id}/stream.mp4")
+                )
+                proc = None
+                for _ in range(200):
+                    proc = manager.get(episode_id)
+                    if proc is not None:
+                        break
+                    await asyncio.sleep(0.05)
+                assert proc is not None, "remux child never registered"
+                task.cancel()
+                results = await asyncio.wait_for(
+                    asyncio.gather(task, return_exceptions=True), timeout=10
+                )
+                # Shielded reaping completes in the background; poll
+                # while the loop is alive (bounded).
+                for _ in range(100):
+                    if proc.returncode is not None and manager.get(episode_id) is None:
+                        break
+                    await asyncio.sleep(0.05)
+                return proc, results
+
+        proc, results = asyncio.run(main())
+        assert isinstance(results[0], asyncio.CancelledError), (
+            f"unexpected disconnect outcome: {results!r}"
+        )
+        assert proc.returncode is not None
+        assert manager.get(episode_id) is None
+        assert _cache_files(tmp_path) == []  # no partial, no final
+    finally:
+        reset_engine()
+
+
+@pytest.mark.skipif(
+    sys.platform.startswith("win"), reason="sleep script is POSIX-executable only"
+)
+def test_manager_shutdown_kills_active_remux(tmp_path, clips):
+    manager = streaming_module.StreamSessionManager(
+        cache_dir=tmp_path / "state" / "stream-cache", max_bytes=10**9
+    )
+    script = _sleep_ffmpeg_script(tmp_path)
+
+    async def main():
+        task = asyncio.create_task(
+            streaming_module._ensure_file_remux(
+                cache_dir=manager.cache_dir,
+                episode_id=42,
+                audio_index=1,
+                source_path=clips["mkv"],
+                ffmpeg=script,
+                manager=manager,
+            )
+        )
+        proc = None
+        for _ in range(200):
+            proc = manager.get(42)
+            if proc is not None:
+                break
+            await asyncio.sleep(0.05)
+        assert proc is not None, "remux child never registered"
+        await manager.shutdown()
+        results = await asyncio.wait_for(
+            asyncio.gather(task, return_exceptions=True), timeout=10
+        )
+        return proc, results
+
+    proc, results = asyncio.run(main())
+    assert proc.returncode is not None
+    assert isinstance(results[0], Exception)
+    assert list((tmp_path / "state" / "stream-cache").glob("*.partial")) == []
+    assert list((tmp_path / "state" / "stream-cache").glob("*.mp4")) == []

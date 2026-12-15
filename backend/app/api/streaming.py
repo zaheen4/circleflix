@@ -17,7 +17,10 @@ external-player routes; no user-supplied paths are accepted.
 import asyncio
 import json
 import logging
+import os
 import shutil
+import threading
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +42,27 @@ logger = logging.getLogger(__name__)
 
 #: Seconds without output before a remux child is terminated.
 IDLE_TIMEOUT_SECONDS = 30.0
+
+#: Default cap for the remux cache; override with
+#: ``CIRCLEFLIX_STREAM_CACHE_MAX_BYTES`` (invalid/<=0 keeps the default).
+DEFAULT_STREAM_CACHE_MAX_BYTES = 10 * 1024 * 1024 * 1024
+_STREAM_CACHE_MAX_BYTES_ENV = "CIRCLEFLIX_STREAM_CACHE_MAX_BYTES"
+
+#: Subtitle codecs ffmpeg can convert to WebVTT (text-based only;
+#: bitmap codecs such as pgssub cannot and report ``convertible`` false).
+TEXT_SUBTITLE_CODECS = {"subrip", "ass", "ssa", "mov_text", "webvtt", "text"}
+
+
+def _stream_cache_max_bytes_from_env() -> int:
+    raw = os.environ.get(_STREAM_CACHE_MAX_BYTES_ENV)
+    if raw is None:
+        return DEFAULT_STREAM_CACHE_MAX_BYTES
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return DEFAULT_STREAM_CACHE_MAX_BYTES
+    return value if value > 0 else DEFAULT_STREAM_CACHE_MAX_BYTES
+
 
 #: ffprobe results keyed by (path, mtime_ns, size); a changed file re-probes.
 _probe_cache: dict[tuple[str, int, int], dict[str, Any]] = {}
@@ -70,13 +94,141 @@ async def _terminate_proc(proc: asyncio.subprocess.Process) -> None:
 
 
 class StreamSessionManager:
-    """One ffmpeg child per episode, terminated on replace/shutdown."""
+    """Remux children + cache files for the built-in player.
 
-    def __init__(self, idle_timeout: float = IDLE_TIMEOUT_SECONDS) -> None:
+    Tracks one ffmpeg child per episode (terminated on replace/shutdown)
+    and the on-disk remux cache under ``cache_dir``: a byte cap with
+    LRU eviction (cache-hit serves touch mtime), per-episode purges for
+    library deletion, and a startup sweep of leftover ``*.partial``
+    files from interrupted remuxes. Keys currently being remuxed or
+    served are marked active and are never evicted/purged.
+    """
+
+    def __init__(
+        self,
+        cache_dir: Path | None = None,
+        max_bytes: int | None = None,
+        idle_timeout: float = IDLE_TIMEOUT_SECONDS,
+    ) -> None:
         self.idle_timeout = idle_timeout
+        self.cache_dir = (
+            Path(cache_dir)
+            if cache_dir is not None
+            else Path.cwd() / "state" / "stream-cache"
+        )
+        if max_bytes is not None and max_bytes > 0:
+            self.max_bytes = int(max_bytes)
+        else:
+            self.max_bytes = _stream_cache_max_bytes_from_env()
         self._procs: dict[int, asyncio.subprocess.Process] = {}
         self._lock = asyncio.Lock()
+        self._active_keys: set[str] = set()
+        self._active_lock = threading.Lock()
+        self._sweep_partials()
 
+    # -- active-key tracking (in-flight remux/serve protection) --------
+    def mark_active(self, name: str) -> None:
+        with self._active_lock:
+            self._active_keys.add(name)
+
+    def unmark_active(self, name: str) -> None:
+        with self._active_lock:
+            self._active_keys.discard(name)
+
+    def _is_active(self, name: str) -> bool:
+        with self._active_lock:
+            return name in self._active_keys
+
+    # -- cache housekeeping ---------------------------------------------
+    def _sweep_partials(self) -> None:
+        if not self.cache_dir.is_dir():
+            return
+        for partial in self.cache_dir.glob("*.partial"):
+            try:
+                partial.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("could not sweep stale partial %s", partial)
+
+    @staticmethod
+    def touch_file(path: Path) -> None:
+        try:
+            os.utime(path, None)
+        except OSError:
+            logger.debug("could not touch cache file %s", path, exc_info=True)
+
+    def _mp4_entries(self) -> list[tuple[int, str, Path, int]]:
+        """(mtime_ns, name, path, size) for every cache .mp4 file."""
+        entries: list[tuple[int, str, Path, int]] = []
+        if not self.cache_dir.is_dir():
+            return entries
+        for path in self.cache_dir.glob("*.mp4"):
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            entries.append((stat.st_mtime_ns, path.name, path, stat.st_size))
+        return entries
+
+    def enforce_cap(self, keep_name: str | None = None) -> None:
+        """Evict LRU other files until total cache bytes <= cap.
+
+        Never evicts ``keep_name`` (the just-added current file) or any
+        active (in-flight) key; stops when only those remain, even if
+        still over cap.
+        """
+        entries = self._mp4_entries()
+        total = sum(size for _mtime, _name, _path, size in entries)
+        if total <= self.max_bytes:
+            return
+        victims = [
+            entry
+            for entry in sorted(entries)
+            if entry[1] != keep_name and not self._is_active(entry[1])
+        ]
+        for _mtime, name, path, size in victims:
+            if total <= self.max_bytes:
+                break
+            try:
+                path.unlink()
+            except OSError:
+                logger.warning("could not evict cache file %s", path)
+                continue
+            total -= size
+            logger.debug("evicted stream cache %s (over cap)", name)
+
+    def purge_episode(self, episode_id: int) -> int:
+        """Delete cache files for one episode; returns files removed."""
+        if not self.cache_dir.is_dir():
+            return 0
+        removed = 0
+        for path in self.cache_dir.glob(f"ep{episode_id}-*"):
+            if not path.is_file() or self._is_active(path.name):
+                continue
+            try:
+                path.unlink()
+                removed += 1
+            except OSError:
+                logger.warning("could not purge cache file %s", path)
+        return removed
+
+    def purge_all(self, episode_ids: Iterable[int] | None = None) -> int:
+        """Purge cache for the given episodes (all files when None)."""
+        if episode_ids is None:
+            if not self.cache_dir.is_dir():
+                return 0
+            removed = 0
+            for path in self.cache_dir.iterdir():
+                if not path.is_file() or self._is_active(path.name):
+                    continue
+                try:
+                    path.unlink()
+                    removed += 1
+                except OSError:
+                    logger.warning("could not purge cache file %s", path)
+            return removed
+        return sum(self.purge_episode(ep_id) for ep_id in dict.fromkeys(episode_ids))
+
+    # -- child-process registry ------------------------------------------
     def get(self, episode_id: int) -> asyncio.subprocess.Process | None:
         return self._procs.get(episode_id)
 
@@ -107,10 +259,18 @@ class StreamSessionManager:
             await _terminate_proc(proc)
 
 
+def _cache_dir_for_settings(settings: Any) -> Path:
+    state_dir = getattr(settings, "state_dir", None)
+    base = Path(state_dir) if state_dir else Path.cwd() / "state"
+    return base / "stream-cache"
+
+
 def _manager(request: Request) -> StreamSessionManager:
     manager = getattr(request.app.state, "stream_sessions", None)
     if manager is None:
-        manager = StreamSessionManager()
+        manager = StreamSessionManager(
+            cache_dir=_cache_dir_for_settings(_settings_for(request))
+        )
         request.app.state.stream_sessions = manager
     return manager
 
@@ -182,7 +342,7 @@ def _streams(probe: dict[str, Any]) -> list[dict[str, Any]]:
     return [s for s in streams if isinstance(s, dict)]
 
 
-def _track(stream: dict[str, Any]) -> dict[str, Any]:
+def _track(stream: dict[str, Any], *, subtitle: bool = False) -> dict[str, Any]:
     raw_tags = stream.get("tags")
     tags: dict[str, Any] = raw_tags if isinstance(raw_tags, dict) else {}
     raw_disposition = stream.get("disposition")
@@ -191,13 +351,16 @@ def _track(stream: dict[str, Any]) -> dict[str, Any]:
     )
     language = tags.get("language")
     title = tags.get("title")
-    return {
+    track: dict[str, Any] = {
         "index": int(stream.get("index") or 0),
         "codec": str(stream.get("codec_name") or ""),
         "language": str(language) if language else None,
         "title": str(title) if title else None,
         "default": bool(disposition.get("default")),
     }
+    if subtitle:
+        track["convertible"] = track["codec"].lower() in TEXT_SUBTITLE_CODECS
+    return track
 
 
 def _video_codec(probe: dict[str, Any]) -> str | None:
@@ -262,7 +425,11 @@ async def get_episode_tracks(
     streams = _streams(probe)
     return {
         "audio": [_track(s) for s in streams if s.get("codec_type") == "audio"],
-        "subtitles": [_track(s) for s in streams if s.get("codec_type") == "subtitle"],
+        "subtitles": [
+            _track(s, subtitle=True)
+            for s in streams
+            if s.get("codec_type") == "subtitle"
+        ],
         "video_codec": _video_codec(probe),
         "container": _container(probe),
     }
@@ -315,21 +482,12 @@ async def _stream_generator(
         await manager.retire(episode_id, proc)
 
 
-def _stream_cache_dir(request: Request) -> Path:
-    settings = _settings_for(request)
-    state_dir = getattr(settings, "state_dir", None)
-    base = Path(state_dir) if state_dir else Path.cwd() / "state"
-    return base / "stream-cache"
-
-
 def _evict_other_episode_remuxes(
     cache_dir: Path, episode_id: int, keep_name: str
 ) -> None:
-    """Spike eviction: drop this episode's cache files for other keys.
-
-    Production would need a total-size/LRU policy across episodes;
-    per-episode replacement is enough for the spike.
-    """
+    """Drop this episode's cache files for other keys (same-episode
+    replacement; the manager's cap/LRU policy handles cross-episode
+    pressure in ``enforce_cap``)."""
     prefix = f"ep{episode_id}-"
     for candidate in cache_dir.glob(f"{prefix}*.mp4"):
         if candidate.name == keep_name:
@@ -357,10 +515,17 @@ async def _exec_remux(
         await manager.register(episode_id, proc)
     try:
         await proc.communicate()
+    except asyncio.CancelledError:
+        # Client disconnect / shutdown cancelled the request: kill the
+        # child explicitly (communicate() cancellation alone can leave
+        # it running), then propagate. Shielded: repeated cancellation
+        # delivery (ASGI scopes) must not interrupt the reaping wait.
+        await asyncio.shield(_terminate_proc(proc))
+        raise
     finally:
         if registered:
             assert manager is not None and episode_id is not None
-            await manager.retire(episode_id, proc)
+            await asyncio.shield(manager.retire(episode_id, proc))
     return int(proc.returncode) if proc.returncode is not None else -1
 
 
@@ -384,46 +549,83 @@ async def _ensure_file_remux(
     final = cache_dir / name
     partial = cache_dir / (name + ".partial")
     if final.is_file() and final.stat().st_size > 0:
+        manager.touch_file(final)  # LRU: cache-hit serve refreshes mtime
         return final
     lock = _remux_locks.setdefault(name, asyncio.Lock())
     async with lock:
         if final.is_file() and final.stat().st_size > 0:
+            manager.touch_file(final)
             return final
         cache_dir.mkdir(parents=True, exist_ok=True)
-        _evict_other_episode_remuxes(cache_dir, episode_id, name)
-        cmd = [ffmpeg, "-y", "-i", str(source_path), "-map", "0:v:0"]
-        if audio_index is not None:
-            cmd += [
-                "-map",
-                f"0:{audio_index}",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "160k",
-            ]
-        else:
-            cmd += ["-an"]
-        cmd += [
-            "-c:v",
-            "copy",
-            "-movflags",
-            "+faststart",
-            "-f",
-            "mp4",
-            str(partial),
-        ]
+        manager.mark_active(name)
         try:
-            returncode = await _exec_remux(cmd, manager, episode_id)
-        except OSError as exc:
-            partial.unlink(missing_ok=True)
-            raise HTTPException(
-                status_code=503, detail="Could not remux media file"
-            ) from exc
-        if returncode != 0 or not partial.is_file() or partial.stat().st_size == 0:
-            partial.unlink(missing_ok=True)
-            raise HTTPException(status_code=503, detail="Could not remux media file")
-        partial.replace(final)
-        return final
+            return await _remux_locked(
+                cache_dir=cache_dir,
+                episode_id=episode_id,
+                name=name,
+                final=final,
+                partial=partial,
+                audio_index=audio_index,
+                source_path=source_path,
+                ffmpeg=ffmpeg,
+                manager=manager,
+            )
+        finally:
+            manager.unmark_active(name)
+
+
+async def _remux_locked(
+    *,
+    cache_dir: Path,
+    episode_id: int,
+    name: str,
+    final: Path,
+    partial: Path,
+    audio_index: int | None,
+    source_path: Path,
+    ffmpeg: str,
+    manager: StreamSessionManager,
+) -> Path:
+    _evict_other_episode_remuxes(cache_dir, episode_id, name)
+    cmd = [ffmpeg, "-y", "-i", str(source_path), "-map", "0:v:0"]
+    if audio_index is not None:
+        cmd += [
+            "-map",
+            f"0:{audio_index}",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+        ]
+    else:
+        cmd += ["-an"]
+    cmd += [
+        "-c:v",
+        "copy",
+        "-movflags",
+        "+faststart",
+        "-f",
+        "mp4",
+        str(partial),
+    ]
+    try:
+        returncode = await _exec_remux(cmd, manager, episode_id)
+    except OSError as exc:
+        partial.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=503, detail="Could not remux media file"
+        ) from exc
+    except BaseException:
+        # Cancellation (client disconnect / shutdown): the child was
+        # already terminated by _exec_remux; drop the partial too.
+        partial.unlink(missing_ok=True)
+        raise
+    if returncode != 0 or not partial.is_file() or partial.stat().st_size == 0:
+        partial.unlink(missing_ok=True)
+        raise HTTPException(status_code=503, detail="Could not remux media file")
+    partial.replace(final)
+    manager.enforce_cap(keep_name=name)
+    return final
 
 
 @router.get("/api/playback/{episode_id}/stream.mp4", response_model=None)
@@ -447,13 +649,14 @@ async def stream_episode_file(
     audio_index = (
         int(audio_stream.get("index") or 0) if audio_stream is not None else None
     )
+    manager = _manager(request)
     final = await _ensure_file_remux(
-        cache_dir=_stream_cache_dir(request),
+        cache_dir=manager.cache_dir,
         episode_id=episode_id,
         audio_index=audio_index,
         source_path=path,
         ffmpeg=ffmpeg,
-        manager=_manager(request),
+        manager=manager,
     )
     return FileResponse(final, media_type="video/mp4")
 

@@ -212,8 +212,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.playback = PlaybackService(
         resolved, on_episode_watched=_playback_episode_watched
     )
-    # Built-in player remux children (one per episode), reaped in lifespan.
-    app.state.stream_sessions = StreamSessionManager()
+    # Built-in player remux children/cache (one per episode), swept and
+    # reaped in lifespan; cache dir derives from resolved state_dir.
+    app.state.stream_sessions = StreamSessionManager(
+        cache_dir=Path(resolved.state_dir) / "stream-cache"
+    )
     # Injectable update-check fetcher seam (None -> GitHub fetch in
     # app.update_check); startup/tests may swap in a fake before entering
     # the app, mirroring the worker swap-in convention above.
