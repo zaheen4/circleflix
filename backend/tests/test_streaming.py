@@ -1089,6 +1089,30 @@ def test_child_registry_tokens_do_not_cross_terminate(tmp_path):
     asyncio.run(main())
 
 
+def test_registry_cache_name_tokens_coexist(tmp_path):
+    import types
+
+    manager = streaming_module.StreamCacheManager(
+        cache_dir=tmp_path / "stream-cache", max_bytes=10**9
+    )
+    fake_a1 = types.SimpleNamespace(returncode=0, pid=111)
+    fake_a2 = types.SimpleNamespace(returncode=0, pid=222)
+
+    async def main():
+        await manager.register(5, fake_a1, cache_name="ep5-a1-1-10.mp4")
+        await manager.register(5, fake_a2, cache_name="ep5-a2-1-10.mp4")
+        # Different-audio remuxes of one episode coexist: neither
+        # registration terminated the other (both still registered).
+        assert manager._procs.get("remux:ep5-a1-1-10.mp4") is fake_a1
+        assert manager._procs.get("remux:ep5-a2-1-10.mp4") is fake_a2
+        assert manager.get(5) is not None
+        await manager.retire(5, fake_a1, cache_name="ep5-a1-1-10.mp4")
+        assert manager._procs.get("remux:ep5-a1-1-10.mp4") is None
+        assert manager._procs.get("remux:ep5-a2-1-10.mp4") is fake_a2
+
+    asyncio.run(main())
+
+
 def test_evict_other_remuxes_keeps_active_serves(tmp_path):
     cache_dir = tmp_path / "stream-cache"
     cache_dir.mkdir(parents=True)

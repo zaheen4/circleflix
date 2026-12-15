@@ -552,6 +552,8 @@ class StreamCacheManager:
                 # reusing the dying task (which would report cancelled
                 # for the new preparation).
                 await asyncio.shield(asyncio.gather(existing, return_exceptions=True))
+                if existing.done():
+                    self._prepare_tasks.pop(name, None)
             else:
                 return name
         self._prepare_state[name] = {
@@ -583,9 +585,16 @@ class StreamCacheManager:
         duration_seconds: float,
         name: str,
     ) -> None:
-        started = time.monotonic()
+        # ETA clock starts at the first ffmpeg progress callback, not
+        # at task creation: preparation may wait on the per-key lock
+        # behind another remux, and that wait is not processing time.
+        started: float | None = None
 
         def on_progress(processed_seconds: float) -> None:
+            nonlocal started
+            now = time.monotonic()
+            if started is None:
+                started = now
             state = self._prepare_state.get(name)
             if state is None:
                 return
@@ -597,7 +606,7 @@ class StreamCacheManager:
                 state.update(percent=None, eta_seconds=None)
                 return
             percent = min(100.0, max(0.0, processed_seconds / duration_seconds * 100.0))
-            elapsed = max(time.monotonic() - started, 0.001)
+            elapsed = max(now - started, 0.001)
             eta = int(elapsed * (100.0 - percent) / percent) if percent > 0 else None
             state.update(percent=round(percent, 1), eta_seconds=eta)
 
@@ -695,7 +704,8 @@ class StreamCacheManager:
             task.cancel()
             await asyncio.shield(asyncio.gather(task, return_exceptions=True))
             # A cancel delivered before the task's first step never
-            # enters its try block, so its state would stay "running".
+            # enters its try block, so its state would stay "running"
+            # and its finally never pops the task registry entry.
             current = self._prepare_state.get(name)
             if current is not None and current.get("state") == "running":
                 self._prepare_state[name] = {
@@ -704,6 +714,8 @@ class StreamCacheManager:
                     "eta_seconds": None,
                     "error": None,
                 }
+            if task.done():
+                self._prepare_tasks.pop(name, None)
         return self.status_for_name(name)
 
     def cancel_prepare(self, episode_id: int) -> bool:
@@ -929,6 +941,9 @@ def _evict_other_episode_remuxes(
             candidate.unlink()
         except OSError:
             logger.warning("could not evict stale remux %s", candidate)
+        else:
+            if manager is not None:
+                manager._forget_prepare(candidate.name)
 
 
 def _cache_name(episode_id: int, audio_index: int | None, stat: os.stat_result) -> str:
