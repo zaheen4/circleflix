@@ -18,6 +18,8 @@ from app.api.library import router as library_router
 from app.api.playback import router as playback_router
 from app.api.settings import router as settings_router
 from app.api.sources import router as sources_router
+from app.api.streaming import StreamSessionManager
+from app.api.streaming import router as streaming_router
 from app.api.sources import search_router as unified_search_router
 from app.config import PROJECT_ROOT, Settings, resolved_bind_address
 from app.db import init_db
@@ -146,6 +148,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            stream_sessions = getattr(app.state, "stream_sessions", None)
+            if stream_sessions is not None:
+                try:
+                    await stream_sessions.shutdown()
+                except Exception:  # noqa: BLE001 - shutdown never blocks teardown
+                    logger.warning("stream shutdown failed", exc_info=True)
             if playback is not None:
                 try:
                     await playback.shutdown()
@@ -204,6 +212,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.playback = PlaybackService(
         resolved, on_episode_watched=_playback_episode_watched
     )
+    # Built-in player remux children (one per episode), reaped in lifespan.
+    app.state.stream_sessions = StreamSessionManager()
     # Injectable update-check fetcher seam (None -> GitHub fetch in
     # app.update_check); startup/tests may swap in a fake before entering
     # the app, mirroring the worker swap-in convention above.
@@ -240,6 +250,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(unified_search_router)
     app.include_router(library_router)
     app.include_router(playback_router)
+    app.include_router(streaming_router)
     app.include_router(downloads_router)
     app.include_router(imports_router)
     app.include_router(settings_router)
