@@ -37,9 +37,18 @@ UninstallDisplayIcon={app}\CircleFlix.exe
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Types]
+; A custom type must exist or Setup ignores /COMPONENTS in silent
+; installs (only the specified components would never be selected).
+; The optional components below belong to no type, so they start
+; unchecked under the custom type. Do not add Check: functions
+; returning False to them: that makes them unselectable via
+; /COMPONENTS in silent installs (verified by SAVEINF output).
+Name: "custom"; Description: "Custom installation"; Flags: iscustom
+
 [Components]
-Name: "mpv"; Description: "Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead."; Types: ; Check: DefaultUncheckedMpv
-Name: "ffmpeg"; Description: "Bundled FFmpeg tools (~120 MB download): enables the built-in browser player (file probing and remuxing). Leave unchecked if you only use external players or already have ffmpeg installed."; Types: ; Check: DefaultUncheckedFfmpeg
+Name: "mpv"; Description: "Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead."; Types:
+Name: "ffmpeg"; Description: "Bundled FFmpeg tools (~120 MB download): enables the built-in browser player (file probing and remuxing). Leave unchecked if you only use external players or already have ffmpeg installed."; Types:
 
 [Tasks]
 Name: "autostart"; Description: "Start CircleFlix at sign-in (background tray)"; GroupDescription: "Additional shortcuts:"
@@ -71,19 +80,6 @@ var
   LibFreeLabel: TLabel;
   DescMemo: TNewMemo;
   WipePage: TInputOptionWizardPage;
-
-function DefaultUncheckedMpv(): Boolean;
-begin
-  { Bundled mpv defaults to unchecked; the user opts in on the components page. }
-  Result := False;
-end;
-
-function DefaultUncheckedFfmpeg(): Boolean;
-begin
-  { Bundled ffmpeg defaults to unchecked; it only serves the built-in
-    browser player, so external-player-only installs skip ~120 MB. }
-  Result := False;
-end;
 
 procedure ComponentsListClick(Sender: TObject);
 begin

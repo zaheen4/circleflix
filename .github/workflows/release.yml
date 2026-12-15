@@ -139,6 +139,19 @@ jobs:
           if (-not (Test-Path (Join-Path $library 'sentinel.txt'))) { throw 'library sentinel was deleted by uninstall' }
           if (-not (Test-Path $stateDb)) { throw 'state database was deleted by uninstall' }
           Write-Host 'windows smoke passed: data preserved across uninstall'
+          # Optional-component path: /COMPONENTS is ignored unless a
+          # custom setup type exists (see circleflix.iss [Types]).
+          $compDir = Join-Path $env:RUNNER_TEMP 'cf-components'
+          $compProc = Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/COMPONENTS="ffmpeg"',"/DIR=$compDir" -Wait -PassThru
+          if ($compProc.ExitCode -ne 0) { throw "component install exit code $($compProc.ExitCode)" }
+          $ffmpegExe = Join-Path $compDir 'ffmpeg\ffmpeg.exe'
+          $ffprobeExe = Join-Path $compDir 'ffmpeg\ffprobe.exe'
+          if (-not (Test-Path $ffmpegExe)) { throw 'bundled ffmpeg.exe missing after component install' }
+          if (-not (Test-Path $ffprobeExe)) { throw 'bundled ffprobe.exe missing after component install' }
+          & $ffprobeExe -version | Select-Object -First 1
+          $compUnins = Join-Path $compDir 'unins000.exe'
+          Start-Process $compUnins -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          Write-Host 'windows smoke passed: ffmpeg component installs and runs'
       - uses: actions/upload-artifact@v7
         with:
           name: windows-assets
