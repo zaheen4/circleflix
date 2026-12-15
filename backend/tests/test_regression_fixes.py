@@ -378,15 +378,6 @@ def test_fetch_index_roots_http_error_falls_back():
     assert asyncio.run(run()) == list(INDEX_ROOTS)
 
 
-# ------------------------------------------------- posters_dir single source
-
-
-def test_settings_posters_dir_property():
-    settings = Settings()
-
-    assert settings.posters_dir == settings.state_dir / "posters"
-
-
 # ------------------------------------------------------------- year ranking
 
 

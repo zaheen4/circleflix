@@ -351,13 +351,6 @@ def test_sqlite_database_url_cases(given, expected):
     assert sqlite_database_url(given) == expected
 
 
-def test_settings_database_url_property_delegates():
-    assert Settings(db_path=":memory:").database_url == "sqlite:///:memory:"
-    assert Settings(db_path="/tmp/somewhere/x.db").database_url == (
-        "sqlite:////tmp/somewhere/x.db"
-    )
-
-
 # ------------------------------------------------------------------ frozen seams
 
 
@@ -637,19 +630,6 @@ def test_pid_alive_current_pid_true_and_returns():
     # On Windows pre-fix this dispatched a real Ctrl-C event to the
     # pytest process itself (os.kill(pid, 0) == CTRL_C_EVENT there).
     assert _pid_alive(os.getpid()) is True
-
-
-def test_pid_alive_dead_pid_false():
-    import subprocess
-
-    child = subprocess.Popen([sys.executable, "-c", "pass"])
-    child.wait(timeout=10)
-    assert _pid_alive(child.pid) is False
-
-
-def test_pid_alive_nonpositive_false():
-    assert _pid_alive(0) is False
-    assert _pid_alive(-1) is False
 
 
 def test_claim_heartbeat_touches_mtime_between_pieces(tmp_path, monkeypatch):

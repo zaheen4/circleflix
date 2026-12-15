@@ -109,6 +109,21 @@ def test_lan_literal_private_ip_passes_only_when_lan_enabled(tmp_path):
         assert _mutate(client, headers).status_code == 403
 
 
+def test_lan_mismatched_port_post_403(tmp_path):
+    # Both hostnames are allowed in LAN mode (same private IP), but the
+    # netlocs differ and neither is loopback-class: the dev-proxy
+    # exception must not apply. This is the final-clause decider case.
+    with _app_client(tmp_path, lan=True) as client:
+        r = _mutate(
+            client,
+            {
+                "Origin": "http://192.168.1.20:5174",
+                "Host": "192.168.1.20:18765",
+            },
+        )
+        assert r.status_code == 403, r.text
+
+
 def test_get_with_evil_origin_unaffected(tmp_path):
     with _app_client(tmp_path) as client:
         r = client.get(
