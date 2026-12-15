@@ -84,3 +84,23 @@ or bypass them.
 - `packaging/` — Windows installer/portable, Linux scripts;
   releases build only from `v*` tags
   (`.github/workflows/release.yml`)
+
+## Go rewrite (`experiment/go-rewrite` branch only)
+
+This branch rewrites the backend in Go (see
+`~/.opencode/plan/2026-12-15-circleflix-go-switch-plan.md`).
+The Python sections above remain the parity reference until cutover.
+
+- Verify with: `go build ./...`, `go vet ./...`, `go test ./...`,
+  `golangci-lint run`. Run the touched package's tests before claiming done.
+- `gofmt`/`goimports` on every edited `.go` file; never hand-format.
+  `go mod tidy` after dependency changes; commit `go.mod`/`go.sum` together.
+- Wrap errors with `%w`; no bare `panic` in library code;
+  `context.Context` is the first parameter of blocking calls.
+- Table-driven tests. Do not edit generated files (sqlc/OpenAPI output).
+- Schema stays byte-identical through the port; migrations are embedded,
+  versioned SQL files applied fail-closed at startup.
+- Ports: Go dev instances use 18790+. Never touch 18788 (maintainer viewing
+  instance), the spike seed DBs, or the Python branches/worktrees
+  (`experiment/builtin-player`, `main`) — they belong to the original
+  session. Python parity bugs go back via the maintainer, not patched here.
