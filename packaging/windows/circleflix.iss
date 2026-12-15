@@ -83,8 +83,8 @@ var
 
 procedure ComponentsListClick(Sender: TObject);
 begin
-  { Show only the selected component's description. ItemIndex follows
-    [Components] definition order: 0 = mpv, 1 = ffmpeg. }
+  { Show only the selected component description. ItemIndex follows
+    component definition order: 0 = mpv, 1 = ffmpeg. }
   if WizardForm.ComponentsList.ItemIndex = 0 then
     DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead.';
   if WizardForm.ComponentsList.ItemIndex = 1 then
