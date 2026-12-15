@@ -81,6 +81,22 @@ var
   DescMemo: TNewMemo;
   WipeData: Boolean;
 
+function SilentMode(): Boolean;
+var
+  I: Integer;
+  P: String;
+begin
+  { WizardSilent cannot be called during Uninstall; scan the command
+    line instead (valid in both Setup and the Uninstaller). }
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    P := Uppercase(ParamStr(I));
+    if (P = '/VERYSILENT') or (P = '/SILENT') then
+      Result := True;
+  end;
+end;
+
 procedure ComponentsListClick(Sender: TObject);
 begin
   { Show only the selected component description. ItemIndex follows
@@ -213,7 +229,7 @@ begin
   if (not Created) or (ResultCode <> 0) then
   begin
     Log('schtasks create failed, result code ' + IntToStr(ResultCode));
-    if not WizardSilent then
+    if not SilentMode() then
       MsgBox('CircleFlix could not register the sign-in task. You can still start it yourself from the Start menu.', mbInformation, MB_OK);
   end;
 end;
@@ -234,7 +250,7 @@ begin
   begin
     Result := False;
     Log('schtasks delete failed, result code ' + IntToStr(ResultCode));
-    if not WizardSilent then
+    if not SilentMode() then
       MsgBox('CircleFlix could not remove its sign-in task. You can remove it manually with Task Scheduler (task name: CircleFlix).', mbInformation, MB_OK);
   end;
 end;
@@ -295,7 +311,7 @@ begin
     uninstall — Inno raises a fatal runtime error — so a confirmation
     prompt is the supported mechanism here.) }
   WipeData := False;
-  if not WizardSilent then
+  if not SilentMode() then
     WipeData :=
       MsgBox(
         'Uninstall CircleFlix?' + #10#10 +
