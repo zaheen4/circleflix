@@ -41,9 +41,12 @@ router = APIRouter(tags=["playback-streaming"])
 
 logger = logging.getLogger(__name__)
 
-#: Default cap for the remux cache; override with
-#: ``CIRCLEFLIX_STREAM_CACHE_MAX_BYTES`` (invalid/<=0 keeps the default).
+#: Ceiling and fallback for the remux cache cap. Without an explicit
+#: override the cap is machine-derived (see
+#: ``_machine_default_stream_cache_max_bytes``); override with
+#: ``CIRCLEFLIX_STREAM_CACHE_MAX_BYTES`` (invalid/<=0 = no override).
 DEFAULT_STREAM_CACHE_MAX_BYTES = 10 * 1024 * 1024 * 1024
+MIN_STREAM_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024
 _STREAM_CACHE_MAX_BYTES_ENV = "CIRCLEFLIX_STREAM_CACHE_MAX_BYTES"
 
 #: Subtitle codecs ffmpeg can convert to WebVTT (text-based only;
@@ -51,15 +54,38 @@ _STREAM_CACHE_MAX_BYTES_ENV = "CIRCLEFLIX_STREAM_CACHE_MAX_BYTES"
 TEXT_SUBTITLE_CODECS = {"subrip", "ass", "ssa", "mov_text", "webvtt", "text"}
 
 
-def _stream_cache_max_bytes_from_env() -> int:
+def _stream_cache_max_bytes_from_env() -> int | None:
     raw = os.environ.get(_STREAM_CACHE_MAX_BYTES_ENV)
     if raw is None:
-        return DEFAULT_STREAM_CACHE_MAX_BYTES
+        return None
     try:
         value = int(str(raw).strip())
     except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _machine_default_stream_cache_max_bytes(cache_dir: Path) -> int:
+    """Default cap from free disk: 5% of free space, clamped to
+    [MIN_STREAM_CACHE_MAX_BYTES, DEFAULT_STREAM_CACHE_MAX_BYTES].
+
+    Per-machine rather than per-platform constants: a nearly-full
+    drive gets the floor instead of a cap it cannot afford, and a
+    large drive never exceeds the ceiling. Any probe failure falls
+    back to the ceiling.
+    """
+    probe = Path(cache_dir)
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    try:
+        free = shutil.disk_usage(probe).free
+    except (OSError, RuntimeError, ValueError):
         return DEFAULT_STREAM_CACHE_MAX_BYTES
-    return value if value > 0 else DEFAULT_STREAM_CACHE_MAX_BYTES
+    candidate = int(free) // 20
+    return max(
+        MIN_STREAM_CACHE_MAX_BYTES,
+        min(DEFAULT_STREAM_CACHE_MAX_BYTES, candidate),
+    )
 
 
 #: Unused remux files older than this are swept (startup + post-remux,
@@ -133,10 +159,13 @@ class StreamCacheManager:
             if cache_dir is not None
             else Path.cwd() / "state" / "stream-cache"
         )
+        env_max_bytes = _stream_cache_max_bytes_from_env()
         if max_bytes is not None and max_bytes > 0:
             self.max_bytes = int(max_bytes)
+        elif env_max_bytes is not None:
+            self.max_bytes = env_max_bytes
         else:
-            self.max_bytes = _stream_cache_max_bytes_from_env()
+            self.max_bytes = _machine_default_stream_cache_max_bytes(self.cache_dir)
         if max_age_seconds is not None and max_age_seconds > 0:
             self.max_age_seconds = int(max_age_seconds)
         else:

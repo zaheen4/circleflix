@@ -509,18 +509,43 @@ def _seed_cache_file(tmp_path, name, size=10, mtime_ns=None):
 
 
 def test_stream_cache_max_bytes_env_parsing(monkeypatch):
-    default = streaming_module.DEFAULT_STREAM_CACHE_MAX_BYTES
     monkeypatch.setenv("CIRCLEFLIX_STREAM_CACHE_MAX_BYTES", "12345")
     assert streaming_module._stream_cache_max_bytes_from_env() == 12345
     for invalid in ("0", "-5", "abc", "", "1.5"):
         monkeypatch.setenv("CIRCLEFLIX_STREAM_CACHE_MAX_BYTES", invalid)
-        assert streaming_module._stream_cache_max_bytes_from_env() == default
+        assert streaming_module._stream_cache_max_bytes_from_env() is None
     monkeypatch.delenv("CIRCLEFLIX_STREAM_CACHE_MAX_BYTES", raising=False)
-    assert streaming_module._stream_cache_max_bytes_from_env() == default
+    assert streaming_module._stream_cache_max_bytes_from_env() is None
     # Manager init reads the env when no explicit cap is given.
     monkeypatch.setenv("CIRCLEFLIX_STREAM_CACHE_MAX_BYTES", "777")
     manager = streaming_module.StreamCacheManager(cache_dir=Path("unused-cache"))
     assert manager.max_bytes == 777
+
+
+def test_machine_default_stream_cache_max_bytes(tmp_path, monkeypatch):
+    import collections
+
+    monkeypatch.delenv("CIRCLEFLIX_STREAM_CACHE_MAX_BYTES", raising=False)
+    gib = 1024**3
+    usage_type = collections.namedtuple("usage", "total used free")
+
+    def _manager_with_free(free):
+        monkeypatch.setattr(
+            shutil, "disk_usage", lambda p: usage_type(total=free, used=0, free=free)
+        )
+        return streaming_module.StreamCacheManager(cache_dir=tmp_path / "stream-cache")
+
+    # 5% of free, clamped to [2 GiB floor, 10 GiB ceiling].
+    assert _manager_with_free(100 * gib).max_bytes == 5 * gib
+    assert _manager_with_free(1024 * gib).max_bytes == 10 * gib
+    assert _manager_with_free(10 * gib).max_bytes == 2 * gib
+
+    def _raising_disk_usage(path):
+        raise OSError("probe failed")
+
+    monkeypatch.setattr(shutil, "disk_usage", _raising_disk_usage)
+    manager = streaming_module.StreamCacheManager(cache_dir=tmp_path / "stream-cache")
+    assert manager.max_bytes == streaming_module.DEFAULT_STREAM_CACHE_MAX_BYTES
 
 
 def test_enforce_cap_evicts_lru_keeps_active_and_current(tmp_path):
