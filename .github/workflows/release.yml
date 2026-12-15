@@ -138,6 +138,7 @@ jobs:
           Start-Process $unins -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           if (-not (Test-Path (Join-Path $library 'sentinel.txt'))) { throw 'library sentinel was deleted by uninstall' }
           if (-not (Test-Path $stateDb)) { throw 'state database was deleted by uninstall' }
+          if (Test-Path $exe) { throw 'installed exe still present after uninstall' }
           Write-Host 'windows smoke passed: data preserved across uninstall'
           # Optional-component path: /COMPONENTS is ignored unless a
           # custom setup type exists (see circleflix.iss [Types]).
@@ -159,6 +160,7 @@ jobs:
           $compUnins = Join-Path $compDir 'unins000.exe'
           $compUninsProc = Start-Process $compUnins -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
           if ($compUninsProc.ExitCode -ne 0) { throw "component uninstall exit code $($compUninsProc.ExitCode)" }
+          if (Test-Path $ffmpegExe) { throw 'bundled ffmpeg.exe still present after component uninstall' }
           Write-Host 'windows smoke passed: ffmpeg component installs and runs'
       - uses: actions/upload-artifact@v7
         with:

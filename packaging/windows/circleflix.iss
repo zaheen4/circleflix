@@ -79,7 +79,7 @@ var
   LibPage: TInputDirWizardPage;
   LibFreeLabel: TLabel;
   DescMemo: TNewMemo;
-  WipePage: TInputOptionWizardPage;
+  WipeData: Boolean;
 
 procedure ComponentsListClick(Sender: TObject);
 begin
@@ -289,15 +289,19 @@ end;
 function InitializeUninstall(): Boolean;
 begin
   Result := True;
-  { Wipe page: danger checkbox, unchecked by default. Preservation is the
-    default uninstall behaviour; this page is the only path to deletion. }
-  WipePage := CreateInputOptionPage(
-    wpWelcome,
-    'Remove CircleFlix data',
-    'Choose what to remove',
-    'By default, uninstalling keeps your library, settings, and database. Check the box below only if you want them deleted permanently.',
-    True, False);
-  WipePage.Add('Delete my CircleFlix library, settings, and database (cannot be undone)');
+  { Wipe opt-in: preservation is the default uninstall behaviour and
+    the only silent path. Interactive uninstalls ask explicitly with
+    No focused. (CreateInputOptionPage cannot be called during
+    uninstall — Inno raises a fatal runtime error — so a confirmation
+    prompt is the supported mechanism here.) }
+  WipeData := False;
+  if not WizardSilent then
+    WipeData :=
+      MsgBox(
+        'Uninstall CircleFlix?' + #10#10 +
+        'By default your library, settings, and database are kept.' + #10 +
+        'Delete them permanently as well? This cannot be undone.',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
 end;
 
 function LibraryPathFromEnv(ConfigDir: String): String;
@@ -333,7 +337,7 @@ begin
     DeleteAutostartTask;
     { Shortcuts in the user programs and desktop folders are removed by
       the uninstaller itself for entries declared in [Icons]. }
-    if WipePage.Values[0] then
+    if WipeData then
     begin
       ConfigDir := ExpandConstant('{userappdata}\CircleFlix');
       StateDir := ExpandConstant('{localappdata}\CircleFlix');
