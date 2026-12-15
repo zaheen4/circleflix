@@ -20,7 +20,7 @@ before enabling any network access.
 | --- | --- |
 | Operating system | Windows 10/11, or Linux on a systemd-based distribution |
 | Download engine (aria2) | Bundled in the Windows installer and portable zip. On Linux, install your distribution's `aria2` package (`sudo apt install aria2`, `sudo pacman -S aria2`, or `sudo dnf install aria2`). Without it the app opens but downloads return `503`. |
-| Video player (optional) | Any default player works for untracked playback. VLC, mpv, and MPC-HC/MPC-BE are tracked (resume position + watched state). The Windows installer can bundle mpv. |
+| Video player (optional) | Any default player works for untracked playback. VLC, mpv, and MPC-HC/MPC-BE are tracked (resume position + watched state). The Windows installer can bundle mpv. The built-in browser player (episode row **More → Play in browser**) additionally needs `ffmpeg`/`ffprobe`: bundled as an optional Windows installer component and in the portable zips; on Linux script installs, install your distribution's `ffmpeg` package. Without them, external players are unaffected. |
 | TMDB API key (optional) | For TMDB metadata, enter your own TMDB Read Access Token in the in-app Settings panel. TVmaze needs no key. |
 | Disk space | Large. One season of 1080p TV is roughly 40–54 GiB. The storage guardrail rejects a download that needs more known bytes than the library drive has free (`409`, showing needed vs. free), and re-checks before every download starts. |
 
@@ -31,7 +31,7 @@ macOS is unsupported in v1.
 | | Setup.exe | Portable zip (Windows) | Linux script |
 | --- | --- | --- | --- |
 | Best for | Everyday Windows use: per-user install with shortcuts and a tray icon. | Trying CircleFlix without installing, or keeping everything in one folder. | Linux desktops: runs as a systemd user service; or the no-installer `CircleFlix-Portable-<version>-linux.zip`. |
-| Defaults | Library `%USERPROFILE%\Videos\CircleLibrary` (chosen in the wizard); start-at-sign-in and desktop shortcut checked; aria2 bundled, mpv an optional component. | Config and state beside the exe under `data\`; nothing registered with Windows; no autostart or shortcuts. | systemd user service (linger reminder at install; see below); desktop entry; library default `~/Videos/CircleLibrary`. |
+| Defaults | Library `%USERPROFILE%\Videos\CircleLibrary` (chosen in the wizard); start-at-sign-in and desktop shortcut checked; aria2 bundled, mpv and ffmpeg tools optional components. | Config and state beside the exe under `data\`; nothing registered with Windows; no autostart or shortcuts. | systemd user service (linger reminder at install; see below); desktop entry; library default `~/Videos/CircleLibrary`. |
 | Needs | Windows 10/11; per-user install, no administrator rights needed. | Windows 10/11; unzip anywhere and run `CircleFlix.exe`. | Linux script: systemd-based Linux. Portable zip: any Linux desktop. Both need your distribution's `aria2` package — the portable zip does not bundle aria2c. |
 
 ## Windows
@@ -52,10 +52,14 @@ The wizard pages, in order:
    Requirements).
 5. **Select Start Menu Folder** — the Start menu program group
    (default `CircleFlix`).
-6. **Select Components** — one optional component:
+6. **Select Components** — two optional components, both unchecked by
+   default:
    *Bundled mpv player (~35 MB download): tracked playback with resume
-   via the mpv IPC pipe.* Unchecked by default; check it only if you
-   have no suitable VLC/mpv/MPC installed.
+   via the mpv IPC pipe.* Check it only if you have no suitable
+   VLC/mpv/MPC installed. *Bundled FFmpeg tools (~120 MB download):
+   enables the built-in browser player (file probing and remuxing).*
+   Check it only if you want to play in the browser, or already have
+   ffmpeg installed.
 7. **Select Additional Tasks** — under *Additional shortcuts:*, both
    *Start CircleFlix at sign-in (background tray)* and *Create a
    desktop shortcut* are checked by default; uncheck either to skip it.

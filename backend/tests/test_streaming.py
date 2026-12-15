@@ -635,6 +635,50 @@ def test_purge_all_by_ids_and_everything(tmp_path):
     assert _cache_files(tmp_path) == []
 
 
+def test_find_tool_resolution_order(tmp_path, monkeypatch):
+    exe_name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    monkeypatch.delenv("CIRCLEFLIX_FFMPEG", raising=False)
+    monkeypatch.delenv("CIRCLEFLIX_FFPROBE", raising=False)
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+
+    # Nothing anywhere -> None.
+    assert streaming_module._find_tool("ffmpeg") is None
+
+    # PATH fallback.
+    monkeypatch.setattr(
+        shutil, "which", lambda name: f"/usr/bin/{name}" if name == "ffmpeg" else None
+    )
+    assert streaming_module._find_tool("ffmpeg") == "/usr/bin/ffmpeg"
+    assert streaming_module._find_tool("ffprobe") is None
+
+    # Bundled beside a frozen exe wins over PATH (folder layout first,
+    # then beside-the-exe layout).
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "CircleFlix"))
+    bundled_dir = tmp_path / "ffmpeg"
+    bundled_dir.mkdir()
+    bundled = bundled_dir / exe_name
+    bundled.write_bytes(b"fake")
+    assert streaming_module._find_tool("ffmpeg") == str(bundled)
+    bundled.unlink()
+    # Beside-the-exe layout in a fresh exe dir (on Linux the exe name
+    # "ffmpeg" would collide with the folder layout above).
+    exe_dir2 = tmp_path / "app2"
+    exe_dir2.mkdir()
+    monkeypatch.setattr(sys, "executable", str(exe_dir2 / "CircleFlix"))
+    beside = exe_dir2 / exe_name
+    beside.write_bytes(b"fake")
+    assert streaming_module._find_tool("ffmpeg") == str(beside)
+
+    # Env override (explicit path) wins over bundled.
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    override = tmp_path / "my-ffmpeg"
+    override.write_bytes(b"fake")
+    monkeypatch.setenv("CIRCLEFLIX_FFMPEG", str(override))
+    assert streaming_module._find_tool("ffmpeg") == str(override)
+
+
 def test_stream_cache_max_age_env_parsing(monkeypatch):
     default = streaming_module.DEFAULT_STREAM_CACHE_MAX_AGE_SECONDS
     monkeypatch.setenv("CIRCLEFLIX_STREAM_CACHE_MAX_AGE_SECONDS", "3600")

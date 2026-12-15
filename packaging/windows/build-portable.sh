@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Assemble the portable zip: PyInstaller onedir output + portable.txt
-# marker + staged licenses (+ bundled mpv on Windows builds), zipped as
+# marker + staged licenses (+ bundled mpv/ffmpeg when staged), zipped as
 # dist/CircleFlix-Portable-<version>-windows.zip or
 # dist/CircleFlix-Portable-<version>-linux.zip (platform-suffixed so the
 # Windows and Linux release jobs can never overwrite each other).
@@ -54,6 +54,23 @@ case "$EXE_NAME" in
     if [ -d packaging/staging/mpv ]; then
       mkdir -p "$STAGE/mpv"
       cp -R packaging/staging/mpv/. "$STAGE/mpv"/
+    fi
+    ;;
+esac
+# Bundled ffmpeg/ffprobe ship as ffmpeg/ beside the exe when staged
+# (Windows pair on Windows builds, Linux pair otherwise) so the
+# built-in player works with no system ffmpeg on PATH.
+case "$EXE_NAME" in
+  *.exe)
+    if [ -d packaging/staging/ffmpeg ]; then
+      mkdir -p "$STAGE/ffmpeg"
+      cp -R packaging/staging/ffmpeg/. "$STAGE/ffmpeg/"
+    fi
+    ;;
+  *)
+    if [ -d packaging/staging/ffmpeg-linux ]; then
+      mkdir -p "$STAGE/ffmpeg"
+      cp -R packaging/staging/ffmpeg-linux/. "$STAGE/ffmpeg/"
     fi
     ;;
 esac

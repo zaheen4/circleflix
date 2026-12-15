@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import shutil
+import sys
 import threading
 import time
 from collections.abc import Iterable
@@ -86,6 +87,34 @@ def _machine_default_stream_cache_max_bytes(cache_dir: Path) -> int:
         MIN_STREAM_CACHE_MAX_BYTES,
         min(DEFAULT_STREAM_CACHE_MAX_BYTES, candidate),
     )
+
+
+_TOOL_ENV_VARS = {"ffmpeg": "CIRCLEFLIX_FFMPEG", "ffprobe": "CIRCLEFLIX_FFPROBE"}
+
+
+def _find_tool(name: str) -> str | None:
+    """Resolve ffmpeg/ffprobe: env override -> bundled beside a frozen
+    exe -> PATH.
+
+    Bundled layouts staged by packaging: ``<exe_dir>/ffmpeg/<name>``
+    (installer/portable ``ffmpeg/`` folder) or ``<exe_dir>/<name>``
+    beside the exe. An unresolvable override falls through.
+    """
+    env_var = _TOOL_ENV_VARS.get(name)
+    if env_var:
+        override = os.environ.get(env_var, "").strip()
+        if override:
+            if (hit := shutil.which(override)) is not None:
+                return hit
+            if Path(override).is_file():
+                return override
+    exe_name = f"{name}.exe" if os.name == "nt" else name
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        for candidate in (exe_dir / "ffmpeg" / exe_name, exe_dir / exe_name):
+            if candidate.is_file():
+                return str(candidate)
+    return shutil.which(name)
 
 
 #: Unused remux files older than this are swept (startup + post-remux,
@@ -374,7 +403,7 @@ def _resolve(request: Request, session: Session, episode_id: int) -> Path:
 
 
 async def _probe(path: Path) -> dict[str, Any]:
-    ffprobe = shutil.which("ffprobe")
+    ffprobe = _find_tool("ffprobe")
     if ffprobe is None:
         raise HTTPException(
             status_code=503, detail="ffprobe is not available on this host"
@@ -688,7 +717,7 @@ async def stream_episode_file(
     probe = await _probe(path)
     if _is_browser_native(probe):
         return FileResponse(path, media_type="video/mp4")
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = _find_tool("ffmpeg")
     if ffmpeg is None:
         raise HTTPException(
             status_code=503, detail="ffmpeg is not available on this host"
@@ -735,7 +764,7 @@ async def get_episode_subtitles(
     }
     if track_index not in subtitle_indexes:
         raise HTTPException(status_code=422, detail="Subtitle track not found")
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = _find_tool("ffmpeg")
     if ffmpeg is None:
         raise HTTPException(
             status_code=503, detail="ffmpeg is not available on this host"

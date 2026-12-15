@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "comment": "Pinned third-party Windows components. SHA256 values were computed from the actual archives downloaded by the packaging session on 2026-12-13 and recorded here; download_components.py refuses any archive whose hash differs. Bump file/url/sha256 together when upgrading a component. FFmpeg license texts are pinned to commit 1ddef7d76d8112358885243bde6b9e7c11e8dcaa: the bundled mpv binary embeds FFmpeg version string N-128607-g1ddef7d76 (verified in-session), resolved to the full hash via the commit patch header.",
+  "comment": "Pinned third-party components. SHA256 values were computed from the actual archives downloaded by the packaging session and recorded here; download_components.py refuses any archive whose hash differs. Bump file/url/sha256 together when upgrading a component. FFmpeg license texts are pinned to commit 1ddef7d76d8112358885243bde6b9e7c11e8dcaa: the bundled mpv binary embeds FFmpeg version string N-128607-g1ddef7d76 (verified in-session), resolved to the full hash via the commit patch header. The standalone ffmpeg/ffprobe binaries (built-in player) are FFmpeg-Builds GPLv3 builds from autobuild-2026-12-14-12-45, branch release 8.1 (ffmpeg n8.1.4-24-ge1b5b997de); their LICENSE.txt (GPLv3 text) is staged from the archives themselves.",
   "aria2": {
     "version": "1.37.0",
     "file": "aria2-1.37.0-win-64bit-build1.zip",
@@ -18,6 +18,24 @@
     "sha256": "93c15ef696a4f208259c819a40e39a1c8219723063cee13c67e88bd7304d7d65",
     "upstream_commit": "55d3feb45c",
     "runtime_files": ["mpv.exe", "mpv.com", "d3dcompiler_43.dll", "mpv/fonts.conf"]
+  },
+  "ffmpeg": {
+    "version": "n8.1.4-24-ge1b5b997de",
+    "build": "autobuild-2026-12-14-12-45-win64-gpl-8.1",
+    "file": "ffmpeg-n8.1.4-24-ge1b5b997de-win64-gpl-8.1.zip",
+    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-14-12-45/ffmpeg-n8.1.4-24-ge1b5b997de-win64-gpl-8.1.zip",
+    "sha256": "2b65ab399e276a9406ef17200be781c50314d2e10599cc773a88e38264b47807",
+    "runtime_files": ["bin/ffmpeg.exe", "bin/ffprobe.exe"],
+    "license_file": "LICENSE.txt"
+  },
+  "ffmpeg_linux": {
+    "version": "n8.1.4-24-ge1b5b997de",
+    "build": "autobuild-2026-12-14-12-45-linux64-gpl-8.1",
+    "file": "ffmpeg-n8.1.4-24-ge1b5b997de-linux64-gpl-8.1.tar.xz",
+    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-14-12-45/ffmpeg-n8.1.4-24-ge1b5b997de-linux64-gpl-8.1.tar.xz",
+    "sha256": "fd500452350a000e3cea0f35b15f0a65e0a25461fb83d5e2392a2c42ad444997",
+    "runtime_files": ["bin/ffmpeg", "bin/ffprobe"],
+    "license_file": "LICENSE.txt"
   },
   "license_texts": [
     {

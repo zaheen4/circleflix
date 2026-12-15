@@ -3,6 +3,7 @@
 ; Build inputs (produced before compiling):
 ;   - dist\CircleFlix\             PyInstaller onedir output (circleflix.spec)
 ;   - packaging\staging\mpv\       bundled mpv runtime files (download_components.py)
+;   - packaging\staging\ffmpeg\    bundled ffmpeg/ffprobe binaries (download_components.py)
 ;   - packaging\staging\licenses\  third-party license texts + NOTICE.txt
 ; Compile with ISCC.exe (Windows CI job; not available on Linux hosts).
 ; Structural note: this script is compile-reviewed but has not yet been
@@ -38,6 +39,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Components]
 Name: "mpv"; Description: "Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead."; Types: ; Check: DefaultUncheckedMpv
+Name: "ffmpeg"; Description: "Bundled FFmpeg tools (~120 MB download): enables the built-in browser player (file probing and remuxing). Leave unchecked if you only use external players or already have ffmpeg installed."; Types: ; Check: DefaultUncheckedFfmpeg
 
 [Tasks]
 Name: "autostart"; Description: "Start CircleFlix at sign-in (background tray)"; GroupDescription: "Additional shortcuts:"
@@ -50,6 +52,9 @@ Source: "..\..\dist\CircleFlix\*"; DestDir: "{app}"; Flags: ignoreversion recurs
 ; layout player discovery probes when frozen). Not part of the PyInstaller
 ; build; copied here only when the component is selected.
 Source: "..\..\packaging\staging\mpv\*"; DestDir: "{app}\mpv"; Components: mpv; Flags: ignoreversion recursesubdirs createallsubdirs
+; Optional bundled ffmpeg/ffprobe: sibling ffmpeg\ directory beside the
+; exe (the layout built-in player tool resolution probes when frozen).
+Source: "..\..\packaging\staging\ffmpeg\*"; DestDir: "{app}\ffmpeg"; Components: ffmpeg; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Third-party license texts (also inside the onedir _internal\licenses datas).
 Source: "..\..\packaging\staging\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -73,11 +78,18 @@ begin
   Result := False;
 end;
 
+function DefaultUncheckedFfmpeg(): Boolean;
+begin
+  { Bundled ffmpeg defaults to unchecked; it only serves the built-in
+    browser player, so external-player-only installs skip ~120 MB. }
+  Result := False;
+end;
+
 procedure ComponentsListClick(Sender: TObject);
 begin
-  { Only one optional component exists today; keep its description visible. }
+  { Keep the optional-component descriptions visible under the list. }
   if WizardForm.ComponentsList.ItemIndex >= 0 then
-    DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead.';
+    DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead. Bundled FFmpeg tools (~120 MB download): enables the built-in browser player (file probing and remuxing). Leave unchecked if you only use external players or already have ffmpeg installed.';
 end;
 
 procedure UpdateLibraryFreeSpace(Sender: TWizardPage);
@@ -112,7 +124,7 @@ end;
 
 procedure InitializeWizard;
 begin
-  { Description pane under the components list (single optional component). }
+  { Description pane under the components list (optional components). }
   if WizardForm.ComponentsList <> nil then
   begin
     WizardForm.ComponentsList.OnClick := @ComponentsListClick;
@@ -124,7 +136,7 @@ begin
     DescMemo.Width := WizardForm.ComponentsList.Width;
     DescMemo.Height := 64;
     DescMemo.ReadOnly := True;
-    DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead.';
+    DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead. Bundled FFmpeg tools (~120 MB download): enables the built-in browser player (file probing and remuxing). Leave unchecked if you only use external players or already have ffmpeg installed.';
   end;
 
   { Library folder page: defaults to the user's Videos folder (the same

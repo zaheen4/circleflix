@@ -169,6 +169,22 @@ if ! command -v aria2c >/dev/null 2>&1; then
   esac
 fi
 
+# ffmpeg/ffprobe serve only the built-in browser player (external
+# players work without them); the wheel install does not bundle them.
+if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+  DISTRO_ID=""
+  if [ -r /etc/os-release ]; then
+    DISTRO_ID="$(sed -n 's/^ID=//p' /etc/os-release | head -n 1 | tr -d '"')"
+  fi
+  echo "note: ffmpeg/ffprobe not found on PATH; the built-in browser player will be unavailable until they are installed (external players are unaffected)."
+  case "$DISTRO_ID" in
+    debian|ubuntu|linuxmint|pop) echo "  sudo apt install ffmpeg" ;;
+    arch|endeavouros|manjaro) echo "  sudo pacman -S ffmpeg" ;;
+    fedora|rhel|centos) echo "  sudo dnf install ffmpeg" ;;
+    *) echo "  install the ffmpeg package (Debian/Ubuntu: sudo apt install ffmpeg; Arch: sudo pacman -S ffmpeg; Fedora: sudo dnf install ffmpeg)" ;;
+  esac
+fi
+
 # Port pre-check: bind-test the loopback port; a healthy existing
 # CircleFlix (upgrade path) is fine, anything else busy is fatal.
 port_is_free() {

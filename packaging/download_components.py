@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch and stage the pinned Windows components (aria2c, mpv, licenses).
+"""Fetch and stage the pinned components (aria2c, mpv, ffmpeg, licenses).
 
 Reads ``components.lock.json`` beside this file. Downloads go to
 ``packaging/.cache-components/`` (gitignored) and are verified against the
@@ -11,6 +11,10 @@ land in ``packaging/staging/``:
 - ``staging/mpv/`` (mpv.exe, mpv.com, d3dcompiler_43.dll, fonts.conf —
   the directory the Inno setup copies beside the exe, and the sibling
   ``mpv/`` folder player discovery probes when frozen)
+- ``staging/ffmpeg/`` (ffmpeg.exe + ffprobe.exe for Windows builds) and
+  ``staging/ffmpeg-linux/`` (the Linux pair for portable builds) — the
+  ``ffmpeg/`` folder beside the exe that built-in-player tool
+  resolution probes when frozen
 - ``staging/licenses/`` with a ``NOTICE.txt`` index mapping each file to
   its component and source URL.
 
@@ -23,6 +27,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tarfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -168,6 +173,63 @@ def stage_mpv(archive: Path, manifest: dict) -> list[Path]:
     return staged
 
 
+def _stage_ffmpeg_members(
+    members: dict[str, bytes], manifest: dict, dest_name: str
+) -> tuple[list[Path], Path]:
+    """Write ffmpeg/ffprobe binaries + the GPLv3 license text.
+
+    ``members`` maps archive member basenames to content. Binaries land
+    in ``staging/<dest_name>/``; the license lands in staging/licenses
+    under its ffmpeg-binary dest name (shared by both platform
+    archives, which carry the identical GPLv3 text).
+    """
+    dest_binary_dir = STAGING_DIR / dest_name
+    dest_licenses = STAGING_DIR / "licenses"
+    dest_binary_dir.mkdir(parents=True, exist_ok=True)
+    dest_licenses.mkdir(parents=True, exist_ok=True)
+    staged: list[Path] = []
+    license_dest: Path | None = None
+    for relative in manifest["runtime_files"]:
+        wanted = Path(relative).name
+        data = members.get(wanted)
+        if data is None:
+            raise SystemExit(f"ffmpeg archive: member {wanted} not found")
+        dest = dest_binary_dir / wanted
+        dest.write_bytes(data)
+        if not wanted.endswith(".exe"):
+            dest.chmod(0o755)  # Linux binaries must be executable
+        staged.append(dest)
+        print(f"staged {dest.relative_to(STAGING_DIR)} ({len(data)} bytes)")
+    license_name = manifest["license_file"]
+    license_data = members.get(license_name)
+    if license_data is None:
+        raise SystemExit(f"ffmpeg archive: member {license_name} not found")
+    license_dest = dest_licenses / "ffmpeg-binary-LICENSE.txt"
+    license_dest.write_bytes(license_data)
+    print(
+        f"staged {license_dest.relative_to(STAGING_DIR)} ({len(license_data)} bytes)"
+    )
+    return staged, license_dest
+
+
+def stage_ffmpeg(archive: Path, manifest: dict) -> tuple[list[Path], Path]:
+    with zipfile.ZipFile(archive) as zf:
+        by_suffix = {Path(member).name: zf.read(member) for member in zf.namelist()}
+    return _stage_ffmpeg_members(by_suffix, manifest, "ffmpeg")
+
+
+def stage_ffmpeg_linux(archive: Path, manifest: dict) -> tuple[list[Path], Path]:
+    members: dict[str, bytes] = {}
+    with tarfile.open(archive, "r:xz") as tf:
+        for member in tf.getmembers():
+            if not member.isfile():
+                continue
+            extracted = tf.extractfile(member)
+            if extracted is not None:
+                members[Path(member.name).name] = extracted.read()
+    return _stage_ffmpeg_members(members, manifest, "ffmpeg-linux")
+
+
 def stage_licenses(manifest: dict) -> list[tuple[Path, str, str]]:
     dest_dir = STAGING_DIR / "licenses"
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -181,7 +243,9 @@ def stage_licenses(manifest: dict) -> list[tuple[Path, str, str]]:
 
 
 def write_notice_index(
-    indexed: list[tuple[Path, str, str]], aria2_entries: list[Path]
+    indexed: list[tuple[Path, str, str]],
+    aria2_entries: list[Path],
+    ffmpeg_license: Path | None = None,
 ) -> Path:
     lines = [
         "Third-party component licenses staged by download_components.py.",
@@ -195,6 +259,10 @@ def write_notice_index(
         lines.append(
             f"{dest.name}\taria2\t(from the pinned aria2 archive in components.lock.json)"
         )
+    if ffmpeg_license is not None:
+        lines.append(
+            f"{ffmpeg_license.name}\tffmpeg-binary\t(from the pinned FFmpeg-Builds archive in components.lock.json; GPLv3 build, sources: https://ffmpeg.org)"
+        )
     for dest, component, url in indexed:
         lines.append(f"{dest.name}\t{component}\t{url}")
     notice = STAGING_DIR / "licenses" / "NOTICE.txt"
@@ -207,16 +275,26 @@ def main() -> int:
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     aria2 = manifest["aria2"]
     mpv = manifest["mpv"]
+    ffmpeg = manifest["ffmpeg"]
+    ffmpeg_linux = manifest["ffmpeg_linux"]
 
     aria2_archive = fetch_verified(
         aria2["url"], CACHE_DIR / aria2["file"], aria2["sha256"]
     )
     mpv_archive = fetch_verified(mpv["url"], CACHE_DIR / mpv["file"], mpv["sha256"])
+    ffmpeg_archive = fetch_verified(
+        ffmpeg["url"], CACHE_DIR / ffmpeg["file"], ffmpeg["sha256"]
+    )
+    ffmpeg_linux_archive = fetch_verified(
+        ffmpeg_linux["url"], CACHE_DIR / ffmpeg_linux["file"], ffmpeg_linux["sha256"]
+    )
 
     # Deterministic staging: clear previously staged component dirs.
     for stale in (
         STAGING_DIR / "aria2c",
         STAGING_DIR / "mpv",
+        STAGING_DIR / "ffmpeg",
+        STAGING_DIR / "ffmpeg-linux",
         STAGING_DIR / "licenses",
     ):
         if stale.exists():
@@ -224,8 +302,12 @@ def main() -> int:
 
     aria2_staged = stage_aria2(aria2_archive, aria2)
     stage_mpv(mpv_archive, mpv)
+    _ffmpeg_staged, ffmpeg_license = stage_ffmpeg(ffmpeg_archive, ffmpeg)
+    _ffmpeg_linux_staged, _ffmpeg_linux_license = stage_ffmpeg_linux(
+        ffmpeg_linux_archive, ffmpeg_linux
+    )
     indexed = stage_licenses(manifest)
-    write_notice_index(indexed, aria2_staged)
+    write_notice_index(indexed, aria2_staged, ffmpeg_license)
     print("components staged under packaging/staging/")
     return 0
 
