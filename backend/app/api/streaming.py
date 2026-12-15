@@ -28,6 +28,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 
 from app.api.library import (
     _get_episode,
@@ -83,8 +84,11 @@ def _machine_default_stream_cache_max_bytes(cache_dir: Path) -> int:
     except (OSError, RuntimeError, ValueError):
         return DEFAULT_STREAM_CACHE_MAX_BYTES
     candidate = int(free) // 20
+    # The floor must never exceed half the free space: on a nearly
+    # full disk a fixed 2 GiB floor could itself not fit.
+    floor = min(MIN_STREAM_CACHE_MAX_BYTES, int(free) // 2)
     return max(
-        MIN_STREAM_CACHE_MAX_BYTES,
+        floor,
         min(DEFAULT_STREAM_CACHE_MAX_BYTES, candidate),
     )
 
@@ -140,6 +144,7 @@ _probe_cache: dict[tuple[str, int, int], dict[str, Any]] = {}
 
 #: Per-key locks so concurrent file-remux requests share one ffmpeg run.
 _remux_locks: dict[str, asyncio.Lock] = {}
+_remux_lock_refs: dict[str, int] = {}
 
 
 async def _terminate_proc(proc: asyncio.subprocess.Process) -> None:
@@ -162,6 +167,35 @@ async def _terminate_proc(proc: asyncio.subprocess.Process) -> None:
         await asyncio.wait_for(proc.wait(), timeout=5)
     except TimeoutError:
         logger.warning("ffmpeg child %s did not exit after kill", proc.pid)
+
+
+class _OutputTooLarge(Exception):
+    """Child stdout exceeded the configured cap."""
+
+
+async def _read_capped(
+    proc: asyncio.subprocess.Process, cap_bytes: int, timeout: float
+) -> bytes:
+    """Read child stdout with a hard cap (subtitle extraction output
+    is consumed whole; a pathological stream must not grow memory
+    without bound while waiting)."""
+
+    async def _collect() -> bytes:
+        assert proc.stdout is not None
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = await proc.stdout.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > cap_bytes:
+                raise _OutputTooLarge
+            chunks.append(chunk)
+        await proc.wait()
+        return b"".join(chunks)
+
+    return await asyncio.wait_for(_collect(), timeout=timeout)
 
 
 class StreamCacheManager:
@@ -201,7 +235,9 @@ class StreamCacheManager:
             self.max_age_seconds = _stream_cache_max_age_seconds_from_env()
         self._procs: dict[int, asyncio.subprocess.Process] = {}
         self._lock = asyncio.Lock()
-        self._active_keys: set[str] = set()
+        # Refcounted (not a set): a key is protected while any remux or
+        # serve holds it; released only when the last user finishes.
+        self._active_keys: dict[str, int] = {}
         self._active_lock = threading.Lock()
         self._sweep_partials()
         self.sweep_expired()
@@ -209,15 +245,19 @@ class StreamCacheManager:
     # -- active-key tracking (in-flight remux/serve protection) --------
     def mark_active(self, name: str) -> None:
         with self._active_lock:
-            self._active_keys.add(name)
+            self._active_keys[name] = self._active_keys.get(name, 0) + 1
 
     def unmark_active(self, name: str) -> None:
         with self._active_lock:
-            self._active_keys.discard(name)
+            remaining = self._active_keys.get(name, 0) - 1
+            if remaining > 0:
+                self._active_keys[name] = remaining
+            else:
+                self._active_keys.pop(name, None)
 
     def _is_active(self, name: str) -> bool:
         with self._active_lock:
-            return name in self._active_keys
+            return self._active_keys.get(name, 0) > 0
 
     # -- cache housekeeping ---------------------------------------------
     def _sweep_partials(self) -> None:
@@ -277,6 +317,21 @@ class StreamCacheManager:
             entries.append((stat.st_mtime_ns, path.name, path, stat.st_size))
         return entries
 
+    def _cache_entries(self) -> list[tuple[int, str, Path, int]]:
+        """All cache files for cap accounting: finished .mp4 plus
+        in-flight .mp4.partial files (active partials are protected
+        from eviction by the active-key check, but their bytes count
+        toward the total so the cap is honest while remuxing)."""
+        entries = self._mp4_entries()
+        if self.cache_dir.is_dir():
+            for path in self.cache_dir.glob("*.mp4.partial"):
+                try:
+                    stat = path.stat()
+                except OSError:
+                    continue
+                entries.append((stat.st_mtime_ns, path.name, path, stat.st_size))
+        return entries
+
     def enforce_cap(
         self,
         keep_name: str | None = None,
@@ -291,7 +346,7 @@ class StreamCacheManager:
         still over cap.
         """
         self.sweep_expired(keep_name=keep_name)
-        entries = self._mp4_entries()
+        entries = self._cache_entries()
         total = sum(size for _mtime, _name, _path, size in entries)
         if total <= self.max_bytes:
             return
@@ -442,6 +497,10 @@ async def _probe(path: Path) -> dict[str, Any]:
         raise HTTPException(
             status_code=503, detail="Could not probe media file"
         ) from exc
+    except asyncio.CancelledError:
+        # Client disconnect/shutdown must not orphan the probe child.
+        await asyncio.shield(_terminate_proc(proc))
+        raise
     if proc.returncode != 0:
         raise HTTPException(status_code=503, detail="Could not probe media file")
     try:
@@ -452,6 +511,10 @@ async def _probe(path: Path) -> dict[str, Any]:
         ) from exc
     if not isinstance(data, dict):
         raise HTTPException(status_code=503, detail="Could not probe media file")
+    # Bound the module-level cache: without this, every changed source
+    # file leaves a dead entry behind for the life of the process.
+    if len(_probe_cache) >= 1024:
+        _probe_cache.clear()
     _probe_cache[key] = data
     return data
 
@@ -543,6 +606,14 @@ async def get_episode_tracks(
 ) -> dict[str, Any]:
     path = _resolve(request, session, episode_id)
     probe = await _probe(path)
+    # A remux (or an audio switch on a native file) needs ffmpeg;
+    # surface that here with the same detail string the stream route
+    # uses, so the UI can show install guidance instead of a codec
+    # error after attaching a doomed <video> source.
+    if not _is_browser_native(probe) and _find_tool("ffmpeg") is None:
+        raise HTTPException(
+            status_code=503, detail="ffmpeg is not available on this host"
+        )
     streams = _streams(probe)
     return {
         "audio": [_track(s) for s in streams if s.get("codec_type") == "audio"],
@@ -557,14 +628,20 @@ async def get_episode_tracks(
 
 
 def _evict_other_episode_remuxes(
-    cache_dir: Path, episode_id: int, keep_name: str
+    cache_dir: Path,
+    episode_id: int,
+    keep_name: str,
+    manager: StreamCacheManager | None = None,
 ) -> None:
     """Drop this episode's cache files for other keys (same-episode
     replacement; the manager's cap/LRU policy handles cross-episode
-    pressure in ``enforce_cap``)."""
+    pressure in ``enforce_cap``). Files with active serves/remuxes are
+    never dropped, even for the same episode."""
     prefix = f"ep{episode_id}-"
     for candidate in cache_dir.glob(f"{prefix}*.mp4"):
         if candidate.name == keep_name:
+            continue
+        if manager is not None and manager._is_active(candidate.name):
             continue
         try:
             candidate.unlink()
@@ -612,6 +689,7 @@ async def _ensure_file_remux(
     ffmpeg: str,
     manager: StreamCacheManager,
     watched_episode_ids: Iterable[int] | None = None,
+    session: Session | None = None,
 ) -> Path:
     try:
         stat = source_path.stat()
@@ -627,27 +705,40 @@ async def _ensure_file_remux(
         manager.touch_file(final)  # LRU: cache-hit serve refreshes mtime
         return final
     lock = _remux_locks.setdefault(name, asyncio.Lock())
-    async with lock:
-        if final.is_file() and final.stat().st_size > 0:
-            manager.touch_file(final)
-            return final
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        manager.mark_active(name)
-        try:
-            return await _remux_locked(
-                cache_dir=cache_dir,
-                episode_id=episode_id,
-                name=name,
-                final=final,
-                partial=partial,
-                audio_index=audio_index,
-                source_path=source_path,
-                ffmpeg=ffmpeg,
-                manager=manager,
-                watched_episode_ids=watched_episode_ids,
-            )
-        finally:
-            manager.unmark_active(name)
+    _remux_lock_refs[name] = _remux_lock_refs.get(name, 0) + 1
+    try:
+        async with lock:
+            if final.is_file() and final.stat().st_size > 0:
+                manager.touch_file(final)
+                return final
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            manager.mark_active(name)
+            try:
+                return await _remux_locked(
+                    cache_dir=cache_dir,
+                    episode_id=episode_id,
+                    name=name,
+                    final=final,
+                    partial=partial,
+                    audio_index=audio_index,
+                    source_path=source_path,
+                    ffmpeg=ffmpeg,
+                    manager=manager,
+                    watched_episode_ids=watched_episode_ids,
+                    session=session,
+                )
+            finally:
+                manager.unmark_active(name)
+    finally:
+        # Drop the per-key lock once nobody is using it, so the map
+        # does not grow one entry per cache key for the process life.
+        remaining = _remux_lock_refs.get(name, 1) - 1
+        if remaining > 0:
+            _remux_lock_refs[name] = remaining
+        else:
+            _remux_lock_refs.pop(name, None)
+            if not lock.locked():
+                _remux_locks.pop(name, None)
 
 
 async def _remux_locked(
@@ -662,8 +753,26 @@ async def _remux_locked(
     ffmpeg: str,
     manager: StreamCacheManager,
     watched_episode_ids: Iterable[int] | None = None,
+    session: Session | None = None,
 ) -> Path:
-    _evict_other_episode_remuxes(cache_dir, episode_id, name)
+    _evict_other_episode_remuxes(cache_dir, episode_id, name, manager)
+    # Preflight: the remux output is roughly the source size (video is
+    # stream-copied), so refuse early when the cache disk cannot hold
+    # it plus a safety margin, instead of filling the disk mid-remux.
+    try:
+        source_size = source_path.stat().st_size
+        probe_dir = cache_dir
+        while not probe_dir.exists() and probe_dir != probe_dir.parent:
+            probe_dir = probe_dir.parent
+        free_bytes = shutil.disk_usage(probe_dir).free
+    except OSError:
+        source_size = 0
+        free_bytes = None
+    if free_bytes is not None and free_bytes < source_size + 256 * 1024 * 1024:
+        raise HTTPException(
+            status_code=507,
+            detail="Not enough free disk space to prepare this file for browser playback",
+        )
     cmd = [ffmpeg, "-y", "-i", str(source_path), "-map", "0:v:0"]
     if audio_index is not None:
         cmd += [
@@ -701,8 +810,29 @@ async def _remux_locked(
         partial.unlink(missing_ok=True)
         raise HTTPException(status_code=503, detail="Could not remux media file")
     partial.replace(final)
+    if watched_episode_ids is None and session is not None:
+        # Only a real remux needs the watched set for eviction order;
+        # cache-hit serves never pay this query.
+        watched_episode_ids = {
+            int(ep_id)
+            for (ep_id,) in session.query(Episode.id)
+            .filter(Episode.watched_at.is_not(None))
+            .all()
+        }
     manager.enforce_cap(keep_name=name, watched_episode_ids=watched_episode_ids)
     return final
+
+
+def _release_cached_file(manager: StreamCacheManager, path: Path, delete: bool) -> None:
+    """Background release after a serve completes: drop the serve
+    reference, and delete the file when it alone exceeds the cap
+    (oversized files are served once, never retained)."""
+    manager.unmark_active(path.name)
+    if delete:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("could not delete oversized cache file %s", path)
 
 
 @router.get("/api/playback/{episode_id}/stream.mp4", response_model=None)
@@ -715,25 +845,25 @@ async def stream_episode_file(
     """Seekable variant: remux whole file to cache, serve with Range."""
     path = _resolve(request, session, episode_id)
     probe = await _probe(path)
-    if _is_browser_native(probe):
+    # Validate/select audio before the native fast path: an invalid
+    # index must 422, and a non-default selection on a native file
+    # must remux (a <video> element cannot switch embedded MP4 audio).
+    audio_stream = _pick_audio(probe, audio)
+    audio_index = (
+        int(audio_stream.get("index") or 0) if audio_stream is not None else None
+    )
+    default_stream = _pick_audio(probe, None)
+    default_index = (
+        int(default_stream.get("index") or 0) if default_stream is not None else None
+    )
+    if _is_browser_native(probe) and (audio is None or audio_index == default_index):
         return FileResponse(path, media_type="video/mp4")
     ffmpeg = _find_tool("ffmpeg")
     if ffmpeg is None:
         raise HTTPException(
             status_code=503, detail="ffmpeg is not available on this host"
         )
-    audio_stream = _pick_audio(probe, audio)
-    audio_index = (
-        int(audio_stream.get("index") or 0) if audio_stream is not None else None
-    )
     manager = _manager(request)
-    # Watched remuxes evict first under cap pressure (see enforce_cap).
-    watched_ids = {
-        int(ep_id)
-        for (ep_id,) in session.query(Episode.id)
-        .filter(Episode.watched_at.is_not(None))
-        .all()
-    }
     final = await _ensure_file_remux(
         cache_dir=manager.cache_dir,
         episode_id=episode_id,
@@ -741,9 +871,21 @@ async def stream_episode_file(
         source_path=path,
         ffmpeg=ffmpeg,
         manager=manager,
-        watched_episode_ids=watched_ids,
+        session=session,
     )
-    return FileResponse(final, media_type="video/mp4")
+    # Hold a serve reference until the response has been fully sent so
+    # cap/purge/eviction cannot unlink the file under this client.
+    manager.mark_active(final.name)
+    oversized = False
+    try:
+        oversized = final.stat().st_size > manager.max_bytes
+    except OSError:
+        pass
+    return FileResponse(
+        final,
+        media_type="video/mp4",
+        background=BackgroundTask(_release_cached_file, manager, final, oversized),
+    )
 
 
 @router.get(
@@ -771,6 +913,8 @@ async def get_episode_subtitles(
         )
     cmd = [
         ffmpeg,
+        "-v",
+        "error",
         "-i",
         str(path),
         "-map",
@@ -789,14 +933,27 @@ async def get_episode_subtitles(
         raise HTTPException(
             status_code=503, detail="Could not extract subtitles"
         ) from exc
+    manager = _manager(request)
+    await manager.register(episode_id, proc)
     try:
-        out, _err = await asyncio.wait_for(proc.communicate(), timeout=120)
-    except TimeoutError as exc:
-        await _terminate_proc(proc)
-        raise HTTPException(
-            status_code=422,
-            detail="Could not convert subtitle track to WebVTT",
-        ) from exc
+        try:
+            out = await _read_capped(proc, 2 * 1024 * 1024, timeout=120)
+        except TimeoutError as exc:
+            await _terminate_proc(proc)
+            raise HTTPException(
+                status_code=422,
+                detail="Could not convert subtitle track to WebVTT",
+            ) from exc
+        except _OutputTooLarge as exc:
+            await _terminate_proc(proc)
+            raise HTTPException(
+                status_code=422,
+                detail="Could not convert subtitle track to WebVTT",
+            ) from exc
+    finally:
+        # Retire terminates/reaps on every path (including
+        # cancellation, which now propagates after this finally).
+        await asyncio.shield(manager.retire(episode_id, proc))
     if proc.returncode != 0 or not out.lstrip().startswith(b"WEBVTT"):
         raise HTTPException(
             status_code=422,

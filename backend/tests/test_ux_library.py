@@ -145,6 +145,20 @@ def test_library_stats_reports_stream_cache_usage(client):
     assert body["stream_cache_max_bytes"] == manager.max_bytes
 
 
+def test_get_single_episode(client):
+    title_id = _seed_title()
+    ep = _seed_episode(title_id, 1, 3, EpisodeStatus.DOWNLOADED, watched=True)
+    r = client.get(f"/api/episodes/{ep}")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["id"] == ep
+    assert body["title_id"] == title_id
+    assert body["status"] == "downloaded"
+
+    missing = client.get("/api/episodes/999999")
+    assert missing.status_code == 404, missing.text
+
+
 # ---------------------------------------------------------------- season watched
 
 

@@ -250,6 +250,11 @@ def test_missing_ffmpeg_only_503_on_remux(tmp_path, clips, monkeypatch):
     monkeypatch.setattr(shutil, "which", fake_which)
     try:
         with TestClient(app) as client:
+            # Tracks preflights ffmpeg for non-native files so the UI
+            # can show install guidance instead of a codec error.
+            tracks = client.get(f"/api/playback/{episode_id}/tracks")
+            assert tracks.status_code == 503, tracks.text
+            assert "ffmpeg" in tracks.json()["detail"]
             r = client.get(f"/api/playback/{episode_id}/stream.mp4")
             assert r.status_code == 503, r.text
             assert "ffmpeg" in r.json()["detail"]
@@ -405,10 +410,97 @@ def test_file_mode_native_mp4_served_direct_no_cache(tmp_path, clips, monkeypatc
     calls = _counting_remux(monkeypatch)
     try:
         with TestClient(app) as client:
-            r = client.get(f"/api/playback/{episode_id}/stream.mp4?audio=99")
+            # No explicit audio: served directly, no remux, no cache.
+            r = client.get(f"/api/playback/{episode_id}/stream.mp4")
             assert r.status_code == 200, r.text
             assert r.content == clips["mp4"].read_bytes()
             assert calls == []
+            assert _cache_files(tmp_path) == []
+            # Invalid audio index: validated before the native fast
+            # path, same 422 as the remux path.
+            r = client.get(f"/api/playback/{episode_id}/stream.mp4?audio=99")
+            assert r.status_code == 422, r.text
+            assert calls == []
+            assert _cache_files(tmp_path) == []
+    finally:
+        reset_engine()
+
+
+def test_native_mp4_nondefault_audio_remuxes(tmp_path, clips, monkeypatch):
+    multi = tmp_path / "multi.mp4"
+    _ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=10:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=880:sample_rate=48000:duration=2",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-map",
+            "2:a:0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "64k",
+            "-shortest",
+            str(multi),
+        ]
+    )
+    app = _make_app(tmp_path)
+    episode_id = _seed_episode(multi, filename="multi.mp4")
+    calls = _counting_remux(monkeypatch)
+    try:
+        with TestClient(app) as client:
+            tracks = client.get(f"/api/playback/{episode_id}/tracks")
+            assert tracks.status_code == 200, tracks.text
+            audio_indexes = [t["index"] for t in tracks.json()["audio"]]
+            assert len(audio_indexes) == 2
+            default_index = audio_indexes[0]
+            other_index = audio_indexes[1]
+            # Default audio: served directly, no remux.
+            r = client.get(
+                f"/api/playback/{episode_id}/stream.mp4?audio={default_index}"
+            )
+            assert r.status_code == 200, r.text
+            assert r.content == multi.read_bytes()
+            assert calls == []
+            # Non-default audio: must remux (a <video> element cannot
+            # switch embedded MP4 audio tracks itself).
+            r = client.get(f"/api/playback/{episode_id}/stream.mp4?audio={other_index}")
+            assert r.status_code == 200, r.text
+            assert len(calls) == 1
+            assert f"0:{other_index}" in calls[0]
+            assert _cache_files(tmp_path) != []
+    finally:
+        reset_engine()
+
+
+def test_oversized_remux_served_once_not_retained(tmp_path, clips, monkeypatch):
+    monkeypatch.setenv("CIRCLEFLIX_STREAM_CACHE_MAX_BYTES", "10")
+    app = _make_app(tmp_path)
+    episode_id = _seed_episode(clips["mkv"])
+    try:
+        with TestClient(app) as client:
+            r = client.get(f"/api/playback/{episode_id}/stream.mp4")
+            assert r.status_code == 200, r.text
+            assert len(r.content) > 10
+            # Served once, then released and deleted: not retained.
             assert _cache_files(tmp_path) == []
     finally:
         reset_engine()
@@ -535,10 +627,12 @@ def test_machine_default_stream_cache_max_bytes(tmp_path, monkeypatch):
         )
         return streaming_module.StreamCacheManager(cache_dir=tmp_path / "stream-cache")
 
-    # 5% of free, clamped to [2 GiB floor, 10 GiB ceiling].
+    # 5% of free, clamped to [2 GiB floor, 10 GiB ceiling]; the floor
+    # itself never exceeds half the free space on a nearly-full disk.
     assert _manager_with_free(100 * gib).max_bytes == 5 * gib
     assert _manager_with_free(1024 * gib).max_bytes == 10 * gib
     assert _manager_with_free(10 * gib).max_bytes == 2 * gib
+    assert _manager_with_free(1 * gib).max_bytes == 512 * 1024 * 1024
 
     def _raising_disk_usage(path):
         raise OSError("probe failed")
@@ -692,6 +786,57 @@ def test_stream_cache_max_age_env_parsing(monkeypatch):
     monkeypatch.setenv("CIRCLEFLIX_STREAM_CACHE_MAX_AGE_SECONDS", "7200")
     manager = streaming_module.StreamCacheManager(cache_dir=Path("unused-cache"))
     assert manager.max_age_seconds == 7200
+
+
+def test_active_refcount_protects_until_last_release(tmp_path):
+    cache_dir = tmp_path / "stream-cache"
+    manager = streaming_module.StreamCacheManager(cache_dir=cache_dir, max_bytes=10**9)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cached = cache_dir / "ep1-a1-1-10.mp4"
+    cached.write_bytes(b"x" * 10)
+    manager.mark_active(cached.name)
+    manager.mark_active(cached.name)
+    manager.unmark_active(cached.name)
+    # One serve still holds a reference: purge must skip it.
+    assert manager.purge_episode(1) == 0
+    assert cached.is_file()
+    manager.unmark_active(cached.name)
+    assert manager.purge_episode(1) == 1
+    assert not cached.exists()
+
+
+def test_evict_other_remuxes_keeps_active_serves(tmp_path):
+    cache_dir = tmp_path / "stream-cache"
+    cache_dir.mkdir(parents=True)
+    manager = streaming_module.StreamCacheManager(cache_dir=cache_dir, max_bytes=10**9)
+    keep = cache_dir / "ep7-a1-1-10.mp4"
+    active = cache_dir / "ep7-a2-1-10.mp4"
+    stale = cache_dir / "ep7-a1-2-10.mp4"
+    for path in (keep, active, stale):
+        path.write_bytes(b"x" * 10)
+    manager.mark_active(active.name)
+    streaming_module._evict_other_episode_remuxes(cache_dir, 7, keep.name, manager)
+    assert keep.is_file()
+    assert active.is_file()  # in-use serve protected
+    assert not stale.exists()
+
+
+def test_enforce_cap_counts_partials(tmp_path):
+    cache_dir = tmp_path / "stream-cache"
+    cache_dir.mkdir(parents=True)
+    manager = streaming_module.StreamCacheManager(cache_dir=cache_dir, max_bytes=100)
+    base = time.time_ns()
+    partial = cache_dir / "ep1-a1-1-60.mp4.partial"
+    partial.write_bytes(b"x" * 60)
+    os.utime(partial, ns=(base + 1_000, base + 1_000))
+    keep = cache_dir / "ep2-a1-1-60.mp4"
+    keep.write_bytes(b"x" * 60)
+    os.utime(keep, ns=(base + 2_000, base + 2_000))
+    manager.enforce_cap(keep_name=keep.name)
+    # 60 (partial) + 60 (keep) = 120 > 100: the partial counts and is
+    # the LRU victim.
+    assert not partial.exists()
+    assert keep.is_file()
 
 
 def test_expired_remux_swept_at_startup_and_enforce(tmp_path):

@@ -1973,6 +1973,16 @@ async def set_title_watched(
     )
 
 
+@router.get("/api/episodes/{episode_id}", response_model=EpisodeOut)
+def get_episode(
+    episode_id: int,
+    session: Session = Depends(get_session),
+) -> Episode:
+    """Single-episode read (the built-in player resolves resume state
+    from this so direct /play/:id links work without ?title=)."""
+    return _get_episode(session, episode_id)
+
+
 @router.post("/api/episodes/{episode_id}/progress", response_model=EpisodeOut)
 def set_progress(
     episode_id: int,
