@@ -108,6 +108,9 @@ def test_library_stats_sums_existing_complete_files(client, tmp_path, monkeypatc
     r = client.get("/api/library/stats")
     assert r.status_code == 200, r.text
     body = r.json()
+    stream_cache_max = body.pop("stream_cache_max_bytes")
+    assert body.pop("stream_cache_bytes") == 0
+    assert stream_cache_max == client.app.state.stream_cache.max_bytes
     assert body == {
         "library_bytes": 100,
         "free_bytes": 1000,
@@ -122,6 +125,24 @@ def test_library_stats_sums_existing_complete_files(client, tmp_path, monkeypatc
         "unwatched_downloaded_bytes": 0,
         "unwatched_downloaded_count": 1,
     }
+
+
+def test_library_stats_reports_stream_cache_usage(client):
+    manager = client.app.state.stream_cache
+    cache_dir = Path(manager.cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    (cache_dir / "ep1-a1-1-3.mp4").write_bytes(b"x" * 100)
+    (cache_dir / "ep1-a1-1-3.mp4.partial").write_bytes(b"x" * 50)
+    (cache_dir / "notes.txt").write_bytes(b"x" * 999)
+    nested = cache_dir / "nested"
+    nested.mkdir()
+    (nested / "ep2-a1-1-3.mp4").write_bytes(b"x" * 777)
+
+    r = client.get("/api/library/stats")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["stream_cache_bytes"] == 150
+    assert body["stream_cache_max_bytes"] == manager.max_bytes
 
 
 # ---------------------------------------------------------------- season watched

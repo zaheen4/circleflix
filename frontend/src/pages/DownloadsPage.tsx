@@ -824,6 +824,15 @@ function LibraryStorageCard({
                 )
               : null}
           </div>
+          {(stats.stream_cache_bytes ?? 0) > 0 ? (
+            <p className="text-xs text-muted tabular-nums">
+              Browser player cache: {formatBytes(stats.stream_cache_bytes ?? 0)}
+              {(stats.stream_cache_max_bytes ?? 0) > 0
+                ? ` of ${formatBytes(stats.stream_cache_max_bytes ?? 0)}`
+                : ""}{" "}
+              · cleared automatically after 7 days unused
+            </p>
+          ) : null}
           <p className="text-xs text-muted">
             Deleting files keeps your library entries and watch history. Files
             can be downloaded again any time.

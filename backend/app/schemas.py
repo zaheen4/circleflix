@@ -727,6 +727,10 @@ class LibraryStatsOut(BaseModel):
     # Unwatched+downloaded candidates (same rules, inverted partition).
     unwatched_downloaded_bytes: int = 0
     unwatched_downloaded_count: int = 0
+    # Built-in player remux cache (state_dir/stream-cache): bytes on
+    # disk right now and the configured cap; 0 when no cache exists.
+    stream_cache_bytes: int = 0
+    stream_cache_max_bytes: int = 0
 
 
 class DeleteFilesRequest(BaseModel):

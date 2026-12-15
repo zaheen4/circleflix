@@ -1135,6 +1135,35 @@ def _library_bytes_on_disk(library_root: Path) -> int:
     return total
 
 
+def _stream_cache_usage(request: Request) -> tuple[int, int]:
+    """(bytes, cap) for the built-in player remux cache right now.
+
+    Reads the live cache manager on ``app.state`` (created at app
+    startup); a missing manager or cache dir reports 0 bytes. Counts
+    finished ``.mp4`` files and in-flight ``.mp4.partial`` files.
+    """
+    manager = getattr(request.app.state, "stream_cache", None)
+    if manager is None:
+        return 0, 0
+    max_bytes = int(getattr(manager, "max_bytes", 0) or 0)
+    cache_dir = getattr(manager, "cache_dir", None)
+    if cache_dir is None:
+        return 0, max_bytes
+    cache_path = Path(cache_dir)
+    if not cache_path.is_dir():
+        return 0, max_bytes
+    total = 0
+    for candidate in cache_path.iterdir():
+        if not candidate.is_file():
+            continue
+        if candidate.name.endswith(".mp4") or candidate.name.endswith(".mp4.partial"):
+            try:
+                total += candidate.stat().st_size
+            except OSError:
+                continue
+    return total, max_bytes
+
+
 def _downloaded_candidates(
     session: Session,
     *,
@@ -1506,6 +1535,7 @@ def get_library_stats(
     unwatched_downloaded_count, unwatched_downloaded_bytes = _downloaded_scope_totals(
         session, library_root, "unwatched"
     )
+    stream_cache_bytes, stream_cache_max_bytes = _stream_cache_usage(request)
     return LibraryStatsOut(
         library_bytes=library_bytes,
         free_bytes=int(usage.free),
@@ -1521,6 +1551,8 @@ def get_library_stats(
         watched_downloaded_count=watched_downloaded_count,
         unwatched_downloaded_bytes=unwatched_downloaded_bytes,
         unwatched_downloaded_count=unwatched_downloaded_count,
+        stream_cache_bytes=stream_cache_bytes,
+        stream_cache_max_bytes=stream_cache_max_bytes,
     )
 
 

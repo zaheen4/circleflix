@@ -411,6 +411,9 @@ export interface LibraryStatsOut {
   watched_downloaded_count?: number;
   unwatched_downloaded_bytes?: number;
   unwatched_downloaded_count?: number;
+  // Built-in player remux cache usage (optional/pre-integration safe).
+  stream_cache_bytes?: number;
+  stream_cache_max_bytes?: number;
 }
 
 /** POST /api/library/delete-files scope: watched or unwatched files. */
