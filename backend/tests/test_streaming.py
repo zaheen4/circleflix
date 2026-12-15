@@ -491,7 +491,7 @@ def test_native_mp4_nondefault_audio_remuxes(tmp_path, clips, monkeypatch):
         reset_engine()
 
 
-def test_oversized_remux_served_once_not_retained(tmp_path, clips, monkeypatch):
+def test_oversized_remux_retained_until_next_cap_pass(tmp_path, clips, monkeypatch):
     monkeypatch.setenv("CIRCLEFLIX_STREAM_CACHE_MAX_BYTES", "10")
     app = _make_app(tmp_path)
     episode_id = _seed_episode(clips["mkv"])
@@ -500,7 +500,12 @@ def test_oversized_remux_served_once_not_retained(tmp_path, clips, monkeypatch):
             r = client.get(f"/api/playback/{episode_id}/stream.mp4")
             assert r.status_code == 200, r.text
             assert len(r.content) > 10
-            # Served once, then released and deleted: not retained.
+            # Retained after serving (sequential Range requests during
+            # playback must keep working), evictable on the next cap
+            # pass where it is no longer the just-added file.
+            cached = _cache_files(tmp_path)
+            assert len(cached) == 1
+            app.state.stream_cache.enforce_cap(keep_name="ep999-a1-1-1.mp4")
             assert _cache_files(tmp_path) == []
     finally:
         reset_engine()
@@ -824,7 +829,7 @@ def test_active_partial_protected_by_final_key(tmp_path):
     assert manager.purge_episode(1) == 2
 
 
-def test_oversized_release_waits_for_last_serve(tmp_path):
+def test_release_cached_file_only_drops_reference(tmp_path):
     cache_dir = tmp_path / "stream-cache"
     manager = streaming_module.StreamCacheManager(cache_dir=cache_dir, max_bytes=10**9)
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -832,10 +837,12 @@ def test_oversized_release_waits_for_last_serve(tmp_path):
     cached.write_bytes(b"x" * 10)
     manager.mark_active(cached.name)
     manager.mark_active(cached.name)
-    streaming_module._release_cached_file(manager, cached, True)
-    assert cached.is_file()  # second serve still holds a reference
-    streaming_module._release_cached_file(manager, cached, True)
-    assert not cached.exists()
+    streaming_module._release_cached_file(manager, cached)
+    assert cached.is_file()
+    assert manager._is_active(cached.name)
+    streaming_module._release_cached_file(manager, cached)
+    assert cached.is_file()  # retained; eviction is cap's job, not release's
+    assert not manager._is_active(cached.name)
 
 
 def test_serving_response_releases_reference_on_send_failure(tmp_path, monkeypatch):
@@ -846,7 +853,7 @@ def test_serving_response_releases_reference_on_send_failure(tmp_path, monkeypat
     cached.write_bytes(b"x" * 10)
     manager.mark_active(cached.name)
     response = streaming_module._ServingFileResponse(
-        cached, media_type="video/mp4", manager=manager, delete_on_release=False
+        cached, media_type="video/mp4", manager=manager
     )
 
     # Simulate a failed/cancelled send at the parent-class boundary:

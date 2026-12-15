@@ -852,16 +852,16 @@ async def _remux_locked(
     return final
 
 
-def _release_cached_file(manager: StreamCacheManager, path: Path, delete: bool) -> None:
-    """Release one serve reference; delete an oversized file only
-    when the last reference goes away (concurrent serves of the same
-    file must not lose it mid-response)."""
-    remaining = manager.unmark_active(path.name)
-    if delete and remaining == 0:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            logger.warning("could not delete oversized cache file %s", path)
+def _release_cached_file(manager: StreamCacheManager, path: Path) -> None:
+    """Release one serve reference when its response finishes.
+
+    Oversized files (larger than the whole cap) are deliberately
+    retained after serving: browser playback issues sequential Range
+    requests whose refcount transiently reaches zero between them, so
+    deleting at release would pull the file mid-playback. Cap
+    enforcement on the next remux evicts them as ordinary LRU victims.
+    """
+    manager.unmark_active(path.name)
 
 
 class _ServingFileResponse(FileResponse):
@@ -878,19 +878,17 @@ class _ServingFileResponse(FileResponse):
         self,
         *args: Any,
         manager: StreamCacheManager,
-        delete_on_release: bool = False,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
         self._manager = manager
-        self._delete_on_release = delete_on_release
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         path = Path(self.path)
         try:
             await super().__call__(scope, receive, send)
         finally:
-            _release_cached_file(self._manager, path, self._delete_on_release)
+            _release_cached_file(self._manager, path)
 
 
 @router.get("/api/playback/{episode_id}/stream.mp4", response_model=None)
@@ -934,16 +932,10 @@ async def stream_episode_file(
     # Hold a serve reference until the response has been fully sent so
     # cap/purge/eviction cannot unlink the file under this client.
     manager.mark_active(final.name)
-    oversized = False
-    try:
-        oversized = final.stat().st_size > manager.max_bytes
-    except OSError:
-        pass
     return _ServingFileResponse(
         final,
         media_type="video/mp4",
         manager=manager,
-        delete_on_release=oversized,
     )
 
 
