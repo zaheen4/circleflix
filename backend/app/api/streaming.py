@@ -19,6 +19,7 @@ import logging
 import os
 import shutil
 import threading
+import time
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,7 @@ from app.api.library import (
     resolve_episode_file,
 )
 from app.db import get_session
+from app.models import Episode
 
 router = APIRouter(tags=["playback-streaming"])
 
@@ -58,6 +60,24 @@ def _stream_cache_max_bytes_from_env() -> int:
     except (TypeError, ValueError):
         return DEFAULT_STREAM_CACHE_MAX_BYTES
     return value if value > 0 else DEFAULT_STREAM_CACHE_MAX_BYTES
+
+
+#: Unused remux files older than this are swept (startup + post-remux,
+#: never by a background loop). Override with
+#: ``CIRCLEFLIX_STREAM_CACHE_MAX_AGE_SECONDS`` (invalid/<=0 = default).
+DEFAULT_STREAM_CACHE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
+_STREAM_CACHE_MAX_AGE_SECONDS_ENV = "CIRCLEFLIX_STREAM_CACHE_MAX_AGE_SECONDS"
+
+
+def _stream_cache_max_age_seconds_from_env() -> int:
+    raw = os.environ.get(_STREAM_CACHE_MAX_AGE_SECONDS_ENV)
+    if raw is None:
+        return DEFAULT_STREAM_CACHE_MAX_AGE_SECONDS
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return DEFAULT_STREAM_CACHE_MAX_AGE_SECONDS
+    return value if value > 0 else DEFAULT_STREAM_CACHE_MAX_AGE_SECONDS
 
 
 #: ffprobe results keyed by (path, mtime_ns, size); a changed file re-probes.
@@ -94,16 +114,19 @@ class StreamCacheManager:
 
     Tracks one ffmpeg child per episode (terminated on replace/shutdown)
     and the on-disk remux cache under ``cache_dir``: a byte cap with
-    LRU eviction (cache-hit serves touch mtime), per-episode purges for
-    library deletion, and a startup sweep of leftover ``*.partial``
-    files from interrupted remuxes. Keys currently being remuxed or
-    served are marked active and are never evicted/purged.
+    LRU eviction (cache-hit serves touch mtime; watched episodes evict
+    before unwatched ones), age expiry for unused files (swept at
+    startup and after each remux), per-episode purges for library
+    deletion, and a startup sweep of leftover ``*.partial`` files from
+    interrupted remuxes. Keys currently being remuxed or served are
+    marked active and are never evicted/purged.
     """
 
     def __init__(
         self,
         cache_dir: Path | None = None,
         max_bytes: int | None = None,
+        max_age_seconds: int | None = None,
     ) -> None:
         self.cache_dir = (
             Path(cache_dir)
@@ -114,11 +137,16 @@ class StreamCacheManager:
             self.max_bytes = int(max_bytes)
         else:
             self.max_bytes = _stream_cache_max_bytes_from_env()
+        if max_age_seconds is not None and max_age_seconds > 0:
+            self.max_age_seconds = int(max_age_seconds)
+        else:
+            self.max_age_seconds = _stream_cache_max_age_seconds_from_env()
         self._procs: dict[int, asyncio.subprocess.Process] = {}
         self._lock = asyncio.Lock()
         self._active_keys: set[str] = set()
         self._active_lock = threading.Lock()
         self._sweep_partials()
+        self.sweep_expired()
 
     # -- active-key tracking (in-flight remux/serve protection) --------
     def mark_active(self, name: str) -> None:
@@ -150,6 +178,34 @@ class StreamCacheManager:
         except OSError:
             logger.debug("could not touch cache file %s", path, exc_info=True)
 
+    @staticmethod
+    def _episode_id_from_name(name: str) -> int | None:
+        if not name.startswith("ep"):
+            return None
+        tail = name[2:].split("-", 1)[0]
+        return int(tail) if tail.isdigit() else None
+
+    def sweep_expired(self, keep_name: str | None = None) -> int:
+        """Delete unused cache files older than ``max_age_seconds``.
+
+        Returns files removed. The current/active keys are never swept.
+        """
+        if self.max_age_seconds <= 0:
+            return 0
+        cutoff_ns = time.time_ns() - self.max_age_seconds * 1_000_000_000
+        removed = 0
+        for mtime_ns, name, path, _size in self._mp4_entries():
+            if mtime_ns >= cutoff_ns or name == keep_name or self._is_active(name):
+                continue
+            try:
+                path.unlink()
+            except OSError:
+                logger.warning("could not sweep expired cache file %s", path)
+                continue
+            removed += 1
+            logger.debug("swept expired stream cache %s", name)
+        return removed
+
     def _mp4_entries(self) -> list[tuple[int, str, Path, int]]:
         """(mtime_ns, name, path, size) for every cache .mp4 file."""
         entries: list[tuple[int, str, Path, int]] = []
@@ -163,20 +219,33 @@ class StreamCacheManager:
             entries.append((stat.st_mtime_ns, path.name, path, stat.st_size))
         return entries
 
-    def enforce_cap(self, keep_name: str | None = None) -> None:
-        """Evict LRU other files until total cache bytes <= cap.
+    def enforce_cap(
+        self,
+        keep_name: str | None = None,
+        watched_episode_ids: Iterable[int] | None = None,
+    ) -> None:
+        """Sweep expired files, then evict until total cache bytes <= cap.
 
+        Victims go watched-first (a finished episode's remux is the
+        least likely to be replayed), then LRU within each group.
         Never evicts ``keep_name`` (the just-added current file) or any
         active (in-flight) key; stops when only those remain, even if
         still over cap.
         """
+        self.sweep_expired(keep_name=keep_name)
         entries = self._mp4_entries()
         total = sum(size for _mtime, _name, _path, size in entries)
         if total <= self.max_bytes:
             return
+        watched = set(watched_episode_ids or ())
+
+        def victim_key(entry: tuple[int, str, Path, int]) -> tuple[int, int]:
+            is_watched = self._episode_id_from_name(entry[1]) in watched
+            return (0 if is_watched else 1, entry[0])
+
         victims = [
             entry
-            for entry in sorted(entries)
+            for entry in sorted(entries, key=victim_key)
             if entry[1] != keep_name and not self._is_active(entry[1])
         ]
         for _mtime, name, path, size in victims:
@@ -484,6 +553,7 @@ async def _ensure_file_remux(
     source_path: Path,
     ffmpeg: str,
     manager: StreamCacheManager,
+    watched_episode_ids: Iterable[int] | None = None,
 ) -> Path:
     try:
         stat = source_path.stat()
@@ -516,6 +586,7 @@ async def _ensure_file_remux(
                 source_path=source_path,
                 ffmpeg=ffmpeg,
                 manager=manager,
+                watched_episode_ids=watched_episode_ids,
             )
         finally:
             manager.unmark_active(name)
@@ -532,6 +603,7 @@ async def _remux_locked(
     source_path: Path,
     ffmpeg: str,
     manager: StreamCacheManager,
+    watched_episode_ids: Iterable[int] | None = None,
 ) -> Path:
     _evict_other_episode_remuxes(cache_dir, episode_id, name)
     cmd = [ffmpeg, "-y", "-i", str(source_path), "-map", "0:v:0"]
@@ -571,7 +643,7 @@ async def _remux_locked(
         partial.unlink(missing_ok=True)
         raise HTTPException(status_code=503, detail="Could not remux media file")
     partial.replace(final)
-    manager.enforce_cap(keep_name=name)
+    manager.enforce_cap(keep_name=name, watched_episode_ids=watched_episode_ids)
     return final
 
 
@@ -597,6 +669,13 @@ async def stream_episode_file(
         int(audio_stream.get("index") or 0) if audio_stream is not None else None
     )
     manager = _manager(request)
+    # Watched remuxes evict first under cap pressure (see enforce_cap).
+    watched_ids = {
+        int(ep_id)
+        for (ep_id,) in session.query(Episode.id)
+        .filter(Episode.watched_at.is_not(None))
+        .all()
+    }
     final = await _ensure_file_remux(
         cache_dir=manager.cache_dir,
         episode_id=episode_id,
@@ -604,6 +683,7 @@ async def stream_episode_file(
         source_path=path,
         ffmpeg=ffmpeg,
         manager=manager,
+        watched_episode_ids=watched_ids,
     )
     return FileResponse(final, media_type="video/mp4")
 

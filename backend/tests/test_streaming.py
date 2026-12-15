@@ -534,10 +534,11 @@ def test_enforce_cap_evicts_lru_keeps_active_and_current(tmp_path):
         os.utime(path, ns=(mtime, mtime))
         return path
 
-    inflight = _seed("ep9-a1-1-60.mp4", 1_000)
-    old1 = _seed("ep1-a1-1-60.mp4", 2_000)
-    old2 = _seed("ep2-a1-1-60.mp4", 3_000)
-    keep = _seed("ep3-a1-1-60.mp4", 4_000)
+    base = time.time_ns()
+    inflight = _seed("ep9-a1-1-60.mp4", base + 1_000)
+    old1 = _seed("ep1-a1-1-60.mp4", base + 2_000)
+    old2 = _seed("ep2-a1-1-60.mp4", base + 3_000)
+    keep = _seed("ep3-a1-1-60.mp4", base + 4_000)
     manager.mark_active(inflight.name)
     manager.enforce_cap(keep_name=keep.name)
     # 240B total, cap 100: LRU victims old1+old2 evicted (120B left);
@@ -559,9 +560,10 @@ def test_enforce_cap_stops_once_under_cap(tmp_path):
         os.utime(path, ns=(mtime, mtime))
         return path
 
-    old1 = _seed("ep1-a1-1-60.mp4", 1_000, 60)
-    old2 = _seed("ep2-a1-1-60.mp4", 2_000, 60)
-    keep = _seed("ep3-a1-1-60.mp4", 3_000, 60)
+    base = time.time_ns()
+    old1 = _seed("ep1-a1-1-60.mp4", base + 1_000, 60)
+    old2 = _seed("ep2-a1-1-60.mp4", base + 2_000, 60)
+    keep = _seed("ep3-a1-1-60.mp4", base + 3_000, 60)
     manager.enforce_cap(keep_name=keep.name)
     # 180B -> evict oldest (120B <= 150) and stop.
     assert not old1.exists()
@@ -606,6 +608,73 @@ def test_purge_all_by_ids_and_everything(tmp_path):
     assert not paths[2].exists()
     assert manager.purge_all() == 1
     assert _cache_files(tmp_path) == []
+
+
+def test_stream_cache_max_age_env_parsing(monkeypatch):
+    default = streaming_module.DEFAULT_STREAM_CACHE_MAX_AGE_SECONDS
+    monkeypatch.setenv("CIRCLEFLIX_STREAM_CACHE_MAX_AGE_SECONDS", "3600")
+    assert streaming_module._stream_cache_max_age_seconds_from_env() == 3600
+    for invalid in ("0", "-5", "abc", "", "1.5"):
+        monkeypatch.setenv("CIRCLEFLIX_STREAM_CACHE_MAX_AGE_SECONDS", invalid)
+        assert streaming_module._stream_cache_max_age_seconds_from_env() == default
+    monkeypatch.delenv("CIRCLEFLIX_STREAM_CACHE_MAX_AGE_SECONDS", raising=False)
+    assert streaming_module._stream_cache_max_age_seconds_from_env() == default
+    # Manager init reads the env when no explicit age is given.
+    monkeypatch.setenv("CIRCLEFLIX_STREAM_CACHE_MAX_AGE_SECONDS", "7200")
+    manager = streaming_module.StreamCacheManager(cache_dir=Path("unused-cache"))
+    assert manager.max_age_seconds == 7200
+
+
+def test_expired_remux_swept_at_startup_and_enforce(tmp_path):
+    cache_dir = tmp_path / "stream-cache"
+    cache_dir.mkdir(parents=True)
+    day_ns = 24 * 60 * 60 * 1_000_000_000
+    now_ns = time.time_ns()
+
+    def _seed(name, mtime):
+        path = cache_dir / name
+        path.write_bytes(b"x" * 10)
+        os.utime(path, ns=(mtime, mtime))
+        return path
+
+    expired = _seed("ep1-a1-1-10.mp4", now_ns - 8 * day_ns)
+    recent = _seed("ep2-a1-1-10.mp4", now_ns)
+    manager = streaming_module.StreamCacheManager(
+        cache_dir=cache_dir, max_bytes=10**9, max_age_seconds=3600
+    )
+    assert not expired.exists()  # startup sweep
+    assert recent.is_file()
+
+    expired2 = _seed("ep3-a1-1-10.mp4", now_ns - 8 * day_ns)
+    active_expired = _seed("ep4-a1-1-10.mp4", now_ns - 8 * day_ns)
+    manager.mark_active(active_expired.name)
+    manager.enforce_cap(keep_name=recent.name)
+    assert not expired2.exists()  # post-remux sweep
+    assert active_expired.is_file()  # in-flight protected
+    assert recent.is_file()
+
+
+def test_enforce_cap_evicts_watched_before_unwatched(tmp_path):
+    cache_dir = tmp_path / "stream-cache"
+    cache_dir.mkdir(parents=True)
+    manager = streaming_module.StreamCacheManager(cache_dir=cache_dir, max_bytes=130)
+    base = time.time_ns()
+
+    def _seed(name, mtime):
+        path = cache_dir / name
+        path.write_bytes(b"x" * 60)
+        os.utime(path, ns=(mtime, mtime))
+        return path
+
+    unwatched_oldest = _seed("ep2-a1-1-60.mp4", base + 1_000)
+    watched_newest = _seed("ep1-a1-1-60.mp4", base + 3_000)
+    keep = _seed("ep3-a1-1-60.mp4", base + 2_000)
+    manager.enforce_cap(keep_name=keep.name, watched_episode_ids={1})
+    # 180B -> cap 130 needs one eviction: watched goes first despite
+    # being the newest file; plain LRU would have taken ep2.
+    assert not watched_newest.exists()
+    assert unwatched_oldest.is_file()
+    assert keep.is_file()
 
 
 def test_subtitle_convertible_matrix_via_fake_probe(tmp_path, clips, monkeypatch):
