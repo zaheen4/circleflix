@@ -1,0 +1,703 @@
+import {
+  AlertCircle,
+  ArrowLeft,
+  Loader2,
+  MonitorPlay,
+  Play,
+  RotateCcw,
+} from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+
+import {
+  ApiError,
+  apiErrorDetail,
+  type EpisodeOut,
+  type PlaybackTrackOut,
+  type TitleDetailOut,
+} from "../api/client";
+import {
+  playSuccessMessage,
+  saveProgressKeepalive,
+  usePlaybackTracks,
+  usePlayEpisode,
+  useSetProgress,
+  useSetWatched,
+  useTitle,
+} from "../api/hooks";
+import { Button } from "../components/Button";
+import { EmptyState } from "../components/EmptyState";
+import { useToast } from "../components/Toast";
+import {
+  episodeCode,
+  episodeDisplayName,
+  formatResumeAt,
+} from "../lib/format";
+
+const AUTO_SAVE_MS = 10_000;
+
+interface PendingRestore {
+  target: number;
+  wasPlaying: boolean;
+}
+
+interface ResolvedEpisode {
+  title: TitleDetailOut;
+  episode: EpisodeOut;
+}
+
+function streamUrl(
+  episodeId: number,
+  audio: number | null,
+  defaultAudio: number | null,
+): string {
+  const base = `/api/playback/${episodeId}/stream.mp4`;
+  return audio != null && audio !== defaultAudio
+    ? `${base}?audio=${audio}`
+    : base;
+}
+
+function trackLabel(track: PlaybackTrackOut, kind: "Audio" | "Subtitle"): string {
+  const parts = [track.title, track.language, track.codec]
+    .map((part) => part?.trim())
+    .filter((part): part is string => Boolean(part));
+  const unique = [...new Set(parts)];
+  return unique.length > 0 ? unique.join(" · ") : `${kind} ${track.index + 1}`;
+}
+
+function srclangFor(language: string | null): string {
+  if (language && /^[A-Za-z]{2,3}([_-][A-Za-z0-9]+)*$/.test(language.trim())) {
+    return language.trim().replace("_", "-");
+  }
+  return "und";
+}
+
+function videoErrorDetail(code: number, message: string): string {
+  const suffix = message ? ` ${message}` : "";
+  switch (code) {
+    case 2:
+      return `The browser couldn't load the video stream.${suffix}`;
+    case 3:
+      return `This file's video or audio couldn't be decoded in the browser.${suffix}`;
+    case 4:
+      return `This file's format or codec isn't supported in the browser.${suffix}`;
+    default:
+      return `The video failed to load (error ${code}).${suffix}`;
+  }
+}
+
+const selectClassName =
+  "mt-1 block min-h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent sm:w-auto";
+
+/**
+ * Built-in browser player (spike): native controls over the seekable
+ * file-mode stream (`/stream.mp4`, Range-served), subtitle/audio track
+ * selectors, and reuse of the existing progress/watched/external-play
+ * APIs. The served file's timeline is the content timeline, so the
+ * element time is the position everywhere: native seeking needs no
+ * reload, resume is a plain `currentTime` seek on loadedmetadata, and
+ * an audio switch only re-requests the file with `?audio=` and
+ * restores `currentTime` frame-accurately.
+ */
+export function PlayerPage() {
+  const { episodeId: episodeIdParam } = useParams<{ episodeId: string }>();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+
+  const episodeId = episodeIdParam ? Number(episodeIdParam) : null;
+  const episodeIdValid = episodeId != null && Number.isFinite(episodeId);
+  const titleParam = searchParams.get("title") ?? searchParams.get("title_id");
+  const titleId = titleParam ? Number(titleParam) : null;
+  const titleIdValid = titleId != null && Number.isFinite(titleId);
+
+  const titleQuery = useTitle(titleIdValid ? titleId : null);
+  const tracksQuery = usePlaybackTracks(episodeIdValid ? episodeId : null);
+  const setProgress = useSetProgress();
+  const setWatched = useSetWatched();
+  const playEpisode = usePlayEpisode();
+
+  const resolved = useMemo<ResolvedEpisode | null>(() => {
+    if (!episodeIdValid) return null;
+    if (titleQuery.data) {
+      const episode =
+        titleQuery.data.episodes.find((entry) => entry.id === episodeId) ?? null;
+      if (episode) return { title: titleQuery.data, episode };
+    }
+    const cached = queryClient.getQueriesData<TitleDetailOut>({
+      queryKey: ["title"],
+    });
+    for (const [, title] of cached) {
+      if (!title) continue;
+      const episode = title.episodes.find((entry) => entry.id === episodeId);
+      if (episode) return { title, episode };
+    }
+    return null;
+  }, [episodeId, episodeIdValid, queryClient, titleQuery.data]);
+  const episode = resolved?.episode ?? null;
+  const title = resolved?.title ?? null;
+
+  const tracks = tracksQuery.data;
+  const defaultAudioIndex =
+    tracks?.audio.find((track) => track.default)?.index ??
+    tracks?.audio[0]?.index ??
+    null;
+
+  // Capture the saved resume position once, before any of our own
+  // periodic saves refetch the title and move progress_seconds.
+  const resumeRef = useRef<number | null>(null);
+  if (resumeRef.current == null && episode) {
+    resumeRef.current = episode.progress_seconds > 0 ? episode.progress_seconds : 0;
+  }
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pendingRestoreRef = useRef<PendingRestore | null>(null);
+  const lastSavedRef = useRef(-1);
+  const lastSaveAtRef = useRef(0);
+  const endedRef = useRef(false);
+  const watchedSentRef = useRef(false);
+  const streamInitForRef = useRef<number | null>(null);
+  const selectedSubRef = useRef<string>("off");
+
+  const [streamState, setStreamState] = useState<{
+    audio: number | null;
+    key: number;
+  }>({ audio: null, key: 0 });
+  const [streamInitialized, setStreamInitialized] = useState(false);
+  const [isPreparing, setIsPreparing] = useState(true);
+  const [isPaused, setIsPaused] = useState(true);
+  const [isEnded, setIsEnded] = useState(false);
+  const [videoError, setVideoError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [selectedSub, setSelectedSub] = useState<string>("off");
+
+  const episodeGatePending =
+    titleIdValid && titleQuery.isPending && !resolved;
+
+  useEffect(() => {
+    if (!episodeIdValid || !tracks || episodeGatePending) return;
+    if (streamInitForRef.current === episodeId) return;
+    streamInitForRef.current = episodeId;
+    const resume = resumeRef.current ?? 0;
+    const defaultSub = tracks.subtitles.find((track) => track.default);
+    const subValue = defaultSub ? String(defaultSub.index) : "off";
+    selectedSubRef.current = subValue;
+    setSelectedSub(subValue);
+    if (resume > 0) {
+      pendingRestoreRef.current = { target: resume, wasPlaying: false };
+    }
+    setStreamState({ audio: defaultAudioIndex, key: 0 });
+    setIsPreparing(true);
+    setStreamInitialized(true);
+  }, [defaultAudioIndex, episodeGatePending, episodeId, episodeIdValid, tracks]);
+
+  const currentPosition = useCallback((): number => {
+    return videoRef.current?.currentTime ?? 0;
+  }, []);
+
+  const saveProgress = useCallback(
+    (position: number) => {
+      if (!episodeIdValid || endedRef.current) return;
+      const rounded = Math.floor(position);
+      if (!Number.isFinite(rounded) || rounded < 0) return;
+      if (rounded === lastSavedRef.current) return;
+      lastSavedRef.current = rounded;
+      lastSaveAtRef.current = performance.now();
+      setProgress.mutate(
+        { episodeId, progressSeconds: rounded },
+        {
+          onError: () => {
+            if (lastSavedRef.current === rounded) lastSavedRef.current = -1;
+          },
+        },
+      );
+    },
+    [episodeId, episodeIdValid, setProgress],
+  );
+
+  // Leave-time save: pagehide/beforeunload plus unmount (SPA navigation
+  // shows neither event). Same endpoint as useSetProgress, keepalive.
+  useEffect(() => {
+    if (!episodeIdValid) return;
+    const save = () => {
+      if (endedRef.current) return;
+      const position = Math.floor(videoRef.current?.currentTime ?? 0);
+      if (!Number.isFinite(position) || position < 0) return;
+      if (position === lastSavedRef.current) return;
+      lastSavedRef.current = position;
+      saveProgressKeepalive(episodeId, position);
+    };
+    const onHide = () => save();
+    window.addEventListener("pagehide", onHide);
+    window.addEventListener("beforeunload", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      window.removeEventListener("beforeunload", onHide);
+      save();
+    };
+  }, [episodeId, episodeIdValid]);
+
+  /** Reload the file stream for a new audio track (or retry), restoring
+   * the current position once the new source's metadata arrives. */
+  const reloadStream = useCallback(
+    (target: number, options: { audio?: number | null; wasPlaying?: boolean } = {}) => {
+      if (!episodeIdValid) return;
+      pendingRestoreRef.current = {
+        target,
+        wasPlaying: options.wasPlaying ?? false,
+      };
+      setVideoError(null);
+      setIsPreparing(true);
+      setStreamState((prev) => ({
+        audio: options.audio !== undefined ? options.audio : prev.audio,
+        key: prev.key + 1,
+      }));
+    },
+    [episodeIdValid],
+  );
+
+  const applySubtitleSelection = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || !tracks) return;
+    const selected = selectedSubRef.current;
+    Array.from(video.textTracks).forEach((textTrack, index) => {
+      const subtitle = tracks.subtitles[index];
+      if (!subtitle) return;
+      textTrack.mode =
+        selected === "off"
+          ? "disabled"
+          : String(subtitle.index) === selected
+            ? "showing"
+            : "hidden";
+    });
+  }, [tracks]);
+
+  useEffect(() => {
+    selectedSubRef.current = selectedSub;
+    applySubtitleSelection();
+  }, [applySubtitleSelection, selectedSub]);
+
+  // Space/K toggles playback outside interactive controls. A focused
+  // <video> keeps its native space handling, so we never double-toggle.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== " " && event.key !== "k" && event.key !== "K") return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "SELECT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "BUTTON" ||
+          target.tagName === "A" ||
+          target.isContentEditable ||
+          target === videoRef.current)
+      ) {
+        return;
+      }
+      const video = videoRef.current;
+      if (!video) return;
+      event.preventDefault();
+      if (video.paused || video.ended) {
+        void video.play().catch(() => {});
+      } else {
+        video.pause();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const handleExternalPlay = () => {
+    if (!episodeIdValid) return;
+    setActionError(null);
+    playEpisode.mutate(episodeId, {
+      onSuccess: (result) => toast.success(playSuccessMessage(result)),
+      onError: (error) => {
+        const detail =
+          error instanceof ApiError
+            ? error.detail
+            : error.message || "Could not play this episode in your player.";
+        setActionError(detail);
+        toast.error(detail);
+      },
+    });
+  };
+
+  const togglePlayback = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused || video.ended) {
+      void video.play().catch(() => {});
+    } else {
+      video.pause();
+    }
+  };
+
+  const handleLoadedMetadata = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    applySubtitleSelection();
+    const pending = pendingRestoreRef.current;
+    if (!pending) return;
+    pendingRestoreRef.current = null;
+    if (Math.abs(video.currentTime - pending.target) > 0.05) {
+      try {
+        video.currentTime = pending.target;
+      } catch {
+        // Seeking to the restore point is best-effort.
+      }
+    }
+    if (pending.wasPlaying) {
+      void video.play().catch(() => {});
+    }
+  };
+
+  const handleCanPlay = () => {
+    setIsPreparing(false);
+  };
+
+  const handleTimeUpdate = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (performance.now() - lastSaveAtRef.current >= AUTO_SAVE_MS) {
+      saveProgress(video.currentTime);
+    }
+  };
+
+  const handlePause = () => {
+    setIsPaused(true);
+    if (!endedRef.current) {
+      saveProgress(currentPosition());
+    }
+  };
+
+  const handlePlay = () => {
+    setIsPaused(false);
+    setIsEnded(false);
+    setIsPreparing(false);
+    endedRef.current = false;
+  };
+
+  const handleEnded = () => {
+    setIsEnded(true);
+    setIsPaused(true);
+    endedRef.current = true;
+    if (!episodeIdValid || watchedSentRef.current) return;
+    watchedSentRef.current = true;
+    setWatched.mutate(
+      { episodeId, watched: true },
+      {
+        onSuccess: () => toast.success("Finished — marked watched"),
+        onError: (error) => {
+          watchedSentRef.current = false;
+          const detail =
+            error instanceof ApiError
+              ? error.detail
+              : error.message || "Could not mark this episode watched.";
+          setActionError(detail);
+          toast.error(detail);
+        },
+      },
+    );
+  };
+
+  const handleVideoError = () => {
+    const video = videoRef.current;
+    const mediaError = video?.error;
+    if (!mediaError || mediaError.code === 1) return;
+    // A stream that reached its end can still surface a late load
+    // error; the ended/replay state is the correct surface then.
+    if (endedRef.current) return;
+    setIsPreparing(false);
+    setVideoError(videoErrorDetail(mediaError.code, mediaError.message));
+  };
+
+  const handleAudioChange = (event: ChangeEvent<HTMLSelectElement>) => {
+    const index = Number(event.target.value);
+    if (!Number.isFinite(index)) return;
+    const video = videoRef.current;
+    reloadStream(video ? video.currentTime : 0, {
+      audio: index,
+      wasPlaying: !!video && !video.paused && !video.ended,
+    });
+  };
+
+  const handleSubtitleChange = (event: ChangeEvent<HTMLSelectElement>) => {
+    setSelectedSub(event.target.value);
+  };
+
+  const handleRetry = () => {
+    reloadStream(currentPosition(), { wasPlaying: false });
+  };
+
+  if (!episodeIdValid) {
+    return (
+      <section>
+        <EmptyState
+          title="Episode not found"
+          message="This link is invalid."
+          action={
+            <Button variant="secondary" to="/">
+              Go home
+            </Button>
+          }
+        />
+      </section>
+    );
+  }
+
+  const tracksErrorDetail = tracksQuery.isError
+    ? tracksQuery.error instanceof ApiError &&
+      tracksQuery.error.status === 503
+      ? "The browser player isn't available for this file yet (503)."
+      : (apiErrorDetail(tracksQuery.error) ??
+        (tracksQuery.error instanceof Error
+          ? tracksQuery.error.message
+          : "The track list couldn't be loaded."))
+    : null;
+  const fatalDetail = videoError ?? tracksErrorDetail;
+  const showPlayer = streamInitialized && tracks && !fatalDetail;
+
+  const code =
+    episode && title?.kind === "tv" ? episodeCode(episode) : "";
+  const episodeLabel = episode ? episodeDisplayName(episode) : "Now playing";
+  const heading = [title?.name, code, episode ? episodeLabel : null]
+    .filter((part): part is string => Boolean(part))
+    .join(" · ");
+  const resume = resumeRef.current ?? 0;
+  const backTo =
+    title != null
+      ? `/title/${title.id}?episode=${episodeId}`
+      : titleIdValid
+        ? `/title/${titleId}?episode=${episodeId}`
+        : null;
+  const streamInfo = tracks
+    ? [
+        tracks.container ? `Container ${tracks.container}` : null,
+        tracks.video_codec ? `Video ${tracks.video_codec}` : null,
+      ].filter((part): part is string => Boolean(part))
+    : [];
+
+  return (
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        {backTo ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            to={backTo}
+            icon={<ArrowLeft aria-hidden="true" className="size-4 shrink-0" />}
+            className="shrink-0"
+          >
+            Back to title
+          </Button>
+        ) : (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => navigate(-1)}
+            icon={<ArrowLeft aria-hidden="true" className="size-4 shrink-0" />}
+            className="shrink-0"
+          >
+            Back
+          </Button>
+        )}
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={playEpisode.isPending}
+          onClick={handleExternalPlay}
+          icon={<MonitorPlay aria-hidden="true" className="size-4 shrink-0" />}
+          className="ml-auto shrink-0"
+          aria-label="Play in your external player instead"
+        >
+          {playEpisode.isPending ? "Starting…" : "External player"}
+        </Button>
+      </div>
+
+      <div className="space-y-1">
+        <h1 className="text-xl font-semibold break-words text-text sm:text-2xl">
+          {heading || "Now playing"}
+        </h1>
+        <p className="text-sm text-muted">
+          {episode?.filename ? (
+            <span className="block truncate" title={episode.filename}>
+              {episode.filename}
+            </span>
+          ) : null}
+          {resume > 0 ? <span>Resuming at {formatResumeAt(resume)}</span> : null}
+        </p>
+      </div>
+
+      {fatalDetail ? (
+        <div
+          role="alert"
+          className="flex flex-col items-center gap-3 rounded-xl border border-border bg-surface px-6 py-12 text-center"
+        >
+          <AlertCircle aria-hidden="true" className="size-10 text-danger" />
+          <h2 className="text-lg font-semibold text-text">
+            Couldn&apos;t play this file in the browser
+          </h2>
+          <p className="max-w-md text-sm text-muted">{fatalDetail}</p>
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+            <Button
+              variant="primary"
+              loading={playEpisode.isPending}
+              onClick={handleExternalPlay}
+              icon={
+                <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
+              }
+              aria-label="Play in your external player instead"
+            >
+              {playEpisode.isPending ? "Starting…" : "Play in your player"}
+            </Button>
+            {tracksErrorDetail ? null : (
+              <Button
+                variant="secondary"
+                onClick={handleRetry}
+                icon={<RotateCcw aria-hidden="true" className="size-4 shrink-0" />}
+              >
+                Retry
+              </Button>
+            )}
+          </div>
+          {actionError ? (
+            <p role="alert" className="max-w-md text-xs text-danger">
+              {actionError}
+            </p>
+          ) : null}
+        </div>
+      ) : showPlayer ? (
+        <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black">
+          <video
+            key={`${episodeId}:${streamState.key}`}
+            ref={videoRef}
+            className="h-full w-full bg-black"
+            src={streamUrl(episodeId, streamState.audio, defaultAudioIndex)}
+            controls
+            playsInline
+            preload="metadata"
+            onLoadedMetadata={handleLoadedMetadata}
+            onCanPlay={handleCanPlay}
+            onTimeUpdate={handleTimeUpdate}
+            onPause={handlePause}
+            onPlay={handlePlay}
+            onEnded={handleEnded}
+            onError={handleVideoError}
+          >
+            {tracks.subtitles.map((subtitle) => (
+              <track
+                key={subtitle.index}
+                kind="subtitles"
+                label={trackLabel(subtitle, "Subtitle")}
+                src={`/api/playback/${episodeId}/subtitles/${subtitle.index}.vtt`}
+                srcLang={srclangFor(subtitle.language)}
+                default={String(subtitle.index) === selectedSub}
+              />
+            ))}
+          </video>
+          {isPreparing ? (
+            <div
+              role="status"
+              aria-busy="true"
+              className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/60 text-white"
+            >
+              <Loader2
+                aria-hidden="true"
+                className="size-8 animate-spin motion-reduce:animate-none"
+              />
+              <p className="text-sm font-medium">Preparing playback…</p>
+            </div>
+          ) : isPaused ? (
+            <button
+              type="button"
+              onClick={togglePlayback}
+              aria-label={isEnded ? "Replay" : "Play"}
+              className="absolute top-1/2 left-1/2 flex size-16 min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white transition hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              {isEnded ? (
+                <RotateCcw aria-hidden="true" className="size-8" />
+              ) : (
+                <Play aria-hidden="true" className="size-8 fill-current" />
+              )}
+            </button>
+          ) : null}
+        </div>
+      ) : (
+        <div
+          role="status"
+          aria-busy="true"
+          className="flex aspect-video w-full items-center justify-center rounded-xl border border-border bg-surface text-sm text-muted"
+        >
+          Loading player…
+        </div>
+      )}
+
+      {tracks && streamInitialized && !fatalDetail ? (
+        <div className="flex flex-wrap items-end gap-3">
+          {tracks.audio.length > 1 ? (
+            <label className="min-w-44 flex-1 text-xs text-muted sm:flex-none">
+              Audio
+              <select
+                aria-label="Audio track"
+                value={streamState.audio ?? defaultAudioIndex ?? tracks.audio[0].index}
+                onChange={handleAudioChange}
+                className={selectClassName}
+              >
+                {tracks.audio.map((track) => (
+                  <option key={track.index} value={track.index}>
+                    {trackLabel(track, "Audio")}
+                    {track.default ? " (default)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {tracks.subtitles.length > 0 ? (
+            <label className="min-w-44 flex-1 text-xs text-muted sm:flex-none">
+              Subtitles
+              <select
+                aria-label="Subtitle track"
+                value={selectedSub}
+                onChange={handleSubtitleChange}
+                className={selectClassName}
+              >
+                <option value="off">Off</option>
+                {tracks.subtitles.map((track) => (
+                  <option key={track.index} value={track.index}>
+                    {trackLabel(track, "Subtitle")}
+                    {track.default ? " (default)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {streamInfo.length > 0 ? (
+            <p className="ml-auto text-xs text-muted">{streamInfo.join(" · ")}</p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {actionError && !fatalDetail ? (
+        <p role="alert" className="text-xs text-danger">
+          {actionError}
+        </p>
+      ) : null}
+
+      <p className="text-xs text-muted">
+        Space or K toggles playback. Progress saves automatically while you
+        watch.
+      </p>
+    </section>
+  );
+}

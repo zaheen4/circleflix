@@ -6,6 +6,7 @@ import {
   Film,
   History,
   ListVideo,
+  MonitorPlay,
   MoreHorizontal,
   Pause,
   Play,
@@ -19,6 +20,7 @@ import {
   useState,
   type FormEvent,
 } from "react";
+import { Link } from "react-router-dom";
 
 import { ApiError, type EpisodeOut, type TitleKind } from "../api/client";
 import {
@@ -632,6 +634,16 @@ export function EpisodeRow({
                     <History aria-hidden="true" className="size-4 shrink-0" />
                     Resume at…
                   </button>
+                  <Link
+                    role="menuitem"
+                    to={`/play/${episode.id}?title=${episode.title_id}`}
+                    aria-label={`Play ${episodeAriaLabel} in the browser`}
+                    onClick={() => setRowMenuOpen(false)}
+                    className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
+                  >
+                    <MonitorPlay aria-hidden="true" className="size-4 shrink-0" />
+                    Play in browser
+                  </Link>
                   <button
                     type="button"
                     role="menuitem"

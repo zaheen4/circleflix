@@ -333,6 +333,23 @@ export interface PlaybackActiveOut {
   session: PlaybackSession | null;
 }
 
+/** One embedded media track (GET /api/playback/{episode_id}/tracks). */
+export interface PlaybackTrackOut {
+  index: number;
+  codec: string;
+  language: string | null;
+  title: string | null;
+  default: boolean;
+}
+
+/** GET /api/playback/{episode_id}/tracks outcome. */
+export interface PlaybackTracksOut {
+  audio: PlaybackTrackOut[];
+  subtitles: PlaybackTrackOut[];
+  video_codec: string | null;
+  container: string | null;
+}
+
 export interface EpisodePatchRequest {
   season_number?: number | null;
   number?: number | null;

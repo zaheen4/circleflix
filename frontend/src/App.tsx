@@ -561,6 +561,8 @@ function DesktopHeaderStrip() {
     label = "Add title";
   } else if (location.pathname.startsWith("/settings")) {
     label = "Settings";
+  } else if (location.pathname.startsWith("/play/")) {
+    label = "Now playing";
   }
 
   return (

@@ -31,6 +31,7 @@ import {
   type PlaylistPlayOut,
   type PlaylistPlayRequest,
   type PlaybackActiveOut,
+  type PlaybackTracksOut,
   type PlayerSettingsPatchOut,
   type PlayerSettingsUpdate,
   type PlayerTestOut,
@@ -517,6 +518,44 @@ export function usePlaybackActive() {
     queryFn: () => api<PlaybackActiveOut>("/api/playback/active"),
     staleTime: 30 * 1000,
   });
+}
+
+export const playbackTracksQueryKey = (episodeId: number) =>
+  ["playback-tracks", episodeId] as const;
+
+/** Embedded audio/subtitle tracks for the browser player
+ * (GET /api/playback/{id}/tracks). */
+export function usePlaybackTracks(episodeId: number | null | undefined) {
+  return useQuery<PlaybackTracksOut>({
+    queryKey: playbackTracksQueryKey(episodeId ?? -1),
+    queryFn: () => api<PlaybackTracksOut>(`/api/playback/${episodeId}/tracks`),
+    enabled: episodeId != null && Number.isFinite(episodeId),
+  });
+}
+
+/**
+ * Best-effort progress save for pagehide/unmount, reusing the same
+ * POST /api/episodes/{id}/progress endpoint as {@link useSetProgress}
+ * with fetch keepalive so the browser finishes the request.
+ */
+export function saveProgressKeepalive(
+  episodeId: number,
+  progressSeconds: number,
+): void {
+  try {
+    void fetch(`/api/episodes/${episodeId}/progress`, {
+      method: "POST",
+      keepalive: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        progress_seconds: progressSeconds,
+      } satisfies ProgressRequest),
+    }).catch(() => {
+      // Best-effort only; the last periodic save stands.
+    });
+  } catch {
+    // Best-effort only.
+  }
 }
 
 export interface SetProgressVariables {

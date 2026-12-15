@@ -7,6 +7,7 @@ import { DownloadsPage } from "./pages/DownloadsPage";
 import { HomePage } from "./pages/HomePage";
 import { ImportPage } from "./pages/ImportPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { PlayerPage } from "./pages/PlayerPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { TitlePage } from "./pages/TitlePage";
 
@@ -16,6 +17,7 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <HomePage /> },
       { path: "title/:id", element: <TitlePage /> },
+      { path: "play/:episodeId", element: <PlayerPage /> },
       { path: "downloads", element: <DownloadsPage /> },
       { path: "browse", element: <BrowsePage /> },
       { path: "import", element: <ImportPage /> },
