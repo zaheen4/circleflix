@@ -314,9 +314,9 @@ def _counting_remux(monkeypatch):
     calls = []
     original = streaming_module._exec_remux
 
-    async def spy(cmd, manager=None, episode_id=None):
+    async def spy(cmd, manager=None, episode_id=None, on_progress=None):
         calls.append(list(cmd))
-        return await original(cmd, manager, episode_id)
+        return await original(cmd, manager, episode_id, on_progress)
 
     monkeypatch.setattr(streaming_module, "_exec_remux", spy)
     return calls
@@ -511,6 +511,98 @@ def test_oversized_remux_retained_until_next_cap_pass(tmp_path, clips, monkeypat
         reset_engine()
 
 
+def test_prepare_flow_status_until_done(tmp_path, clips):
+    app = _make_app(tmp_path)
+    episode_id = _seed_episode(clips["mkv"])
+    try:
+        with TestClient(app) as client:
+            status = client.get(f"/api/playback/{episode_id}/prepare-status")
+            assert status.status_code == 200, status.text
+            assert status.json()["state"] == "idle"
+
+            started = client.post(f"/api/playback/{episode_id}/prepare")
+            assert started.status_code == 200, started.text
+            assert started.json()["state"] in ("running", "done")
+            assert started.json()["native"] is False
+
+            final = None
+            for _ in range(100):
+                status = client.get(f"/api/playback/{episode_id}/prepare-status")
+                assert status.status_code == 200, status.text
+                final = status.json()
+                if final["state"] == "done":
+                    break
+                assert final["state"] == "running", final
+                time.sleep(0.1)
+            assert final is not None and final["state"] == "done", final
+            assert final["percent"] == 100.0
+
+            r = client.get(
+                f"/api/playback/{episode_id}/stream.mp4",
+                headers={"Range": "bytes=0-99"},
+            )
+            assert r.status_code == 206, r.text
+            assert len(r.content) == 100
+    finally:
+        reset_engine()
+
+
+def test_prepare_native_done_without_remux(tmp_path, clips, monkeypatch):
+    app = _make_app(tmp_path)
+    episode_id = _seed_episode(clips["mp4"], filename="s01e01.mp4")
+    calls = _counting_remux(monkeypatch)
+    try:
+        with TestClient(app) as client:
+            r = client.post(f"/api/playback/{episode_id}/prepare")
+            assert r.status_code == 200, r.text
+            body = r.json()
+            assert body["state"] == "done"
+            assert body["native"] is True
+            assert calls == []
+            assert _cache_files(tmp_path) == []
+    finally:
+        reset_engine()
+
+
+def test_prepare_missing_ffmpeg_503(tmp_path, clips, monkeypatch):
+    app = _make_app(tmp_path)
+    episode_id = _seed_episode(clips["mkv"])
+    real_which = shutil.which
+
+    def fake_which(name, *args, **kwargs):
+        if name == "ffmpeg":
+            return None
+        return real_which(name, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "which", fake_which)
+    try:
+        with TestClient(app) as client:
+            r = client.post(f"/api/playback/{episode_id}/prepare")
+            assert r.status_code == 503, r.text
+            assert "ffmpeg" in r.json()["detail"]
+    finally:
+        reset_engine()
+
+
+def test_prepare_cancel_when_idle(tmp_path, clips):
+    app = _make_app(tmp_path)
+    episode_id = _seed_episode(clips["mkv"])
+    try:
+        with TestClient(app) as client:
+            r = client.request("DELETE", f"/api/playback/{episode_id}/prepare")
+            assert r.status_code == 200, r.text
+            assert r.json()["state"] == "idle"
+    finally:
+        reset_engine()
+
+
+def test_progress_line_parsing():
+    assert streaming_module._progress_seconds_from_line("out_time_ms=1500000") == 1.5
+    assert streaming_module._progress_seconds_from_line("out_time_ms=0") == 0.0
+    assert streaming_module._progress_seconds_from_line("frame=42") is None
+    assert streaming_module._progress_seconds_from_line("out_time_ms=abc") is None
+
+
 def test_file_mode_concurrent_requests_single_remux(tmp_path, clips, monkeypatch):
     app = _make_app(tmp_path)
     episode_id = _seed_episode(clips["mkv"])
@@ -539,7 +631,7 @@ def test_file_mode_failure_cleans_partial(tmp_path, clips, monkeypatch):
     app = _make_app(tmp_path)
     episode_id = _seed_episode(clips["mkv"])
 
-    async def failing(cmd, manager=None, episode_id=None):
+    async def failing(cmd, manager=None, episode_id=None, on_progress=None):
         Path(cmd[-1]).parent.mkdir(parents=True, exist_ok=True)
         Path(cmd[-1]).write_bytes(b"partial-garbage")
         return 1

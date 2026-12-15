@@ -35,7 +35,7 @@ from app.api.library import (
     enforce_open_guards,
     resolve_episode_file,
 )
-from app.db import get_session
+from app.db import get_session, get_session_factory
 from app.models import Episode
 
 router = APIRouter(tags=["playback-streaming"])
@@ -236,6 +236,11 @@ class StreamCacheManager:
         # (one at a time per episode), subtitles use a unique token per
         # extraction so concurrent children never terminate each other.
         self._procs: dict[str, asyncio.subprocess.Process] = {}
+        # Background preparation (detached from any single request):
+        # cache-name -> task/state, and episode -> latest cache name.
+        self._prepare_tasks: dict[str, asyncio.Task] = {}
+        self._prepare_state: dict[str, dict[str, Any]] = {}
+        self._prepare_by_episode: dict[int, str] = {}
         self._lock = asyncio.Lock()
         # Refcounted (not a set): a key is protected while any remux or
         # serve holds it; released only when the last user finishes.
@@ -452,11 +457,178 @@ class StreamCacheManager:
         await self.retire_child(f"remux:{episode_id}", proc)
 
     async def shutdown(self) -> None:
+        for task in list(self._prepare_tasks.values()):
+            task.cancel()
         async with self._lock:
             procs = list(self._procs.values())
             self._procs.clear()
         for proc in procs:
             await _terminate_proc(proc)
+
+    # -- background preparation (detached from request lifecycle) -----
+    def start_prepare(
+        self,
+        *,
+        episode_id: int,
+        audio_index: int | None,
+        source_path: Path,
+        ffmpeg: str,
+        duration_seconds: float,
+    ) -> str:
+        """Start (or reuse) a background remux for a cache key.
+
+        Returns the cache file name. The task is owned by the manager,
+        not by the calling request, so navigating away does not kill
+        the preparation; ``cancel_prepare`` stops it explicitly.
+        """
+        try:
+            stat = source_path.stat()
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=404, detail="Downloaded file not found on disk"
+            ) from exc
+        name = _cache_name(episode_id, audio_index, stat)
+        self._prepare_by_episode[episode_id] = name
+        final = self.cache_dir / name
+        existing = self._prepare_tasks.get(name)
+        if final.is_file() and final.stat().st_size > 0:
+            self.touch_file(final)
+            self._prepare_state[name] = {
+                "state": "done",
+                "percent": 100.0,
+                "eta_seconds": 0,
+                "error": None,
+            }
+            return name
+        if existing is not None and not existing.done():
+            return name
+        self._prepare_state[name] = {
+            "state": "running",
+            "percent": 0.0,
+            "eta_seconds": None,
+            "error": None,
+        }
+        task = asyncio.get_running_loop().create_task(
+            self._run_prepare(
+                episode_id=episode_id,
+                audio_index=audio_index,
+                source_path=source_path,
+                ffmpeg=ffmpeg,
+                duration_seconds=duration_seconds,
+                name=name,
+            )
+        )
+        self._prepare_tasks[name] = task
+        return name
+
+    async def _run_prepare(
+        self,
+        *,
+        episode_id: int,
+        audio_index: int | None,
+        source_path: Path,
+        ffmpeg: str,
+        duration_seconds: float,
+        name: str,
+    ) -> None:
+        started = time.monotonic()
+
+        def on_progress(processed_seconds: float) -> None:
+            state = self._prepare_state.get(name)
+            if state is None or duration_seconds <= 0:
+                return
+            percent = min(100.0, processed_seconds / duration_seconds * 100.0)
+            elapsed = max(time.monotonic() - started, 0.001)
+            eta = int(elapsed * (100.0 - percent) / percent) if percent > 0 else None
+            state.update(percent=round(percent, 1), eta_seconds=eta)
+
+        # The task outlives the triggering request, so it owns a
+        # dedicated session instead of borrowing the request's.
+        session = get_session_factory()()
+        try:
+            await _ensure_file_remux(
+                cache_dir=self.cache_dir,
+                episode_id=episode_id,
+                audio_index=audio_index,
+                source_path=source_path,
+                ffmpeg=ffmpeg,
+                manager=self,
+                session=session,
+                on_progress=on_progress,
+            )
+            self._prepare_state[name] = {
+                "state": "done",
+                "percent": 100.0,
+                "eta_seconds": 0,
+                "error": None,
+            }
+        except HTTPException as exc:
+            self._prepare_state[name] = {
+                "state": "error",
+                "percent": None,
+                "eta_seconds": None,
+                "error": str(exc.detail),
+            }
+        except asyncio.CancelledError:
+            self._prepare_state[name] = {
+                "state": "cancelled",
+                "percent": None,
+                "eta_seconds": None,
+                "error": None,
+            }
+            raise
+        except Exception:  # noqa: BLE001 - surface as prepare error state
+            logger.warning("background prepare failed for %s", name, exc_info=True)
+            self._prepare_state[name] = {
+                "state": "error",
+                "percent": None,
+                "eta_seconds": None,
+                "error": "Could not prepare this file for browser playback",
+            }
+        finally:
+            session.close()
+            self._prepare_tasks.pop(name, None)
+
+    def status_for_episode(self, episode_id: int) -> dict[str, Any]:
+        name = self._prepare_by_episode.get(episode_id)
+        idle: dict[str, Any] = {
+            "state": "idle",
+            "percent": None,
+            "eta_seconds": None,
+            "error": None,
+        }
+        if name is None:
+            return idle
+        final = self.cache_dir / name
+        try:
+            if final.is_file() and final.stat().st_size > 0:
+                return {
+                    "state": "done",
+                    "percent": 100.0,
+                    "eta_seconds": 0,
+                    "error": None,
+                }
+        except OSError:
+            pass
+        state = self._prepare_state.get(name)
+        if state is None:
+            return idle
+        return {
+            "state": state.get("state", "idle"),
+            "percent": state.get("percent"),
+            "eta_seconds": state.get("eta_seconds"),
+            "error": state.get("error"),
+        }
+
+    def cancel_prepare(self, episode_id: int) -> bool:
+        name = self._prepare_by_episode.get(episode_id)
+        if name is None:
+            return False
+        task = self._prepare_tasks.get(name)
+        if task is not None and not task.done():
+            task.cancel()
+            return True
+        return False
 
 
 def _cache_dir_for_settings(settings: Any) -> Path:
@@ -673,10 +845,27 @@ def _evict_other_episode_remuxes(
             logger.warning("could not evict stale remux %s", candidate)
 
 
+def _cache_name(episode_id: int, audio_index: int | None, stat: os.stat_result) -> str:
+    audio_key = str(audio_index) if audio_index is not None else "none"
+    return f"ep{episode_id}-a{audio_key}-{stat.st_mtime_ns}-{stat.st_size}.mp4"
+
+
+def _progress_seconds_from_line(line: str) -> float | None:
+    """Parse ffmpeg ``-progress`` output: ``out_time_ms`` is (despite
+    the name) microseconds of media processed."""
+    if not line.startswith("out_time_ms="):
+        return None
+    try:
+        return int(line.split("=", 1)[1].strip()) / 1_000_000
+    except ValueError:
+        return None
+
+
 async def _exec_remux(
     cmd: list[str],
     manager: StreamCacheManager | None = None,
     episode_id: int | None = None,
+    on_progress: Any = None,
 ) -> int:
     """Run one file-remux ffmpeg command; seam tests wrap/count this."""
     proc = await asyncio.create_subprocess_exec(
@@ -693,8 +882,25 @@ async def _exec_remux(
             # Cancellation while registering must not orphan the child.
             await asyncio.shield(_terminate_proc(proc))
             raise
+    pump_task: asyncio.Task | None = None
+    if on_progress is not None:
+        # ffmpeg -progress pipe:2 writes progress blocks to stderr;
+        # pump them concurrently (communicate() would own stderr).
+        async def _pump_stderr() -> None:
+            assert proc.stderr is not None
+            async for raw_line in proc.stderr:
+                processed = _progress_seconds_from_line(
+                    raw_line.decode("utf-8", errors="replace")
+                )
+                if processed is not None:
+                    on_progress(processed)
+
+        pump_task = asyncio.create_task(_pump_stderr())
     try:
-        await proc.communicate()
+        if pump_task is not None:
+            await proc.wait()
+        else:
+            await proc.communicate()
     except asyncio.CancelledError:
         # Client disconnect / shutdown cancelled the request: kill the
         # child explicitly (communicate() cancellation alone can leave
@@ -703,6 +909,9 @@ async def _exec_remux(
         await asyncio.shield(_terminate_proc(proc))
         raise
     finally:
+        if pump_task is not None:
+            pump_task.cancel()
+            await asyncio.gather(pump_task, return_exceptions=True)
         if registered:
             assert manager is not None and episode_id is not None
             await asyncio.shield(manager.retire(episode_id, proc))
@@ -719,6 +928,7 @@ async def _ensure_file_remux(
     manager: StreamCacheManager,
     watched_episode_ids: Iterable[int] | None = None,
     session: Session | None = None,
+    on_progress: Any = None,
 ) -> Path:
     try:
         stat = source_path.stat()
@@ -726,8 +936,7 @@ async def _ensure_file_remux(
         raise HTTPException(
             status_code=404, detail="Downloaded file not found on disk"
         ) from exc
-    audio_key = str(audio_index) if audio_index is not None else "none"
-    name = f"ep{episode_id}-a{audio_key}-{stat.st_mtime_ns}-{stat.st_size}.mp4"
+    name = _cache_name(episode_id, audio_index, stat)
     final = cache_dir / name
     partial = cache_dir / (name + ".partial")
     if final.is_file() and final.stat().st_size > 0:
@@ -755,6 +964,7 @@ async def _ensure_file_remux(
                     manager=manager,
                     watched_episode_ids=watched_episode_ids,
                     session=session,
+                    on_progress=on_progress,
                 )
             finally:
                 manager.unmark_active(name)
@@ -783,6 +993,7 @@ async def _remux_locked(
     manager: StreamCacheManager,
     watched_episode_ids: Iterable[int] | None = None,
     session: Session | None = None,
+    on_progress: Any = None,
 ) -> Path:
     _evict_other_episode_remuxes(cache_dir, episode_id, name, manager)
     # Preflight: the remux output is roughly the source size (video is
@@ -814,6 +1025,8 @@ async def _remux_locked(
         ]
     else:
         cmd += ["-an"]
+    if on_progress is not None:
+        cmd += ["-progress", "pipe:2"]
     cmd += [
         "-c:v",
         "copy",
@@ -824,7 +1037,7 @@ async def _remux_locked(
         str(partial),
     ]
     try:
-        returncode = await _exec_remux(cmd, manager, episode_id)
+        returncode = await _exec_remux(cmd, manager, episode_id, on_progress)
     except OSError as exc:
         partial.unlink(missing_ok=True)
         raise HTTPException(
@@ -937,6 +1150,79 @@ async def stream_episode_file(
         media_type="video/mp4",
         manager=manager,
     )
+
+
+@router.post("/api/playback/{episode_id}/prepare")
+async def prepare_episode_file(
+    episode_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    audio: int | None = Query(None),
+) -> dict[str, Any]:
+    """Start (or reuse) a background remux so the player can show
+    progress and survive navigation, instead of blocking the stream
+    request for the whole remux. Native files need no preparation."""
+    path = _resolve(request, session, episode_id)
+    probe = await _probe(path)
+    audio_stream = _pick_audio(probe, audio)
+    audio_index = (
+        int(audio_stream.get("index") or 0) if audio_stream is not None else None
+    )
+    default_stream = _pick_audio(probe, None)
+    default_index = (
+        int(default_stream.get("index") or 0) if default_stream is not None else None
+    )
+    if _is_browser_native(probe) and (audio is None or audio_index == default_index):
+        return {
+            "state": "done",
+            "percent": 100.0,
+            "eta_seconds": 0,
+            "error": None,
+            "native": True,
+        }
+    ffmpeg = _find_tool("ffmpeg")
+    if ffmpeg is None:
+        raise HTTPException(
+            status_code=503, detail="ffmpeg is not available on this host"
+        )
+    fmt = probe.get("format")
+    duration = 0.0
+    if isinstance(fmt, dict):
+        try:
+            duration = float(fmt.get("duration") or 0)
+        except (TypeError, ValueError):
+            duration = 0.0
+    manager = _manager(request)
+    manager.start_prepare(
+        episode_id=episode_id,
+        audio_index=audio_index,
+        source_path=path,
+        ffmpeg=ffmpeg,
+        duration_seconds=duration,
+    )
+    return {**manager.status_for_episode(episode_id), "native": False}
+
+
+@router.get("/api/playback/{episode_id}/prepare-status")
+async def prepare_status(
+    episode_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict[str, Any]:
+    _get_episode(session, episode_id)
+    return _manager(request).status_for_episode(episode_id)
+
+
+@router.delete("/api/playback/{episode_id}/prepare")
+async def cancel_prepare(
+    episode_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict[str, Any]:
+    _get_episode(session, episode_id)
+    manager = _manager(request)
+    manager.cancel_prepare(episode_id)
+    return manager.status_for_episode(episode_id)
 
 
 @router.get(
