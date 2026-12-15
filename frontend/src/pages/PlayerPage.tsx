@@ -156,7 +156,15 @@ function srclangFor(language: string | null): string {
 }
 
 function videoErrorDetail(code: number, message: string): string {
-  const suffix = message ? ` ${message}` : "";
+  // MediaError.message is engine-specific: Firefox surfaces raw codes
+  // like "NS_ERROR_DOM_MEDIA_METADATA_ERR (0x806e0006)", which mean
+  // nothing to users next to the plain-language detail. Drop coded
+  // messages; keep human-readable ones (e.g. Chrome's).
+  const cleaned = message.trim();
+  const isCoded =
+    /(^|\s)(NS_ERROR|DOM_EXCEPTION|MEDIA_[A-Z_]+)/.test(cleaned) ||
+    /\(0x[0-9a-f]+\)$/i.test(cleaned);
+  const suffix = cleaned && !isCoded ? ` ${cleaned}` : "";
   switch (code) {
     case 2:
       return `The browser couldn't load the video stream.${suffix}`;
