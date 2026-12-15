@@ -245,8 +245,12 @@ export function PlayerPage() {
   const titleId = titleParam ? Number(titleParam) : null;
   const titleIdValid = titleId != null && Number.isFinite(titleId);
 
-  const titleQuery = useTitle(titleIdValid ? titleId : null);
   const episodeQuery = useEpisode(episodeIdValid ? episodeId : null);
+  // Direct links carry no ?title=; fall back to the episode's own
+  // title_id once the episode itself has resolved.
+  const titleQuery = useTitle(
+    titleIdValid ? titleId : (episodeQuery.data?.title_id ?? null),
+  );
   const tracksQuery = usePlaybackTracks(episodeIdValid ? episodeId : null);
   const setProgress = useSetProgress();
   const setWatched = useSetWatched();
