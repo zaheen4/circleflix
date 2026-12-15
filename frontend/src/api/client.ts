@@ -354,6 +354,15 @@ export interface PlaybackTracksOut {
   container: string | null;
 }
 
+/** Background remux preparation outcome for browser playback. */
+export interface PrepareStatusOut {
+  state: string;
+  percent: number | null;
+  eta_seconds: number | null;
+  error: string | null;
+  native?: boolean;
+}
+
 export interface EpisodePatchRequest {
   season_number?: number | null;
   number?: number | null;

@@ -18,8 +18,11 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
   ApiError,
+  api,
   type EpisodeOut,
   type PlaybackTrackOut,
+  type PlaybackTracksOut,
+  type PrepareStatusOut,
   type TitleDetailOut,
 } from "../api/client";
 import {
@@ -52,6 +55,61 @@ interface PendingRestore {
 interface ResolvedEpisode {
   title: TitleDetailOut;
   episode: EpisodeOut;
+}
+
+interface PrepareRequest {
+  episodeId: number;
+  audio: number | null;
+  initial: boolean;
+}
+
+const MAX_PREPARE_POLLS = 1800;
+const PREPARE_TIMEOUT_ERROR =
+  "Preparing this file is taking too long. Please try again.";
+const PREPARE_GENERIC_ERROR =
+  "Could not prepare this file for browser playback.";
+
+/** Client mirror of the backend's browser-native test. */
+function isBrowserNativeTracks(tracks: PlaybackTracksOut): boolean {
+  return (
+    tracks.container === "mp4" &&
+    tracks.video_codec === "h264" &&
+    tracks.audio.every((track) => track.codec === "aac")
+  );
+}
+
+function formatPrepareEta(etaSeconds: number | null): string | null {
+  if (etaSeconds == null || !Number.isFinite(etaSeconds)) return null;
+  const seconds = Math.max(0, Math.round(etaSeconds));
+  if (seconds < 60) return `about ${seconds}s left`;
+  return `about ${Math.round(seconds / 60)}m left`;
+}
+
+function PrepareProgress({
+  percent,
+  eta,
+}: {
+  percent: number | null;
+  eta: string | null;
+}) {
+  if (percent == null) return null;
+  return (
+    <div className="w-full max-w-sm space-y-1.5 px-6">
+      <div
+        role="progressbar"
+        aria-label="Preparing playback"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        className="h-2 w-full overflow-hidden rounded-full bg-surface2"
+      >
+        <div className="h-full bg-accent" style={{ width: `${percent}%` }} />
+      </div>
+      <p className="text-center text-xs">
+        {percent}%{eta ? ` · ${eta}` : ""}
+      </p>
+    </div>
+  );
 }
 
 function streamUrl(
@@ -315,6 +373,13 @@ export function PlayerPage() {
   const [isEnded, setIsEnded] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
   const [codecError, setCodecError] = useState<string | null>(null);
+  const [prepareError, setPrepareError] = useState<string | null>(null);
+  const [prepareRequest, setPrepareRequest] = useState<PrepareRequest | null>(
+    null,
+  );
+  const [prepareStatus, setPrepareStatus] = useState<PrepareStatusOut | null>(
+    null,
+  );
   const [actionError, setActionError] = useState<string | null>(null);
   const [selectedSub, setSelectedSub] = useState<string>("off");
 
@@ -335,6 +400,7 @@ export function PlayerPage() {
 
   useEffect(() => {
     if (!episodeIdValid || !tracks || episodeResolutionPending) return;
+    if (episodeId == null) return;
     if (streamInitForRef.current === episodeId) return;
     // Never initialize (or mark resume applied) before the episode's
     // saved position has been captured.
@@ -360,9 +426,22 @@ export function PlayerPage() {
     } else {
       resumeAppliedRef.current = true;
     }
-    setStreamState({ audio: defaultAudioIndex, key: 0 });
-    setIsPreparing(true);
-    setStreamInitialized(true);
+    if (isBrowserNativeTracks(tracks)) {
+      setStreamState({ audio: defaultAudioIndex, key: 0 });
+      setIsPreparing(true);
+      setStreamInitialized(true);
+    } else {
+      // Non-native files are remuxed in the background first; the
+      // polling effect mounts the player once preparation is done.
+      setPrepareError(null);
+      setPrepareStatus(null);
+      setIsPreparing(true);
+      setPrepareRequest({
+        episodeId,
+        audio: defaultAudioIndex,
+        initial: true,
+      });
+    }
   }, [
     defaultAudioIndex,
     episodeResolutionPending,
@@ -370,6 +449,111 @@ export function PlayerPage() {
     episodeIdValid,
     tracks,
   ]);
+
+  // Background remux preparation: POST starts (or reuses) the server
+  // remux, then status is polled on a setTimeout chain. Done mounts
+  // (first play) or remounts the stream (audio switch) so the usual
+  // loadedmetadata restore applies; errors surface through
+  // prepareError. Transient poll failures keep polling.
+  useEffect(() => {
+    if (!prepareRequest) return;
+    const { episodeId: prepareEpisodeId, audio, initial } = prepareRequest;
+    let cancelled = false;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let polls = 0;
+
+    const complete = () => {
+      setPrepareStatus(null);
+      setPrepareRequest(null);
+      setIsPreparing(true);
+      setStreamState((prev) => ({ audio, key: prev.key + 1 }));
+      if (initial) setStreamInitialized(true);
+    };
+
+    const fail = (message: string) => {
+      setPrepareStatus(null);
+      setPrepareRequest(null);
+      setIsPreparing(false);
+      if (initial) {
+        setPrepareError(message);
+      } else {
+        // Audio-switch preparation failed: keep the current stream
+        // playing and surface the failure inline instead.
+        pendingRestoreRef.current = null;
+        resumeAppliedRef.current = true;
+        setActionError(message);
+      }
+    };
+
+    // Returns true when polling should continue.
+    const handleStatus = (status: PrepareStatusOut): boolean => {
+      if (status.state === "done") {
+        complete();
+        return false;
+      }
+      if (status.state === "error") {
+        fail(status.error ?? PREPARE_GENERIC_ERROR);
+        return false;
+      }
+      if (status.state === "cancelled") {
+        fail(status.error ?? "Preparing this file was cancelled.");
+        return false;
+      }
+      setPrepareStatus(status);
+      return true;
+    };
+
+    const tick = async () => {
+      if (cancelled) return;
+      polls += 1;
+      if (polls > MAX_PREPARE_POLLS) {
+        fail(PREPARE_TIMEOUT_ERROR);
+        return;
+      }
+      try {
+        const status = await api<PrepareStatusOut>(
+          `/api/playback/${prepareEpisodeId}/prepare-status`,
+        );
+        if (cancelled) return;
+        if (!handleStatus(status)) return;
+      } catch {
+        if (cancelled) return;
+        // Transient fetch failure: keep polling.
+      }
+      if (!cancelled) {
+        timeout = setTimeout(() => void tick(), 1000);
+      }
+    };
+
+    void (async () => {
+      let started: PrepareStatusOut;
+      try {
+        started = await api<PrepareStatusOut>(
+          `/api/playback/${prepareEpisodeId}/prepare${
+            audio != null ? `?audio=${audio}` : ""
+          }`,
+          { method: "POST" },
+        );
+      } catch (error) {
+        if (cancelled) return;
+        const detail = error instanceof ApiError ? error.detail : "";
+        fail(
+          detail && !/^Request failed with status \d+$/.test(detail)
+            ? detail
+            : PREPARE_GENERIC_ERROR,
+        );
+        return;
+      }
+      if (cancelled) return;
+      if (!handleStatus(started)) return;
+      timeout = setTimeout(() => void tick(), 1000);
+    })();
+
+    return () => {
+      cancelled = true;
+      if (timeout !== undefined) clearTimeout(timeout);
+    };
+  }, [prepareRequest]);
 
   const currentPosition = useCallback((): number => {
     return videoRef.current?.currentTime ?? 0;
@@ -433,6 +617,9 @@ export function PlayerPage() {
       // Suppress saves until the restore seek lands on the new source.
       resumeAppliedRef.current = false;
       setVideoError(null);
+      setPrepareError(null);
+      setPrepareRequest(null);
+      setPrepareStatus(null);
       setIsPreparing(true);
       setStreamState((prev) => ({
         audio: options.audio !== undefined ? options.audio : prev.audio,
@@ -633,11 +820,27 @@ export function PlayerPage() {
   const handleAudioChange = (event: ChangeEvent<HTMLSelectElement>) => {
     const index = Number(event.target.value);
     if (!Number.isFinite(index)) return;
+    if (!episodeIdValid || episodeId == null) return;
     const video = videoRef.current;
-    reloadStream(video ? video.currentTime : 0, {
-      audio: index,
-      wasPlaying: !!video && !video.paused && !video.ended,
-    });
+    const targetPosition = video ? video.currentTime : 0;
+    const wasPlaying = !!video && !video.paused && !video.ended;
+    // Native files reload directly only for the default track; every
+    // other switch goes through background preparation first.
+    if (
+      tracks &&
+      isBrowserNativeTracks(tracks) &&
+      index === defaultAudioIndex
+    ) {
+      reloadStream(targetPosition, { audio: index, wasPlaying });
+      return;
+    }
+    pendingRestoreRef.current = { target: targetPosition, wasPlaying };
+    resumeAppliedRef.current = false;
+    setVideoError(null);
+    setPrepareError(null);
+    setPrepareStatus(null);
+    setIsPreparing(true);
+    setPrepareRequest({ episodeId, audio: index, initial: false });
   };
 
   const handleSubtitleChange = (event: ChangeEvent<HTMLSelectElement>) => {
@@ -690,7 +893,16 @@ export function PlayerPage() {
     ? "This episode couldn't be found."
     : null;
   const fatalDetail =
-    codecError ?? resolutionDetail ?? videoError ?? tracksErrorDetail;
+    codecError ??
+    prepareError ??
+    resolutionDetail ??
+    videoError ??
+    tracksErrorDetail;
+  const preparePercent =
+    prepareStatus?.percent != null
+      ? Math.min(100, Math.max(0, Math.round(prepareStatus.percent)))
+      : null;
+  const prepareEta = formatPrepareEta(prepareStatus?.eta_seconds ?? null);
   const showPlayer =
     streamInitialized && tracks && !fatalDetail && !missingTool;
 
@@ -707,6 +919,37 @@ export function PlayerPage() {
         : titleIdValid
           ? `/title/${titleId}?episode=${episodeId}`
           : null;
+
+  const handleRetryPrepare = () => {
+    if (!episodeIdValid || episodeId == null) return;
+    setPrepareError(null);
+    setPrepareStatus(null);
+    setIsPreparing(true);
+    setPrepareRequest({ episodeId, audio: defaultAudioIndex, initial: true });
+  };
+
+  const handleCancelPrepare = () => {
+    if (episodeIdValid && episodeId != null) {
+      void api<PrepareStatusOut>(`/api/playback/${episodeId}/prepare`, {
+        method: "DELETE",
+      }).catch(() => {});
+    }
+    const wasInitialized = streamInitialized;
+    setPrepareRequest(null);
+    setPrepareStatus(null);
+    if (wasInitialized) {
+      // Audio switch while already playing: keep the current stream
+      // and position untouched, just drop the pending switch.
+      pendingRestoreRef.current = null;
+      resumeAppliedRef.current = true;
+      setIsPreparing(false);
+    } else if (backTo) {
+      navigate(backTo);
+    } else {
+      navigate(-1);
+    }
+  };
+
   const statusParts = [
     watched
       ? "Watched"
@@ -797,9 +1040,11 @@ export function PlayerPage() {
             onRetry={
               !codecError && videoError
                 ? handleRetry
-                : tracksErrorDetail
-                  ? () => void tracksQuery.refetch()
-                  : undefined
+                : prepareError
+                  ? handleRetryPrepare
+                  : tracksErrorDetail
+                    ? () => void tracksQuery.refetch()
+                    : undefined
             }
           />
           {resolutionDetail ? null : (
@@ -869,6 +1114,17 @@ export function PlayerPage() {
                 First play prepares a browser-friendly copy of this file.
                 Long episodes can take a moment.
               </p>
+              <PrepareProgress percent={preparePercent} eta={prepareEta} />
+              {prepareRequest ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="pointer-events-auto"
+                  onClick={handleCancelPrepare}
+                >
+                  Cancel
+                </Button>
+              ) : null}
             </div>
           ) : isPaused ? (
             <button
@@ -886,6 +1142,26 @@ export function PlayerPage() {
               )}
             </button>
           ) : null}
+        </div>
+      ) : prepareRequest ? (
+        <div
+          role="status"
+          aria-busy="true"
+          className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-xl border border-border bg-surface px-6 text-sm text-muted"
+        >
+          <Loader2
+            aria-hidden="true"
+            className="size-8 animate-spin text-accent motion-reduce:animate-none"
+          />
+          <h2 className="text-sm font-medium text-text">Preparing playback…</h2>
+          <p className="max-w-sm text-center text-xs">
+            First play prepares a browser-friendly copy of this file. Long
+            episodes can take a moment.
+          </p>
+          <PrepareProgress percent={preparePercent} eta={prepareEta} />
+          <Button variant="secondary" size="sm" onClick={handleCancelPrepare}>
+            Cancel
+          </Button>
         </div>
       ) : (
         <div
