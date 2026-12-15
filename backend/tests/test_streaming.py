@@ -805,6 +805,98 @@ def test_active_refcount_protects_until_last_release(tmp_path):
     assert not cached.exists()
 
 
+def test_active_partial_protected_by_final_key(tmp_path):
+    cache_dir = tmp_path / "stream-cache"
+    manager = streaming_module.StreamCacheManager(cache_dir=cache_dir, max_bytes=10)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    final = cache_dir / "ep1-a1-1-10.mp4"
+    partial = cache_dir / "ep1-a1-1-10.mp4.partial"
+    final.write_bytes(b"x" * 10)
+    partial.write_bytes(b"x" * 10)
+    manager.mark_active(final.name)
+    # The remux in flight holds the final name; its growing .partial
+    # must be equally protected from cap eviction and purge.
+    manager.enforce_cap(keep_name="ep9-a1-1-10.mp4")
+    assert partial.is_file()
+    assert manager.purge_episode(1) == 0
+    assert partial.is_file()
+    manager.unmark_active(final.name)
+    assert manager.purge_episode(1) == 2
+
+
+def test_oversized_release_waits_for_last_serve(tmp_path):
+    cache_dir = tmp_path / "stream-cache"
+    manager = streaming_module.StreamCacheManager(cache_dir=cache_dir, max_bytes=10**9)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cached = cache_dir / "ep1-a1-1-10.mp4"
+    cached.write_bytes(b"x" * 10)
+    manager.mark_active(cached.name)
+    manager.mark_active(cached.name)
+    streaming_module._release_cached_file(manager, cached, True)
+    assert cached.is_file()  # second serve still holds a reference
+    streaming_module._release_cached_file(manager, cached, True)
+    assert not cached.exists()
+
+
+def test_serving_response_releases_reference_on_send_failure(tmp_path, monkeypatch):
+    cache_dir = tmp_path / "stream-cache"
+    manager = streaming_module.StreamCacheManager(cache_dir=cache_dir, max_bytes=10**9)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cached = cache_dir / "ep1-a1-1-10.mp4"
+    cached.write_bytes(b"x" * 10)
+    manager.mark_active(cached.name)
+    response = streaming_module._ServingFileResponse(
+        cached, media_type="video/mp4", manager=manager, delete_on_release=False
+    )
+
+    # Simulate a failed/cancelled send at the parent-class boundary:
+    # our subclass must still release the reference exactly once.
+    async def failing_call(self, scope, receive, send):
+        raise RuntimeError("client disconnected")
+
+    monkeypatch.setattr(streaming_module.FileResponse, "__call__", failing_call)
+
+    async def main():
+        async def receive():
+            return {"type": "http.request", "body": b""}
+
+        async def send(message):
+            return None
+
+        try:
+            await response(
+                {"type": "http", "method": "GET", "headers": []}, receive, send
+            )
+        except RuntimeError:
+            return True
+        return False
+
+    assert asyncio.run(main()) is True
+    # Reference released despite the failed send (no permanent leak).
+    assert not manager._is_active(cached.name)
+
+
+def test_child_registry_tokens_do_not_cross_terminate(tmp_path):
+    import types
+
+    manager = streaming_module.StreamCacheManager(
+        cache_dir=tmp_path / "stream-cache", max_bytes=10**9
+    )
+    fake_remux = types.SimpleNamespace(returncode=0, pid=111)
+    fake_subs = types.SimpleNamespace(returncode=0, pid=222)
+
+    async def main():
+        await manager.register(5, fake_remux)
+        await manager.register_child("subs:5:1", fake_subs)
+        assert manager.get(5) is fake_remux
+        await manager.retire_child("subs:5:1", fake_subs)
+        assert manager.get(5) is fake_remux  # remux child untouched
+        await manager.retire(5, fake_remux)
+        assert manager.get(5) is None
+
+    asyncio.run(main())
+
+
 def test_evict_other_remuxes_keeps_active_serves(tmp_path):
     cache_dir = tmp_path / "stream-cache"
     cache_dir.mkdir(parents=True)

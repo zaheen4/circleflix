@@ -28,7 +28,6 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
-from starlette.background import BackgroundTask
 
 from app.api.library import (
     _get_episode,
@@ -233,7 +232,10 @@ class StreamCacheManager:
             self.max_age_seconds = int(max_age_seconds)
         else:
             self.max_age_seconds = _stream_cache_max_age_seconds_from_env()
-        self._procs: dict[int, asyncio.subprocess.Process] = {}
+        # Keyed by token, not episode: remuxes use "remux:{episode_id}"
+        # (one at a time per episode), subtitles use a unique token per
+        # extraction so concurrent children never terminate each other.
+        self._procs: dict[str, asyncio.subprocess.Process] = {}
         self._lock = asyncio.Lock()
         # Refcounted (not a set): a key is protected while any remux or
         # serve holds it; released only when the last user finishes.
@@ -247,17 +249,26 @@ class StreamCacheManager:
         with self._active_lock:
             self._active_keys[name] = self._active_keys.get(name, 0) + 1
 
-    def unmark_active(self, name: str) -> None:
+    def unmark_active(self, name: str) -> int:
+        """Release one reference; returns how many remain."""
         with self._active_lock:
             remaining = self._active_keys.get(name, 0) - 1
             if remaining > 0:
                 self._active_keys[name] = remaining
-            else:
-                self._active_keys.pop(name, None)
+                return remaining
+            self._active_keys.pop(name, None)
+            return 0
 
     def _is_active(self, name: str) -> bool:
         with self._active_lock:
-            return self._active_keys.get(name, 0) > 0
+            if self._active_keys.get(name, 0) > 0:
+                return True
+            # An in-flight remux holds the final .mp4 key while writing
+            # its .mp4.partial sibling; treat the partial as active too.
+            if name.endswith(".partial"):
+                final_name = name[: -len(".partial")]
+                return self._active_keys.get(final_name, 0) > 0
+            return False
 
     # -- cache housekeeping ---------------------------------------------
     def _sweep_partials(self) -> None:
@@ -406,26 +417,39 @@ class StreamCacheManager:
 
     # -- child-process registry ------------------------------------------
     def get(self, episode_id: int) -> asyncio.subprocess.Process | None:
-        return self._procs.get(episode_id)
+        return self._procs.get(f"remux:{episode_id}")
 
-    async def register(self, episode_id: int, proc: asyncio.subprocess.Process) -> None:
+    async def _register_token(
+        self, token: str, proc: asyncio.subprocess.Process
+    ) -> None:
         async with self._lock:
-            previous = self._procs.get(episode_id)
-            self._procs[episode_id] = proc
+            previous = self._procs.get(token)
+            self._procs[token] = proc
         if previous is not None and previous is not proc:
             await _terminate_proc(previous)
 
+    async def register(self, episode_id: int, proc: asyncio.subprocess.Process) -> None:
+        await self._register_token(f"remux:{episode_id}", proc)
+
+    async def register_child(
+        self, token: str, proc: asyncio.subprocess.Process
+    ) -> None:
+        await self._register_token(token, proc)
+
     async def terminate(self, episode_id: int) -> None:
         async with self._lock:
-            proc = self._procs.pop(episode_id, None)
+            proc = self._procs.pop(f"remux:{episode_id}", None)
         if proc is not None:
             await _terminate_proc(proc)
 
-    async def retire(self, episode_id: int, proc: asyncio.subprocess.Process) -> None:
+    async def retire_child(self, token: str, proc: asyncio.subprocess.Process) -> None:
         async with self._lock:
-            if self._procs.get(episode_id) is proc:
-                self._procs.pop(episode_id, None)
+            if self._procs.get(token) is proc:
+                self._procs.pop(token, None)
         await _terminate_proc(proc)
+
+    async def retire(self, episode_id: int, proc: asyncio.subprocess.Process) -> None:
+        await self.retire_child(f"remux:{episode_id}", proc)
 
     async def shutdown(self) -> None:
         async with self._lock:
@@ -663,7 +687,12 @@ async def _exec_remux(
     registered = manager is not None and episode_id is not None
     if registered:
         assert manager is not None and episode_id is not None
-        await manager.register(episode_id, proc)
+        try:
+            await manager.register(episode_id, proc)
+        except BaseException:
+            # Cancellation while registering must not orphan the child.
+            await asyncio.shield(_terminate_proc(proc))
+            raise
     try:
         await proc.communicate()
     except asyncio.CancelledError:
@@ -824,15 +853,44 @@ async def _remux_locked(
 
 
 def _release_cached_file(manager: StreamCacheManager, path: Path, delete: bool) -> None:
-    """Background release after a serve completes: drop the serve
-    reference, and delete the file when it alone exceeds the cap
-    (oversized files are served once, never retained)."""
-    manager.unmark_active(path.name)
-    if delete:
+    """Release one serve reference; delete an oversized file only
+    when the last reference goes away (concurrent serves of the same
+    file must not lose it mid-response)."""
+    remaining = manager.unmark_active(path.name)
+    if delete and remaining == 0:
         try:
             path.unlink(missing_ok=True)
         except OSError:
             logger.warning("could not delete oversized cache file %s", path)
+
+
+class _ServingFileResponse(FileResponse):
+    """FileResponse that releases the cache serve reference in a
+    ``finally`` around the actual send.
+
+    Starlette's ``BackgroundTask`` only runs after a successful send,
+    so an exception or cancellation during sending would leak the
+    reference forever (the file could then never be evicted). The
+    ``finally`` here runs on every path, exactly once.
+    """
+
+    def __init__(
+        self,
+        *args: Any,
+        manager: StreamCacheManager,
+        delete_on_release: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self._manager = manager
+        self._delete_on_release = delete_on_release
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        path = Path(self.path)
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            _release_cached_file(self._manager, path, self._delete_on_release)
 
 
 @router.get("/api/playback/{episode_id}/stream.mp4", response_model=None)
@@ -881,10 +939,11 @@ async def stream_episode_file(
         oversized = final.stat().st_size > manager.max_bytes
     except OSError:
         pass
-    return FileResponse(
+    return _ServingFileResponse(
         final,
         media_type="video/mp4",
-        background=BackgroundTask(_release_cached_file, manager, final, oversized),
+        manager=manager,
+        delete_on_release=oversized,
     )
 
 
@@ -934,8 +993,11 @@ async def get_episode_subtitles(
             status_code=503, detail="Could not extract subtitles"
         ) from exc
     manager = _manager(request)
-    await manager.register(episode_id, proc)
+    # Unique per-extraction token: subtitle children must never
+    # terminate (or be terminated by) a same-episode remux child.
+    token = f"subs:{episode_id}:{id(proc)}"
     try:
+        await manager.register_child(token, proc)
         try:
             out = await _read_capped(proc, 2 * 1024 * 1024, timeout=120)
         except TimeoutError as exc:
@@ -953,7 +1015,7 @@ async def get_episode_subtitles(
     finally:
         # Retire terminates/reaps on every path (including
         # cancellation, which now propagates after this finally).
-        await asyncio.shield(manager.retire(episode_id, proc))
+        await asyncio.shield(manager.retire_child(token, proc))
     if proc.returncode != 0 or not out.lstrip().startswith(b"WEBVTT"):
         raise HTTPException(
             status_code=422,

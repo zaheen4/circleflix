@@ -1535,6 +1535,11 @@ def get_library_stats(
     unwatched_downloaded_count, unwatched_downloaded_bytes = _downloaded_scope_totals(
         session, library_root, "unwatched"
     )
+    # Opportunistic expiry sweep on this read (no background loop):
+    # keeps the reported cache size honest on long-running instances.
+    _cache_manager = getattr(request.app.state, "stream_cache", None)
+    if _cache_manager is not None:
+        _cache_manager.sweep_expired()
     stream_cache_bytes, stream_cache_max_bytes = _stream_cache_usage(request)
     return LibraryStatsOut(
         library_bytes=library_bytes,
