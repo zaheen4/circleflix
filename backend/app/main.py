@@ -18,7 +18,7 @@ from app.api.library import router as library_router
 from app.api.playback import router as playback_router
 from app.api.settings import router as settings_router
 from app.api.sources import router as sources_router
-from app.api.streaming import StreamSessionManager
+from app.api.streaming import StreamCacheManager
 from app.api.streaming import router as streaming_router
 from app.api.sources import search_router as unified_search_router
 from app.config import PROJECT_ROOT, Settings, resolved_bind_address
@@ -148,10 +148,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
-            stream_sessions = getattr(app.state, "stream_sessions", None)
-            if stream_sessions is not None:
+            stream_cache = getattr(app.state, "stream_cache", None)
+            if stream_cache is not None:
                 try:
-                    await stream_sessions.shutdown()
+                    await stream_cache.shutdown()
                 except Exception:  # noqa: BLE001 - shutdown never blocks teardown
                     logger.warning("stream shutdown failed", exc_info=True)
             if playback is not None:
@@ -214,7 +214,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # Built-in player remux children/cache (one per episode), swept and
     # reaped in lifespan; cache dir derives from resolved state_dir.
-    app.state.stream_sessions = StreamSessionManager(
+    app.state.stream_cache = StreamCacheManager(
         cache_dir=Path(resolved.state_dir) / "stream-cache"
     )
     # Injectable update-check fetcher seam (None -> GitHub fetch in

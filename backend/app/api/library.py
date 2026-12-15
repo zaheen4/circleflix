@@ -1481,7 +1481,7 @@ def delete_files(
         title_id=payload.title_id,
         season=payload.season,
         library_path=_library_root(request),
-        stream_manager=getattr(request.app.state, "stream_sessions", None),
+        stream_manager=getattr(request.app.state, "stream_cache", None),
     )
     worker = getattr(request.app.state, "download_worker", None)
     if worker is not None:
@@ -1608,7 +1608,7 @@ async def delete_title(
 
     # Stream cache is a derived derivative of now-dead episode rows:
     # purge it even when library files were kept (delete_files=false).
-    stream_manager = getattr(request.app.state, "stream_sessions", None)
+    stream_manager = getattr(request.app.state, "stream_cache", None)
     if stream_manager is not None and episode_ids:
         try:
             stream_manager.purge_all(episode_ids)

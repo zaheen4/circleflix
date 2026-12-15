@@ -184,15 +184,6 @@ def _seed_episode(clip_path, *, filename="s01e01.mkv"):
         session.close()
 
 
-def _wait_reaped(proc, timeout=3.0):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if proc is not None and proc.returncode is not None:
-            return True
-        time.sleep(0.02)
-    return proc is not None and proc.returncode is not None
-
-
 def test_tracks_shape_for_remux_clip(tmp_path, clips):
     app = _make_app(tmp_path)
     episode_id = _seed_episode(clips["mkv"])
@@ -232,68 +223,6 @@ def test_tracks_lists_subtitle_stream(tmp_path, clips):
         reset_engine()
 
 
-def test_stream_remux_returns_fmp4_and_reaps_child(tmp_path, clips):
-    app = _make_app(tmp_path)
-    episode_id = _seed_episode(clips["mkv"])
-    manager = app.state.stream_sessions
-    try:
-        with TestClient(app) as client:
-            with client.stream("GET", f"/api/playback/{episode_id}/stream") as r:
-                assert r.status_code == 200, r.read()
-                assert r.headers["content-type"].startswith("video/mp4")
-                proc = manager.get(episode_id)
-                body = r.read()
-            assert body[4:8] == b"ftyp"
-            assert proc is not None
-            assert _wait_reaped(proc)
-            assert manager.get(episode_id) is None
-    finally:
-        reset_engine()
-
-
-def test_stream_with_start_seek_returns_fmp4(tmp_path, clips):
-    app = _make_app(tmp_path)
-    episode_id = _seed_episode(clips["mkv"])
-    try:
-        with TestClient(app) as client:
-            r = client.get(f"/api/playback/{episode_id}/stream?start=1")
-            assert r.status_code == 200, r.text
-            assert r.content[4:8] == b"ftyp"
-    finally:
-        reset_engine()
-
-
-def test_stream_invalid_audio_index_422(tmp_path, clips):
-    app = _make_app(tmp_path)
-    episode_id = _seed_episode(clips["mkv"])
-    try:
-        with TestClient(app) as client:
-            r = client.get(f"/api/playback/{episode_id}/stream?audio=99")
-            assert r.status_code == 422, r.text
-            assert "Audio track 99 not found" in r.json()["detail"]
-    finally:
-        reset_engine()
-
-
-def test_direct_mp4_range_206_and_ignores_start_audio(tmp_path, clips):
-    app = _make_app(tmp_path)
-    episode_id = _seed_episode(clips["mp4"], filename="s01e01.mp4")
-    try:
-        with TestClient(app) as client:
-            r = client.get(
-                f"/api/playback/{episode_id}/stream?start=15&audio=99",
-                headers={"Range": "bytes=0-99"},
-            )
-            assert r.status_code == 206, r.text
-            assert r.headers.get("content-range", "").startswith("bytes 0-99/")
-            assert len(r.content) == 100
-            full = client.get(f"/api/playback/{episode_id}/stream")
-            assert full.status_code == 200
-            assert full.content[: len(r.content)] == r.content
-    finally:
-        reset_engine()
-
-
 def test_missing_binaries_503(tmp_path, clips, monkeypatch):
     app = _make_app(tmp_path)
     episode_id = _seed_episode(clips["mkv"])
@@ -302,7 +231,7 @@ def test_missing_binaries_503(tmp_path, clips, monkeypatch):
         with TestClient(app) as client:
             tracks = client.get(f"/api/playback/{episode_id}/tracks")
             assert tracks.status_code == 503, tracks.text
-            stream = client.get(f"/api/playback/{episode_id}/stream")
+            stream = client.get(f"/api/playback/{episode_id}/stream.mp4")
             assert stream.status_code == 503, stream.text
     finally:
         reset_engine()
@@ -321,7 +250,7 @@ def test_missing_ffmpeg_only_503_on_remux(tmp_path, clips, monkeypatch):
     monkeypatch.setattr(shutil, "which", fake_which)
     try:
         with TestClient(app) as client:
-            r = client.get(f"/api/playback/{episode_id}/stream")
+            r = client.get(f"/api/playback/{episode_id}/stream.mp4")
             assert r.status_code == 503, r.text
             assert "ffmpeg" in r.json()["detail"]
     finally:
@@ -367,7 +296,7 @@ def test_unknown_episode_and_missing_file_404(tmp_path, clips):
             assert missing_file.json()["detail"] == (
                 "Downloaded file not found on disk"
             )
-            stream = client.get(f"/api/playback/{episode_id}/stream")
+            stream = client.get(f"/api/playback/{episode_id}/stream.mp4")
             assert stream.status_code == 404
     finally:
         reset_engine()
@@ -590,14 +519,14 @@ def test_stream_cache_max_bytes_env_parsing(monkeypatch):
     assert streaming_module._stream_cache_max_bytes_from_env() == default
     # Manager init reads the env when no explicit cap is given.
     monkeypatch.setenv("CIRCLEFLIX_STREAM_CACHE_MAX_BYTES", "777")
-    manager = streaming_module.StreamSessionManager(cache_dir=Path("unused-cache"))
+    manager = streaming_module.StreamCacheManager(cache_dir=Path("unused-cache"))
     assert manager.max_bytes == 777
 
 
 def test_enforce_cap_evicts_lru_keeps_active_and_current(tmp_path):
     cache_dir = tmp_path / "stream-cache"
     cache_dir.mkdir(parents=True)
-    manager = streaming_module.StreamSessionManager(cache_dir=cache_dir, max_bytes=100)
+    manager = streaming_module.StreamCacheManager(cache_dir=cache_dir, max_bytes=100)
 
     def _seed(name, mtime):
         path = cache_dir / name
@@ -622,7 +551,7 @@ def test_enforce_cap_evicts_lru_keeps_active_and_current(tmp_path):
 def test_enforce_cap_stops_once_under_cap(tmp_path):
     cache_dir = tmp_path / "stream-cache"
     cache_dir.mkdir(parents=True)
-    manager = streaming_module.StreamSessionManager(cache_dir=cache_dir, max_bytes=150)
+    manager = streaming_module.StreamCacheManager(cache_dir=cache_dir, max_bytes=150)
 
     def _seed(name, mtime, size):
         path = cache_dir / name
@@ -646,16 +575,14 @@ def test_startup_sweep_removes_leftover_partials(tmp_path):
     (cache_dir / "ep1-a1-1-2.mp4.partial").write_bytes(b"partial")
     kept = cache_dir / "ep1-a1-1-2.mp4"
     kept.write_bytes(b"done")
-    streaming_module.StreamSessionManager(cache_dir=cache_dir, max_bytes=100)
+    streaming_module.StreamCacheManager(cache_dir=cache_dir, max_bytes=100)
     assert not (cache_dir / "ep1-a1-1-2.mp4.partial").exists()
     assert kept.is_file()
 
 
 def test_purge_episode_only_that_episode_and_active_kept(tmp_path):
     cache_dir = tmp_path / "state" / "stream-cache"
-    manager = streaming_module.StreamSessionManager(
-        cache_dir=cache_dir, max_bytes=10**9
-    )
+    manager = streaming_module.StreamCacheManager(cache_dir=cache_dir, max_bytes=10**9)
     ep1 = _seed_cache_file(tmp_path, "ep1-a1-1-2.mp4")
     ep1_partial = _seed_cache_file(tmp_path, "ep1-a2-1-2.mp4.partial")
     ep1_active = _seed_cache_file(tmp_path, "ep1-a9-1-2.mp4")
@@ -671,9 +598,7 @@ def test_purge_episode_only_that_episode_and_active_kept(tmp_path):
 
 def test_purge_all_by_ids_and_everything(tmp_path):
     cache_dir = tmp_path / "state" / "stream-cache"
-    manager = streaming_module.StreamSessionManager(
-        cache_dir=cache_dir, max_bytes=10**9
-    )
+    manager = streaming_module.StreamCacheManager(cache_dir=cache_dir, max_bytes=10**9)
     paths = [_seed_cache_file(tmp_path, f"ep{i}-a1-1-2.mp4") for i in (1, 2, 3)]
     assert manager.purge_all([1, 3]) == 2
     assert not paths[0].exists()
@@ -825,7 +750,7 @@ def _sleep_ffmpeg_script(tmp_path):
 def test_remux_disconnect_reaps_child_and_cleans_partial(tmp_path, clips, monkeypatch):
     app = _make_app(tmp_path)
     episode_id = _seed_episode(clips["mkv"])
-    manager = app.state.stream_sessions
+    manager = app.state.stream_cache
     script = _sleep_ffmpeg_script(tmp_path)
     real_which = shutil.which
     monkeypatch.setattr(
@@ -879,7 +804,7 @@ def test_remux_disconnect_reaps_child_and_cleans_partial(tmp_path, clips, monkey
     sys.platform.startswith("win"), reason="sleep script is POSIX-executable only"
 )
 def test_manager_shutdown_kills_active_remux(tmp_path, clips):
-    manager = streaming_module.StreamSessionManager(
+    manager = streaming_module.StreamCacheManager(
         cache_dir=tmp_path / "state" / "stream-cache", max_bytes=10**9
     )
     script = _sleep_ffmpeg_script(tmp_path)
@@ -913,3 +838,15 @@ def test_manager_shutdown_kills_active_remux(tmp_path, clips):
     assert isinstance(results[0], Exception)
     assert list((tmp_path / "state" / "stream-cache").glob("*.partial")) == []
     assert list((tmp_path / "state" / "stream-cache").glob("*.mp4")) == []
+
+
+def test_pipe_stream_endpoint_removed_404(tmp_path, clips):
+    app = _make_app(tmp_path)
+    episode_id = _seed_episode(clips["mkv"])
+    try:
+        with TestClient(app) as client:
+            r = client.get(f"/api/playback/{episode_id}/stream?start=5&audio=1")
+            assert r.status_code == 404, r.text
+            assert client.get(f"/api/playback/{episode_id}/stream").status_code == 404
+    finally:
+        reset_engine()
