@@ -1,5 +1,4 @@
 import {
-  AlertCircle,
   ArrowLeft,
   Loader2,
   MonitorPlay,
@@ -35,6 +34,7 @@ import {
 } from "../api/hooks";
 import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
+import { ErrorState } from "../components/ErrorState";
 import { useToast } from "../components/Toast";
 import {
   episodeCode,
@@ -471,10 +471,8 @@ export function PlayerPage() {
   const code =
     episode && title?.kind === "tv" ? episodeCode(episode) : "";
   const episodeLabel = episode ? episodeDisplayName(episode) : "Now playing";
-  const heading = [title?.name, code, episode ? episodeLabel : null]
-    .filter((part): part is string => Boolean(part))
-    .join(" · ");
   const resume = resumeRef.current ?? 0;
+  const watched = isEnded || episode?.watched_at != null;
   const backTo =
     title != null
       ? `/title/${title.id}?episode=${episodeId}`
@@ -487,10 +485,37 @@ export function PlayerPage() {
         tracks.video_codec ? `Video ${tracks.video_codec}` : null,
       ].filter((part): part is string => Boolean(part))
     : [];
+  const statusParts = [
+    watched
+      ? "Watched"
+      : resume > 0
+        ? `Resuming at ${formatResumeAt(resume)}`
+        : null,
+    ...streamInfo,
+  ].filter((part): part is string => Boolean(part));
 
   return (
-    <section className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
+    <section className="space-y-5">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 space-y-1">
+          {title?.name ? (
+            <p className="text-xs font-medium tracking-wide text-accent uppercase">
+              {title.name}
+            </p>
+          ) : null}
+          <h1 className="text-2xl font-semibold break-words text-text sm:text-3xl">
+            {code ? <span className="text-muted">{code} · </span> : null}
+            {episodeLabel}
+          </h1>
+          {episode?.filename ? (
+            <p
+              className="truncate text-xs text-muted"
+              title={episode.filename}
+            >
+              {episode.filename}
+            </p>
+          ) : null}
+        </div>
         {backTo ? (
           <Button
             variant="ghost"
@@ -512,44 +537,16 @@ export function PlayerPage() {
             Back
           </Button>
         )}
-        <Button
-          variant="secondary"
-          size="sm"
-          loading={playEpisode.isPending}
-          onClick={handleExternalPlay}
-          icon={<MonitorPlay aria-hidden="true" className="size-4 shrink-0" />}
-          className="ml-auto shrink-0"
-          aria-label="Play in your external player instead"
-        >
-          {playEpisode.isPending ? "Starting…" : "External player"}
-        </Button>
-      </div>
-
-      <div className="space-y-1">
-        <h1 className="text-xl font-semibold break-words text-text sm:text-2xl">
-          {heading || "Now playing"}
-        </h1>
-        <p className="text-sm text-muted">
-          {episode?.filename ? (
-            <span className="block truncate" title={episode.filename}>
-              {episode.filename}
-            </span>
-          ) : null}
-          {resume > 0 ? <span>Resuming at {formatResumeAt(resume)}</span> : null}
-        </p>
       </div>
 
       {fatalDetail ? (
-        <div
-          role="alert"
-          className="flex flex-col items-center gap-3 rounded-xl border border-border bg-surface px-6 py-12 text-center"
-        >
-          <AlertCircle aria-hidden="true" className="size-10 text-danger" />
-          <h2 className="text-lg font-semibold text-text">
-            Couldn&apos;t play this file in the browser
-          </h2>
-          <p className="max-w-md text-sm text-muted">{fatalDetail}</p>
-          <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+        <div className="rounded-xl border border-border bg-surface">
+          <ErrorState
+            message="Couldn't play this file in the browser"
+            detail={fatalDetail}
+            onRetry={videoError ? handleRetry : undefined}
+          />
+          <div className="-mt-6 flex flex-col items-center gap-2 px-6 pb-8">
             <Button
               variant="primary"
               loading={playEpisode.isPending}
@@ -561,24 +558,15 @@ export function PlayerPage() {
             >
               {playEpisode.isPending ? "Starting…" : "Play in your player"}
             </Button>
-            {tracksErrorDetail ? null : (
-              <Button
-                variant="secondary"
-                onClick={handleRetry}
-                icon={<RotateCcw aria-hidden="true" className="size-4 shrink-0" />}
-              >
-                Retry
-              </Button>
-            )}
+            {actionError ? (
+              <p role="alert" className="max-w-md text-center text-xs text-danger">
+                {actionError}
+              </p>
+            ) : null}
           </div>
-          {actionError ? (
-            <p role="alert" className="max-w-md text-xs text-danger">
-              {actionError}
-            </p>
-          ) : null}
         </div>
       ) : showPlayer ? (
-        <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black">
+        <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black">
           <video
             key={`${episodeId}:${streamState.key}`}
             ref={videoRef}
@@ -614,7 +602,7 @@ export function PlayerPage() {
             >
               <Loader2
                 aria-hidden="true"
-                className="size-8 animate-spin motion-reduce:animate-none"
+                className="size-8 animate-spin text-accent motion-reduce:animate-none"
               />
               <p className="text-sm font-medium">Preparing playback…</p>
             </div>
@@ -637,8 +625,12 @@ export function PlayerPage() {
         <div
           role="status"
           aria-busy="true"
-          className="flex aspect-video w-full items-center justify-center rounded-xl border border-border bg-surface text-sm text-muted"
+          className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-xl border border-border bg-surface text-sm text-muted"
         >
+          <Loader2
+            aria-hidden="true"
+            className="size-8 animate-spin text-accent motion-reduce:animate-none"
+          />
           Loading player…
         </div>
       )}
@@ -682,9 +674,22 @@ export function PlayerPage() {
               </select>
             </label>
           ) : null}
-          {streamInfo.length > 0 ? (
-            <p className="ml-auto text-xs text-muted">{streamInfo.join(" · ")}</p>
-          ) : null}
+          <div className="flex w-full flex-wrap items-center gap-3 sm:ml-auto sm:w-auto">
+            {statusParts.length > 0 ? (
+              <p className="text-xs text-muted">{statusParts.join(" · ")}</p>
+            ) : null}
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={playEpisode.isPending}
+              onClick={handleExternalPlay}
+              icon={<MonitorPlay aria-hidden="true" className="size-4 shrink-0" />}
+              className="w-full shrink-0 sm:w-auto"
+              aria-label="Play in your external player instead"
+            >
+              {playEpisode.isPending ? "Starting…" : "External player"}
+            </Button>
+          </div>
         </div>
       ) : null}
 
