@@ -18,7 +18,6 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
   ApiError,
-  apiErrorDetail,
   type EpisodeOut,
   type PlaybackTrackOut,
   type TitleDetailOut,
@@ -677,12 +676,15 @@ export function PlayerPage() {
       ? "ffprobe"
       : "ffmpeg"
     : null;
+  // Server fallback detail is already plain language; only map the
+  // not-found status, and never surface raw HTTP status text.
   const tracksErrorDetail =
     tracksQuery.isError && !missingTool
-      ? (apiErrorDetail(tracksQuery.error) ??
-        (tracksQuery.error instanceof Error
-          ? tracksQuery.error.message
-          : "The track list couldn't be loaded."))
+      ? tracksQuery.error instanceof ApiError &&
+        tracksQuery.error.status === 404
+        ? "This episode couldn't be found."
+        : tracksErrorRawDetail ||
+          "The track list couldn't be loaded. Please try again."
       : null;
   const resolutionDetail = episodeResolutionFailed
     ? "This episode couldn't be found."
@@ -822,7 +824,7 @@ export function PlayerPage() {
           )}
         </div>
       ) : showPlayer ? (
-        <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black">
+        <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black lg:mx-auto lg:max-w-5xl">
           <video
             key={`${episodeId}:${streamState.key}`}
             ref={videoRef}
@@ -863,11 +865,16 @@ export function PlayerPage() {
                 className="size-8 animate-spin text-accent motion-reduce:animate-none"
               />
               <p className="text-sm font-medium">Preparing playback…</p>
+              <p className="max-w-sm text-center text-xs text-white/80">
+                First play prepares a browser-friendly copy of this file.
+                Long episodes can take a moment.
+              </p>
             </div>
           ) : isPaused ? (
             <button
               type="button"
               tabIndex={-1}
+              aria-hidden="true"
               onClick={togglePlayback}
               aria-label={isEnded ? "Replay" : "Play"}
               className="absolute top-1/2 left-1/2 flex size-16 min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white transition hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-accent"
