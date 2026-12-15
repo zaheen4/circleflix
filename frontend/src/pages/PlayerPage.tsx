@@ -65,6 +65,81 @@ function streamUrl(
     : base;
 }
 
+function mimeSupported(mime: string): boolean {
+  try {
+    if (
+      typeof MediaSource !== "undefined" &&
+      MediaSource.isTypeSupported?.(mime)
+    ) {
+      return true;
+    }
+  } catch {
+    // Fall through to canPlayType.
+  }
+  try {
+    return document.createElement("video").canPlayType(mime) !== "";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns a display label when the reported video codec family is one
+ * this browser cannot decode (probed before any stream is attached);
+ * null means attempt playback (supported, or unknown/null codec —
+ * the remux may still produce a playable file).
+ */
+function unsupportedVideoCodecLabel(videoCodec: string | null): string | null {
+  const normalized = videoCodec?.trim().toLowerCase() ?? "";
+  if (!normalized) return null;
+  const candidates: Record<string, { label: string; mimes: string[] }> = {
+    h264: {
+      label: "H.264",
+      mimes: [
+        'video/mp4; codecs="avc1.640028"',
+        'video/mp4; codecs="avc1.42E01E"',
+        "video/mp4",
+      ],
+    },
+    hevc: {
+      label: "HEVC",
+      mimes: [
+        'video/mp4; codecs="hvc1.1.6.L153.B0"',
+        'video/mp4; codecs="hev1.1.6.L153.B0"',
+        'video/mp4; codecs="hvc1"',
+        'video/mp4; codecs="hev1"',
+      ],
+    },
+    av1: {
+      label: "AV1",
+      mimes: [
+        'video/mp4; codecs="av01.0.05M.08"',
+        'video/mp4; codecs="av01.0.04M.08"',
+      ],
+    },
+    vp9: {
+      label: "VP9",
+      mimes: ['video/webm; codecs="vp9"', 'video/mp4; codecs="vp09.00.10.08"'],
+    },
+    vp8: { label: "VP8", mimes: ['video/webm; codecs="vp8"'] },
+  };
+  const family =
+    normalized === "avc" || normalized === "h264"
+      ? "h264"
+      : normalized === "hevc" || normalized === "h265"
+        ? "hevc"
+        : normalized === "av1"
+          ? "av1"
+          : normalized === "vp9" || normalized === "vp09"
+            ? "vp9"
+            : normalized === "vp8" || normalized === "vp08"
+              ? "vp8"
+              : null;
+  if (!family) return null;
+  const { label, mimes } = candidates[family];
+  return mimes.some(mimeSupported) ? null : label;
+}
+
 function trackLabel(track: PlaybackTrackOut, kind: "Audio" | "Subtitle"): string {
   const parts = [track.title, track.language, track.codec]
     .map((part) => part?.trim())
@@ -105,7 +180,10 @@ const selectClassName =
  * element time is the position everywhere: native seeking needs no
  * reload, resume is a plain `currentTime` seek on loadedmetadata, and
  * an audio switch only re-requests the file with `?audio=` and
- * restores `currentTime` frame-accurately.
+ * restores `currentTime` frame-accurately. Progress saves are
+ * suppressed until each restore seek has landed, unsupported video
+ * codecs are gated before a stream is attached, and only
+ * server-convertible subtitle tracks are offered.
  */
 export function PlayerPage() {
   const { episodeId: episodeIdParam } = useParams<{ episodeId: string }>();
@@ -161,6 +239,12 @@ export function PlayerPage() {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const pendingRestoreRef = useRef<PendingRestore | null>(null);
+  // Saves are suppressed until the mount's restore seek (resume, or an
+  // audio-switch restore) has actually landed; otherwise a pause or
+  // pagehide at currentTime=0 during load would overwrite the saved
+  // progress with 0. Starts false; the init effect flips it true when
+  // no restore is needed, and seeked/canplay flip it after a restore.
+  const resumeAppliedRef = useRef(false);
   const lastSavedRef = useRef(-1);
   const lastSaveAtRef = useRef(0);
   const endedRef = useRef(false);
@@ -177,23 +261,43 @@ export function PlayerPage() {
   const [isPaused, setIsPaused] = useState(true);
   const [isEnded, setIsEnded] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
+  const [codecError, setCodecError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [selectedSub, setSelectedSub] = useState<string>("off");
 
   const episodeGatePending =
     titleIdValid && titleQuery.isPending && !resolved;
 
+  // Only server-convertible subtitle tracks can be offered/rendered;
+  // pre-flag responses (convertible undefined) count as convertible.
+  const selectableSubtitles = useMemo(
+    () => tracks?.subtitles.filter((track) => track.convertible !== false) ?? [],
+    [tracks],
+  );
+
   useEffect(() => {
     if (!episodeIdValid || !tracks || episodeGatePending) return;
     if (streamInitForRef.current === episodeId) return;
     streamInitForRef.current = episodeId;
+    const unsupportedCodec = unsupportedVideoCodecLabel(tracks.video_codec);
+    if (unsupportedCodec) {
+      setCodecError(
+        `Your browser can't decode ${unsupportedCodec} video (this file uses ${tracks.video_codec}), so it can't play in the browser.`,
+      );
+      return;
+    }
     const resume = resumeRef.current ?? 0;
-    const defaultSub = tracks.subtitles.find((track) => track.default);
+    const defaultSub = tracks.subtitles.find(
+      (track) => track.default && track.convertible !== false,
+    );
     const subValue = defaultSub ? String(defaultSub.index) : "off";
     selectedSubRef.current = subValue;
     setSelectedSub(subValue);
     if (resume > 0) {
       pendingRestoreRef.current = { target: resume, wasPlaying: false };
+      resumeAppliedRef.current = false;
+    } else {
+      resumeAppliedRef.current = true;
     }
     setStreamState({ audio: defaultAudioIndex, key: 0 });
     setIsPreparing(true);
@@ -207,6 +311,9 @@ export function PlayerPage() {
   const saveProgress = useCallback(
     (position: number) => {
       if (!episodeIdValid || endedRef.current) return;
+      // Never overwrite saved progress before this mount's resume (or
+      // audio-restore) seek has landed — currentTime is still 0 then.
+      if (!resumeAppliedRef.current) return;
       const rounded = Math.floor(position);
       if (!Number.isFinite(rounded) || rounded < 0) return;
       if (rounded === lastSavedRef.current) return;
@@ -230,6 +337,7 @@ export function PlayerPage() {
     if (!episodeIdValid) return;
     const save = () => {
       if (endedRef.current) return;
+      if (!resumeAppliedRef.current) return;
       const position = Math.floor(videoRef.current?.currentTime ?? 0);
       if (!Number.isFinite(position) || position < 0) return;
       if (position === lastSavedRef.current) return;
@@ -255,6 +363,8 @@ export function PlayerPage() {
         target,
         wasPlaying: options.wasPlaying ?? false,
       };
+      // Suppress saves until the restore seek lands on the new source.
+      resumeAppliedRef.current = false;
       setVideoError(null);
       setIsPreparing(true);
       setStreamState((prev) => ({
@@ -267,10 +377,10 @@ export function PlayerPage() {
 
   const applySubtitleSelection = useCallback(() => {
     const video = videoRef.current;
-    if (!video || !tracks) return;
+    if (!video) return;
     const selected = selectedSubRef.current;
     Array.from(video.textTracks).forEach((textTrack, index) => {
-      const subtitle = tracks.subtitles[index];
+      const subtitle = selectableSubtitles[index];
       if (!subtitle) return;
       textTrack.mode =
         selected === "off"
@@ -279,7 +389,7 @@ export function PlayerPage() {
             ? "showing"
             : "hidden";
     });
-  }, [tracks]);
+  }, [selectableSubtitles]);
 
   useEffect(() => {
     selectedSubRef.current = selectedSub;
@@ -343,27 +453,49 @@ export function PlayerPage() {
     }
   };
 
+  // A restore counts as applied only once its seek has landed (the
+  // seeked event, or canplay with no seek still in flight); saves stay
+  // suppressed until then so a pause at currentTime=0 during the seek
+  // cannot overwrite the saved position.
+  const markRestoreAppliedIfLanded = useCallback(() => {
+    const video = videoRef.current;
+    if (!pendingRestoreRef.current || !video || video.seeking) return;
+    pendingRestoreRef.current = null;
+    resumeAppliedRef.current = true;
+  }, []);
+
   const handleLoadedMetadata = () => {
     const video = videoRef.current;
     if (!video) return;
     applySubtitleSelection();
     const pending = pendingRestoreRef.current;
-    if (!pending) return;
-    pendingRestoreRef.current = null;
+    if (!pending) {
+      resumeAppliedRef.current = true;
+      return;
+    }
     if (Math.abs(video.currentTime - pending.target) > 0.05) {
       try {
         video.currentTime = pending.target;
       } catch {
         // Seeking to the restore point is best-effort.
       }
+      // Pending stays set until the seek lands (seeked/canplay).
+    } else {
+      pendingRestoreRef.current = null;
+      resumeAppliedRef.current = true;
     }
     if (pending.wasPlaying) {
       void video.play().catch(() => {});
     }
   };
 
+  const handleSeeked = () => {
+    markRestoreAppliedIfLanded();
+  };
+
   const handleCanPlay = () => {
     setIsPreparing(false);
+    markRestoreAppliedIfLanded();
   };
 
   const handleTimeUpdate = () => {
@@ -465,7 +597,7 @@ export function PlayerPage() {
           ? tracksQuery.error.message
           : "The track list couldn't be loaded."))
     : null;
-  const fatalDetail = videoError ?? tracksErrorDetail;
+  const fatalDetail = codecError ?? videoError ?? tracksErrorDetail;
   const showPlayer = streamInitialized && tracks && !fatalDetail;
 
   const code =
@@ -544,7 +676,7 @@ export function PlayerPage() {
           <ErrorState
             message="Couldn't play this file in the browser"
             detail={fatalDetail}
-            onRetry={videoError ? handleRetry : undefined}
+            onRetry={!codecError && videoError ? handleRetry : undefined}
           />
           <div className="-mt-6 flex flex-col items-center gap-2 px-6 pb-8">
             <Button
@@ -577,13 +709,14 @@ export function PlayerPage() {
             preload="metadata"
             onLoadedMetadata={handleLoadedMetadata}
             onCanPlay={handleCanPlay}
+            onSeeked={handleSeeked}
             onTimeUpdate={handleTimeUpdate}
             onPause={handlePause}
             onPlay={handlePlay}
             onEnded={handleEnded}
             onError={handleVideoError}
           >
-            {tracks.subtitles.map((subtitle) => (
+            {selectableSubtitles.map((subtitle) => (
               <track
                 key={subtitle.index}
                 kind="subtitles"
@@ -655,7 +788,7 @@ export function PlayerPage() {
               </select>
             </label>
           ) : null}
-          {tracks.subtitles.length > 0 ? (
+          {selectableSubtitles.length > 0 ? (
             <label className="min-w-44 flex-1 text-xs text-muted sm:flex-none">
               Subtitles
               <select
@@ -665,7 +798,7 @@ export function PlayerPage() {
                 className={selectClassName}
               >
                 <option value="off">Off</option>
-                {tracks.subtitles.map((track) => (
+                {selectableSubtitles.map((track) => (
                   <option key={track.index} value={track.index}>
                     {trackLabel(track, "Subtitle")}
                     {track.default ? " (default)" : ""}

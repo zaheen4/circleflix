@@ -340,6 +340,10 @@ export interface PlaybackTrackOut {
   language: string | null;
   title: string | null;
   default: boolean;
+  /** Subtitles only: whether the server can convert this track to WebVTT.
+   * Optional for backward compat with pre-flag responses (treat absent
+   * as convertible). */
+  convertible?: boolean;
 }
 
 /** GET /api/playback/{episode_id}/tracks outcome. */
