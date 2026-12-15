@@ -16,6 +16,7 @@ user-supplied paths are accepted.
 import asyncio
 import json
 import logging
+import math
 import os
 import shutil
 import sys
@@ -317,6 +318,7 @@ class StreamCacheManager:
                 logger.warning("could not sweep expired cache file %s", path)
                 continue
             removed += 1
+            self._forget_prepare(name)
             logger.debug("swept expired stream cache %s", name)
         return removed
 
@@ -386,6 +388,7 @@ class StreamCacheManager:
                 logger.warning("could not evict cache file %s", path)
                 continue
             total -= size
+            self._forget_prepare(name)
             logger.debug("evicted stream cache %s (over cap)", name)
 
     def purge_episode(self, episode_id: int) -> int:
@@ -399,6 +402,7 @@ class StreamCacheManager:
             try:
                 path.unlink()
                 removed += 1
+                self._forget_prepare(path.name)
             except OSError:
                 logger.warning("could not purge cache file %s", path)
         return removed
@@ -415,6 +419,7 @@ class StreamCacheManager:
                 try:
                     path.unlink()
                     removed += 1
+                    self._forget_prepare(path.name)
                 except OSError:
                     logger.warning("could not purge cache file %s", path)
             return removed
@@ -422,7 +427,14 @@ class StreamCacheManager:
 
     # -- child-process registry ------------------------------------------
     def get(self, episode_id: int) -> asyncio.subprocess.Process | None:
-        return self._procs.get(f"remux:{episode_id}")
+        exact = self._procs.get(f"remux:{episode_id}")
+        if exact is not None:
+            return exact
+        prefix = f"remux:ep{episode_id}-"
+        for token, proc in self._procs.items():
+            if token.startswith(prefix):
+                return proc
+        return None
 
     async def _register_token(
         self, token: str, proc: asyncio.subprocess.Process
@@ -433,17 +445,26 @@ class StreamCacheManager:
         if previous is not None and previous is not proc:
             await _terminate_proc(previous)
 
-    async def register(self, episode_id: int, proc: asyncio.subprocess.Process) -> None:
-        await self._register_token(f"remux:{episode_id}", proc)
+    async def register(
+        self,
+        episode_id: int,
+        proc: asyncio.subprocess.Process,
+        cache_name: str | None = None,
+    ) -> None:
+        # Keyed by cache name when known: different-audio remuxes of
+        # the same episode must not terminate each other.
+        token = f"remux:{cache_name}" if cache_name else f"remux:{episode_id}"
+        await self._register_token(token, proc)
 
     async def register_child(
         self, token: str, proc: asyncio.subprocess.Process
     ) -> None:
         await self._register_token(token, proc)
 
-    async def terminate(self, episode_id: int) -> None:
+    async def terminate(self, episode_id: int, cache_name: str | None = None) -> None:
+        token = f"remux:{cache_name}" if cache_name else f"remux:{episode_id}"
         async with self._lock:
-            proc = self._procs.pop(f"remux:{episode_id}", None)
+            proc = self._procs.pop(token, None)
         if proc is not None:
             await _terminate_proc(proc)
 
@@ -453,12 +474,21 @@ class StreamCacheManager:
                 self._procs.pop(token, None)
         await _terminate_proc(proc)
 
-    async def retire(self, episode_id: int, proc: asyncio.subprocess.Process) -> None:
-        await self.retire_child(f"remux:{episode_id}", proc)
+    async def retire(
+        self,
+        episode_id: int,
+        proc: asyncio.subprocess.Process,
+        cache_name: str | None = None,
+    ) -> None:
+        token = f"remux:{cache_name}" if cache_name else f"remux:{episode_id}"
+        await self.retire_child(token, proc)
 
     async def shutdown(self) -> None:
-        for task in list(self._prepare_tasks.values()):
+        prepare_tasks = list(self._prepare_tasks.values())
+        for task in prepare_tasks:
             task.cancel()
+        if prepare_tasks:
+            await asyncio.shield(asyncio.gather(*prepare_tasks, return_exceptions=True))
         async with self._lock:
             procs = list(self._procs.values())
             self._procs.clear()
@@ -466,7 +496,23 @@ class StreamCacheManager:
             await _terminate_proc(proc)
 
     # -- background preparation (detached from request lifecycle) -----
-    def start_prepare(
+    def _forget_prepare(self, name: str) -> None:
+        for key in {name, name.removesuffix(".partial")}:
+            self._prepare_state.pop(key, None)
+            stale = [ep for ep, n in self._prepare_by_episode.items() if n == key]
+            for ep in stale:
+                self._prepare_by_episode.pop(ep, None)
+
+    def note_native_done(self, episode_id: int, name: str) -> None:
+        self._prepare_by_episode[episode_id] = name
+        self._prepare_state[name] = {
+            "state": "done",
+            "percent": 100.0,
+            "eta_seconds": 0,
+            "error": None,
+        }
+
+    async def start_prepare(
         self,
         *,
         episode_id: int,
@@ -501,7 +547,13 @@ class StreamCacheManager:
             }
             return name
         if existing is not None and not existing.done():
-            return name
+            if existing.cancelling() > 0:
+                # A cancel is in flight: let it settle instead of
+                # reusing the dying task (which would report cancelled
+                # for the new preparation).
+                await asyncio.shield(asyncio.gather(existing, return_exceptions=True))
+            else:
+                return name
         self._prepare_state[name] = {
             "state": "running",
             "percent": 0.0,
@@ -535,9 +587,16 @@ class StreamCacheManager:
 
         def on_progress(processed_seconds: float) -> None:
             state = self._prepare_state.get(name)
-            if state is None or duration_seconds <= 0:
+            if state is None:
                 return
-            percent = min(100.0, processed_seconds / duration_seconds * 100.0)
+            if (
+                duration_seconds <= 0
+                or not math.isfinite(duration_seconds)
+                or not math.isfinite(processed_seconds)
+            ):
+                state.update(percent=None, eta_seconds=None)
+                return
+            percent = min(100.0, max(0.0, processed_seconds / duration_seconds * 100.0))
             elapsed = max(time.monotonic() - started, 0.001)
             eta = int(elapsed * (100.0 - percent) / percent) if percent > 0 else None
             state.update(percent=round(percent, 1), eta_seconds=eta)
@@ -589,16 +648,13 @@ class StreamCacheManager:
             session.close()
             self._prepare_tasks.pop(name, None)
 
-    def status_for_episode(self, episode_id: int) -> dict[str, Any]:
-        name = self._prepare_by_episode.get(episode_id)
+    def status_for_name(self, name: str) -> dict[str, Any]:
         idle: dict[str, Any] = {
             "state": "idle",
             "percent": None,
             "eta_seconds": None,
             "error": None,
         }
-        if name is None:
-            return idle
         final = self.cache_dir / name
         try:
             if final.is_file() and final.stat().st_size > 0:
@@ -619,6 +675,36 @@ class StreamCacheManager:
             "eta_seconds": state.get("eta_seconds"),
             "error": state.get("error"),
         }
+
+    def status_for_episode(self, episode_id: int) -> dict[str, Any]:
+        name = self._prepare_by_episode.get(episode_id)
+        if name is None:
+            return {
+                "state": "idle",
+                "percent": None,
+                "eta_seconds": None,
+                "error": None,
+            }
+        return self.status_for_name(name)
+
+    async def cancel_prepare_name(self, name: str) -> dict[str, Any]:
+        """Cancel and await settlement so the returned status is the
+        post-cancel state, not the pre-cancel snapshot."""
+        task = self._prepare_tasks.get(name)
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.shield(asyncio.gather(task, return_exceptions=True))
+            # A cancel delivered before the task's first step never
+            # enters its try block, so its state would stay "running".
+            current = self._prepare_state.get(name)
+            if current is not None and current.get("state") == "running":
+                self._prepare_state[name] = {
+                    "state": "cancelled",
+                    "percent": None,
+                    "eta_seconds": None,
+                    "error": None,
+                }
+        return self.status_for_name(name)
 
     def cancel_prepare(self, episode_id: int) -> bool:
         name = self._prepare_by_episode.get(episode_id)
@@ -866,6 +952,7 @@ async def _exec_remux(
     manager: StreamCacheManager | None = None,
     episode_id: int | None = None,
     on_progress: Any = None,
+    cache_name: str | None = None,
 ) -> int:
     """Run one file-remux ffmpeg command; seam tests wrap/count this."""
     proc = await asyncio.create_subprocess_exec(
@@ -877,7 +964,7 @@ async def _exec_remux(
     if registered:
         assert manager is not None and episode_id is not None
         try:
-            await manager.register(episode_id, proc)
+            await manager.register(episode_id, proc, cache_name)
         except BaseException:
             # Cancellation while registering must not orphan the child.
             await asyncio.shield(_terminate_proc(proc))
@@ -911,10 +998,10 @@ async def _exec_remux(
     finally:
         if pump_task is not None:
             pump_task.cancel()
-            await asyncio.gather(pump_task, return_exceptions=True)
+            await asyncio.shield(asyncio.gather(pump_task, return_exceptions=True))
         if registered:
             assert manager is not None and episode_id is not None
-            await asyncio.shield(manager.retire(episode_id, proc))
+            await asyncio.shield(manager.retire(episode_id, proc, cache_name))
     return int(proc.returncode) if proc.returncode is not None else -1
 
 
@@ -1037,7 +1124,9 @@ async def _remux_locked(
         str(partial),
     ]
     try:
-        returncode = await _exec_remux(cmd, manager, episode_id, on_progress)
+        returncode = await _exec_remux(
+            cmd, manager, episode_id, on_progress, cache_name=name
+        )
     except OSError as exc:
         partial.unlink(missing_ok=True)
         raise HTTPException(
@@ -1095,13 +1184,18 @@ class _ServingFileResponse(FileResponse):
     ) -> None:
         super().__init__(*args, **kwargs)
         self._manager = manager
+        self._released = False
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         path = Path(self.path)
         try:
             await super().__call__(scope, receive, send)
         finally:
-            _release_cached_file(self._manager, path)
+            # Idempotent: a second invocation must not steal another
+            # serve's reference by releasing twice.
+            if not self._released:
+                self._released = True
+                _release_cached_file(self._manager, path)
 
 
 @router.get("/api/playback/{episode_id}/stream.mp4", response_model=None)
@@ -1144,12 +1238,15 @@ async def stream_episode_file(
     )
     # Hold a serve reference until the response has been fully sent so
     # cap/purge/eviction cannot unlink the file under this client.
-    manager.mark_active(final.name)
-    return _ServingFileResponse(
+    # Construct first, mark after: a constructor failure must not leak
+    # a reference that no response will ever release.
+    response = _ServingFileResponse(
         final,
         media_type="video/mp4",
         manager=manager,
     )
+    manager.mark_active(final.name)
+    return response
 
 
 @router.post("/api/playback/{episode_id}/prepare")
@@ -1172,7 +1269,11 @@ async def prepare_episode_file(
     default_index = (
         int(default_stream.get("index") or 0) if default_stream is not None else None
     )
+    manager = _manager(request)
     if _is_browser_native(probe) and (audio is None or audio_index == default_index):
+        manager.note_native_done(
+            episode_id, _cache_name(episode_id, audio_index, path.stat())
+        )
         return {
             "state": "done",
             "percent": 100.0,
@@ -1192,15 +1293,34 @@ async def prepare_episode_file(
             duration = float(fmt.get("duration") or 0)
         except (TypeError, ValueError):
             duration = 0.0
-    manager = _manager(request)
-    manager.start_prepare(
+    name = await manager.start_prepare(
         episode_id=episode_id,
         audio_index=audio_index,
         source_path=path,
         ffmpeg=ffmpeg,
         duration_seconds=duration,
     )
-    return {**manager.status_for_episode(episode_id), "native": False}
+    return {**manager.status_for_name(name), "native": False}
+
+
+async def _prepare_target(
+    request: Request,
+    session: Session,
+    episode_id: int,
+    audio: int | None,
+) -> tuple[Path, dict[str, Any], int | None, int | None]:
+    """Resolve (path, probe, requested audio index, default index)."""
+    path = _resolve(request, session, episode_id)
+    probe = await _probe(path)
+    audio_stream = _pick_audio(probe, audio)
+    audio_index = (
+        int(audio_stream.get("index") or 0) if audio_stream is not None else None
+    )
+    default_stream = _pick_audio(probe, None)
+    default_index = (
+        int(default_stream.get("index") or 0) if default_stream is not None else None
+    )
+    return path, probe, audio_index, default_index
 
 
 @router.get("/api/playback/{episode_id}/prepare-status")
@@ -1208,9 +1328,27 @@ async def prepare_status(
     episode_id: int,
     request: Request,
     session: Session = Depends(get_session),
+    audio: int | None = Query(None),
 ) -> dict[str, Any]:
-    _get_episode(session, episode_id)
-    return _manager(request).status_for_episode(episode_id)
+    path, probe, audio_index, default_index = await _prepare_target(
+        request, session, episode_id, audio
+    )
+    manager = _manager(request)
+    name = _cache_name(episode_id, audio_index, path.stat())
+    status = manager.status_for_name(name)
+    if (
+        status["state"] == "idle"
+        and _is_browser_native(probe)
+        and (audio is None or audio_index == default_index)
+    ):
+        manager.note_native_done(episode_id, name)
+        return {
+            "state": "done",
+            "percent": 100.0,
+            "eta_seconds": 0,
+            "error": None,
+        }
+    return status
 
 
 @router.delete("/api/playback/{episode_id}/prepare")
@@ -1218,11 +1356,13 @@ async def cancel_prepare(
     episode_id: int,
     request: Request,
     session: Session = Depends(get_session),
+    audio: int | None = Query(None),
 ) -> dict[str, Any]:
-    _get_episode(session, episode_id)
-    manager = _manager(request)
-    manager.cancel_prepare(episode_id)
-    return manager.status_for_episode(episode_id)
+    path, _probe_data, audio_index, _default_index = await _prepare_target(
+        request, session, episode_id, audio
+    )
+    name = _cache_name(episode_id, audio_index, path.stat())
+    return await _manager(request).cancel_prepare_name(name)
 
 
 @router.get(

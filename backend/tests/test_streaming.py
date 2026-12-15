@@ -314,9 +314,9 @@ def _counting_remux(monkeypatch):
     calls = []
     original = streaming_module._exec_remux
 
-    async def spy(cmd, manager=None, episode_id=None, on_progress=None):
+    async def spy(cmd, *args, **kwargs):
         calls.append(list(cmd))
-        return await original(cmd, manager, episode_id, on_progress)
+        return await original(cmd, *args, **kwargs)
 
     monkeypatch.setattr(streaming_module, "_exec_remux", spy)
     return calls
@@ -596,6 +596,99 @@ def test_prepare_cancel_when_idle(tmp_path, clips):
         reset_engine()
 
 
+def test_prepare_invalid_audio_and_unknown_episode(tmp_path, clips):
+    app = _make_app(tmp_path)
+    episode_id = _seed_episode(clips["mkv"])
+    try:
+        with TestClient(app) as client:
+            r = client.post(f"/api/playback/{episode_id}/prepare?audio=99")
+            assert r.status_code == 422, r.text
+            r = client.post("/api/playback/999999/prepare")
+            assert r.status_code == 404, r.text
+            r = client.get("/api/playback/999999/prepare-status")
+            assert r.status_code == 404, r.text
+            r = client.request("DELETE", "/api/playback/999999/prepare")
+            assert r.status_code == 404, r.text
+    finally:
+        reset_engine()
+
+
+def test_cancel_prepare_then_reprepare(tmp_path, clips, monkeypatch):
+    manager = streaming_module.StreamCacheManager(
+        cache_dir=tmp_path / "stream-cache", max_bytes=10**9
+    )
+    original_ensure = streaming_module._ensure_file_remux
+
+    async def slow_ensure(**kwargs):
+        await asyncio.sleep(60)
+        return kwargs["cache_dir"] / "unused.mp4"  # pragma: no cover
+
+    monkeypatch.setattr(streaming_module, "_ensure_file_remux", slow_ensure)
+
+    async def main():
+        name = await manager.start_prepare(
+            episode_id=7,
+            audio_index=1,
+            source_path=clips["mkv"],
+            ffmpeg="ffmpeg",
+            duration_seconds=2,
+        )
+        assert manager.status_for_name(name)["state"] == "running"
+        cancelled = await manager.cancel_prepare_name(name)
+        assert cancelled["state"] == "cancelled"
+        # Restore the real remux: re-preparing the same key must start
+        # a fresh task, not reuse the cancelled one.
+        monkeypatch.setattr(streaming_module, "_ensure_file_remux", original_ensure)
+        name2 = await manager.start_prepare(
+            episode_id=7,
+            audio_index=1,
+            source_path=clips["mkv"],
+            ffmpeg="ffmpeg",
+            duration_seconds=2,
+        )
+        assert name2 == name
+        for _ in range(100):
+            status = manager.status_for_name(name2)
+            if status["state"] == "done":
+                break
+            await asyncio.sleep(0.1)
+        assert manager.status_for_name(name2)["state"] == "done"
+
+    asyncio.run(main())
+
+
+def test_concurrent_oversized_prepares_evict_older(tmp_path, clips, monkeypatch):
+    monkeypatch.setenv("CIRCLEFLIX_STREAM_CACHE_MAX_BYTES", "10")
+    app = _make_app(tmp_path)
+    ep1 = _seed_episode(clips["mkv"])
+    ep2 = _seed_episode(clips["mkv"])
+    try:
+        with TestClient(app) as client:
+
+            def _prepare_until_done(ep):
+                r = client.post(f"/api/playback/{ep}/prepare")
+                assert r.status_code == 200, r.text
+                for _ in range(100):
+                    s = client.get(f"/api/playback/{ep}/prepare-status").json()
+                    if s["state"] == "done":
+                        return s
+                    time.sleep(0.1)
+                raise AssertionError(f"prepare for ep {ep} never finished: {s}")
+
+            assert _prepare_until_done(ep1)["state"] == "done"
+            assert _prepare_until_done(ep2)["state"] == "done"
+            # Both files exceed the 10-byte cap on their own; the
+            # second completion's cap pass evicts the older one.
+            files = _cache_files(tmp_path)
+            assert len(files) == 1
+            assert f"ep{ep2}-" in files[0].name
+            # Evicted preparation state is forgotten, not stuck done.
+            s1 = client.get(f"/api/playback/{ep1}/prepare-status").json()
+            assert s1["state"] == "idle"
+    finally:
+        reset_engine()
+
+
 def test_progress_line_parsing():
     assert streaming_module._progress_seconds_from_line("out_time_ms=1500000") == 1.5
     assert streaming_module._progress_seconds_from_line("out_time_ms=0") == 0.0
@@ -631,7 +724,7 @@ def test_file_mode_failure_cleans_partial(tmp_path, clips, monkeypatch):
     app = _make_app(tmp_path)
     episode_id = _seed_episode(clips["mkv"])
 
-    async def failing(cmd, manager=None, episode_id=None, on_progress=None):
+    async def failing(cmd, *args, **kwargs):
         Path(cmd[-1]).parent.mkdir(parents=True, exist_ok=True)
         Path(cmd[-1]).write_bytes(b"partial-garbage")
         return 1
