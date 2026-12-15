@@ -53,6 +53,9 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Frontend tests
+        working-directory: frontend
+        run: npm test
 
   wheel:
     name: wheel (ubuntu)

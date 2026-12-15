@@ -70,7 +70,7 @@ const PREPARE_GENERIC_ERROR =
   "Could not prepare this file for browser playback.";
 
 /** Client mirror of the backend's browser-native test. */
-function isBrowserNativeTracks(tracks: PlaybackTracksOut): boolean {
+export function isBrowserNativeTracks(tracks: PlaybackTracksOut): boolean {
   return (
     tracks.container === "mp4" &&
     tracks.video_codec === "h264" &&
@@ -78,14 +78,14 @@ function isBrowserNativeTracks(tracks: PlaybackTracksOut): boolean {
   );
 }
 
-function formatPrepareEta(etaSeconds: number | null): string | null {
+export function formatPrepareEta(etaSeconds: number | null): string | null {
   if (etaSeconds == null || !Number.isFinite(etaSeconds)) return null;
   const seconds = Math.max(0, Math.round(etaSeconds));
   if (seconds < 60) return `about ${seconds}s left`;
   return `about ${Math.round(seconds / 60)}m left`;
 }
 
-function PrepareProgress({
+export function PrepareProgress({
   percent,
   eta,
 }: {
@@ -512,7 +512,9 @@ export function PlayerPage() {
       }
       try {
         const status = await api<PrepareStatusOut>(
-          `/api/playback/${prepareEpisodeId}/prepare-status`,
+          `/api/playback/${prepareEpisodeId}/prepare-status${
+            audio != null ? `?audio=${audio}` : ""
+          }`,
         );
         if (cancelled) return;
         if (!handleStatus(status)) return;
@@ -930,9 +932,13 @@ export function PlayerPage() {
 
   const handleCancelPrepare = () => {
     if (episodeIdValid && episodeId != null) {
-      void api<PrepareStatusOut>(`/api/playback/${episodeId}/prepare`, {
-        method: "DELETE",
-      }).catch(() => {});
+      const targetAudio = prepareRequest?.audio;
+      void api<PrepareStatusOut>(
+        `/api/playback/${episodeId}/prepare${
+          targetAudio != null ? `?audio=${targetAudio}` : ""
+        }`,
+        { method: "DELETE" },
+      ).catch(() => {});
     }
     const wasInitialized = streamInitialized;
     setPrepareRequest(null);
