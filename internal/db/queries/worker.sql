@@ -116,3 +116,39 @@ WHERE id = ?;
 -- name: ListQueuedJobsRetryInfo :many
 SELECT id, retry_at FROM download_jobs
 WHERE status = 'queued';
+
+-- name: SetEpisodeRuntime :exec
+UPDATE episodes
+SET runtime_seconds = ?
+WHERE id = ?;
+
+-- name: UpdateEpisodeProgressAndRuntime :exec
+UPDATE episodes
+SET progress_seconds = COALESCE(?, progress_seconds),
+    runtime_seconds = COALESCE(?, runtime_seconds)
+WHERE id = ?;
+
+-- name: GetLatestCompleteJobForEpisode :one
+SELECT * FROM download_jobs
+WHERE episode_id = ? AND status = 'complete'
+ORDER BY id DESC
+LIMIT 1;
+
+-- name: SetTitleAutoDownloadNext :exec
+UPDATE titles
+SET auto_download_next = ?
+WHERE id = ?;
+
+-- name: SetAllEpisodesWatchedByTitle :execrows
+UPDATE episodes
+SET watched_at = ?
+WHERE title_id = ?;
+
+-- name: SetSeasonEpisodesWatched :execrows
+UPDATE episodes
+SET watched_at = ?
+WHERE title_id = ? AND COALESCE(season_number, 1) = ?;
+
+-- name: ListWatchedEpisodeIDs :many
+SELECT id FROM episodes
+WHERE watched_at IS NOT NULL;

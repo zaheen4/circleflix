@@ -1,0 +1,502 @@
+package playback
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/zaheen4/circleflix/internal/config"
+	"github.com/zaheen4/circleflix/internal/db/sqlc"
+)
+
+const (
+	// ResumeMinSeconds mirrors playback.RESUME_MIN_SECONDS.
+	ResumeMinSeconds = 30
+	// WatchedFraction mirrors playback.WATCHED_FRACTION.
+	WatchedFraction                = 0.92
+	persistMinDeltaSeconds         = 5
+	advanceNewPositionSlackSeconds = 60
+	advanceSustainedPolls          = 2
+	maxPositionOverrunSeconds      = 10
+)
+
+// ComputeResumeSeconds mirrors playback.compute_resume_seconds.
+func ComputeResumeSeconds(progressSeconds int64, runtimeSeconds *int64) int64 {
+	if progressSeconds < ResumeMinSeconds {
+		return 0
+	}
+	if runtimeSeconds != nil && *runtimeSeconds > 0 &&
+		float64(progressSeconds) >= WatchedFraction*float64(*runtimeSeconds) {
+		return 0
+	}
+	return progressSeconds
+}
+
+// PlayResult mirrors playback.PlayResult.
+type PlayResult struct {
+	Mode        string
+	EpisodeID   int64
+	ResumedFrom int64
+}
+
+// PlaylistPlayResult mirrors playback.PlaylistPlayResult.
+type PlaylistPlayResult struct {
+	Mode                  string
+	EpisodeIDs            []int64
+	PlayerEpisodesStarted int
+	EpisodeID             int64
+	ResumedFrom           int64
+}
+
+// PlaylistItem is one (episode, path) playlist entry.
+type PlaylistItem struct {
+	EpisodeID int64
+	Path      string
+}
+
+// SessionSnapshot mirrors PlaybackService.active()'s dict.
+type SessionSnapshot struct {
+	EpisodeID          int64     `json:"episode_id"`
+	Player             string    `json:"player"`
+	PositionSeconds    *int64    `json:"position_seconds"`
+	RuntimeSeconds     *int64    `json:"runtime_seconds"`
+	StartedAt          time.Time `json:"started_at"`
+	PlaylistEpisodeIDs []int64   `json:"playlist_episode_ids"`
+	PlaylistIndex      int       `json:"playlist_index"`
+}
+
+// Options carries the service seams (spawn/fetchers injectable).
+type Options struct {
+	DB               *sql.DB
+	Spawn            SpawnFunc
+	VLCStatus        func(ctx context.Context, s *Session) (Position, error)
+	MPVPosition      func(ctx context.Context, s *Session) (Position, error)
+	MPCStatus        func(ctx context.Context, s *Session) (Position, error)
+	Probes           Probes
+	PollInterval     time.Duration
+	TerminateTimeout time.Duration
+	OnEpisodeWatched func(episodeID int64)
+	LaunchFallback   func(ctx context.Context, path string) error
+	Logger           *slog.Logger
+}
+
+// Session is one tracked playback session.
+type Session struct {
+	EpisodeID      int64
+	Player         string // vlc|mpv|mpc
+	Proc           Process
+	StartedAt      time.Time
+	LastPosition   *float64
+	RuntimeSeconds *int64
+	Password       string
+	Port           int
+	SocketPath     string
+
+	finalized      atomic.Bool
+	lastDBPosition *float64
+	lastDBRuntime  *int64
+
+	PlaylistEpisodeIDs []int64
+	PlaylistPaths      []string
+	PlaylistIndex      int
+
+	pendingAdvanceIndex  *int
+	pendingAdvanceCount  int
+	mpcUnreachableWarned bool
+
+	pollCancel context.CancelFunc
+	pollDone   chan struct{}
+	waitDone   chan struct{}
+	procExited atomic.Bool
+}
+
+type execProcess struct {
+	cmd      *exec.Cmd
+	waitOnce sync.Once
+	done     chan struct{}
+	waitErr  error
+}
+
+func newExecProcess(cmd *exec.Cmd) *execProcess {
+	return &execProcess{cmd: cmd, done: make(chan struct{})}
+}
+
+func (p *execProcess) Terminate() error {
+	if p.cmd.Process == nil {
+		return nil
+	}
+	return p.cmd.Process.Signal(os.Interrupt)
+}
+
+func (p *execProcess) Kill() error {
+	if p.cmd.Process == nil {
+		return nil
+	}
+	return p.cmd.Process.Kill()
+}
+
+func (p *execProcess) Wait() error {
+	p.waitOnce.Do(func() {
+		p.waitErr = p.cmd.Wait()
+		close(p.done)
+	})
+	<-p.done
+	return p.waitErr
+}
+
+func (p *execProcess) Exited() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func defaultSpawn(argv []string) (Process, error) {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return newExecProcess(cmd), nil
+}
+
+func freeLoopbackPort() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = ln.Close() }()
+	return ln.Addr().(*net.TCPAddr).Port, nil
+}
+
+func tokenString(nbytes int) string {
+	buf := make([]byte, nbytes)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return base64.RawURLEncoding.EncodeToString(buf)
+}
+
+// Service is the single tracked host-playback session service.
+type Service struct {
+	cfg     *config.Config
+	queries *sqlc.Queries
+	db      *sql.DB
+	opts    Options
+
+	mu      sync.Mutex
+	session *Session
+}
+
+func NewService(cfg *config.Config, q *sqlc.Queries, opts Options) *Service {
+	if opts.Spawn == nil {
+		opts.Spawn = defaultSpawn
+	}
+	if opts.PollInterval <= 0 {
+		opts.PollInterval = 5 * time.Second
+	}
+	if opts.TerminateTimeout <= 0 {
+		opts.TerminateTimeout = 5 * time.Second
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	if opts.LaunchFallback == nil {
+		opts.LaunchFallback = defaultLaunchFallback
+	}
+	return &Service{cfg: cfg, queries: q, db: opts.DB, opts: opts}
+}
+
+func (s *Service) logger() *slog.Logger { return s.opts.Logger }
+
+// WithTx mirrors the downloads worker helper (DB may be nil).
+func (s *Service) withTx(ctx context.Context, fn func(q *sqlc.Queries) error) error {
+	if s.db == nil {
+		return fn(s.queries)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	q := s.queries.WithTx(tx)
+	if err := fn(q); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
+	}
+	return nil
+}
+
+// ActiveSession returns the live session (diagnostics/tests).
+func (s *Service) ActiveSession() *Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.session
+}
+
+// Active mirrors PlaybackService.active().
+func (s *Service) Active() *SessionSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session := s.session
+	if session == nil {
+		return nil
+	}
+	ids := session.PlaylistEpisodeIDs
+	if len(ids) == 0 {
+		ids = []int64{session.EpisodeID}
+	}
+	index := session.PlaylistIndex
+	for i, id := range ids {
+		if id == session.EpisodeID {
+			index = i
+			break
+		}
+	}
+	var pos *int64
+	if session.LastPosition != nil {
+		n := int64(*session.LastPosition)
+		pos = &n
+	}
+	return &SessionSnapshot{
+		EpisodeID:          session.EpisodeID,
+		Player:             session.Player,
+		PositionSeconds:    pos,
+		RuntimeSeconds:     session.RuntimeSeconds,
+		StartedAt:          session.StartedAt,
+		PlaylistEpisodeIDs: ids,
+		PlaylistIndex:      index,
+	}
+}
+
+func (s *Service) readEpisodeProgress(ctx context.Context, episodeID int64) (progress int64, runtime *int64, err error) {
+	ep, err := s.queries.GetEpisode(ctx, episodeID)
+	if err != nil {
+		return 0, nil, err
+	}
+	progress = ep.ProgressSeconds
+	if ep.RuntimeSeconds.Valid {
+		runtime = &ep.RuntimeSeconds.Int64
+	}
+	return progress, runtime, nil
+}
+
+func (s *Service) detect() (*string, *string) {
+	return DetectMode(s.cfg.PlayerMode, s.cfg.PlayerPath, s.opts.Probes)
+}
+
+func (s *Service) startSession(sess *Session) {
+	s.session = sess
+	ctx, cancel := context.WithCancel(context.Background())
+	sess.pollCancel = cancel
+	sess.pollDone = make(chan struct{})
+	sess.waitDone = make(chan struct{})
+	waitDone := sess.waitDone
+	proc := sess.Proc
+	go func() {
+		_ = proc.Wait()
+		sess.procExited.Store(true)
+		close(waitDone)
+	}()
+	go s.pollLoop(ctx, sess)
+}
+
+func (s *Service) stopSessionLocked(ctx context.Context, session *Session) {
+	if session.pollCancel != nil {
+		session.pollCancel()
+	}
+	if session.pollDone != nil {
+		select {
+		case <-session.pollDone:
+		case <-time.After(s.opts.TerminateTimeout):
+		case <-ctx.Done():
+		}
+	}
+	proc := session.Proc
+	if proc != nil && !proc.Exited() {
+		_ = proc.Terminate()
+		select {
+		case <-session.waitDone:
+		case <-time.After(s.opts.TerminateTimeout):
+			_ = proc.Kill()
+			select {
+			case <-session.waitDone:
+			case <-time.After(s.opts.TerminateTimeout):
+			}
+		}
+	}
+	s.finalizeSession(ctx, session)
+	if session.SocketPath != "" && !strings.HasPrefix(session.SocketPath, mpvPipePrefix) {
+		_ = os.Remove(session.SocketPath)
+	}
+	if s.session == session {
+		s.session = nil
+	}
+}
+
+// Shutdown stops the tracked session, if any. Never raises in Python;
+// Go returns nil after best-effort cleanup.
+func (s *Service) Shutdown(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.session != nil {
+		s.stopSessionLocked(ctx, s.session)
+	}
+	return nil
+}
+
+// Play mirrors PlaybackService.play.
+func (s *Service) Play(ctx context.Context, episodeID int64, path string) (PlayResult, error) {
+	s.mu.Lock()
+	if s.session != nil {
+		s.stopSessionLocked(ctx, s.session)
+	}
+	progress, runtimeSecs, err := s.readEpisodeProgress(ctx, episodeID)
+	if err != nil {
+		s.mu.Unlock()
+		return PlayResult{}, fmt.Errorf("episode %d not found", episodeID)
+	}
+	resume := ComputeResumeSeconds(progress, runtimeSecs)
+	mode, binary := s.detect()
+	if mode == nil {
+		s.mu.Unlock()
+		if err := s.opts.LaunchFallback(ctx, path); err != nil {
+			return PlayResult{}, err
+		}
+		return PlayResult{Mode: "fallback", EpisodeID: episodeID, ResumedFrom: resume}, nil
+	}
+	sess, err := s.buildSession(*mode, *binary, resume, []int64{episodeID}, []string{path}, progress, runtimeSecs)
+	s.mu.Unlock()
+	if err != nil {
+		return PlayResult{}, err
+	}
+	s.mu.Lock()
+	s.startSession(sess)
+	s.mu.Unlock()
+	resumed := resume
+	if *mode == "mpc" {
+		resumed = 0
+	}
+	return PlayResult{Mode: *mode, EpisodeID: episodeID, ResumedFrom: resumed}, nil
+}
+
+// PlayPlaylist mirrors PlaybackService.play_playlist.
+func (s *Service) PlayPlaylist(ctx context.Context, items []PlaylistItem) (PlaylistPlayResult, error) {
+	if len(items) == 0 {
+		return PlaylistPlayResult{}, fmt.Errorf("playlist playback needs at least one episode")
+	}
+	episodeIDs := make([]int64, len(items))
+	paths := make([]string, len(items))
+	for i, it := range items {
+		episodeIDs[i] = it.EpisodeID
+		paths[i] = it.Path
+	}
+	s.mu.Lock()
+	if s.session != nil {
+		s.stopSessionLocked(ctx, s.session)
+	}
+	progress, runtimeSecs, err := s.readEpisodeProgress(ctx, items[0].EpisodeID)
+	if err != nil {
+		s.mu.Unlock()
+		return PlaylistPlayResult{}, fmt.Errorf("episode %d not found", items[0].EpisodeID)
+	}
+	resume := ComputeResumeSeconds(progress, runtimeSecs)
+	mode, binary := s.detect()
+	if mode == nil {
+		s.mu.Unlock()
+		if err := s.opts.LaunchFallback(ctx, paths[0]); err != nil {
+			return PlaylistPlayResult{}, err
+		}
+		return PlaylistPlayResult{Mode: "fallback", EpisodeIDs: episodeIDs, PlayerEpisodesStarted: 1, EpisodeID: items[0].EpisodeID, ResumedFrom: resume}, nil
+	}
+	sess, err := s.buildSession(*mode, *binary, resume, episodeIDs, paths, progress, runtimeSecs)
+	s.mu.Unlock()
+	if err != nil {
+		return PlaylistPlayResult{}, err
+	}
+	s.mu.Lock()
+	s.startSession(sess)
+	s.mu.Unlock()
+	resumed := resume
+	if *mode == "mpc" {
+		resumed = 0
+	}
+	return PlaylistPlayResult{Mode: *mode, EpisodeIDs: episodeIDs, PlayerEpisodesStarted: len(items), EpisodeID: items[0].EpisodeID, ResumedFrom: resumed}, nil
+}
+
+func (s *Service) buildSession(mode, binary string, resume int64, episodeIDs []int64, paths []string, progress int64, runtimeSecs *int64) (*Session, error) {
+	common := &Session{
+		EpisodeID:          episodeIDs[0],
+		StartedAt:          time.Now().UTC(),
+		RuntimeSeconds:     runtimeSecs,
+		PlaylistEpisodeIDs: episodeIDs,
+		PlaylistPaths:      paths,
+		PlaylistIndex:      0,
+	}
+	common.lastDBPosition = float64Ptr(float64(progress))
+	common.lastDBRuntime = runtimeSecs
+	switch mode {
+	case "vlc":
+		port, err := freeLoopbackPort()
+		if err != nil {
+			return nil, err
+		}
+		password := tokenString(16)
+		argv := VLCArgv(binary, port, password, int(resume), paths...)
+		proc, err := s.opts.Spawn(argv)
+		if err != nil {
+			return nil, err
+		}
+		common.Player = "vlc"
+		common.Proc = proc
+		common.Password = password
+		common.Port = port
+	case "mpc":
+		proc, err := s.opts.Spawn(MPCArgv(binary, paths...))
+		if err != nil {
+			return nil, err
+		}
+		common.Player = "mpc"
+		common.Proc = proc
+	default: // mpv
+		socketPath := MPVSocketPath()
+		proc, err := s.opts.Spawn(MPVArgv(binary, socketPath, int(resume), paths...))
+		if err != nil {
+			return nil, err
+		}
+		common.Player = "mpv"
+		common.Proc = proc
+		common.SocketPath = socketPath
+	}
+	return common, nil
+}
+
+func float64Ptr(f float64) *float64 { return &f }
+
+// LaunchFallbackPath launches a file untracked (fallback mode).
+func (s *Service) LaunchFallback(ctx context.Context, path string) error {
+	return s.opts.LaunchFallback(ctx, path)
+}
+
+var _ = filepath.Dir
+var _ = errors.Is
+
+// DefaultLaunchFallback launches a file with the OS default handler.
+func DefaultLaunchFallback(ctx context.Context, path string) error {
+	return defaultLaunchFallback(ctx, path)
+}

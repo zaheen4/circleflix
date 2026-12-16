@@ -127,7 +127,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		Queries: sqlc.New(sqldb),
 		Logger:  logger,
 		Worker:  worker,
+		DB:      sqldb,
 	})
+	defer func() { server.Close(context.Background()) }()
 	srv := &http.Server{
 		Addr:              ln.Addr().String(),
 		Handler:           server.Handler(webui.FS),

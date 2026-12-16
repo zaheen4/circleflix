@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -79,7 +80,7 @@ func sortedKeys(m map[string]any) []string {
 // goldenServer builds a server over a migrated, seeded temp DB with the
 // golden capture's settings (port 18765, player none, TMDB configured,
 // stream-cache cap from env 3221225472).
-func goldenServer(t *testing.T) (http.Handler, string, string) {
+func goldenServer(t *testing.T) (http.Handler, string, string, bool) {
 	t.Helper()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state", "circleflix.db")
@@ -94,6 +95,7 @@ func goldenServer(t *testing.T) (http.Handler, string, string) {
 
 	mediaPath := filepath.Join(root, "media", "ParityTest.S01E01.mkv")
 	seedFromFixture(t, sqldb, mediaPath)
+	mediaOK := generateGoldenMedia(t, mediaPath)
 
 	library := filepath.Join(root, "library")
 	if err := os.MkdirAll(library, 0o755); err != nil {
@@ -120,7 +122,40 @@ func goldenServer(t *testing.T) (http.Handler, string, string) {
 		Platform:   "linux",
 	})
 	handler := srv.Handler(fstest.MapFS{"index.html": {Data: []byte("x")}})
-	return handler, root, mediaPath
+	return handler, root, mediaPath, mediaOK
+}
+
+// generateGoldenMedia builds the h264+aac+subrip clip the Python capture
+// probed (lavfi), so playback-tracks golden parity runs against real media.
+func generateGoldenMedia(t *testing.T, out string) bool {
+	t.Helper()
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return false
+	}
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return false
+	}
+	srtPath := filepath.Join(filepath.Dir(out), "golden.srt")
+	if err := os.WriteFile(srtPath, []byte("1\n00:00:00,100 --> 00:00:00,900\nHello forced sub\n"), 0o644); err != nil {
+		return false
+	}
+	cmd := exec.Command(ffmpeg, "-y",
+		"-f", "lavfi", "-i", "testsrc=duration=1:size=128x96:rate=5",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+		"-f", "srt", "-i", srtPath,
+		"-map", "0:v", "-map", "1:a", "-map", "2:s",
+		"-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-c:s", "srt",
+		"-disposition:a:0", "none",
+		"-disposition:s:0", "none",
+		"-metadata:s:s:0", "language=eng",
+		"-metadata:s:s:0", "title=English forced test",
+		out)
+	if combined, err := cmd.CombinedOutput(); err != nil {
+		t.Logf("golden media generation failed: %v\n%s", err, combined)
+		return false
+	}
+	return true
 }
 
 func normalizeGolden(v any, root, mediaPath string) any {
@@ -162,7 +197,7 @@ func normalizeGolden(v any, root, mediaPath string) any {
 // fixture's documented volatile normalizations).
 func TestGoldenParity(t *testing.T) {
 	t.Parallel()
-	handler, root, mediaPath := goldenServer(t)
+	handler, root, mediaPath, mediaOK := goldenServer(t)
 
 	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "parity", "golden-endpoints.json"))
 	if err != nil {
@@ -183,8 +218,9 @@ func TestGoldenParity(t *testing.T) {
 
 	// Deferred to the streaming phase (ffprobe over a real media file);
 	// listed here so the deferral is explicit, not silent.
-	deferred := map[string]string{
-		"playback-tracks": "streaming endpoints are Phase 3/4 hand-rolled handlers",
+	deferred := map[string]string{}
+	if !mediaOK {
+		deferred["playback-tracks"] = "ffmpeg unavailable to generate the golden media clip"
 	}
 
 	for _, c := range golden.Cases {
@@ -194,6 +230,7 @@ func TestGoldenParity(t *testing.T) {
 				t.Skipf("deferred: %s", reason)
 			}
 			req := httptest.NewRequest(c.Method, c.Path, nil)
+			req.RemoteAddr = "127.0.0.1:1234"
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 			if rec.Code != c.Status {

@@ -581,6 +581,9 @@ func TestDownloadsUnknownSizeGuardrail(t *testing.T) {
 func TestDownloadsLiveLimitsPayload(t *testing.T) {
 	t.Parallel()
 	env := newDownloadsEnv(t, downloads.Options{})
+	env.stub.statusFn = func(gid string, call int) (downloads.StatusResult, error) {
+		return downloads.StatusResult{Status: "active", Completed: 1, DownloadSpeed: 1}, nil
+	}
 	_, ep := env.seedEpisode(t, "available", 100)
 	rec := doJSON(env.handler, http.MethodPost, "/api/downloads", fmt.Sprintf(`{"episode_ids":[%d]}`, ep.ID))
 	if rec.Code != http.StatusCreated {

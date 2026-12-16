@@ -1,6 +1,18 @@
 {
   "components": {
     "schemas": {
+      "ActiveOut": {
+        "additionalProperties": false,
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/SessionSnapshot"
+          }
+        },
+        "required": [
+          "session"
+        ],
+        "type": "object"
+      },
       "Candidate": {
         "additionalProperties": false,
         "properties": {
@@ -707,6 +719,22 @@
         },
         "type": "object"
       },
+      "OpenOut": {
+        "additionalProperties": false,
+        "properties": {
+          "opened": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "opened",
+          "path"
+        ],
+        "type": "object"
+      },
       "PauseAllOut": {
         "additionalProperties": false,
         "properties": {
@@ -721,6 +749,28 @@
         "required": [
           "queue_paused",
           "paused"
+        ],
+        "type": "object"
+      },
+      "PlayOut": {
+        "additionalProperties": false,
+        "properties": {
+          "episode_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "resumed_from": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode",
+          "episode_id",
+          "resumed_from"
         ],
         "type": "object"
       },
@@ -769,6 +819,64 @@
           "restart_required",
           "player_mode",
           "player_path"
+        ],
+        "type": "object"
+      },
+      "PlaylistPlayInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "from_episode_id": {
+            "description": "Episode to start from (inclusive)",
+            "format": "int64",
+            "type": "integer"
+          },
+          "title_id": {
+            "description": "Title id",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "title_id",
+          "from_episode_id"
+        ],
+        "type": "object"
+      },
+      "PlaylistPlayOut": {
+        "additionalProperties": false,
+        "properties": {
+          "episode_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "episode_ids": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": "string"
+          },
+          "player_episodes_started": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "resumed_from": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode",
+          "episode_ids",
+          "player_episodes_started",
+          "episode_id",
+          "resumed_from"
         ],
         "type": "object"
       },
@@ -1000,6 +1108,21 @@
         ],
         "type": "object"
       },
+      "ProgressInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "progress_seconds": {
+            "description": "Progress in seconds",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "progress_seconds"
+        ],
+        "type": "object"
+      },
       "QualityTotalOut": {
         "additionalProperties": false,
         "properties": {
@@ -1142,6 +1265,90 @@
           "id",
           "title_id",
           "number"
+        ],
+        "type": "object"
+      },
+      "SeasonWatchedInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "watched": {
+            "description": "Mark season watched/unwatched",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "watched"
+        ],
+        "type": "object"
+      },
+      "SeasonWatchedOut": {
+        "additionalProperties": false,
+        "properties": {
+          "updated": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "watched": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "updated",
+          "watched"
+        ],
+        "type": "object"
+      },
+      "SessionSnapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "episode_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "player": {
+            "type": "string"
+          },
+          "playlist_episode_ids": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "playlist_index": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "position_seconds": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "runtime_seconds": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "episode_id",
+          "player",
+          "position_seconds",
+          "runtime_seconds",
+          "started_at",
+          "playlist_episode_ids",
+          "playlist_index"
         ],
         "type": "object"
       },
@@ -1572,6 +1779,32 @@
         ],
         "type": "object"
       },
+      "TitlePatchInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_download_next": {
+            "description": "Keep-next-episode-ready toggle",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "auto_download_next"
+        ],
+        "type": "object"
+      },
+      "TitleWatchedInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "watched": {
+            "description": "Mark all episodes watched/unwatched",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "watched"
+        ],
+        "type": "object"
+      },
       "TmdbPatchInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -1582,6 +1815,86 @@
         },
         "required": [
           "api_key"
+        ],
+        "type": "object"
+      },
+      "Track": {
+        "additionalProperties": false,
+        "properties": {
+          "codec": {
+            "type": "string"
+          },
+          "convertible": {
+            "type": "boolean"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "index": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "index",
+          "codec",
+          "language",
+          "title",
+          "default"
+        ],
+        "type": "object"
+      },
+      "TracksResult": {
+        "additionalProperties": false,
+        "properties": {
+          "audio": {
+            "items": {
+              "$ref": "#/components/schemas/Track"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "container": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtitles": {
+            "items": {
+              "$ref": "#/components/schemas/Track"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "video_codec": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "audio",
+          "subtitles",
+          "video_codec",
+          "container"
         ],
         "type": "object"
       },
@@ -1691,6 +2004,19 @@
           "ok",
           "enabled",
           "restart_required"
+        ],
+        "type": "object"
+      },
+      "WatchedInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "watched": {
+            "description": "Mark watched (true) or unwatched (false)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "watched"
         ],
         "type": "object"
       }
@@ -2225,6 +2551,194 @@
         ]
       }
     },
+    "/api/episodes/{episode_id}/open": {
+      "post": {
+        "operationId": "open_episode_api_episodes__episode_id__open_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "episode_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Open Episode",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/episodes/{episode_id}/play": {
+      "post": {
+        "operationId": "play_episode_api_episodes__episode_id__play_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "episode_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Play Episode",
+        "tags": [
+          "playback"
+        ]
+      }
+    },
+    "/api/episodes/{episode_id}/progress": {
+      "post": {
+        "operationId": "set_progress_api_episodes__episode_id__progress_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "episode_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProgressInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodeOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Set Episode Progress",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/episodes/{episode_id}/watched": {
+      "post": {
+        "operationId": "set_watched_api_episodes__episode_id__watched_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "episode_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchedInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodeOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Set Episode Watched",
+        "tags": [
+          "library"
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "health_api_health_get",
@@ -2284,6 +2798,120 @@
         "summary": "Get Library Stats",
         "tags": [
           "library"
+        ]
+      }
+    },
+    "/api/playback/active": {
+      "get": {
+        "operationId": "get_active_playback_api_playback_active_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get Active Playback",
+        "tags": [
+          "playback"
+        ]
+      }
+    },
+    "/api/playback/{episode_id}/tracks": {
+      "get": {
+        "operationId": "get_episode_tracks_api_playback__episode_id__tracks_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "episode_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TracksResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get Episode Tracks",
+        "tags": [
+          "playback-streaming"
+        ]
+      }
+    },
+    "/api/playlists/play": {
+      "post": {
+        "operationId": "play_playlist_api_playlists_play_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaylistPlayInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistPlayOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Play Playlist",
+        "tags": [
+          "playback"
         ]
       }
     },
@@ -2831,6 +3459,56 @@
         "tags": [
           "library"
         ]
+      },
+      "patch": {
+        "operationId": "patch_title_api_titles__title_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "title_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TitlePatchInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Patch Title",
+        "tags": [
+          "library"
+        ]
       }
     },
     "/api/titles/{title_id}/candidates": {
@@ -2876,6 +3554,119 @@
           }
         },
         "summary": "Get Title Metadata Candidates",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/titles/{title_id}/seasons/{season}/watched": {
+      "post": {
+        "operationId": "set_season_watched_api_titles__title_id__seasons__season__watched_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "title_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "season",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeasonWatchedInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonWatchedOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Set Season Watched",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/titles/{title_id}/watched": {
+      "post": {
+        "operationId": "set_title_watched_api_titles__title_id__watched_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "title_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TitleWatchedInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonWatchedOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Set Title Watched",
         "tags": [
           "library"
         ]

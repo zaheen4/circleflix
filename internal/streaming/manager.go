@@ -1,0 +1,943 @@
+package streaming
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zaheen4/circleflix/internal/downloads"
+)
+
+// SubtitleCapBytes mirrors the 2MiB subtitle extraction cap.
+const SubtitleCapBytes = 2 * 1024 * 1024
+
+// Process abstracts a spawned ffmpeg child.
+type Process interface {
+	Terminate() error
+	Wait() error
+	Kill() error
+}
+
+type execChild struct {
+	cmd      *exec.Cmd
+	waitOnce sync.Once
+	done     chan struct{}
+	waitErr  error
+}
+
+func (p *execChild) Terminate() error {
+	if p.cmd.Process == nil {
+		return nil
+	}
+	return p.cmd.Process.Signal(os.Interrupt)
+}
+
+func (p *execChild) Kill() error {
+	if p.cmd.Process == nil {
+		return nil
+	}
+	return p.cmd.Process.Kill()
+}
+
+func (p *execChild) Wait() error {
+	p.waitOnce.Do(func() {
+		p.waitErr = p.cmd.Wait()
+		close(p.done)
+	})
+	<-p.done
+	return p.waitErr
+}
+
+func terminateProc(proc Process) {
+	if proc == nil {
+		return
+	}
+	_ = proc.Terminate()
+	done := make(chan error, 1)
+	go func() { done <- proc.Wait() }()
+	select {
+	case waitErr := <-done:
+		_ = waitErr
+		return
+	case <-time.After(5 * time.Second):
+	}
+	_ = proc.Kill()
+	select {
+	case waitErr := <-done:
+		_ = waitErr
+	case <-time.After(5 * time.Second):
+	}
+}
+
+// PrepareState mirrors one prepare-status payload.
+type PrepareState struct {
+	State      string   `json:"state"`
+	Percent    *float64 `json:"percent"`
+	ETASeconds *int64   `json:"eta_seconds"`
+	Error      *string  `json:"error"`
+	Native     *bool    `json:"native,omitempty"`
+}
+
+type prepareTask struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// Options carries manager construction seams.
+type Options struct {
+	CacheDir      string
+	MaxBytes      int64 // <=0: env or machine-derived
+	MaxAgeSeconds int64 // <=0: env or default
+	EnvLookup     func(string) (string, bool)
+	WatchedIDs    func() []int64
+	ToolOptions   ToolOptions
+	Now           func() time.Time
+	Logger        *slog.Logger
+}
+
+// Manager owns remux children + the on-disk cache (StreamCacheManager port).
+type Manager struct {
+	CacheDir      string
+	MaxBytes      int64
+	MaxAgeSeconds int64
+	WatchedIDs    func() []int64
+
+	toolOpts ToolOptions
+	now      func() time.Time
+	logger   *slog.Logger
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	mu        sync.Mutex
+	procs     map[string]Process
+	prepares  map[string]*prepareTask
+	state     map[string]*PrepareState
+	byEpisode map[int64]string
+
+	activeMu    sync.Mutex
+	activeKeys  map[string]int
+	keyLocksMu  sync.Mutex
+	keyLocks    map[string]*keyLock
+	subtitleSeq uint64
+}
+
+type keyLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// NewManager builds a manager, sweeping partials and expired files (startup).
+func NewManager(opts Options) *Manager {
+	envLookup := opts.EnvLookup
+	cacheDir := opts.CacheDir
+	if cacheDir == "" {
+		cacheDir = filepath.Join("state", "stream-cache")
+	}
+	maxBytes := opts.MaxBytes
+	if maxBytes <= 0 {
+		if envCap := CapFromEnv(envLookup); envCap != nil {
+			maxBytes = *envCap
+		} else {
+			maxBytes = MachineDefaultCap(cacheDir)
+		}
+	}
+	maxAge := opts.MaxAgeSeconds
+	if maxAge <= 0 {
+		maxAge = AgeFromEnv(envLookup)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	nowFn := opts.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	m := &Manager{
+		CacheDir: cacheDir, MaxBytes: maxBytes, MaxAgeSeconds: maxAge,
+		WatchedIDs: opts.WatchedIDs, toolOpts: opts.ToolOptions,
+		now: nowFn, logger: logger, ctx: ctx, cancel: cancel,
+		procs: map[string]Process{}, prepares: map[string]*prepareTask{},
+		state: map[string]*PrepareState{}, byEpisode: map[int64]string{},
+		activeKeys: map[string]int{}, keyLocks: map[string]*keyLock{},
+	}
+	m.sweepPartials()
+	m.SweepExpired("")
+	return m
+}
+
+func (m *Manager) log() *slog.Logger { return m.logger }
+
+// ConfiguredTools resolves ffmpeg/ffprobe at call time (env honored per call).
+func (m *Manager) FFmpeg() *string  { return FindTool("ffmpeg", m.toolOpts) }
+func (m *Manager) FFprobe() *string { return FindTool("ffprobe", m.toolOpts) }
+
+// ---- active-key refcounts --------------------------------------------------
+
+func (m *Manager) MarkActive(name string) {
+	m.activeMu.Lock()
+	defer m.activeMu.Unlock()
+	m.activeKeys[name]++
+}
+
+// UnmarkActive releases one reference; returns remaining count.
+func (m *Manager) UnmarkActive(name string) int {
+	m.activeMu.Lock()
+	defer m.activeMu.Unlock()
+	remaining := m.activeKeys[name] - 1
+	if remaining > 0 {
+		m.activeKeys[name] = remaining
+		return remaining
+	}
+	delete(m.activeKeys, name)
+	return 0
+}
+
+func (m *Manager) isActive(name string) bool {
+	m.activeMu.Lock()
+	defer m.activeMu.Unlock()
+	if m.activeKeys[name] > 0 {
+		return true
+	}
+	if strings.HasSuffix(name, ".partial") {
+		return m.activeKeys[strings.TrimSuffix(name, ".partial")] > 0
+	}
+	return false
+}
+
+// IsActive reports serve/remux protection for a cache file name.
+func (m *Manager) IsActive(name string) bool { return m.isActive(name) }
+
+// ---- housekeeping -----------------------------------------------------------
+
+func (m *Manager) sweepPartials() {
+	entries, err := os.ReadDir(m.CacheDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".partial") {
+			if err := os.Remove(filepath.Join(m.CacheDir, e.Name())); err != nil {
+				m.log().Warn("could not sweep stale partial", "name", e.Name(), "error", err)
+			}
+		}
+	}
+}
+
+// TouchFile refreshes mtime (LRU).
+func TouchFile(path string) {
+	now := time.Now()
+	_ = os.Chtimes(path, now, now)
+}
+
+type cacheEntry struct {
+	mtimeNs int64
+	name    string
+	path    string
+	size    int64
+}
+
+func (m *Manager) mp4Entries() []cacheEntry {
+	entries := []cacheEntry{}
+	found, _ := filepath.Glob(filepath.Join(m.CacheDir, "*.mp4"))
+	for _, p := range found {
+		info, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		entries = append(entries, cacheEntry{mtimeNs: info.ModTime().UnixNano(), name: filepath.Base(p), path: p, size: info.Size()})
+	}
+	return entries
+}
+
+func (m *Manager) cacheEntries() []cacheEntry {
+	entries := m.mp4Entries()
+	partials, _ := filepath.Glob(filepath.Join(m.CacheDir, "*.mp4.partial"))
+	for _, p := range partials {
+		info, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		entries = append(entries, cacheEntry{mtimeNs: info.ModTime().UnixNano(), name: filepath.Base(p), path: p, size: info.Size()})
+	}
+	return entries
+}
+
+func episodeIDFromName(name string) (int64, bool) {
+	if !strings.HasPrefix(name, "ep") {
+		return 0, false
+	}
+	tail := name[2:]
+	if idx := strings.Index(tail, "-"); idx >= 0 {
+		tail = tail[:idx]
+	}
+	n, err := strconv.ParseInt(tail, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// SweepExpired deletes unused cache files older than MaxAgeSeconds.
+func (m *Manager) SweepExpired(keepName string) int {
+	if m.MaxAgeSeconds <= 0 {
+		return 0
+	}
+	cutoff := m.now().UnixNano() - m.MaxAgeSeconds*1_000_000_000
+	removed := 0
+	for _, e := range m.mp4Entries() {
+		if e.mtimeNs >= cutoff || e.name == keepName || m.isActive(e.name) {
+			continue
+		}
+		if err := os.Remove(e.path); err != nil {
+			m.log().Warn("could not sweep expired cache file", "name", e.name, "error", err)
+			continue
+		}
+		removed++
+		m.forgetPrepare(e.name)
+	}
+	return removed
+}
+
+// EnforceCap sweeps expired then evicts watched-first, then LRU.
+func (m *Manager) EnforceCap(keepName string, watchedIDs []int64) {
+	m.SweepExpired(keepName)
+	entries := m.cacheEntries()
+	var total int64
+	for _, e := range entries {
+		total += e.size
+	}
+	if total <= m.MaxBytes {
+		return
+	}
+	watched := map[int64]bool{}
+	for _, id := range watchedIDs {
+		watched[id] = true
+	}
+	sorted := append([]cacheEntry{}, entries...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		wi := victimWatched(sorted[i], watched)
+		wj := victimWatched(sorted[j], watched)
+		if wi != wj {
+			return wi
+		}
+		return sorted[i].mtimeNs < sorted[j].mtimeNs
+	})
+	for _, e := range sorted {
+		if total <= m.MaxBytes {
+			break
+		}
+		if e.name == keepName || m.isActive(e.name) {
+			continue
+		}
+		if err := os.Remove(e.path); err != nil {
+			m.log().Warn("could not evict cache file", "name", e.name, "error", err)
+			continue
+		}
+		total -= e.size
+		m.forgetPrepare(e.name)
+	}
+}
+
+func victimWatched(e cacheEntry, watched map[int64]bool) bool {
+	id, ok := episodeIDFromName(e.name)
+	return ok && watched[id]
+}
+
+// PurgeEpisode deletes cache files for one episode.
+func (m *Manager) PurgeEpisode(episodeID int64) int {
+	found, _ := filepath.Glob(filepath.Join(m.CacheDir, fmt.Sprintf("ep%d-*", episodeID)))
+	removed := 0
+	for _, p := range found {
+		info, err := os.Stat(p)
+		if err != nil || info.IsDir() || m.isActive(filepath.Base(p)) {
+			continue
+		}
+		if err := os.Remove(p); err == nil {
+			removed++
+			m.forgetPrepare(filepath.Base(p))
+		} else {
+			m.log().Warn("could not purge cache file", "name", filepath.Base(p), "error", err)
+		}
+	}
+	return removed
+}
+
+// PurgeAll purges episodes, or everything when ids is nil.
+func (m *Manager) PurgeAll(episodeIDs []int64) int {
+	if episodeIDs == nil {
+		entries, err := os.ReadDir(m.CacheDir)
+		if err != nil {
+			return 0
+		}
+		removed := 0
+		for _, e := range entries {
+			if e.IsDir() || m.isActive(e.Name()) {
+				continue
+			}
+			if err := os.Remove(filepath.Join(m.CacheDir, e.Name())); err == nil {
+				removed++
+				m.forgetPrepare(e.Name())
+			}
+		}
+		return removed
+	}
+	removed := 0
+	seen := map[int64]bool{}
+	for _, id := range episodeIDs {
+		if !seen[id] {
+			seen[id] = true
+			removed += m.PurgeEpisode(id)
+		}
+	}
+	return removed
+}
+
+// Usage returns (current cache bytes incl. partials, cap).
+func (m *Manager) Usage() (int64, int64) {
+	var total int64
+	for _, e := range m.cacheEntries() {
+		total += e.size
+	}
+	return total, m.MaxBytes
+}
+
+func (m *Manager) forgetPrepare(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, key := range []string{name, strings.TrimSuffix(name, ".partial")} {
+		delete(m.state, key)
+	}
+	for ep, n := range m.byEpisode {
+		if n == name || n == strings.TrimSuffix(name, ".partial") {
+			delete(m.byEpisode, ep)
+		}
+	}
+}
+
+// ---- child registry -----------------------------------------------------------
+
+func (m *Manager) registerToken(token string, proc Process) {
+	m.mu.Lock()
+	prev := m.procs[token]
+	m.procs[token] = proc
+	m.mu.Unlock()
+	if prev != nil && prev != proc {
+		terminateProc(prev)
+	}
+}
+
+// RegisterRemux registers a remux child keyed by cache name when known.
+func (m *Manager) RegisterRemux(episodeID int64, proc Process, cacheName string) {
+	token := fmt.Sprintf("remux:%d", episodeID)
+	if cacheName != "" {
+		token = "remux:" + cacheName
+	}
+	m.registerToken(token, proc)
+}
+
+// RegisterChild registers a uniquely-tokened child (subtitles).
+func (m *Manager) RegisterChild(token string, proc Process) {
+	m.registerToken(token, proc)
+}
+
+func (m *Manager) retireToken(token string, proc Process) {
+	m.mu.Lock()
+	if cur, ok := m.procs[token]; ok && cur == proc {
+		delete(m.procs, token)
+	}
+	m.mu.Unlock()
+	terminateProc(proc)
+}
+
+// RetireChild unregisters and terminates a child on every path.
+func (m *Manager) RetireChild(token string, proc Process) { m.retireToken(token, proc) }
+
+// Retire unregisters and terminates a remux child.
+func (m *Manager) Retire(episodeID int64, proc Process, cacheName string) {
+	token := fmt.Sprintf("remux:%d", episodeID)
+	if cacheName != "" {
+		token = "remux:" + cacheName
+	}
+	m.retireToken(token, proc)
+}
+
+// TerminateRemux terminates a registered remux child.
+func (m *Manager) TerminateRemux(episodeID int64, cacheName string) {
+	token := fmt.Sprintf("remux:%d", episodeID)
+	if cacheName != "" {
+		token = "remux:" + cacheName
+	}
+	m.mu.Lock()
+	proc := m.procs[token]
+	delete(m.procs, token)
+	m.mu.Unlock()
+	terminateProc(proc)
+}
+
+// Shutdown cancels prepares and terminates all children.
+func (m *Manager) Shutdown(ctx context.Context) {
+	m.cancel()
+	m.mu.Lock()
+	tasks := make([]*prepareTask, 0, len(m.prepares))
+	for _, t := range m.prepares {
+		tasks = append(tasks, t)
+	}
+	procs := make([]Process, 0, len(m.procs))
+	for _, p := range m.procs {
+		procs = append(procs, p)
+	}
+	m.procs = map[string]Process{}
+	m.mu.Unlock()
+	for _, t := range tasks {
+		select {
+		case <-t.done:
+		case <-ctx.Done():
+		}
+	}
+	for _, p := range procs {
+		terminateProc(p)
+	}
+}
+
+// CacheName mirrors _cache_name.
+func CacheName(episodeID int64, audioIndex *int64, modTimeNs int64, size int64) string {
+	audioKey := "none"
+	if audioIndex != nil {
+		audioKey = strconv.FormatInt(*audioIndex, 10)
+	}
+	return fmt.Sprintf("ep%d-a%s-%d-%d.mp4", episodeID, audioKey, modTimeNs, size)
+}
+
+func (m *Manager) acquireKeyLock(name string) *keyLock {
+	m.keyLocksMu.Lock()
+	defer m.keyLocksMu.Unlock()
+	kl, ok := m.keyLocks[name]
+	if !ok {
+		kl = &keyLock{}
+		m.keyLocks[name] = kl
+	}
+	kl.refs++
+	return kl
+}
+
+func (m *Manager) releaseKeyLock(name string, kl *keyLock) {
+	kl.mu.Unlock()
+	m.keyLocksMu.Lock()
+	defer m.keyLocksMu.Unlock()
+	kl.refs--
+	if kl.refs <= 0 {
+		delete(m.keyLocks, name)
+	}
+}
+
+// EnsureRemux returns the final cache path, remuxing on miss.
+func (m *Manager) EnsureRemux(ctx context.Context, episodeID int64, audioIndex *int64, sourcePath, ffmpeg string, onProgress func(float64)) (string, error) {
+	info, err := os.Stat(sourcePath)
+	if err != nil {
+		return "", httpError(404, "Downloaded file not found on disk")
+	}
+	name := CacheName(episodeID, audioIndex, info.ModTime().UnixNano(), info.Size())
+	final := filepath.Join(m.CacheDir, name)
+	if st, err := os.Stat(final); err == nil && st.Size() > 0 {
+		TouchFile(final)
+		return final, nil
+	}
+	kl := m.acquireKeyLock(name)
+	kl.mu.Lock()
+	defer m.releaseKeyLock(name, kl)
+	if st, err := os.Stat(final); err == nil && st.Size() > 0 {
+		TouchFile(final)
+		return final, nil
+	}
+	if err := os.MkdirAll(m.CacheDir, 0o755); err != nil {
+		return "", httpError(503, "Could not remux media file")
+	}
+	m.MarkActive(name)
+	defer m.UnmarkActive(name)
+	return m.remuxLocked(ctx, episodeID, audioIndex, sourcePath, ffmpeg, name, final, onProgress)
+}
+
+func (m *Manager) evictOtherEpisodeRemuxes(episodeID int64, keepName string) {
+	found, _ := filepath.Glob(filepath.Join(m.CacheDir, fmt.Sprintf("ep%d-*.mp4", episodeID)))
+	for _, p := range found {
+		base := filepath.Base(p)
+		if base == keepName || m.isActive(base) {
+			continue
+		}
+		if err := os.Remove(p); err != nil {
+			m.log().Warn("could not evict stale remux", "name", base, "error", err)
+		} else {
+			m.forgetPrepare(base)
+		}
+	}
+}
+
+func (m *Manager) remuxLocked(ctx context.Context, episodeID int64, audioIndex *int64, sourcePath, ffmpeg, name, final string, onProgress func(float64)) (string, error) {
+	m.evictOtherEpisodeRemuxes(episodeID, name)
+	partial := final + ".partial"
+	// Free-space preflight (507): output is roughly the source size.
+	if info, err := os.Stat(sourcePath); err == nil {
+		if free, ferr := downloads.FreeBytesForPath(downloads.ExistingAncestorPath(m.CacheDir)); ferr == nil {
+			if free < info.Size()+256*1024*1024 {
+				return "", httpError(507, "Not enough free disk space to prepare this file for browser playback")
+			}
+		}
+	}
+	cmd := []string{ffmpeg, "-y", "-i", sourcePath, "-map", "0:v:0"}
+	if audioIndex != nil {
+		cmd = append(cmd, "-map", fmt.Sprintf("0:%d", *audioIndex), "-c:a", "aac", "-b:a", "160k")
+	} else {
+		cmd = append(cmd, "-an")
+	}
+	if onProgress != nil {
+		cmd = append(cmd, "-progress", "pipe:2")
+	}
+	cmd = append(cmd, "-c:v", "copy", "-movflags", "+faststart", "-f", "mp4", partial)
+	rc, err := m.execRemux(ctx, cmd, episodeID, name, onProgress)
+	if err != nil {
+		_ = os.Remove(partial)
+		return "", httpError(503, "Could not remux media file")
+	}
+	st, statErr := os.Stat(partial)
+	if rc != 0 || statErr != nil || st.Size() == 0 {
+		_ = os.Remove(partial)
+		return "", httpError(503, "Could not remux media file")
+	}
+	if err := os.Rename(partial, final); err != nil {
+		_ = os.Remove(partial)
+		return "", httpError(503, "Could not remux media file")
+	}
+	var watched []int64
+	if m.WatchedIDs != nil {
+		watched = m.WatchedIDs()
+	}
+	m.EnforceCap(name, watched)
+	return final, nil
+}
+
+// execRemux runs one ffmpeg command; registers the child for termination
+// on replace/shutdown and pumps -progress stderr when requested.
+func (m *Manager) execRemux(ctx context.Context, argv []string, episodeID int64, cacheName string, onProgress func(float64)) (int, error) {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		return -1, err
+	}
+	cmd.Stdout = nil
+	if err := cmd.Start(); err != nil {
+		return -1, err
+	}
+	proc := &execChild{cmd: cmd, done: make(chan struct{})}
+	token := "remux:" + cacheName
+	m.registerToken(token, proc)
+	defer m.retireToken(token, proc)
+
+	pumpDone := make(chan struct{})
+	go func() {
+		defer close(pumpDone)
+		if onProgress == nil {
+			_, _ = io.Copy(io.Discard, stderrPipe)
+			return
+		}
+		scanner := bufio.NewScanner(stderrPipe)
+		for scanner.Scan() {
+			if secs, ok := ProgressSecondsFromLine(scanner.Text()); ok {
+				onProgress(secs)
+			}
+		}
+	}()
+	waitErr := proc.Wait()
+	<-pumpDone
+	if waitErr != nil {
+		// exec.ExitError is a non-zero exit, not a spawn failure; the
+		// Python path surfaces it via returncode. Distinguish by type.
+		var exitErr *exec.ExitError
+		if errorsAsExit(waitErr, &exitErr) {
+			return exitErr.ExitCode(), nil
+		}
+		return -1, waitErr
+	}
+	return proc.cmd.ProcessState.ExitCode(), nil
+}
+
+func errorsAsExit(err error, target **exec.ExitError) bool {
+	for err != nil {
+		if v, ok := err.(*exec.ExitError); ok {
+			*target = v
+			return true
+		}
+		type unwrapper interface{ Unwrap() error }
+		u, ok := err.(unwrapper)
+		if !ok {
+			return false
+		}
+		err = u.Unwrap()
+	}
+	return false
+}
+
+// ProgressSecondsFromLine parses ffmpeg -progress out_time_ms (microseconds).
+func ProgressSecondsFromLine(line string) (float64, bool) {
+	if !strings.HasPrefix(line, "out_time_ms=") {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(strings.TrimSpace(line[len("out_time_ms="):]), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return float64(v) / 1_000_000, true
+}
+
+// ---- background prepare ------------------------------------------------------
+
+func (m *Manager) setState(name string, st *PrepareState) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state[name] = st
+}
+
+// StartPrepare starts (or reuses) a background remux and returns its name.
+func (m *Manager) StartPrepare(episodeID int64, audioIndex *int64, sourcePath, ffmpeg string, durationSeconds float64) (string, error) {
+	info, err := os.Stat(sourcePath)
+	if err != nil {
+		return "", httpError(404, "Downloaded file not found on disk")
+	}
+	name := CacheName(episodeID, audioIndex, info.ModTime().UnixNano(), info.Size())
+	final := filepath.Join(m.CacheDir, name)
+	m.mu.Lock()
+	m.byEpisode[episodeID] = name
+	m.mu.Unlock()
+	if st, err := os.Stat(final); err == nil && st.Size() > 0 {
+		TouchFile(final)
+		m.setState(name, &PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)})
+		return name, nil
+	}
+	m.mu.Lock()
+	existing := m.prepares[name]
+	m.mu.Unlock()
+	if existing != nil {
+		select {
+		case <-existing.done:
+			// Settled (possibly cancelled): fall through to restart.
+			m.mu.Lock()
+			delete(m.prepares, name)
+			m.mu.Unlock()
+		default:
+			return name, nil
+		}
+	}
+	m.setState(name, &PrepareState{State: "running"})
+	taskCtx, cancel := context.WithCancel(m.ctx)
+	task := &prepareTask{cancel: cancel, done: make(chan struct{})}
+	m.mu.Lock()
+	m.prepares[name] = task
+	m.mu.Unlock()
+	go m.runPrepare(taskCtx, task, name, episodeID, audioIndex, sourcePath, ffmpeg, durationSeconds)
+	return name, nil
+}
+
+func float64Ptr(f float64) *float64 { return &f }
+func int64Ptr(n int64) *int64       { return &n }
+
+func (m *Manager) runPrepare(ctx context.Context, task *prepareTask, name string, episodeID int64, audioIndex *int64, sourcePath, ffmpeg string, durationSeconds float64) {
+	defer func() {
+		m.mu.Lock()
+		if cur, ok := m.prepares[name]; ok && cur == task {
+			delete(m.prepares, name)
+		}
+		m.mu.Unlock()
+		close(task.done)
+	}()
+	var startedAt *time.Time
+	onProgress := func(processed float64) {
+		now := m.now()
+		if startedAt == nil {
+			t := now
+			startedAt = &t
+		}
+		if durationSeconds <= 0 || math.IsNaN(durationSeconds) || math.IsInf(durationSeconds, 0) ||
+			math.IsNaN(processed) || math.IsInf(processed, 0) {
+			m.setState(name, &PrepareState{State: "running"})
+			return
+		}
+		percent := processed / durationSeconds * 100
+		if percent > 100 {
+			percent = 100
+		}
+		if percent < 0 {
+			percent = 0
+		}
+		rounded := math.Round(percent*10) / 10
+		var eta *int64
+		if percent > 0 {
+			elapsed := now.Sub(*startedAt).Seconds()
+			if elapsed < 0.001 {
+				elapsed = 0.001
+			}
+			e := int64(elapsed * (100 - percent) / percent)
+			eta = &e
+		}
+		m.setState(name, &PrepareState{State: "running", Percent: &rounded, ETASeconds: eta})
+	}
+	_, err := m.EnsureRemux(ctx, episodeID, audioIndex, sourcePath, ffmpeg, onProgress)
+	if err != nil {
+		if ctx.Err() != nil {
+			m.setState(name, &PrepareState{State: "cancelled"})
+			return
+		}
+		var herr *Error
+		if errorsAsStreaming(err, &herr) {
+			m.setState(name, &PrepareState{State: "error", Error: &herr.Detail})
+			return
+		}
+		m.log().Warn("background prepare failed", "name", name, "error", err)
+		msg := "Could not prepare this file for browser playback"
+		m.setState(name, &PrepareState{State: "error", Error: &msg})
+		return
+	}
+	m.setState(name, &PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)})
+}
+
+func errorsAsStreaming(err error, target **Error) bool {
+	for err != nil {
+		if v, ok := err.(*Error); ok {
+			*target = v
+			return true
+		}
+		type unwrapper interface{ Unwrap() error }
+		u, ok := err.(unwrapper)
+		if !ok {
+			return false
+		}
+		err = u.Unwrap()
+	}
+	return false
+}
+
+// NoteNativeDone records a done state for browser-native files.
+func (m *Manager) NoteNativeDone(episodeID int64, name string) {
+	m.mu.Lock()
+	m.byEpisode[episodeID] = name
+	m.mu.Unlock()
+	m.setState(name, &PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)})
+}
+
+func idleState() *PrepareState { return &PrepareState{State: "idle"} }
+
+// StatusForName mirrors status_for_name.
+func (m *Manager) StatusForName(name string) PrepareState {
+	final := filepath.Join(m.CacheDir, name)
+	if st, err := os.Stat(final); err == nil && st.Size() > 0 {
+		return PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if st, ok := m.state[name]; ok && st != nil {
+		return *st
+	}
+	return *idleState()
+}
+
+// StatusForEpisode mirrors status_for_episode.
+func (m *Manager) StatusForEpisode(episodeID int64) PrepareState {
+	m.mu.Lock()
+	name, ok := m.byEpisode[episodeID]
+	m.mu.Unlock()
+	if !ok {
+		return *idleState()
+	}
+	return m.StatusForName(name)
+}
+
+// CancelPrepareName cancels and awaits settlement, returning post-cancel state.
+func (m *Manager) CancelPrepareName(ctx context.Context, name string) PrepareState {
+	m.mu.Lock()
+	task := m.prepares[name]
+	m.mu.Unlock()
+	if task != nil {
+		task.cancel()
+		select {
+		case <-task.done:
+		case <-ctx.Done():
+		}
+		m.mu.Lock()
+		if st, ok := m.state[name]; ok && st.State == "running" {
+			m.state[name] = &PrepareState{State: "cancelled"}
+		}
+		if cur, ok := m.prepares[name]; ok && cur == task {
+			delete(m.prepares, name)
+		}
+		m.mu.Unlock()
+	}
+	return m.StatusForName(name)
+}
+
+// CancelPrepare cancels without awaiting (legacy helper parity).
+func (m *Manager) CancelPrepare(episodeID int64) bool {
+	m.mu.Lock()
+	name, ok := m.byEpisode[episodeID]
+	task := m.prepares[name]
+	m.mu.Unlock()
+	if !ok || task == nil {
+		return false
+	}
+	select {
+	case <-task.done:
+		return false
+	default:
+		task.cancel()
+		return true
+	}
+}
+
+// ExtractSubtitles mirrors the subtitles endpoint extraction.
+func (m *Manager) ExtractSubtitles(ctx context.Context, ffmpeg, sourcePath string, trackIndex int64, episodeID int64) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, ffmpeg, "-v", "error", "-i", sourcePath,
+		"-map", fmt.Sprintf("0:%d", trackIndex), "-f", "webvtt", "pipe:1")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, httpError(503, "Could not extract subtitles")
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, httpError(503, "Could not extract subtitles")
+	}
+	proc := &execChild{cmd: cmd, done: make(chan struct{})}
+	m.mu.Lock()
+	m.subtitleSeq++
+	seq := m.subtitleSeq
+	m.mu.Unlock()
+	token := fmt.Sprintf("subs:%d:%d", episodeID, seq)
+	m.registerToken(token, proc)
+	defer m.retireToken(token, proc)
+
+	extractCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+	_ = extractCtx
+	body, err := io.ReadAll(io.LimitReader(stdout, SubtitleCapBytes+1))
+	waitErr := proc.Wait()
+	if err != nil || len(body) > SubtitleCapBytes {
+		return nil, httpError(422, "Could not convert subtitle track to WebVTT")
+	}
+	if waitErr != nil {
+		return nil, httpError(422, "Could not convert subtitle track to WebVTT")
+	}
+	trimmed := strings.TrimLeft(string(body), " \t\r\n")
+	if !strings.HasPrefix(trimmed, "WEBVTT") {
+		return nil, httpError(422, "Could not convert subtitle track to WebVTT")
+	}
+	return body, nil
+}

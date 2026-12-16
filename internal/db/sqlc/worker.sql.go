@@ -131,6 +131,37 @@ func (q *Queries) FailJobTerminal(ctx context.Context, arg FailJobTerminalParams
 	return err
 }
 
+const getLatestCompleteJobForEpisode = `-- name: GetLatestCompleteJobForEpisode :one
+SELECT id, episode_id, title_id, url, dest_path, aria2_gid, status, bytes_downloaded, total_bytes, download_speed_bps, error, priority, attempts, retry_at, created_at, updated_at FROM download_jobs
+WHERE episode_id = ? AND status = 'complete'
+ORDER BY id DESC
+LIMIT 1
+`
+
+func (q *Queries) GetLatestCompleteJobForEpisode(ctx context.Context, episodeID sql.NullInt64) (DownloadJob, error) {
+	row := q.db.QueryRowContext(ctx, getLatestCompleteJobForEpisode, episodeID)
+	var i DownloadJob
+	err := row.Scan(
+		&i.ID,
+		&i.EpisodeID,
+		&i.TitleID,
+		&i.Url,
+		&i.DestPath,
+		&i.Aria2Gid,
+		&i.Status,
+		&i.BytesDownloaded,
+		&i.TotalBytes,
+		&i.DownloadSpeedBps,
+		&i.Error,
+		&i.Priority,
+		&i.Attempts,
+		&i.RetryAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const listActiveJobs = `-- name: ListActiveJobs :many
 SELECT id, episode_id, title_id, url, dest_path, aria2_gid, status, bytes_downloaded, total_bytes, download_speed_bps, error, priority, attempts, retry_at, created_at, updated_at FROM download_jobs
 WHERE status = 'active'
@@ -427,6 +458,34 @@ func (q *Queries) ListQueuedRetryAts(ctx context.Context) ([]ListQueuedRetryAtsR
 	return items, nil
 }
 
+const listWatchedEpisodeIDs = `-- name: ListWatchedEpisodeIDs :many
+SELECT id FROM episodes
+WHERE watched_at IS NOT NULL
+`
+
+func (q *Queries) ListWatchedEpisodeIDs(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listWatchedEpisodeIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const resetJobForRetry = `-- name: ResetJobForRetry :exec
 UPDATE download_jobs
 SET status = 'queued', error = NULL, bytes_downloaded = 0,
@@ -436,6 +495,41 @@ WHERE id = ?
 
 func (q *Queries) ResetJobForRetry(ctx context.Context, id int64) error {
 	_, err := q.db.ExecContext(ctx, resetJobForRetry, id)
+	return err
+}
+
+const setAllEpisodesWatchedByTitle = `-- name: SetAllEpisodesWatchedByTitle :execrows
+UPDATE episodes
+SET watched_at = ?
+WHERE title_id = ?
+`
+
+type SetAllEpisodesWatchedByTitleParams struct {
+	WatchedAt sql.NullTime
+	TitleID   int64
+}
+
+func (q *Queries) SetAllEpisodesWatchedByTitle(ctx context.Context, arg SetAllEpisodesWatchedByTitleParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setAllEpisodesWatchedByTitle, arg.WatchedAt, arg.TitleID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setEpisodeRuntime = `-- name: SetEpisodeRuntime :exec
+UPDATE episodes
+SET runtime_seconds = ?
+WHERE id = ?
+`
+
+type SetEpisodeRuntimeParams struct {
+	RuntimeSeconds sql.NullInt64
+	ID             int64
+}
+
+func (q *Queries) SetEpisodeRuntime(ctx context.Context, arg SetEpisodeRuntimeParams) error {
+	_, err := q.db.ExecContext(ctx, setEpisodeRuntime, arg.RuntimeSeconds, arg.ID)
 	return err
 }
 
@@ -549,5 +643,59 @@ type SetJobTotalBytesParams struct {
 
 func (q *Queries) SetJobTotalBytes(ctx context.Context, arg SetJobTotalBytesParams) error {
 	_, err := q.db.ExecContext(ctx, setJobTotalBytes, arg.TotalBytes, arg.ID)
+	return err
+}
+
+const setSeasonEpisodesWatched = `-- name: SetSeasonEpisodesWatched :execrows
+UPDATE episodes
+SET watched_at = ?
+WHERE title_id = ? AND COALESCE(season_number, 1) = ?
+`
+
+type SetSeasonEpisodesWatchedParams struct {
+	WatchedAt    sql.NullTime
+	TitleID      int64
+	SeasonNumber sql.NullInt64
+}
+
+func (q *Queries) SetSeasonEpisodesWatched(ctx context.Context, arg SetSeasonEpisodesWatchedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSeasonEpisodesWatched, arg.WatchedAt, arg.TitleID, arg.SeasonNumber)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setTitleAutoDownloadNext = `-- name: SetTitleAutoDownloadNext :exec
+UPDATE titles
+SET auto_download_next = ?
+WHERE id = ?
+`
+
+type SetTitleAutoDownloadNextParams struct {
+	AutoDownloadNext bool
+	ID               int64
+}
+
+func (q *Queries) SetTitleAutoDownloadNext(ctx context.Context, arg SetTitleAutoDownloadNextParams) error {
+	_, err := q.db.ExecContext(ctx, setTitleAutoDownloadNext, arg.AutoDownloadNext, arg.ID)
+	return err
+}
+
+const updateEpisodeProgressAndRuntime = `-- name: UpdateEpisodeProgressAndRuntime :exec
+UPDATE episodes
+SET progress_seconds = COALESCE(?, progress_seconds),
+    runtime_seconds = COALESCE(?, runtime_seconds)
+WHERE id = ?
+`
+
+type UpdateEpisodeProgressAndRuntimeParams struct {
+	ProgressSeconds int64
+	RuntimeSeconds  sql.NullInt64
+	ID              int64
+}
+
+func (q *Queries) UpdateEpisodeProgressAndRuntime(ctx context.Context, arg UpdateEpisodeProgressAndRuntimeParams) error {
+	_, err := q.db.ExecContext(ctx, updateEpisodeProgressAndRuntime, arg.ProgressSeconds, arg.RuntimeSeconds, arg.ID)
 	return err
 }

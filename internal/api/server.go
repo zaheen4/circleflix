@@ -2,13 +2,14 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"os/exec"
 	"path"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	"github.com/zaheen4/circleflix/internal/metadata"
 	"github.com/zaheen4/circleflix/internal/playback"
 	"github.com/zaheen4/circleflix/internal/scraper"
+	"github.com/zaheen4/circleflix/internal/streaming"
 )
 
 // Deps carries the server's dependencies. Tests inject fakes through
@@ -43,6 +45,16 @@ type Deps struct {
 	DetectPlayer func(mode, playerPath string) playback.Detected
 	// Worker is the downloads worker; nil disables download writes/SSE.
 	Worker *downloads.Worker
+	// Playback is the host-playback service; constructed from
+	// Config/Queries/Worker when nil and Config is present.
+	Playback *playback.Service
+	// StreamCache is the built-in player remux cache manager.
+	StreamCache *streaming.Manager
+	// DB enables transactional writes in playback finalization.
+	DB *sql.DB
+	// OpenFile launches the OS default handler (episode /open);
+	// nil uses the playback package fallback launcher.
+	OpenFile func(path string) error
 }
 
 // Server is the HTTP API surface. JSON CRUD operations are Huma
@@ -79,12 +91,30 @@ func NewServer(deps Deps) *Server {
 	if s.deps.Scraper == nil {
 		s.deps.Scraper = scraper.NewClient()
 	}
+	if s.deps.Playback == nil && deps.Config != nil && deps.Queries != nil {
+		var hook func(int64)
+		if deps.Worker != nil && deps.Queries != nil {
+			hook = func(episodeID int64) {
+				if ep, err := deps.Queries.GetEpisode(context.Background(), episodeID); err == nil {
+					deps.Worker.NotifyWatched(context.Background(), ep.TitleID)
+				}
+			}
+		}
+		s.deps.Playback = playback.NewService(deps.Config, deps.Queries, playback.Options{
+			DB:               deps.DB,
+			OnEpisodeWatched: hook,
+			Logger:           s.deps.Logger,
+		})
+	}
+	if s.deps.StreamCache == nil && deps.Config != nil {
+		s.deps.StreamCache = streaming.NewManager(streamingOptions(deps))
+	}
 	if s.deps.QueuePaused == nil && deps.Worker != nil {
 		s.deps.QueuePaused = deps.Worker.QueuePaused
 	}
 	if s.deps.DetectPlayer == nil {
 		s.deps.DetectPlayer = func(mode, playerPath string) playback.Detected {
-			return playback.DetectPlayer(mode, playerPath, exec.LookPath)
+			return playback.DetectDetailed(mode, playerPath, playback.Probes{})
 		}
 	}
 	return s
@@ -131,6 +161,13 @@ func (s *Server) Handler(webFS fs.FS) http.Handler {
 	if s.deps.Worker != nil {
 		registerDownloadsWrite(humaAPI, s)
 		mux.HandleFunc("/api/downloads/stream", s.downloadsStreamHandler)
+	}
+	if s.deps.Playback != nil {
+		registerPlayback(humaAPI, s)
+	}
+	if s.deps.StreamCache != nil {
+		registerStreamingTracks(humaAPI, s)
+		registerStreamingRoutes(mux, s)
 	}
 	registerSources(humaAPI, s)
 
@@ -210,4 +247,34 @@ func registerHealth(api huma.API, s *Server) {
 	}, func(ctx context.Context, _ *healthInput) (*healthOutput, error) {
 		return &healthOutput{Body: HealthResponse{Status: "ok", Port: s.deps.Port}}, nil
 	})
+}
+
+func streamingOptions(deps Deps) streaming.Options {
+	cfg := deps.Config
+	opts := streaming.Options{
+		CacheDir:      filepath.Join(cfg.StateDir, "stream-cache"),
+		MaxBytes:      cfg.StreamCacheMaxBytes,
+		MaxAgeSeconds: cfg.StreamCacheMaxAgeSeconds,
+		Logger:        deps.Logger,
+	}
+	if deps.Queries != nil {
+		opts.WatchedIDs = func() []int64 {
+			ids, err := deps.Queries.ListWatchedEpisodeIDs(context.Background())
+			if err != nil {
+				return nil
+			}
+			return ids
+		}
+	}
+	return opts
+}
+
+// Close stops playback + streaming children (process shutdown seam).
+func (s *Server) Close(ctx context.Context) {
+	if s.deps.StreamCache != nil {
+		s.deps.StreamCache.Shutdown(ctx)
+	}
+	if s.deps.Playback != nil {
+		_ = s.deps.Playback.Shutdown(ctx)
+	}
 }

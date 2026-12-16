@@ -1,0 +1,313 @@
+package streaming
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func requireFFmpeg(t *testing.T) (ffmpeg, ffprobe string) {
+	t.Helper()
+	ffmpegPath, err1 := exec.LookPath("ffmpeg")
+	ffprobePath, err2 := exec.LookPath("ffprobe")
+	if err1 != nil || err2 != nil {
+		t.Skip("ffmpeg/ffprobe not available")
+	}
+	return ffmpegPath, ffprobePath
+}
+
+func runCmd(t *testing.T, name string, args ...string) {
+	t.Helper()
+	cmd := exec.Command(name, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+	}
+}
+
+// makeMKV creates an h264+aac+subrip clip via lavfi.
+func makeMKV(t *testing.T, dir string) string {
+	t.Helper()
+	ffmpeg, _ := requireFFmpeg(t)
+	srtPath := filepath.Join(dir, "subs.srt")
+	if err := os.WriteFile(srtPath, []byte("1\n00:00:00,100 --> 00:00:00,900\nHello forced sub\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "clip.mkv")
+	runCmd(t, ffmpeg, "-y",
+		"-f", "lavfi", "-i", "testsrc=duration=1:size=128x96:rate=5",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+		"-f", "srt", "-i", srtPath,
+		"-map", "0:v", "-map", "1:a", "-map", "2:s",
+		"-c:v", "libx264", "-c:a", "aac", "-c:s", "srt",
+		"-metadata:s:s:0", "language=eng",
+		"-metadata:s:s:0", "title=English forced test",
+		out)
+	return out
+}
+
+func makeNativeMP4(t *testing.T, dir string) string {
+	t.Helper()
+	ffmpeg, _ := requireFFmpeg(t)
+	out := filepath.Join(dir, "clip.mp4")
+	runCmd(t, ffmpeg, "-y",
+		"-f", "lavfi", "-i", "testsrc=duration=1:size=128x96:rate=5",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+		"-map", "0:v", "-map", "1:a",
+		"-c:v", "libx264", "-c:a", "aac", out)
+	return out
+}
+
+func TestProbeTracksAndNative(t *testing.T) {
+	t.Parallel()
+	ffmpeg, ffprobe := requireFFmpeg(t)
+	_ = ffmpeg
+	dir := t.TempDir()
+	mkv := makeMKV(t, dir)
+	probe, err := ProbeDefault(context.Background(), &ffprobe, mkv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracks := probe.Tracks()
+	if len(tracks.Audio) != 1 || tracks.Audio[0].Codec != "aac" {
+		t.Errorf("audio = %+v, want one aac", tracks.Audio)
+	}
+	if len(tracks.Subtitles) != 1 {
+		t.Fatalf("subtitles = %+v, want 1", tracks.Subtitles)
+	}
+	sub := tracks.Subtitles[0]
+	if sub.Language == nil || *sub.Language != "eng" {
+		t.Errorf("sub language = %v, want eng", sub.Language)
+	}
+	if sub.Title == nil || *sub.Title != "English forced test" {
+		t.Errorf("sub title = %v", sub.Title)
+	}
+	if sub.Convertible == nil || !*sub.Convertible {
+		t.Errorf("sub convertible = %v, want true for srt", sub.Convertible)
+	}
+	if tracks.VideoCodec == nil || *tracks.VideoCodec != "h264" {
+		t.Errorf("video codec = %v", tracks.VideoCodec)
+	}
+	if tracks.Container == nil || *tracks.Container != "mkv" {
+		t.Errorf("container = %v, want mkv", tracks.Container)
+	}
+	if probe.IsBrowserNative() {
+		t.Error("mkv reported browser-native")
+	}
+	native := makeNativeMP4(t, dir)
+	probe2, err := ProbeDefault(context.Background(), &ffprobe, native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !probe2.IsBrowserNative() {
+		t.Error("h264+aac mp4 not reported browser-native")
+	}
+	if probe2.Container() == nil || *probe2.Container() != "mp4" {
+		t.Errorf("container = %v, want mp4", probe2.Container())
+	}
+}
+
+func TestEnsureRemuxProducesPlayableMP4(t *testing.T) {
+	t.Parallel()
+	ffmpeg, ffprobe := requireFFmpeg(t)
+	dir := t.TempDir()
+	src := makeMKV(t, dir)
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 100 * 1024 * 1024})
+	probe, err := ProbeDefault(context.Background(), &ffprobe, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audio, err := probe.PickAudio(nil)
+	if err != nil || audio == nil {
+		t.Fatalf("pick audio = %v, %v", audio, err)
+	}
+	final, err := mgr.EnsureRemux(context.Background(), 7, &audio.Index, src, ffmpeg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(final); err != nil {
+		t.Fatalf("remux output missing: %v", err)
+	}
+	remuxed, err := ProbeDefault(context.Background(), &ffprobe, final)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remuxed.Container() == nil || *remuxed.Container() != "mp4" {
+		t.Errorf("remuxed container = %v, want mp4", remuxed.Container())
+	}
+	if vc := remuxed.VideoCodec(); vc == nil || *vc != "h264" {
+		t.Errorf("remuxed video codec = %v, want h264 (stream copy)", vc)
+	}
+	audios := remuxed.Tracks().Audio
+	if len(audios) != 1 || audios[0].Codec != "aac" {
+		t.Errorf("remuxed audio = %+v, want one aac", audios)
+	}
+	// Cache hit: second ensure returns same path without error.
+	again, err := mgr.EnsureRemux(context.Background(), 7, &audio.Index, src, ffmpeg, nil)
+	if err != nil || again != final {
+		t.Errorf("cache hit = %q, %v; want %q", again, err, final)
+	}
+	// Invalid audio index -> 422.
+	if _, err := probe.PickAudio(int64Ptr(9999)); err == nil {
+		t.Error("pick missing audio: want error")
+	} else if herr, ok := err.(*Error); !ok || herr.Status != 422 {
+		t.Errorf("pick missing audio err = %v, want 422", err)
+	}
+}
+
+func TestManagerCapEvictionWatchedFirst(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cacheDir := filepath.Join(dir, "cache")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSized := func(name string, size int, age time.Duration) {
+		p := filepath.Join(cacheDir, name)
+		if err := os.WriteFile(p, make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mtime := time.Now().Add(-age)
+		_ = os.Chtimes(p, mtime, mtime)
+	}
+	writeSized("ep1-a1-111-60.mp4", 60, time.Hour)
+	writeSized("ep2-a1-111-60.mp4", 60, 2*time.Hour)
+	writeSized("ep3-a1-111-60.mp4", 60, time.Minute)
+	mgr := NewManager(Options{CacheDir: cacheDir, MaxBytes: 100, MaxAgeSeconds: 365 * 24 * 3600})
+	// Total 180 > cap 100: watched ep1 evicted first, then LRU ep2.
+	mgr.EnforceCap("ep3-a1-111-60.mp4", []int64{1})
+	if _, err := os.Stat(filepath.Join(cacheDir, "ep1-a1-111-60.mp4")); !os.IsNotExist(err) {
+		t.Error("watched ep1 cache should be evicted first")
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, "ep2-a1-111-60.mp4")); !os.IsNotExist(err) {
+		t.Error("LRU ep2 cache should be evicted second")
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, "ep3-a1-111-60.mp4")); err != nil {
+		t.Error("keep file must survive cap enforcement")
+	}
+}
+
+func TestManagerSweepExpiredAndPartials(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cacheDir := filepath.Join(dir, "cache")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(cacheDir, "ep9-a1-1-10.mp4")
+	if err := os.WriteFile(old, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-2 * time.Hour)
+	_ = os.Chtimes(old, oldTime, oldTime)
+	partial := filepath.Join(cacheDir, "ep9-a1-1-10.mp4.partial")
+	if err := os.WriteFile(partial, []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(Options{CacheDir: cacheDir, MaxBytes: 1 << 30, MaxAgeSeconds: 3600})
+	if _, err := os.Stat(partial); !os.IsNotExist(err) {
+		t.Error("startup sweep must remove .partial files")
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Error("expired cache file must be swept at startup")
+	}
+	_ = mgr
+}
+
+func TestPrepareFlowAndCancel(t *testing.T) {
+	t.Parallel()
+	ffmpeg, _ := requireFFmpeg(t)
+	dir := t.TempDir()
+	src := makeMKV(t, dir)
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 100 * 1024 * 1024})
+	defer mgr.Shutdown(context.Background())
+	name, err := mgr.StartPrepare(5, int64Ptr(1), src, ffmpeg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		st := mgr.StatusForName(name)
+		if st.State == "done" {
+			break
+		}
+		if st.State == "error" {
+			t.Fatalf("prepare error state: %+v", st)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	st := mgr.StatusForName(name)
+	if st.State != "done" || st.Percent == nil || *st.Percent != 100 {
+		t.Errorf("final prepare status = %+v, want done/100", st)
+	}
+	// Cancel a freshly started prepare for a different key.
+	name2, err := mgr.StartPrepare(6, int64Ptr(1), src, ffmpeg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled := mgr.CancelPrepareName(context.Background(), name2)
+	if cancelled.State != "done" && cancelled.State != "cancelled" {
+		t.Errorf("cancelled prepare state = %+v, want settled cancelled/done", cancelled)
+	}
+	partials, _ := filepath.Glob(filepath.Join(mgr.CacheDir, "*.partial"))
+	if len(partials) != 0 {
+		t.Errorf("partial files remain after prepare/cancel: %v", partials)
+	}
+}
+
+func TestSubtitleExtraction(t *testing.T) {
+	t.Parallel()
+	ffmpeg, ffprobe := requireFFmpeg(t)
+	dir := t.TempDir()
+	src := makeMKV(t, dir)
+	probe, err := ProbeDefault(context.Background(), &ffprobe, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subIndex int64 = -1
+	for _, st := range probe.Streams {
+		if st.CodecType == "subtitle" {
+			subIndex = st.Index
+		}
+	}
+	if subIndex < 0 {
+		t.Fatal("no subtitle stream in fixture")
+	}
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache")})
+	body, err := mgr.ExtractSubtitles(context.Background(), ffmpeg, src, subIndex, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(strings.TrimLeft(string(body), " \t\r\n"), "WEBVTT") {
+		t.Errorf("vtt body = %q, want WEBVTT header", body[:min(40, len(body))])
+	}
+	if !strings.Contains(string(body), "Hello forced sub") {
+		t.Errorf("vtt body missing cue text: %q", body)
+	}
+	// Audio index extraction must fail as 422 (not WEBVTT).
+	if _, err := mgr.ExtractSubtitles(context.Background(), ffmpeg, src, 1, 3); err == nil {
+		t.Error("extract audio as subtitles: want error")
+	}
+}
+
+func TestMachineDefaultCapBounds(t *testing.T) {
+	t.Parallel()
+	cap := MachineDefaultCap(t.TempDir())
+	if cap < 0 || cap > DefaultCapCeiling {
+		t.Errorf("machine cap = %d outside [0,%d]", cap, DefaultCapCeiling)
+	}
+	if cap == 0 {
+		t.Error("machine cap must be positive on a real filesystem")
+	}
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

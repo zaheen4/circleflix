@@ -1,0 +1,486 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/zaheen4/circleflix/internal/db/sqlc"
+	"github.com/zaheen4/circleflix/internal/streaming"
+)
+
+// TracksOut mirrors the tracks endpoint payload.
+type TracksOut = streaming.TracksResult
+
+type tracksOutput struct {
+	Body TracksOut
+}
+
+func streamingErr(s *Server, err error, what string) error {
+	var herr *streaming.Error
+	if errors.As(err, &herr) {
+		return httpErr(herr.Status, herr.Detail)
+	}
+	return internalErr(s, what, err)
+}
+
+func (s *Server) probeForEpisode(ctx context.Context, ep sqlc.Episode) (*streaming.ProbeData, string, error) {
+	path, err := s.resolveEpisodeFile(ctx, ep)
+	if err != nil {
+		return nil, "", err
+	}
+	probe, err := streaming.ProbeDefault(ctx, s.deps.StreamCache.FFprobe(), path)
+	if err != nil {
+		return nil, "", streamingErr(s, err, "probe media")
+	}
+	return probe, path, nil
+}
+
+func registerStreamingTracks(api huma.API, s *Server) {
+	huma.Register(api, huma.Operation{
+		OperationID: "get_episode_tracks_api_playback__episode_id__tracks_get",
+		Method:      http.MethodGet,
+		Path:        "/api/playback/{episode_id}/tracks",
+		Summary:     "Get Episode Tracks",
+		Tags:        []string{"playback-streaming"},
+		Middlewares: huma.Middlewares{remoteAddrMiddleware},
+	}, func(ctx context.Context, in *episodeIDInput) (*tracksOutput, error) {
+		if err := s.openGuards(remoteAddrFromCtx(ctx)); err != nil {
+			return nil, err
+		}
+		ep, err := s.getEpisodeOr404(ctx, in.EpisodeID)
+		if err != nil {
+			return nil, err
+		}
+		probe, _, err := s.probeForEpisode(ctx, ep)
+		if err != nil {
+			return nil, err
+		}
+		if !probe.IsBrowserNative() && s.deps.StreamCache.FFmpeg() == nil {
+			return nil, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host")
+		}
+		return &tracksOutput{Body: probe.Tracks()}, nil
+	})
+}
+
+// registerStreamingRoutes registers tracks (Huma) plus the hand-rolled
+// streaming routes (binary/range/prepare lifecycle) on the stdlib mux.
+func registerStreamingRoutes(mux *http.ServeMux, s *Server) {
+	mux.HandleFunc("/api/playback/{episode_id}/stream.mp4", s.streamFileHandler)
+	mux.HandleFunc("/api/playback/{episode_id}/prepare", s.prepareHandler)
+	mux.HandleFunc("/api/playback/{episode_id}/prepare-status", s.prepareStatusHandler)
+	mux.HandleFunc("/api/playback/{episode_id}/subtitles/{track_index}", s.subtitleHandler)
+}
+
+func (s *Server) writeStreamingError(w http.ResponseWriter, err error) {
+	var herr *streaming.Error
+	if errors.As(err, &herr) {
+		writeJSON(w, herr.Status, notFoundBody{Detail: herr.Detail})
+		return
+	}
+	var derr *detailError
+	if errors.As(err, &derr) {
+		writeJSON(w, derr.status, notFoundBody{Detail: derr.Detail})
+		return
+	}
+	writeJSON(w, http.StatusInternalServerError, notFoundBody{Detail: "Internal Server Error"})
+}
+
+// parseAudioQuery extracts the optional ?audio= stream index.
+func parseAudioQuery(r *http.Request) (*int64, error) {
+	raw := r.URL.Query().Get("audio")
+	if raw == "" {
+		if _, present := r.URL.Query()["audio"]; !present {
+			return nil, nil
+		}
+		return nil, httpErr(http.StatusUnprocessableEntity, "Invalid audio track index")
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return nil, httpErr(http.StatusUnprocessableEntity, "Invalid audio track index")
+	}
+	return &n, nil
+}
+
+func (s *Server) streamFileHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		notFoundStdlib(w, r)
+		return
+	}
+	if err := s.openGuards(r.RemoteAddr); err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	epID, err := strconv.ParseInt(r.PathValue("episode_id"), 10, 64)
+	if err != nil {
+		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
+		return
+	}
+	ep, err := s.getEpisodeOr404(r.Context(), epID)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	audioQuery, err := parseAudioQuery(r)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	path, err := s.resolveEpisodeFile(r.Context(), ep)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	probe, err := streaming.ProbeDefault(r.Context(), s.deps.StreamCache.FFprobe(), path)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	audioStream, err := probe.PickAudio(audioQuery)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	var audioIndex *int64
+	if audioStream != nil {
+		audioIndex = &audioStream.Index
+	}
+	defaultStream, _ := probe.PickAudio(nil)
+	var defaultIndex *int64
+	if defaultStream != nil {
+		defaultIndex = &defaultStream.Index
+	}
+	isDefaultSelection := audioQuery == nil || (audioIndex != nil && defaultIndex != nil && *audioIndex == *defaultIndex) ||
+		(audioIndex == nil && defaultIndex == nil)
+	if probe.IsBrowserNative() && isDefaultSelection {
+		serveFileRange(w, r, path, "video/mp4")
+		return
+	}
+	ffmpeg := s.deps.StreamCache.FFmpeg()
+	if ffmpeg == nil {
+		s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
+		return
+	}
+	final, err := s.deps.StreamCache.EnsureRemux(r.Context(), ep.ID, audioIndex, path, *ffmpeg, nil)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	// Hold the serve reference until the send completes (finally-equivalent).
+	s.deps.StreamCache.MarkActive(baseName(final))
+	defer s.deps.StreamCache.UnmarkActive(baseName(final))
+	serveFileRange(w, r, final, "video/mp4")
+}
+
+func baseName(p string) string {
+	if idx := strings.LastIndex(p, "/"); idx >= 0 {
+		return p[idx+1:]
+	}
+	return p
+}
+
+// serveFileRange serves a file with Range support (206) via ServeContent.
+func serveFileRange(w http.ResponseWriter, r *http.Request, path, contentType string) {
+	f, err := os.Open(path)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "Downloaded file not found on disk"})
+		return
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, notFoundBody{Detail: "Internal Server Error"})
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	http.ServeContent(w, r, filepathBase(path), info.ModTime(), f)
+}
+
+func filepathBase(p string) string {
+	if idx := strings.LastIndex(p, "/"); idx >= 0 {
+		return p[idx+1:]
+	}
+	return p
+}
+
+func (s *Server) prepareHandler(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodPost:
+		s.preparePostHandler(w, r)
+	case http.MethodDelete:
+		s.prepareDeleteHandler(w, r)
+	default:
+		notFoundStdlib(w, r)
+	}
+}
+
+func (s *Server) preparePostHandler(w http.ResponseWriter, r *http.Request) {
+	if err := s.openGuards(r.RemoteAddr); err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	epID, err := strconv.ParseInt(r.PathValue("episode_id"), 10, 64)
+	if err != nil {
+		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
+		return
+	}
+	ep, err := s.getEpisodeOr404(r.Context(), epID)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	audioQuery, err := parseAudioQuery(r)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	path, err := s.resolveEpisodeFile(r.Context(), ep)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	probe, err := streaming.ProbeDefault(r.Context(), s.deps.StreamCache.FFprobe(), path)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	audioStream, err := probe.PickAudio(audioQuery)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	var audioIndex *int64
+	if audioStream != nil {
+		audioIndex = &audioStream.Index
+	}
+	defaultStream, _ := probe.PickAudio(nil)
+	var defaultIndex *int64
+	if defaultStream != nil {
+		defaultIndex = &defaultStream.Index
+	}
+	isDefaultSelection := audioQuery == nil || (audioIndex != nil && defaultIndex != nil && *audioIndex == *defaultIndex) ||
+		(audioIndex == nil && defaultIndex == nil)
+	if probe.IsBrowserNative() && isDefaultSelection {
+		info, err := os.Stat(path)
+		if err != nil {
+			s.writeStreamingError(w, httpErr(http.StatusNotFound, "Downloaded file not found on disk"))
+			return
+		}
+		name := streaming.CacheName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size())
+		s.deps.StreamCache.NoteNativeDone(ep.ID, name)
+		native := true
+		writeJSON(w, http.StatusOK, map[string]any{
+			"state": "done", "percent": 100.0, "eta_seconds": 0, "error": nil, "native": native,
+		})
+		return
+	}
+	ffmpeg := s.deps.StreamCache.FFmpeg()
+	if ffmpeg == nil {
+		s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
+		return
+	}
+	name, err := s.deps.StreamCache.StartPrepare(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds())
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	st := s.deps.StreamCache.StatusForName(name)
+	writeJSON(w, http.StatusOK, prepareStatusJSON(st, false))
+}
+
+func prepareStatusJSON(st streaming.PrepareState, native bool) map[string]any {
+	out := map[string]any{
+		"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error,
+		"native": native,
+	}
+	return out
+}
+
+func (s *Server) prepareStatusHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		notFoundStdlib(w, r)
+		return
+	}
+	if err := s.openGuards(r.RemoteAddr); err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	epID, err := strconv.ParseInt(r.PathValue("episode_id"), 10, 64)
+	if err != nil {
+		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
+		return
+	}
+	ep, err := s.getEpisodeOr404(r.Context(), epID)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	audioQuery, err := parseAudioQuery(r)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	path, err := s.resolveEpisodeFile(r.Context(), ep)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	probe, err := streaming.ProbeDefault(r.Context(), s.deps.StreamCache.FFprobe(), path)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	audioStream, err := probe.PickAudio(audioQuery)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	var audioIndex *int64
+	if audioStream != nil {
+		audioIndex = &audioStream.Index
+	}
+	defaultStream, _ := probe.PickAudio(nil)
+	var defaultIndex *int64
+	if defaultStream != nil {
+		defaultIndex = &defaultStream.Index
+	}
+	isDefaultSelection := audioQuery == nil || (audioIndex != nil && defaultIndex != nil && *audioIndex == *defaultIndex) ||
+		(audioIndex == nil && defaultIndex == nil)
+	info, err := os.Stat(path)
+	if err != nil {
+		s.writeStreamingError(w, httpErr(http.StatusNotFound, "Downloaded file not found on disk"))
+		return
+	}
+	name := streaming.CacheName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size())
+	st := s.deps.StreamCache.StatusForName(name)
+	if st.State == "idle" && probe.IsBrowserNative() && isDefaultSelection {
+		s.deps.StreamCache.NoteNativeDone(ep.ID, name)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"state": "done", "percent": 100.0, "eta_seconds": 0, "error": nil,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error,
+	})
+}
+
+func (s *Server) prepareDeleteHandler(w http.ResponseWriter, r *http.Request) {
+	if err := s.openGuards(r.RemoteAddr); err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	epID, err := strconv.ParseInt(r.PathValue("episode_id"), 10, 64)
+	if err != nil {
+		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
+		return
+	}
+	ep, err := s.getEpisodeOr404(r.Context(), epID)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	audioQuery, err := parseAudioQuery(r)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	path, err := s.resolveEpisodeFile(r.Context(), ep)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	probe, err := streaming.ProbeDefault(r.Context(), s.deps.StreamCache.FFprobe(), path)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	audioStream, err := probe.PickAudio(audioQuery)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	var audioIndex *int64
+	if audioStream != nil {
+		audioIndex = &audioStream.Index
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		s.writeStreamingError(w, httpErr(http.StatusNotFound, "Downloaded file not found on disk"))
+		return
+	}
+	name := streaming.CacheName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size())
+	st := s.deps.StreamCache.CancelPrepareName(r.Context(), name)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error,
+	})
+}
+
+func (s *Server) subtitleHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		notFoundStdlib(w, r)
+		return
+	}
+	if err := s.openGuards(r.RemoteAddr); err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	epID, err := strconv.ParseInt(r.PathValue("episode_id"), 10, 64)
+	if err != nil {
+		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
+		return
+	}
+	if !strings.HasSuffix(r.PathValue("track_index"), ".vtt") {
+		notFoundStdlib(w, r)
+		return
+	}
+	rawTrack := strings.TrimSuffix(r.PathValue("track_index"), ".vtt")
+	trackIndex, err := strconv.ParseInt(rawTrack, 10, 64)
+	if err != nil {
+		s.writeStreamingError(w, errUnprocessable("Invalid subtitle track index"))
+		return
+	}
+	ep, err := s.getEpisodeOr404(r.Context(), epID)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	path, err := s.resolveEpisodeFile(r.Context(), ep)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	probe, err := streaming.ProbeDefault(r.Context(), s.deps.StreamCache.FFprobe(), path)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	found := false
+	for _, st := range probe.Streams {
+		if st.CodecType == "subtitle" && st.Index == trackIndex {
+			found = true
+		}
+	}
+	if !found {
+		s.writeStreamingError(w, errUnprocessable("Subtitle track not found"))
+		return
+	}
+	ffmpeg := s.deps.StreamCache.FFmpeg()
+	if ffmpeg == nil {
+		s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
+		return
+	}
+	body, err := s.deps.StreamCache.ExtractSubtitles(r.Context(), *ffmpeg, path, trackIndex, ep.ID)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/vtt")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}

@@ -315,6 +315,12 @@ func (s *Server) libraryStats(ctx context.Context) (*libraryStatsOutput, error) 
 		return nil, internalErr(s, "unwatched downloaded totals", err)
 	}
 	cacheBytes := streamCacheBytes(filepath.Join(cfg.StateDir, "stream-cache"))
+	cacheMax := cfg.StreamCacheMaxBytes
+	if s.deps.StreamCache != nil {
+		// Opportunistic expiry sweep on this read (no background loop).
+		s.deps.StreamCache.SweepExpired("")
+		cacheBytes, cacheMax = s.deps.StreamCache.Usage()
+	}
 	return &libraryStatsOutput{Body: LibraryStatsOut{
 		LibraryBytes:             libraryBytes,
 		FreeBytes:                freeBytes,
@@ -327,7 +333,7 @@ func (s *Server) libraryStats(ctx context.Context) (*libraryStatsOutput, error) 
 		UnwatchedDownloadedBytes: unwatchedBytes,
 		UnwatchedDownloadedCount: unwatchedCount,
 		StreamCacheBytes:         cacheBytes,
-		StreamCacheMaxBytes:      cfg.StreamCacheMaxBytes,
+		StreamCacheMaxBytes:      cacheMax,
 	}}, nil
 }
 
