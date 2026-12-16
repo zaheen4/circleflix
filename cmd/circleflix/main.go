@@ -12,6 +12,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"flag"
 	"fmt"
 	"io"
@@ -112,6 +113,13 @@ func runConfigure(args []string, loadOpts config.Options, stdout, stderr io.Writ
 	return 0
 }
 
+// runCleanups runs cleanup hooks in reverse order.
+func runCleanups(cleanups []func(context.Context), ctx context.Context) {
+	for i := len(cleanups) - 1; i >= 0; i-- {
+		cleanups[i](ctx)
+	}
+}
+
 // resolvePort applies, lowest precedence first: default, CIRCLEFLIX_PORT,
 // the -port flag when explicitly set. Port 0 is allowed and means the
 // OS picks an ephemeral port (reported by /api/health).
@@ -173,37 +181,47 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if bindPort < 0 || bindPort > 65535 {
 		return fmt.Errorf("port %d out of range 0-65535", bindPort)
 	}
-	if cfg.DBPath != ":memory:" {
-		if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o755); err != nil {
-			return fmt.Errorf("create db dir: %w", err)
-		}
-	}
-
-	// State-dir log file, always (parity with circleflix_app.setup_logging);
-	// stdout joins it in console mode only.
+	// Resources created by the startup hook run only after the
+	// single-instance classification: a duplicate launch creates nothing.
 	logPath := shell.LogFilePath(cfg.StateDir)
-	if logWriter, err := shell.NewRotatingWriter(logPath, shell.DefaultLogMaxBytes, shell.DefaultLogBackups); err != nil {
-		logger.Warn("cannot open log file", "error", err)
-	} else {
-		defer func() { _ = logWriter.Close() }()
-		var out io.Writer = logWriter
-		if mode == shell.ModeConsole {
-			out = shell.Tee(os.Stdout, logWriter)
+	serverLogger := logger
+	var (
+		sqldb  *sql.DB
+		worker *downloads.Worker
+	)
+	startup := func() (func(context.Context), error) {
+		var cleanups []func(context.Context)
+		if cfg.DBPath != ":memory:" {
+			if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o755); err != nil {
+				return nil, fmt.Errorf("create db dir: %w", err)
+			}
 		}
-		logger = slog.New(slog.NewTextHandler(out, nil))
+		if logWriter, err := shell.NewRotatingWriter(logPath, shell.DefaultLogMaxBytes, shell.DefaultLogBackups); err != nil {
+			logger.Warn("cannot open log file", "error", err)
+		} else {
+			var out io.Writer = logWriter
+			if mode == shell.ModeConsole {
+				out = shell.Tee(os.Stdout, logWriter)
+			}
+			serverLogger = slog.New(slog.NewTextHandler(out, nil))
+			cleanups = append(cleanups, func(context.Context) { _ = logWriter.Close() })
+		}
+		openedDB, err := db.Open(ctx, cfg.DBPath)
+		if err != nil {
+			runCleanups(cleanups, ctx)
+			return nil, fmt.Errorf("open database: %w", err)
+		}
+		sqldb = openedDB
+		cleanups = append(cleanups, func(context.Context) { _ = sqldb.Close() })
+		startedWorker := downloads.NewWorker(cfg, sqlc.New(sqldb), downloads.NewClient(cfg.Aria2cPath), downloads.Options{Logger: serverLogger, DB: sqldb, Notify: downloads.NewCompletionNotifier(cfg)})
+		if err := startedWorker.Start(ctx); err != nil {
+			runCleanups(cleanups, ctx)
+			return nil, fmt.Errorf("start download worker: %w", err)
+		}
+		worker = startedWorker
+		cleanups = append(cleanups, func(c context.Context) { _ = worker.Stop(c) })
+		return func(c context.Context) { runCleanups(cleanups, c) }, nil
 	}
-
-	sqldb, err := db.Open(ctx, cfg.DBPath)
-	if err != nil {
-		return fmt.Errorf("open database: %w", err)
-	}
-	defer func() { _ = sqldb.Close() }()
-
-	worker := downloads.NewWorker(cfg, sqlc.New(sqldb), downloads.NewClient(cfg.Aria2cPath), downloads.Options{Logger: logger, DB: sqldb})
-	if err := worker.Start(ctx); err != nil {
-		return fmt.Errorf("start download worker: %w", err)
-	}
-	defer func() { _ = worker.Stop(context.Background()) }()
 
 	app := shell.New(shell.Options{
 		Mode:        mode,
@@ -214,13 +232,14 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		LibraryPath: cfg.LibraryPath,
 		Logger:      logger,
 		Restart:     shell.DefaultRestart(os.Args[1:]),
+		Startup:     startup,
 	})
 	return app.Run(ctx, func(port int) (http.Handler, func(context.Context)) {
 		server := api.NewServer(api.Deps{
 			Port:    port,
 			Config:  cfg,
 			Queries: sqlc.New(sqldb),
-			Logger:  logger,
+			Logger:  serverLogger,
 			Worker:  worker,
 			DB:      sqldb,
 		})

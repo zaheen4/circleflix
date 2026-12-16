@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -48,12 +49,17 @@ type Options struct {
 	Logger      *slog.Logger
 
 	// Injectable seams (tests); nil means the production implementation.
-	Probe           ProbeFunc
-	Guard           InstanceGuard
-	Tray            Tray
-	OpenURL         func(string) bool
-	OpenPath        func(string) bool
-	Restart         func() error
+	Probe    ProbeFunc
+	Guard    InstanceGuard
+	Tray     Tray
+	OpenURL  func(string) bool
+	OpenPath func(string) bool
+	Restart  func() error
+	// Startup runs after the single-instance classification and before the
+	// listener (DB open, worker start, log file). A duplicate instance never
+	// reaches it, so a second launch has no state-dir side effects. The
+	// returned cleanup runs on every later exit path.
+	Startup         func() (func(context.Context), error)
 	ReadyTimeout    time.Duration
 	ReadyPoll       time.Duration
 	ShutdownTimeout time.Duration
@@ -140,6 +146,20 @@ func (a *App) Run(ctx context.Context, build Handler) error {
 		logger.Warn(LANWarning)
 	}
 
+	// Probe before taking the guard (Python circleflix_app.main probes
+	// before creating the app): a duplicate launch must not create the
+	// state dir, lock file, database, or log.
+	switch opts.Probe(ctx, opts.Port) {
+	case ProbeCircleFlix:
+		logger.Info("CircleFlix is already running", "port", opts.Port)
+		if opts.Mode.OpensBrowser() {
+			opts.OpenURL(URL(opts.Port))
+		}
+		return nil
+	case ProbeBusy:
+		return PortInUseError(opts.Port, opts.LogPath)
+	}
+
 	acquired, err := opts.Guard.Acquire(0)
 	if err != nil {
 		return err
@@ -179,6 +199,16 @@ func (a *App) Run(ctx context.Context, build Handler) error {
 		return nil
 	case ProbeBusy:
 		return PortInUseError(opts.Port, opts.LogPath)
+	}
+
+	if opts.Startup != nil {
+		cleanup, err := opts.Startup()
+		if err != nil {
+			return err
+		}
+		if cleanup != nil {
+			defer cleanup(context.Background())
+		}
 	}
 
 	ln, err := Listen(opts.Host, opts.Port)
@@ -226,8 +256,12 @@ func (a *App) Run(ctx context.Context, build Handler) error {
 	requestQuit := func() {
 		quitOnce.Do(func() { close(quit) })
 	}
+	var restarting atomic.Bool
+	restartDone := make(chan struct{})
 
-	// Signals and a dying server both end the lifecycle.
+	// Signals and a dying server both end the lifecycle. A restart in
+	// progress owns the exit: the serve goroutine must not race ahead of
+	// the relaunch (the replacement process waits on the guard handoff).
 	go func() {
 		<-ctx.Done()
 		requestQuit()
@@ -236,7 +270,9 @@ func (a *App) Run(ctx context.Context, build Handler) error {
 		if err := <-serveErr; err != nil {
 			logger.Error("http server stopped", "error", err)
 		}
-		requestQuit()
+		if !restarting.Load() {
+			requestQuit()
+		}
 	}()
 
 	shutdown := func() {
@@ -253,12 +289,14 @@ func (a *App) Run(ctx context.Context, build Handler) error {
 	// exactly what the Python shell does. The server is stopped first so
 	// the replacement's probe sees a free port.
 	restart := func() {
+		restarting.Store(true)
 		shutdown()
 		if opts.Restart != nil {
 			if err := opts.Restart(); err != nil {
 				logger.Warn("tray restart relaunch failed", "error", err)
 			}
 		}
+		close(restartDone)
 		requestQuit()
 	}
 	quitAction := func() {
@@ -289,6 +327,16 @@ func (a *App) Run(ctx context.Context, build Handler) error {
 	}
 
 	<-quit
+	if restarting.Load() {
+		// Run must not return before the replacement has been launched:
+		// main() exits on return, and an exiting process would cancel the
+		// pending relaunch. Bounded so a wedged Restart cannot hang exit.
+		select {
+		case <-restartDone:
+		case <-time.After(RestartHandoffWait):
+			logger.Warn("tray restart did not complete in time", "wait", RestartHandoffWait)
+		}
+	}
 	if trayActive {
 		opts.Tray.Stop()
 	}

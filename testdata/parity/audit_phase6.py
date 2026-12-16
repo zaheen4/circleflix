@@ -544,23 +544,42 @@ SKIPPED_LIVE = [
 ]
 
 
-def stage_live() -> dict:
+def stage_live(only=None) -> dict:
+    """Live diff. ``only`` (set of case ids) re-verifies just those cases:
+    groups run when any member matches, and results are merged into the
+    existing report so unrelated cases keep their prior entries."""
+    only = set(only or ())
+    report_path = HERE / "phase6-diff-report.json"
     servers = BothServers()
     results = []
     try:
         servers.reset()
         servers.start()
         for case in READ_CASES:
+            if only and case["id"] not in only:
+                continue
             run_case(servers, case, results)
         for group, cases in MUTATION_GROUPS:
+            selected = [c for c in cases if not only or c["id"] in only]
+            if not selected:
+                continue
             servers.reset()
             servers.start()
-            for case in cases:
+            for case in selected:
                 run_case(servers, case, results)
     finally:
         servers.stop_all()
-    for case in SKIPPED_LIVE:
-        results.append({"id": case["id"], "verdict": "skipped", "reason": case["skip"]})
+    if only:
+        previous = json.loads(report_path.read_text())["cases"]
+        merged = [next((r for r in results if r["id"] == p["id"]), p) for p in previous]
+        seen = {p["id"] for p in previous}
+        merged.extend(r for r in results if r["id"] not in seen)
+        results = merged
+    else:
+        for case in SKIPPED_LIVE:
+            results.append(
+                {"id": case["id"], "verdict": "skipped", "reason": case["skip"]}
+            )
     counts = {}
     for r in results:
         counts[r["verdict"]] = counts.get(r["verdict"], 0) + 1
@@ -587,7 +606,16 @@ def stage_live() -> dict:
         "counts": counts,
         "cases": results,
     }
-    (HERE / "phase6-diff-report.json").write_text(json.dumps(report, indent=2) + "\n")
+    if only:
+        report["reverification"] = {
+            "note": (
+                "Cases re-run after HEAD ea24061 (import/scan panic fix + "
+                "stats derived-dest fallback) with the same harness; only "
+                "the listed case entries were replaced in this report."
+            ),
+            "rerun_cases": sorted(only),
+        }
+    report_path.write_text(json.dumps(report, indent=2) + "\n")
     print("counts:", counts)
     return report
 
@@ -825,8 +853,9 @@ def stage_idle() -> dict:
 
 def main():
     stage = sys.argv[1] if len(sys.argv) > 1 else "all"
+    only = sys.argv[2:]
     if stage in ("live", "all"):
-        stage_live()
+        stage_live(only or None)
     if stage in ("migration", "all"):
         stage_migration()
     if stage in ("idle", "all"):

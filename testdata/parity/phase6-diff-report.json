@@ -19,8 +19,8 @@
     }
   ],
   "counts": {
-    "match": 40,
-    "diff": 4,
+    "match": 42,
+    "diff": 2,
     "skipped": 5
   },
   "cases": [
@@ -227,39 +227,9 @@
       "id": "library_stats",
       "status_py": 200,
       "status_go": 200,
-      "diff_paths": [
-        "unwatched_downloaded_bytes"
-      ],
-      "verdict": "diff",
-      "classification": "known intentional deviation (stats derived-dest fallback missing in Go) if ep3 differs",
-      "body_py": {
-        "library_bytes": 193072,
-        "free_bytes": 90209484800,
-        "total_bytes": 509944528896,
-        "title_count": 4,
-        "downloaded_episodes": 3,
-        "watched_episodes": 1,
-        "watched_downloaded_bytes": 94036,
-        "watched_downloaded_count": 1,
-        "unwatched_downloaded_bytes": 99036,
-        "unwatched_downloaded_count": 2,
-        "stream_cache_bytes": 0,
-        "stream_cache_max_bytes": 3221225472
-      },
-      "body_go": {
-        "library_bytes": 193072,
-        "free_bytes": 90209484800,
-        "total_bytes": 509944528896,
-        "title_count": 4,
-        "downloaded_episodes": 3,
-        "watched_episodes": 1,
-        "watched_downloaded_bytes": 94036,
-        "watched_downloaded_count": 1,
-        "unwatched_downloaded_bytes": 94036,
-        "unwatched_downloaded_count": 2,
-        "stream_cache_bytes": 0,
-        "stream_cache_max_bytes": 3221225472
-      }
+      "diff_paths": [],
+      "verdict": "match",
+      "classification": "known intentional deviation (stats derived-dest fallback missing in Go) if ep3 differs"
     },
     {
       "id": "settings_get",
@@ -433,68 +403,9 @@
     {
       "id": "import_scan",
       "status_py": 200,
-      "status_go": 0,
-      "diff_paths": [
-        "<status>",
-        "_transport_error",
-        "items",
-        "path"
-      ],
-      "verdict": "diff",
-      "body_py": {
-        "path": "<ROOT>/home/scan-src",
-        "items": [
-          {
-            "path": "<ROOT>/home/scan-src/Audit.Show.S01E02.1080p.mkv",
-            "size_bytes": 94036,
-            "parsed_episode": {
-              "season": 1,
-              "episode": 2
-            },
-            "parent_name": "scan-src",
-            "suggestions": [
-              {
-                "episode_id": 2,
-                "title_id": 1,
-                "title_name": "Audit Show",
-                "season_number": 1,
-                "number": 2,
-                "file_url_filename": "audit.s01e02.mkv",
-                "score": 2
-              },
-              {
-                "episode_id": 7,
-                "title_id": 4,
-                "title_name": "Enrich Show",
-                "season_number": 1,
-                "number": 2,
-                "file_url_filename": "enrich.s01e02.mkv",
-                "score": 1
-              }
-            ]
-          },
-          {
-            "path": "<ROOT>/home/scan-src/Random.Movie.2025.mkv",
-            "size_bytes": 1234,
-            "parsed_episode": null,
-            "parent_name": "scan-src",
-            "suggestions": [
-              {
-                "episode_id": 4,
-                "title_id": 2,
-                "title_name": "Audit Movie",
-                "season_number": null,
-                "number": null,
-                "file_url_filename": "Audit.Movie.2025.1080p.mkv",
-                "score": 60
-              }
-            ]
-          }
-        ]
-      },
-      "body_go": {
-        "_transport_error": "RemoteDisconnected: Remote end closed connection without response"
-      }
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
     },
     {
       "id": "import_commit_ep2",
@@ -570,5 +481,12 @@
       "verdict": "skipped",
       "reason": "would call real GitHub API from both binaries non-deterministically; Python golden captured via app.state fetcher seam"
     }
-  ]
+  ],
+  "reverification": {
+    "note": "Cases re-run after HEAD ea24061 (import/scan panic fix + stats derived-dest fallback) with the same harness; only the listed case entries were replaced in this report.",
+    "rerun_cases": [
+      "import_scan",
+      "library_stats"
+    ]
+  }
 }
