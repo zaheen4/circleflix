@@ -3,9 +3,15 @@
 # Rendered by packaging/linux/install.sh into
 # ~/.config/systemd/user/circleflix.service with these placeholders
 # replaced by absolute paths (no repo path is assumed):
-#   __EXEC_START__    installed `circleflix` console entry point (uv tool bin)
-#   __ENV_FILE__      config .env (EnvironmentFile; leading '-' = optional)
+#   __EXEC_START__    installed `circleflix` binary
 #   __WORKING_DIR__   the installing user's home directory
+#   __PORT_ENV__      optional Environment=CIRCLEFLIX_PORT=<n> line
+#                     (empty when the default port is used, so an
+#                     in-app port change is not overridden)
+#
+# --console runs the server foreground with no tray and no browser:
+# exactly what a service needs. Config lives in config.json under
+# $XDG_CONFIG_HOME/circleflix (see the Go config package).
 [Unit]
 Description=CircleFlix media library
 After=network-online.target
@@ -15,8 +21,8 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-EnvironmentFile=-__ENV_FILE__
-ExecStart=__EXEC_START__
+__PORT_ENV__
+ExecStart=__EXEC_START__ --console
 WorkingDirectory=__WORKING_DIR__
 Restart=on-failure
 RestartSec=5

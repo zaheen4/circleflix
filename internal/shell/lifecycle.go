@@ -1,0 +1,366 @@
+package shell
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const (
+	// ReadyTimeout bounds how long the server may take to answer health.
+	ReadyTimeout = 10 * time.Second
+	// ReadyPollInterval mirrors HEALTH_POLL_INTERVAL_SECONDS.
+	ReadyPollInterval = 100 * time.Millisecond
+	// RestartHandoffWait bounds waiting for a restarting instance to
+	// release the single-instance guard.
+	RestartHandoffWait = 10 * time.Second
+	// ShutdownTimeout bounds graceful HTTP shutdown.
+	ShutdownTimeout = 5 * time.Second
+
+	// LANWarning mirrors app.main.LAN_WARNING.
+	LANWarning = "WARNING: CircleFlix LAN mode enabled: binding 0.0.0.0 - anyone on your network can use this app (no auth in v1)."
+
+	releasesURL = "https://github.com/zaheen4/circleflix/releases"
+)
+
+// Handler builds the HTTP handler for the bound port and returns an
+// optional cleanup for server-owned resources (nil when none).
+type Handler func(port int) (http.Handler, func(context.Context))
+
+// Options configures an App. Zero values get production defaults.
+type Options struct {
+	Mode        Mode
+	Host        string
+	Port        int
+	StateDir    string
+	LogPath     string
+	LibraryPath string
+	Logger      *slog.Logger
+
+	// Injectable seams (tests); nil means the production implementation.
+	Probe           ProbeFunc
+	Guard           InstanceGuard
+	Tray            Tray
+	OpenURL         func(string) bool
+	OpenPath        func(string) bool
+	Restart         func() error
+	ReadyTimeout    time.Duration
+	ReadyPoll       time.Duration
+	ShutdownTimeout time.Duration
+}
+
+// App is the process lifecycle around one HTTP server.
+type App struct {
+	opts Options
+}
+
+// New fills defaults and returns the lifecycle.
+func New(opts Options) *App {
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	if opts.Probe == nil {
+		opts.Probe = DefaultProbe
+	}
+	if opts.Guard == nil {
+		opts.Guard = NewInstanceGuard(opts.StateDir)
+	}
+	if opts.Tray == nil {
+		opts.Tray = NewTray()
+	}
+	if opts.OpenURL == nil {
+		opts.OpenURL = OpenURL
+	}
+	if opts.OpenPath == nil {
+		opts.OpenPath = OpenPath
+	}
+	if opts.ReadyTimeout <= 0 {
+		opts.ReadyTimeout = ReadyTimeout
+	}
+	if opts.ReadyPoll <= 0 {
+		opts.ReadyPoll = ReadyPollInterval
+	}
+	if opts.ShutdownTimeout <= 0 {
+		opts.ShutdownTimeout = ShutdownTimeout
+	}
+	return &App{opts: opts}
+}
+
+// URL is the loopback UI URL for port.
+func URL(port int) string {
+	return fmt.Sprintf("http://127.0.0.1:%d/", port)
+}
+
+// DuplicateAction is what a second instance does when the guard is held.
+type DuplicateAction int
+
+const (
+	// DuplicateOpenBrowser: a healthy CircleFlix answers; open the UI
+	// (unless the mode suppresses it) and exit 0.
+	DuplicateOpenBrowser DuplicateAction = iota
+	// DuplicateFailFast: a foreign application owns the port.
+	DuplicateFailFast
+	// DuplicateStart: nothing answers; the guard holder is starting or
+	// stopping, so wait briefly for the handoff.
+	DuplicateStart
+)
+
+// ClassifyDuplicate maps a health probe to the second-instance action,
+// mirroring circleflix_app.main: CircleFlix answer -> open browser and
+// exit 0; anything else answering -> fail fast; free -> (retry).
+func ClassifyDuplicate(status ProbeStatus) DuplicateAction {
+	switch status {
+	case ProbeCircleFlix:
+		return DuplicateOpenBrowser
+	case ProbeBusy:
+		return DuplicateFailFast
+	default:
+		return DuplicateStart
+	}
+}
+
+// Run owns the lifecycle: single-instance gate, health classification,
+// bind, serve, browser open, tray, shutdown. It returns nil for the
+// "already running" and normal-signal paths, and an error otherwise.
+func (a *App) Run(ctx context.Context, build Handler) error {
+	opts := a.opts
+	logger := opts.Logger
+
+	if opts.Host == "0.0.0.0" {
+		logger.Warn(LANWarning)
+	}
+
+	acquired, err := opts.Guard.Acquire(0)
+	if err != nil {
+		return err
+	}
+	if !acquired {
+		switch ClassifyDuplicate(opts.Probe(ctx, opts.Port)) {
+		case DuplicateOpenBrowser:
+			logger.Info("CircleFlix is already running", "port", opts.Port)
+			if opts.Mode.OpensBrowser() {
+				opts.OpenURL(URL(opts.Port))
+			}
+			return nil
+		case DuplicateFailFast:
+			return PortInUseError(opts.Port, opts.LogPath)
+		default:
+			// Guard held but nothing answers: a restarting instance is
+			// between stopping its server and exiting.
+			acquired, err = opts.Guard.Acquire(RestartHandoffWait)
+			if err != nil {
+				return err
+			}
+			if !acquired {
+				return fmt.Errorf("another CircleFlix instance is still starting or stopping; try again in a moment (details: %s)", opts.LogPath)
+			}
+		}
+	}
+	defer opts.Guard.Release()
+
+	// A different CircleFlix build (for example the Python app) may hold
+	// the port even though our guard was free.
+	switch opts.Probe(ctx, opts.Port) {
+	case ProbeCircleFlix:
+		logger.Info("CircleFlix is already running", "port", opts.Port)
+		if opts.Mode.OpensBrowser() {
+			opts.OpenURL(URL(opts.Port))
+		}
+		return nil
+	case ProbeBusy:
+		return PortInUseError(opts.Port, opts.LogPath)
+	}
+
+	ln, err := Listen(opts.Host, opts.Port)
+	if err != nil {
+		// TOCTOU: something claimed the port between probe and bind.
+		logger.Error("bind failed after a free probe", "error", err)
+		return PortInUseError(opts.Port, opts.LogPath)
+	}
+	port := opts.Port
+	if addr, ok := ln.Addr().(*net.TCPAddr); ok {
+		port = addr.Port
+	}
+	url := URL(port)
+
+	handler, cleanup := build(port)
+	if cleanup != nil {
+		defer cleanup(context.Background())
+	}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	serveErr := make(chan error, 1)
+	go func() {
+		err := srv.Serve(ln)
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
+		serveErr <- err
+	}()
+
+	ctx, stopSignals := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
+	if !WaitUntilReady(ctx, port, opts.Probe, opts.ReadyTimeout, opts.ReadyPoll) {
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), opts.ShutdownTimeout)
+		_ = srv.Shutdown(shutdownCtx)
+		cancel()
+		return fmt.Errorf("server did not become healthy within %s (details: %s)", opts.ReadyTimeout, opts.LogPath)
+	}
+	logger.Info("CircleFlix listening", "url", url, "port", port)
+	if opts.Mode.OpensBrowser() {
+		opts.OpenURL(url)
+	}
+
+	quit := make(chan struct{})
+	var quitOnce sync.Once
+	requestQuit := func() {
+		quitOnce.Do(func() { close(quit) })
+	}
+
+	// Signals and a dying server both end the lifecycle.
+	go func() {
+		<-ctx.Done()
+		requestQuit()
+	}()
+	go func() {
+		if err := <-serveErr; err != nil {
+			logger.Error("http server stopped", "error", err)
+		}
+		requestQuit()
+	}()
+
+	shutdown := func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), opts.ShutdownTimeout)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			logger.Warn("http shutdown", "error", err)
+		}
+	}
+
+	// Restart replaces the process instead of rebuilding the server in
+	// place: the tray's event loop cannot be torn down and re-run in the
+	// same process (systray.Quit is once-only), and a fresh process is
+	// exactly what the Python shell does. The server is stopped first so
+	// the replacement's probe sees a free port.
+	restart := func() {
+		shutdown()
+		if opts.Restart != nil {
+			if err := opts.Restart(); err != nil {
+				logger.Warn("tray restart relaunch failed", "error", err)
+			}
+		}
+		requestQuit()
+	}
+	quitAction := func() {
+		requestQuit()
+	}
+
+	trayActive := false
+	if opts.Mode.RunsTray() {
+		actions := TrayActions{
+			OpenApp:      func() { opts.OpenURL(url) },
+			OpenLibrary:  func() { opts.OpenPath(opts.LibraryPath) },
+			ViewLog:      func() { opts.OpenPath(opts.LogPath) },
+			CheckUpdates: func() { a.checkUpdates(ctx, port) },
+			Restart:      restart,
+			Quit:         quitAction,
+		}
+		trayErr := make(chan error, 1)
+		go func() { trayErr <- opts.Tray.Run(actions, TrayOptions{URL: url, Tooltip: "CircleFlix"}) }()
+		trayActive = true
+		go func() {
+			err := <-trayErr
+			if errors.Is(err, ErrTrayUnavailable) {
+				logger.Debug("tray unavailable; running in the background")
+			} else if err != nil {
+				logger.Warn("tray stopped; running in the background", "error", err)
+			}
+		}()
+	}
+
+	<-quit
+	if trayActive {
+		opts.Tray.Stop()
+	}
+	shutdown()
+	logger.Info("CircleFlix stopped")
+	return nil
+}
+
+// checkUpdates asks the local API for a manual update check when the
+// backend exposes it, falling back to opening the releases page. The Go
+// API currently has no manual-check endpoint, so the fallback is the
+// normal path until it lands.
+func (a *App) checkUpdates(ctx context.Context, port int) {
+	logger := a.opts.Logger
+	client := &http.Client{
+		Transport: &http.Transport{Proxy: nil},
+		Timeout:   5 * time.Second,
+	}
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/api/settings/update-check/now", port)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	if err != nil {
+		logger.Warn("update check request", "error", err)
+		a.opts.OpenURL(releasesURL)
+		return
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		logger.Warn("update check failed", "error", err)
+		a.opts.OpenURL(releasesURL)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		logger.Info("update check endpoint not available; opening releases page")
+		a.opts.OpenURL(releasesURL)
+		return
+	}
+	var payload struct {
+		LatestVersion   *string `json:"latest_version"`
+		UpdateAvailable bool    `json:"update_available"`
+		ReleaseURL      *string `json:"release_url"`
+		Error           *string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		logger.Warn("update check response", "error", err)
+		a.opts.OpenURL(releasesURL)
+		return
+	}
+	switch {
+	case payload.Error != nil:
+		logger.Info("update check failed", "error", *payload.Error)
+	case payload.UpdateAvailable && payload.ReleaseURL != nil:
+		logger.Info("update available", "latest", *payload.LatestVersion)
+		a.opts.OpenURL(*payload.ReleaseURL)
+	default:
+		logger.Info("CircleFlix is up to date")
+	}
+}
+
+// DefaultRestart returns a Restart that relaunches this executable in the
+// background with the same user arguments. The caller must have stopped
+// the server first.
+func DefaultRestart(args []string) func() error {
+	return func() error {
+		exe, err := os.Executable()
+		if err != nil {
+			return fmt.Errorf("locate executable: %w", err)
+		}
+		cmd := exec.Command(exe, RelaunchArgs(args)...)
+		if err := cmd.Start(); err != nil {
+			return fmt.Errorf("relaunch %s: %w", exe, err)
+		}
+		return nil
+	}
+}

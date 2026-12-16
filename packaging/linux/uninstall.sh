@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Remove the CircleFlix Linux install (service, uv tool, desktop entry).
+# Remove the CircleFlix Linux install (service, binary, desktop entry).
 #
 # Default: preserves the config directory, state directory, and media
 # library. --purge additionally deletes the config and state directories
@@ -40,7 +40,8 @@ CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 STATE_DIR="${CIRCLEFLIX_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/circleflix}"
 CONFIG_DIR="${CIRCLEFLIX_CONFIG_DIR:-$CONFIG_HOME/circleflix}"
-ENV_FILE="$CONFIG_DIR/.env"
+ENV_FILE="$CONFIG_DIR/.env" # legacy installs only; read as a fallback
+ENTRY_POINT="${CIRCLEFLIX_BIN_DIR:-$HOME/.local/bin}/circleflix"
 UNIT_PATH="$CONFIG_HOME/systemd/user/circleflix.service"
 DESKTOP_PATH="$DATA_HOME/applications/circleflix.desktop"
 ICON_PATH="$DATA_HOME/icons/hicolor/256x256/apps/circleflix.png"
@@ -59,9 +60,19 @@ run_tolerant() {
   fi
 }
 
-library_from_env() {
+library_from_config() {
+  # The binary's own CLI is the source of truth (same config layer as
+  # the server). Fall back to the legacy .env for pre-Go installs, then
+  # to the app default.
+  local value
+  if [ -x "$ENTRY_POINT" ]; then
+    value="$("$ENTRY_POINT" configure --print-library 2>/dev/null | head -n 1 || true)"
+    if [ -n "$value" ]; then
+      printf '%s\n' "$value"
+      return
+    fi
+  fi
   if [ -f "$ENV_FILE" ]; then
-    local value
     value="$(sed -n 's/^CIRCLEFLIX_LIBRARY=//p' "$ENV_FILE" | head -n 1)"
     if [ -n "$value" ]; then
       case "$value" in
@@ -130,7 +141,7 @@ assert_purge_safe() {
   return 0
 }
 
-LIBRARY_DIR="$(library_from_env)"
+LIBRARY_DIR="$(library_from_config)"
 
 # Service first so nothing writes state while directories are removed.
 run_tolerant systemctl --user disable --now circleflix.service
@@ -142,11 +153,7 @@ for backup in "$UNIT_PATH".bak.*; do
 done
 run_tolerant systemctl --user daemon-reload
 
-if command -v uv >/dev/null 2>&1; then
-  run_tolerant uv tool uninstall circleflix
-else
-  echo "note: uv not found on PATH; skipping tool uninstall (entry point may remain)"
-fi
+run rm -f "$ENTRY_POINT"
 
 run rm -f "$DESKTOP_PATH" "$ICON_PATH"
 if command -v update-desktop-database >/dev/null 2>&1; then
@@ -154,7 +161,7 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 
 cat <<EOF
-CircleFlix service, tool entry, and desktop entry removed.
+CircleFlix service, binary, and desktop entry removed.
   Preserved config:  $CONFIG_DIR
   Preserved state:   $STATE_DIR
   Preserved library: $LIBRARY_DIR

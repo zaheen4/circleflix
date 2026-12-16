@@ -1,21 +1,26 @@
 // Command circleflix is the CircleFlix backend binary. It binds per
-// Settings: 127.0.0.1 by default, 0.0.0.0 only in LAN mode.
+// Settings: 127.0.0.1 by default, 0.0.0.0 only in LAN mode. The shell
+// package owns the process lifecycle (modes, single instance, tray,
+// logs); this command parses flags, loads config, and wires the server.
+//
+// The "configure" subcommand persists or prints the library path for
+// packaging scripts (installer/uninstaller):
+//
+//	circleflix configure --library <path>
+//	circleflix configure --print-library
 package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strconv"
-	"syscall"
-	"time"
+	"strings"
 
 	"github.com/zaheen4/circleflix/frontend/embed"
 	"github.com/zaheen4/circleflix/internal/api"
@@ -23,20 +28,88 @@ import (
 	"github.com/zaheen4/circleflix/internal/db"
 	"github.com/zaheen4/circleflix/internal/db/sqlc"
 	"github.com/zaheen4/circleflix/internal/downloads"
+	"github.com/zaheen4/circleflix/internal/shell"
 )
 
 // defaultPort matches the Python backend's Settings default.
 const defaultPort = 18765
 
-// shutdownTimeout bounds graceful HTTP shutdown after SIGINT/SIGTERM.
-const shutdownTimeout = 5 * time.Second
-
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "configure" {
+		os.Exit(runConfigure(os.Args[2:], config.Options{}, os.Stdout, os.Stderr))
+	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if err := run(context.Background(), logger); err != nil {
 		logger.Error("circleflix exited with error", "error", err)
 		os.Exit(1)
 	}
+}
+
+const configureUsage = `usage: circleflix configure [--library <path> | --print-library]
+
+  --library <path>  persist the library path to config.json
+  --print-library   print the effective library path
+`
+
+// runConfigure implements the configure subcommand. It returns the
+// process exit code: 0 on success, 1 on load/save errors, 2 on usage
+// errors. Loading uses config.Load, so directory resolution (env
+// overrides, portable marker), legacy conversion, and env precedence
+// match server startup.
+// printTo writes formatted output, ignoring write errors (closed pipes
+// from the calling installer are not actionable here).
+func printTo(w io.Writer, format string, args ...any) {
+	_, _ = fmt.Fprintf(w, format, args...)
+}
+
+func runConfigure(args []string, loadOpts config.Options, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("configure", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { printTo(stderr, "%s", configureUsage) }
+	library := fs.String("library", "", "library path to persist")
+	printLibrary := fs.Bool("print-library", false, "print the effective library path")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		printTo(stderr, "configure: unexpected argument %q\n", fs.Arg(0))
+		fs.Usage()
+		return 2
+	}
+	librarySet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "library" {
+			librarySet = true
+		}
+	})
+	switch {
+	case librarySet && *printLibrary:
+		printTo(stderr, "configure: --library and --print-library are mutually exclusive\n")
+		return 2
+	case !librarySet && !*printLibrary:
+		fs.Usage()
+		return 2
+	case librarySet && strings.TrimSpace(*library) == "":
+		printTo(stderr, "configure: --library requires a non-empty path\n")
+		return 2
+	}
+
+	cfg, _, err := config.Load(loadOpts)
+	if err != nil {
+		printTo(stderr, "configure: load config: %v\n", err)
+		return 1
+	}
+	if *printLibrary {
+		printTo(stdout, "%s\n", cfg.LibraryPath)
+		return 0
+	}
+	cfg.LibraryPath = loadOpts.ExpandUserPath(*library)
+	if err := cfg.Save(); err != nil {
+		printTo(stderr, "configure: save config: %v\n", err)
+		return 1
+	}
+	printTo(stdout, "library_path=%s\n", cfg.LibraryPath)
+	return 0
 }
 
 // resolvePort applies, lowest precedence first: default, CIRCLEFLIX_PORT,
@@ -61,11 +134,22 @@ func resolvePort(flagPort int, flagSet bool) (int, error) {
 }
 
 func run(ctx context.Context, logger *slog.Logger) error {
+	mode := shell.ParseMode(os.Args[1:])
+
 	fs := flag.NewFlagSet("circleflix", flag.ContinueOnError)
 	flagPort := fs.Int("port", defaultPort, "port to listen on (0 selects an ephemeral port)")
+	flagLAN := fs.Bool("lan", false, "bind on all interfaces (LAN mode)")
 	fs.SetOutput(os.Stderr)
-	if err := fs.Parse(os.Args[1:]); err != nil {
+	// Mode flags (--background/--console) are parsed above, not here.
+	if err := fs.Parse(shell.StripModeArgs(os.Args[1:])); err != nil {
 		return fmt.Errorf("parse flags: %w", err)
+	}
+	if *flagLAN {
+		// Same ordering as the Python shell/serve(): the env var must be
+		// set before Settings construction so bind resolution sees it.
+		if err := os.Setenv("CIRCLEFLIX_LAN", "1"); err != nil {
+			return fmt.Errorf("enable LAN mode: %w", err)
+		}
 	}
 	flagSet := false
 	fs.Visit(func(f *flag.Flag) {
@@ -94,6 +178,21 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			return fmt.Errorf("create db dir: %w", err)
 		}
 	}
+
+	// State-dir log file, always (parity with circleflix_app.setup_logging);
+	// stdout joins it in console mode only.
+	logPath := shell.LogFilePath(cfg.StateDir)
+	if logWriter, err := shell.NewRotatingWriter(logPath, shell.DefaultLogMaxBytes, shell.DefaultLogBackups); err != nil {
+		logger.Warn("cannot open log file", "error", err)
+	} else {
+		defer func() { _ = logWriter.Close() }()
+		var out io.Writer = logWriter
+		if mode == shell.ModeConsole {
+			out = shell.Tee(os.Stdout, logWriter)
+		}
+		logger = slog.New(slog.NewTextHandler(out, nil))
+	}
+
 	sqldb, err := db.Open(ctx, cfg.DBPath)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
@@ -106,65 +205,25 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	defer func() { _ = worker.Stop(context.Background()) }()
 
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "tcp", net.JoinHostPort(cfg.Host(), strconv.Itoa(bindPort)))
-	if err != nil {
-		return fmt.Errorf("listen on %s:%d: %w", cfg.Host(), bindPort, err)
-	}
-	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
-	if !ok {
-		_ = ln.Close()
-		return fmt.Errorf("listen address %q is not a TCP address", ln.Addr().String())
-	}
-	actualPort := tcpAddr.Port
-
-	server := api.NewServer(api.Deps{
-		Port:    actualPort,
-		Config:  cfg,
-		Queries: sqlc.New(sqldb),
-		Logger:  logger,
-		Worker:  worker,
-		DB:      sqldb,
+	app := shell.New(shell.Options{
+		Mode:        mode,
+		Host:        cfg.Host(),
+		Port:        bindPort,
+		StateDir:    cfg.StateDir,
+		LogPath:     logPath,
+		LibraryPath: cfg.LibraryPath,
+		Logger:      logger,
+		Restart:     shell.DefaultRestart(os.Args[1:]),
 	})
-	defer func() { server.Close(context.Background()) }()
-	srv := &http.Server{
-		Addr:              ln.Addr().String(),
-		Handler:           server.Handler(webui.FS),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-
-	errCh := make(chan error, 1)
-	go func() {
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-			return
-		}
-		errCh <- nil
-	}()
-
-	logger.Info("circleflix listening", "addr", ln.Addr().String(), "port", actualPort)
-
-	select {
-	case err := <-errCh:
-		if err != nil {
-			return fmt.Errorf("serve http: %w", err)
-		}
-		return nil
-	case <-ctx.Done():
-		logger.Info("shutdown requested")
-	}
-
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("shutdown http server: %w", err)
-	}
-	if err := <-errCh; err != nil {
-		return fmt.Errorf("serve http: %w", err)
-	}
-	logger.Info("circleflix stopped")
-	return nil
+	return app.Run(ctx, func(port int) (http.Handler, func(context.Context)) {
+		server := api.NewServer(api.Deps{
+			Port:    port,
+			Config:  cfg,
+			Queries: sqlc.New(sqldb),
+			Logger:  logger,
+			Worker:  worker,
+			DB:      sqldb,
+		})
+		return server.Handler(webui.FS), server.Close
+	})
 }

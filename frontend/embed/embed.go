@@ -9,7 +9,10 @@ package webui
 
 import "embed"
 
-// FS holds the embedded frontend tree, rooted at this directory.
+// FS holds the embedded frontend tree, rooted at this directory. The
+// assets/ pattern always has a committed placeholder (.gitkeep) so a
+// plain checkout builds; packaging/stage-frontend.sh replaces index.html
+// and assets/ with the real Vite build before a release build.
 //
-//go:embed all:index.html
+//go:embed all:index.html all:assets
 var FS embed.FS

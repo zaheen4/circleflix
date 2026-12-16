@@ -1,7 +1,8 @@
 ; CircleFlix Inno Setup installer.
 ;
 ; Build inputs (produced before compiling):
-;   - dist\CircleFlix\             PyInstaller onedir output (circleflix.spec)
+;   - dist\CircleFlix.exe          Go binary (frontend + tray icon embedded)
+;   - packaging\staging\aria2c\    aria2c.exe download engine
 ;   - packaging\staging\mpv\       bundled mpv runtime files (download_components.py)
 ;   - packaging\staging\ffmpeg\    bundled ffmpeg/ffprobe binaries (download_components.py)
 ;   - packaging\staging\licenses\  third-party license texts + NOTICE.txt
@@ -9,10 +10,17 @@
 ; and silent-installed end-to-end (ISCC 6.7.4 under Wine, plus the
 ; Windows CI release smoke); Pascal details flagged below remain
 ; compile-reviewed where Wine/CI cannot exercise interactive pages.
+;
+; The installer never writes CircleFlix config files itself. The library
+; choice is persisted by the app's own CLI:
+;   CircleFlix.exe configure --library <path>
+; which sets library_path in config.json while preserving every other
+; value (and is skipped when config.json already exists, so an in-app
+; choice survives upgrades).
 
-#define AppVersion "0.2.0"
-; AppVersion must be bumped together with pyproject.toml [project] version,
-; then packaging/windows/version_info.txt regenerated via packaging/make_icon.py.
+#define AppVersion "0.3.0"
+; AppVersion must be bumped for each release tag (v*), together with the
+; Go binary built for that tag.
 
 [Setup]
 ; AppId provenance: generated once with python uuid.uuid4() (2026-12-13).
@@ -32,7 +40,7 @@ SolidCompression=yes
 WizardStyle=modern
 LicenseFile=..\..\LICENSE
 SetupIconFile=..\assets\circleflix.ico
-UninstallDisplayIcon={app}\CircleFlix.exe
+UninstallDisplayIcon={app}\circleflix.ico
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -55,21 +63,26 @@ Name: "autostart"; Description: "Start CircleFlix at sign-in (background tray)";
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"
 
 [Files]
-; PyInstaller onedir payload (exe + _internal + licenses datas + aria2c sibling).
-Source: "..\..\dist\CircleFlix\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Go binary: server, web UI, tray, and CLI in one executable.
+Source: "..\..\dist\CircleFlix.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Shortcut/uninstaller icon (the exe itself has no embedded icon resource).
+Source: "..\assets\circleflix.ico"; DestDir: "{app}"; Flags: ignoreversion
+; Download engine beside the exe (discovery and the worker spawn it from
+; the exe directory).
+Source: "..\..\packaging\staging\aria2c\aria2c.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Optional bundled mpv: sibling mpv\ directory beside the exe (the exact
-; layout player discovery probes when frozen). Not part of the PyInstaller
-; build; copied here only when the component is selected.
+; layout player discovery probes). Not part of the Go build; copied here
+; only when the component is selected.
 Source: "..\..\packaging\staging\mpv\*"; DestDir: "{app}\mpv"; Components: mpv; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Optional bundled ffmpeg/ffprobe: sibling ffmpeg\ directory beside the
-; exe (the layout built-in player tool resolution probes when frozen).
+; exe (the layout built-in player tool resolution probes).
 Source: "..\..\packaging\staging\ffmpeg\*"; DestDir: "{app}\ffmpeg"; Components: ffmpeg; Flags: ignoreversion recursesubdirs createallsubdirs
-; Third-party license texts (also inside the onedir _internal\licenses datas).
+; Third-party license texts for the bundled components.
 Source: "..\..\packaging\staging\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{userprograms}\CircleFlix\CircleFlix"; Filename: "{app}\CircleFlix.exe"; Comment: "CircleFlix media library"
-Name: "{autodesktop}\CircleFlix"; Filename: "{app}\CircleFlix.exe"; Tasks: desktopicon; Comment: "CircleFlix media library"
+Name: "{userprograms}\CircleFlix\CircleFlix"; Filename: "{app}\CircleFlix.exe"; IconFilename: "{app}\circleflix.ico"; Comment: "CircleFlix media library"
+Name: "{autodesktop}\CircleFlix"; Filename: "{app}\CircleFlix.exe"; IconFilename: "{app}\circleflix.ico"; Tasks: desktopicon; Comment: "CircleFlix media library"
 
 [Run]
 Filename: "{app}\CircleFlix.exe"; Description: "Launch CircleFlix"; Flags: nowait postinstall skipifsilent
@@ -137,6 +150,13 @@ begin
   Log('DefaultLibraryDir = ' + Result);
 end;
 
+function ConfigDir(): String;
+begin
+  { Installed (non-portable) layout: %APPDATA%\CircleFlix for
+    config.json and %LOCALAPPDATA%\CircleFlix for state. }
+  Result := ExpandConstant('{userappdata}\CircleFlix');
+end;
+
 procedure InitializeWizard;
 begin
   { Description pane under the components list (optional components). }
@@ -155,11 +175,11 @@ begin
   end;
 
   { Library folder page: defaults to the user's Videos folder (the same
-    Path.home()/Videos default the app itself uses). The choice is consumed
-    in CurStepChanged (ssPostInstall): a config .env is seeded with
-    CIRCLEFLIX_LIBRARY=<choice> only when no existing choice is present
-    (no .env, and settings.json has no library key); silent installs keep
-    the default. }
+    Path.home()/Videos default the app itself uses). The choice is
+    consumed in CurStepChanged (ssPostInstall) by
+    `CircleFlix.exe configure --library <choice>`, which persists it
+    through the app's own config layer only when no config.json exists
+    yet; silent installs keep the default. }
   LibPage := CreateInputDirPage(
     wpSelectDir,
     'Library folder',
@@ -184,9 +204,9 @@ var
   Found: Boolean;
   ProbeFile: String;
 begin
-  { Graceful first: taskkill without /F sends WM_CLOSE to the windowed tray
-    exe. Poll briefly via tasklist, then force with the process tree (/T,
-    so a spawned aria2c child is taken down with it). The app keeps no
+  { Graceful first: taskkill without /F sends WM_CLOSE to the tray exe.
+    Poll briefly via tasklist, then force with the process tree (/T, so
+    a spawned aria2c child is taken down with it). The app keeps no
     unsaved in-memory state; its database is WAL-backed SQLite. }
   Exec('taskkill.exe', '/IM CircleFlix.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   ProbeFile := ExpandConstant('{tmp}\circleflix-procs.txt');
@@ -255,45 +275,71 @@ begin
   end;
 end;
 
-function SettingsJsonHasLibraryKey(ConfigDir: String): Boolean;
+{ Runs the app's own CLI and returns its first stdout line ('' on any
+  failure). cmd.exe is needed for output redirection; the inner exe path
+  is quoted twice (cmd /c quoting plus the path's own quotes). }
+function RunCircleFlixCLI(Params: String): String;
 var
+  ResultCode: Integer;
+  ProbeFile: String;
   Lines: TArrayOfString;
-  I: Integer;
 begin
-  { True when an existing choice is already persisted in settings.json
-    (the in-app settings surface writes CIRCLEFLIX_LIBRARY there). }
-  Result := False;
-  if LoadStringsFromFile(ConfigDir + '\settings.json', Lines) then
-    for I := Low(Lines) to High(Lines) do
-      if Pos('"CIRCLEFLIX_LIBRARY"', Lines[I]) > 0 then
-        Result := True;
+  Result := '';
+  ProbeFile := ExpandConstant('{tmp}\circleflix-cli.txt');
+  DeleteFile(ProbeFile);
+  if not Exec(
+      'cmd.exe',
+      '/c ""' + ExpandConstant('{app}\CircleFlix.exe') + '" ' + Params + ' > "' + ProbeFile + '""',
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    Log('circleflix ' + Params + ': could not execute');
+    exit;
+  end;
+  if ResultCode <> 0 then
+  begin
+    Log('circleflix ' + Params + ': exit code ' + IntToStr(ResultCode));
+    exit;
+  end;
+  if LoadStringsFromFile(ProbeFile, Lines) and (GetArrayLength(Lines) > 0) then
+    Result := Trim(Lines[0]);
 end;
 
-procedure WriteLibraryEnv;
-var
-  ConfigDir: String;
-  EnvPath: String;
+function HasExistingConfig(): Boolean;
 begin
-  { Seed CIRCLEFLIX_LIBRARY into the config .env only when the user has
-    no existing choice: no config .env yet AND settings.json carries no
-    library key. The .env layer outranks settings.json, so seeding over
-    an existing in-app choice on upgrade would silently revert it.
-    Existing .env/settings.json are authoritative and never overwritten. }
-  ConfigDir := ExpandConstant('{userappdata}\CircleFlix');
-  EnvPath := ConfigDir + '\.env';
-  if FileExists(EnvPath) then
+  { config.json is the Go source of truth. Legacy Python files also count:
+    the first Go launch converts them, and seeding over them would
+    override the user's converted library choice with the wizard default. }
+  Result := FileExists(ConfigDir() + '\config.json')
+    or FileExists(ConfigDir() + '\.env')
+    or FileExists(ConfigDir() + '\settings.json');
+end;
+
+procedure SeedLibraryConfig;
+var
+  Library: String;
+begin
+  { The installer never edits config files: the app's `configure`
+    subcommand persists the wizard choice through the same config layer
+    the server uses. Skip when any config already exists so an in-app
+    (or converted legacy) library choice is never reverted on upgrade
+    (mirrors the Python installer's "existing choice is authoritative"
+    rule, now with a single config source instead of .env/settings.json
+    precedence). }
+  if HasExistingConfig() then
+  begin
+    Log('existing CircleFlix config found; keeping the existing library choice');
     exit;
-  if SettingsJsonHasLibraryKey(ConfigDir) then
-    exit;
-  ForceDirectories(ConfigDir);
-  SaveStringToFile(EnvPath, 'CIRCLEFLIX_LIBRARY=' + LibPage.Values[0] + #13#10, False);
+  end;
+  Library := LibPage.Values[0];
+  if RunCircleFlixCLI('configure --library "' + Library + '"') <> '' then
+    Log('seeded library via configure: ' + Library);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
-    WriteLibraryEnv;
+    SeedLibraryConfig;
     if WizardIsTaskSelected('autostart') then
       RegisterAutostartTask
     else
@@ -320,18 +366,19 @@ begin
         mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
 end;
 
-function LibraryPathFromEnv(ConfigDir: String): String;
+{ Effective library path for the wipe path: ask the app's CLI
+  (`configure --print-library`), falling back to the app default when the
+  CLI is unavailable (exe already removed or config unreadable). The
+  fallback only matters when the user explicitly opted into wiping data. }
+function LibraryPathFromConfig(): String;
 var
-  Lines: TArrayOfString;
-  I: Integer;
-  EnvFile: String;
+  Value: String;
 begin
-  Result := DefaultLibraryDir();
-  EnvFile := ConfigDir + '\.env';
-  if LoadStringsFromFile(EnvFile, Lines) then
-    for I := Low(Lines) to High(Lines) do
-      if Copy(Lines[I], 1, 19) = 'CIRCLEFLIX_LIBRARY=' then
-        Result := Copy(Lines[I], 20, Length(Lines[I]));
+  Value := RunCircleFlixCLI('configure --print-library');
+  if Value <> '' then
+    Result := Value
+  else
+    Result := DefaultLibraryDir();
 end;
 
 procedure DeleteTreeByCmd(DirPath: String);
@@ -344,7 +391,7 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  ConfigDir: String;
+  ConfigDirPath: String;
   StateDir: String;
 begin
   if CurUninstallStep = usUninstall then
@@ -355,11 +402,11 @@ begin
       the uninstaller itself for entries declared in [Icons]. }
     if WipeData then
     begin
-      ConfigDir := ExpandConstant('{userappdata}\CircleFlix');
+      ConfigDirPath := ConfigDir();
       StateDir := ExpandConstant('{localappdata}\CircleFlix');
       DeleteTreeByCmd(StateDir);
-      DeleteTreeByCmd(LibraryPathFromEnv(ConfigDir));
-      DeleteTreeByCmd(ConfigDir);
+      DeleteTreeByCmd(LibraryPathFromConfig());
+      DeleteTreeByCmd(ConfigDirPath);
     end;
   end;
 end;

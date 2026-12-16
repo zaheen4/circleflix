@@ -1,0 +1,353 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/zaheen4/circleflix/internal/db/sqlc"
+	"github.com/zaheen4/circleflix/internal/downloads"
+	"github.com/zaheen4/circleflix/internal/metadata"
+	"github.com/zaheen4/circleflix/internal/scraper"
+)
+
+// EnrichOut mirrors schemas.EnrichOut.
+type EnrichOut struct {
+	Status string `json:"status"`
+}
+
+// PosterFallbackOut mirrors schemas.PosterFallbackOut.
+type PosterFallbackOut struct {
+	PosterRelpath *string `json:"poster_relpath"`
+	SourcePostID  *int64  `json:"source_post_id"`
+}
+
+type matchInput struct {
+	TitleID int64 `path:"title_id"`
+	Body    struct {
+		Candidate metadataCandidate `json:"candidate" doc:"Chosen metadata candidate"`
+	}
+}
+
+type enrichInput struct {
+	TitleID int64 `path:"title_id"`
+}
+
+type enrichOutput struct{ Body EnrichOut }
+type posterFallbackOutput struct{ Body PosterFallbackOut }
+type matchOutput struct{ Body TitleDetailOut }
+
+// enrichRunning tracks in-flight lazy enrichment runs per title.
+var enrichRunning sync.Map
+
+func registerMetadataEndpoints(api huma.API, s *Server) {
+	huma.Register(api, huma.Operation{
+		OperationID: "match_title_api_titles__title_id__match_post",
+		Method:      http.MethodPost,
+		Path:        "/api/titles/{title_id}/match",
+		Summary:     "Match Title",
+		Tags:        []string{"library"},
+	}, func(ctx context.Context, in *matchInput) (*matchOutput, error) {
+		title, err := s.getTitleOr404(ctx, in.TitleID)
+		if err != nil {
+			return nil, err
+		}
+		candidate := in.Body.Candidate
+		// Collision guard: an external id may belong to only one title
+		// (re-matching this title to its own id is fine).
+		var holder *sqlc.Title
+		switch candidate.ExternalSource {
+		case "tvmaze":
+			if found, err := s.deps.Queries.GetTitleByExternalID(ctx, sql.NullInt64{Int64: candidate.ExternalID, Valid: true}); err == nil && found.ID != title.ID {
+				holder = &found
+			}
+		case "tmdb":
+			if found, err := s.deps.Queries.GetTitleByTMDBID(ctx, sql.NullInt64{Int64: candidate.ExternalID, Valid: true}); err == nil && found.ID != title.ID {
+				holder = &found
+			}
+		}
+		if holder != nil {
+			return nil, httpErr(http.StatusConflict, fmt.Sprintf("This %s title is already in your library as %s", candidate.ExternalSource, holder.Name))
+		}
+		if err := s.applyCandidate(ctx, title.ID, &candidate); err != nil {
+			return nil, internalErr(s, "apply candidate", err)
+		}
+		if err := s.deps.Queries.UpdateTitleNameYear(ctx, sqlc.UpdateTitleNameYearParams{
+			Name: candidate.Name, Year: sqlNullInt64(candidate.Year), ID: title.ID,
+		}); err != nil {
+			return nil, internalErr(s, "update title identity", err)
+		}
+		detail, err := s.getTitleDetail(ctx, title.ID)
+		if err != nil {
+			return nil, err
+		}
+		return &matchOutput{Body: detail.Body}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "enrich_title_api_titles__title_id__enrich_post",
+		Method:        http.MethodPost,
+		Path:          "/api/titles/{title_id}/enrich",
+		Summary:       "Enrich Title",
+		Tags:          []string{"library"},
+		DefaultStatus: http.StatusAccepted,
+	}, func(ctx context.Context, in *enrichInput) (*enrichOutput, error) {
+		title, err := s.getTitleOr404(ctx, in.TitleID)
+		if err != nil {
+			return nil, err
+		}
+		if !title.TvmazeID.Valid {
+			return nil, httpErr(http.StatusConflict, "title has no TVmaze match yet")
+		}
+		if _, busy := enrichRunning.Load(title.ID); busy {
+			return &enrichOutput{Body: EnrichOut{Status: "already_running"}}, nil
+		}
+		if s.metadataComplete(ctx, title) {
+			return &enrichOutput{Body: EnrichOut{Status: "already_complete"}}, nil
+		}
+		if s.deps.Worker != nil && !s.deps.Worker.IsIdle() {
+			return &enrichOutput{Body: EnrichOut{Status: "skipped_busy"}}, nil
+		}
+		if s.batteryLowNow() {
+			return &enrichOutput{Body: EnrichOut{Status: "skipped_battery"}}, nil
+		}
+		enrichRunning.Store(title.ID, true)
+		go func(titleID int64) {
+			defer enrichRunning.Delete(titleID)
+			s.runLazyEnrichment(context.Background(), titleID)
+		}(title.ID)
+		return &enrichOutput{Body: EnrichOut{Status: "scheduled"}}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "poster_fallback_api_titles__title_id__poster_fallback_post",
+		Method:      http.MethodPost,
+		Path:        "/api/titles/{title_id}/poster-fallback",
+		Summary:     "Poster Fallback",
+		Tags:        []string{"library"},
+	}, func(ctx context.Context, in *enrichInput) (*posterFallbackOutput, error) {
+		title, err := s.getTitleOr404(ctx, in.TitleID)
+		if err != nil {
+			return nil, err
+		}
+		if title.PosterRelpath.Valid && title.PosterRelpath.String != "" {
+			existing := title.PosterRelpath.String
+			return &posterFallbackOutput{Body: PosterFallbackOut{PosterRelpath: &existing}}, nil
+		}
+		relpath, postID := s.ensurePosterFromPostsSearch(ctx, title)
+		return &posterFallbackOutput{Body: PosterFallbackOut{PosterRelpath: relpath, SourcePostID: postID}}, nil
+	})
+}
+
+// metadataComplete mirrors library._is_metadata_complete for one title.
+func (s *Server) metadataComplete(ctx context.Context, title sqlc.Title) bool {
+	genres := coerceGenres(title.Genres)
+	if len(genres) == 0 {
+		return false
+	}
+	if title.Kind == "movie" {
+		return true
+	}
+	episodes, err := s.deps.Queries.ListEpisodesByTitle(ctx, title.ID)
+	if err != nil {
+		return false
+	}
+	for _, ep := range episodes {
+		if ep.RuntimeSeconds.Valid {
+			return true
+		}
+	}
+	return false
+}
+
+// batteryLowNow mirrors library._battery_low_now (settings-gated).
+func (s *Server) batteryLowNow() bool {
+	if s.deps.Config != nil && !s.deps.Config.PauseOnLowBattery {
+		return false
+	}
+	capacity, discharging := downloads.ReadBattery("")
+	return downloads.BatteryIsLow(capacity, discharging)
+}
+
+// runLazyEnrichment mirrors library._run_lazy_enrichment (background,
+// never raises). Artwork/backdrop/thumbs are not ported.
+func (s *Server) runLazyEnrichment(ctx context.Context, titleID int64) {
+	title, err := s.deps.Queries.GetTitle(ctx, titleID)
+	if err != nil {
+		return
+	}
+	if !title.TvmazeID.Valid {
+		return
+	}
+	if s.metadataComplete(ctx, title) {
+		return
+	}
+	if s.deps.Worker != nil && !s.deps.Worker.IsIdle() {
+		return
+	}
+	if s.batteryLowNow() {
+		return
+	}
+	genres := coerceGenres(title.Genres)
+	if len(genres) == 0 || !title.Rating.Valid {
+		show, err := s.deps.TVmaze.Show(ctx, title.TvmazeID.Int64)
+		if err == nil && show != nil {
+			changed := false
+			if len(genres) == 0 && len(show.Genres) > 0 {
+				genres = show.Genres
+				changed = true
+			}
+			var rating sql.NullFloat64
+			if title.Rating.Valid {
+				rating = title.Rating
+			} else if show.Rating != nil {
+				rating = sql.NullFloat64{Float64: *show.Rating, Valid: true}
+				changed = true
+			}
+			if changed {
+				genreJSON, _ := jsonMarshalStrings(genres)
+				if err := s.deps.Queries.UpdateTitleGenresRating(ctx, sqlc.UpdateTitleGenresRatingParams{
+					Genres: genreJSON, Rating: rating, ID: title.ID,
+				}); err != nil {
+					s.deps.Logger.Warn("lazy enrichment: genre/rating update failed", "title_id", titleID, "error", err)
+				}
+			}
+		}
+	}
+	episodes, err := s.deps.TVmaze.Episodes(ctx, title.TvmazeID.Int64)
+	if err != nil {
+		s.deps.Logger.Warn("lazy enrichment: TVmaze episodes fetch failed", "title_id", titleID, "error", err)
+		return
+	}
+	for _, meta := range episodes {
+		if meta.Season == nil || meta.Number == nil {
+			continue
+		}
+		var name, airdate sql.NullString
+		var runtime sql.NullInt64
+		if meta.Name != nil {
+			name = sql.NullString{String: *meta.Name, Valid: true}
+		}
+		if meta.Airdate != nil {
+			airdate = sql.NullString{String: *meta.Airdate, Valid: true}
+		}
+		if meta.RuntimeSeconds != nil {
+			runtime = sql.NullInt64{Int64: *meta.RuntimeSeconds, Valid: true}
+		}
+		if err := s.deps.Queries.UpdateEpisodeEnrichmentBySeasonNumber(ctx, sqlc.UpdateEpisodeEnrichmentBySeasonNumberParams{
+			Name: name, Airdate: airdate, RuntimeSeconds: runtime,
+			TitleID: title.ID, SeasonNumber: sql.NullInt64{Int64: *meta.Season, Valid: true}, Number: sql.NullInt64{Int64: *meta.Number, Valid: true},
+		}); err != nil {
+			s.deps.Logger.Warn("lazy enrichment: episode update failed", "title_id", titleID, "error", err)
+			return
+		}
+	}
+}
+
+func jsonMarshalStrings(values []string) (string, error) {
+	quoted := make([]string, len(values))
+	for i, v := range values {
+		quoted[i] = fmt.Sprintf("%q", v)
+	}
+	return "[" + strings.Join(quoted, ",") + "]", nil
+}
+
+// ensurePosterFromPostsSearch mirrors posts.ensure_poster_from_posts_search:
+// exact-match name search, image download, atomic write to
+// <posters>/circleftp-<post_id>.jpg, poster_relpath persisted. Every
+// failure is swallowed (nil, nil).
+func (s *Server) ensurePosterFromPostsSearch(ctx context.Context, title sqlc.Title) (*string, *int64) {
+	query := strings.TrimSpace(title.Name)
+	if title.Year.Valid {
+		query += fmt.Sprintf(" %d", title.Year.Int64)
+	}
+	results, err := s.deps.Scraper.SearchPosts(ctx, query)
+	if err != nil {
+		s.deps.Logger.Warn("CircleFTP poster name-search failed", "title_id", title.ID, "error", err)
+		return nil, nil
+	}
+	match := findExactPostMatch(title, results)
+	if match == nil || match.ImageFilename == nil {
+		return nil, nil
+	}
+	data, ok := s.deps.Scraper.FetchPosterBytes(ctx, *match.ImageFilename)
+	if !ok {
+		return nil, nil
+	}
+	postersDir := s.deps.Config.PostersDir()
+	if err := os.MkdirAll(postersDir, 0o755); err != nil {
+		return nil, nil
+	}
+	dest := filepath.Join(postersDir, fmt.Sprintf("circleftp-%d.jpg", match.PostID))
+	tmp := filepath.Join(postersDir, fmt.Sprintf(".circleftp-%d.jpg.tmp", match.PostID))
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return nil, nil
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		_ = os.Remove(tmp)
+		return nil, nil
+	}
+	relpath := fmt.Sprintf("data/posters/circleftp-%d.jpg", match.PostID)
+	if err := s.deps.Queries.UpdateTitlePosterRelpath(ctx, sqlc.UpdateTitlePosterRelpathParams{
+		PosterRelpath: sql.NullString{String: relpath, Valid: true}, ID: title.ID,
+	}); err != nil {
+		s.deps.Logger.Warn("CircleFTP poster fallback commit failed", "title_id", title.ID, "error", err)
+		return nil, nil
+	}
+	postID := match.PostID
+	return &relpath, &postID
+}
+
+var tvPostTypes = map[string]bool{"series": true}
+var moviePostTypes = map[string]bool{"singleVideo": true, "multiFile": true, "multiVideo": true}
+
+// findExactPostMatch mirrors posts.find_exact_post_match: normalized name
+// equal, year compatible, post type compatible with the title kind.
+func findExactPostMatch(title sqlc.Title, results []scraper.PostSummary) *scraper.PostSummary {
+	target := metadata.NormalizeName(title.Name)
+	if target == "" {
+		return nil
+	}
+	var allowed map[string]bool
+	switch title.Kind {
+	case "tv":
+		allowed = tvPostTypes
+	case "movie":
+		allowed = moviePostTypes
+	default:
+		return nil
+	}
+	resultYearMatches := func(resultYear *string, year sql.NullInt64) bool {
+		if !year.Valid {
+			return true
+		}
+		text := ""
+		if resultYear != nil {
+			text = strings.TrimSpace(*resultYear)
+		}
+		yearText := fmt.Sprintf("%d", year.Int64)
+		return text == yearText || strings.HasPrefix(text, yearText+"-") || strings.HasPrefix(text, yearText+" ")
+	}
+	for i := range results {
+		result := results[i]
+		if metadata.NormalizeName(result.Name) != target {
+			continue
+		}
+		if !resultYearMatches(result.Year, title.Year) {
+			continue
+		}
+		if !allowed[strings.TrimSpace(result.Type)] {
+			continue
+		}
+		return &results[i]
+	}
+	return nil
+}

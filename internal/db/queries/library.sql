@@ -59,3 +59,126 @@ WHERE tvmaze_id = ?;
 -- name: GetTitleByTMDBID :one
 SELECT * FROM titles
 WHERE tmdb_id = ?;
+
+-- name: SetEpisodeSeasonNumber :exec
+UPDATE episodes
+SET season_number = ?
+WHERE id = ?;
+
+-- name: SetEpisodeNumber :exec
+UPDATE episodes
+SET number = ?
+WHERE id = ?;
+
+-- name: GetSeasonByTitleNumber :one
+SELECT * FROM seasons
+WHERE title_id = ? AND number = ?;
+
+-- name: InsertSeason :one
+INSERT INTO seasons (title_id, number)
+VALUES (?, ?)
+RETURNING *;
+
+-- name: ListCompleteJobsByTitle :many
+SELECT * FROM download_jobs
+WHERE title_id = ? AND status = 'complete';
+
+-- name: ListJobsByTitle :many
+SELECT * FROM download_jobs
+WHERE title_id = ?
+ORDER BY id ASC;
+
+-- name: DeleteJobsByTitle :exec
+DELETE FROM download_jobs
+WHERE title_id = ?;
+
+-- name: DeleteEpisodesByTitle :exec
+DELETE FROM episodes
+WHERE title_id = ?;
+
+-- name: DeleteSourcesByTitle :exec
+DELETE FROM sources
+WHERE title_id = ?;
+
+-- name: DeleteSeasonsByTitle :exec
+DELETE FROM seasons
+WHERE title_id = ?;
+
+-- name: DeleteTitleRow :exec
+DELETE FROM titles
+WHERE id = ?;
+
+-- name: UpdateTitleMetadata :exec
+UPDATE titles
+SET synopsis = ?, genres = ?, rating = ?, tvmaze_id = ?, tmdb_id = ?,
+    poster_relpath = ?, backdrop_relpath = ?
+WHERE id = ?;
+
+-- name: ListDownloadedCandidates :many
+SELECT * FROM episodes
+WHERE status = 'downloaded'
+  AND ((? = 'watched' AND watched_at IS NOT NULL) OR (? = 'unwatched' AND watched_at IS NULL))
+  AND (? IS NULL OR title_id = ?)
+ORDER BY id ASC;
+
+-- name: ListCompleteJobsByEpisodeIDs :many
+SELECT * FROM download_jobs
+WHERE status = 'complete' AND episode_id IN (sqlc.slice('episode_ids'));
+
+-- name: ListAllCompleteJobs :many
+SELECT * FROM download_jobs
+WHERE status = 'complete';
+
+-- name: DeleteCompleteJobsByEpisodeIDs :exec
+DELETE FROM download_jobs
+WHERE status = 'complete' AND episode_id IN (sqlc.slice('episode_ids'));
+
+-- name: SearchTitlesBySourceURL :many
+SELECT * FROM titles
+WHERE source_url = ?
+ORDER BY id ASC;
+
+-- name: InsertSource :one
+INSERT INTO sources (title_id, base_url, host, quality, is_preferred)
+VALUES (?, ?, ?, ?, ?)
+RETURNING *;
+
+-- name: ListEpisodesBySeasonNumber :many
+SELECT * FROM episodes
+WHERE season_number = ? AND number = ?
+ORDER BY id ASC;
+
+-- name: GetFirstEpisodeByTitle :one
+SELECT * FROM episodes
+WHERE title_id = ?
+ORDER BY id ASC
+LIMIT 1;
+
+-- name: UpdateTitleNameYear :exec
+UPDATE titles
+SET name = ?, year = ?
+WHERE id = ?;
+
+-- name: UpdateTitlePosterRelpath :exec
+UPDATE titles
+SET poster_relpath = ?
+WHERE id = ?;
+
+-- name: UpdateTitleGenresRating :exec
+UPDATE titles
+SET genres = ?, rating = ?
+WHERE id = ?;
+
+-- name: UpdateEpisodeEnrichment :exec
+UPDATE episodes
+SET name = COALESCE(?, name),
+    airdate = COALESCE(?, airdate),
+    runtime_seconds = COALESCE(?, runtime_seconds)
+WHERE id = ?;
+
+-- name: UpdateEpisodeEnrichmentBySeasonNumber :exec
+UPDATE episodes
+SET name = COALESCE(?, name),
+    airdate = COALESCE(?, airdate),
+    runtime_seconds = COALESCE(?, runtime_seconds)
+WHERE title_id = ? AND COALESCE(season_number, 1) = ? AND COALESCE(number, 0) = ?;

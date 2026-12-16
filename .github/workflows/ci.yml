@@ -76,3 +76,27 @@ jobs:
           path: |
             dist/*.whl
             dist/*.tar.gz
+
+  go:
+    name: go
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test -count=1 ./...
+      - name: Cross-build and vet Windows
+        run: |
+          GOOS=windows CGO_ENABLED=0 go build ./...
+          GOOS=windows CGO_ENABLED=0 go vet ./...
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.16.0

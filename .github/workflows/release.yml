@@ -26,21 +26,28 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Install Python dependencies
-        run: uv sync --locked
-      - name: Stage frontend into app/_static
+      - name: Stage frontend into the Go embed tree
         shell: bash
-        run: bash packaging/build-wheel.sh
-      - name: Fetch pinned components (aria2, mpv, licenses)
-        run: uv run python packaging/download_components.py
-      - name: Build frozen onedir
-        run: uv run --with pyinstaller pyinstaller packaging/windows/circleflix.spec --noconfirm
+        run: bash packaging/stage-frontend.sh
+      - name: Fetch pinned components (aria2, mpv, ffmpeg, licenses)
+        run: python packaging/download_components.py
+      - name: Build Go binary
+        shell: bash
+        env:
+          GOOS: windows
+          # systray's Windows backend is pure Go (no cgo); keep the
+          # shipped binary static.
+          CGO_ENABLED: "0"
+        run: bash packaging/build-go.sh dist/CircleFlix.exe
       - name: Build installer
         shell: pwsh
         run: |
@@ -49,11 +56,13 @@ jobs:
           & $iscc packaging\windows\circleflix.iss
       - name: Build portable zip
         shell: bash
+        env:
+          CIRCLEFLIX_VERSION: ${{ github.ref_name }}
         run: bash packaging/windows/build-portable.sh
       - name: Portable zip smoke (extract, launch, health)
         shell: pwsh
         run: |
-          $zip = Get-ChildItem dist\CircleFlix-Portable-*.zip | Select-Object -First 1
+          $zip = Get-ChildItem dist\CircleFlix-Portable-*-windows.zip | Select-Object -First 1
           if (-not $zip) { throw 'portable zip not found' }
           $dest = Join-Path $env:RUNNER_TEMP 'portable-smoke'
           if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
@@ -61,9 +70,6 @@ jobs:
           $exe = Get-ChildItem -Path $dest -Recurse -Filter CircleFlix.exe | Select-Object -First 1
           if (-not $exe) { throw 'portable exe not found in zip' }
           if (-not (Test-Path (Join-Path $exe.DirectoryName 'portable.txt'))) { throw 'portable.txt missing beside exe' }
-          Write-Host '--- pre-launch port diagnostic ---'
-          Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -eq 18765 } | Format-Table -AutoSize | Out-String | Write-Host
-          uv run python -c "import socket, errno, select; s = socket.socket(); s.setblocking(False); e = s.connect_ex(('127.0.0.1', 18765)); print('connect_ex closed-port:', e); select.select([], [s], [], 1.0); print('SO_ERROR:', s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR), 'ECONNREFUSED:', errno.ECONNREFUSED)"
           $proc = Start-Process $exe.FullName -ArgumentList '--console' -WorkingDirectory $exe.DirectoryName -PassThru
           try {
             $healthy = $false
@@ -76,13 +82,7 @@ jobs:
             if (-not $healthy) { throw 'portable health endpoint never became ready' }
           } finally {
             $proc.Refresh()
-            if ($proc.HasExited) {
-              Write-Host "portable exe exited early with code $($proc.ExitCode)"
-            } else {
-              Write-Host '--- py-spy dump (portable exe still running) ---'
-              uvx py-spy dump --native --pid $proc.Id 2>&1 | Out-String | Write-Host
-            }
-            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
             Start-Sleep -Seconds 1
             Get-ChildItem -Path $dest -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
               Write-Host "--- app log: $($_.FullName) ---"
@@ -96,6 +96,7 @@ jobs:
           $installLog = Join-Path $env:RUNNER_TEMP 'install.log'
           $setupProc = Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$installLog" -Wait -PassThru
           Write-Host "setup exit code: $($setupProc.ExitCode)"
+          if ($setupProc.ExitCode -ne 0) { throw "installer exit code $($setupProc.ExitCode)" }
           if (Test-Path $installLog) {
             Write-Host '--- Inno install log (tail) ---'
             Get-Content $installLog -Tail 40
@@ -105,7 +106,7 @@ jobs:
             Get-ChildItem -Path $env:LOCALAPPDATA -Recurse -Filter CircleFlix.exe -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "found CircleFlix.exe at: $($_.FullName)" }
             throw "installed exe missing: $exe"
           }
-          $proc = Start-Process $exe -ArgumentList '--background' -PassThru
+          $proc = Start-Process $exe -ArgumentList '--console' -PassThru
           $healthy = $false
           foreach ($i in 1..50) {
             try {
@@ -115,14 +116,8 @@ jobs:
           }
           if (-not $healthy) {
             $proc.Refresh()
-            if ($proc.HasExited) {
-              Write-Host "installed exe exited early with code $($proc.ExitCode)"
-            } else {
-              Write-Host '--- py-spy dump (installed exe still running) ---'
-              uvx py-spy dump --native --pid $proc.Id 2>&1 | Out-String | Write-Host
-              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-              Start-Sleep -Seconds 1
-            }
+            if ($proc.HasExited) { Write-Host "installed exe exited early with code $($proc.ExitCode)" }
+            else { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1 }
             Get-ChildItem -Path "$env:LOCALAPPDATA\CircleFlix" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
               Write-Host "--- app log: $($_.FullName) ---"
               Get-Content $_.FullName -Tail 80 -ErrorAction SilentlyContinue
@@ -134,6 +129,7 @@ jobs:
           Set-Content -Path (Join-Path $library 'sentinel.txt') -Value 'keep-me'
           $stateDb = Join-Path $env:LOCALAPPDATA 'CircleFlix\circleflix.db'
           Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 1
           $unins = "$env:LOCALAPPDATA\Programs\CircleFlix\unins000.exe"
           Start-Process $unins -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           if (-not (Test-Path (Join-Path $library 'sentinel.txt'))) { throw 'library sentinel was deleted by uninstall' }
@@ -167,37 +163,41 @@ jobs:
           name: windows-assets
           path: |
             dist/CircleFlix-Setup-*.exe
-            dist/CircleFlix-Portable-*.zip
+            dist/CircleFlix-Portable-*-windows.zip
 
   linux:
-    name: wheel + portable (linux)
+    name: linux binary + portable
     needs: ci
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Install Python dependencies
-        run: uv sync --locked
-      - name: Build wheel and sdist (includes frontend staging)
-        run: bash packaging/build-wheel.sh
-      - name: Fetch pinned components (licenses for the bundle)
-        run: uv run python packaging/download_components.py
-      - name: Build frozen onedir
-        run: uv run --with pyinstaller pyinstaller packaging/windows/circleflix.spec --noconfirm
+      - name: Stage frontend into the Go embed tree
+        run: bash packaging/stage-frontend.sh
+      - name: Fetch pinned components (licenses, ffmpeg, aria2 for the portable zip)
+        run: python3 packaging/download_components.py
+      - name: Build Go binary
+        env:
+          CGO_ENABLED: "0"
+        run: bash packaging/build-go.sh dist/CircleFlix
       - name: Build portable zip
+        env:
+          CIRCLEFLIX_VERSION: ${{ github.ref_name }}
         run: bash packaging/windows/build-portable.sh
       - uses: actions/upload-artifact@v7
         with:
           name: linux-assets
           path: |
-            dist/*.whl
-            dist/*.tar.gz
-            dist/CircleFlix-Portable-*.zip
+            dist/CircleFlix
+            dist/CircleFlix-Portable-*-linux.zip
 
   release:
     name: create GitHub release

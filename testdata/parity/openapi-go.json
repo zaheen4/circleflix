@@ -13,6 +13,29 @@
         ],
         "type": "object"
       },
+      "AddTitleInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "metadata_candidate": {
+            "$ref": "#/components/schemas/MetadataCandidate"
+          },
+          "quality": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_url": {
+            "description": "CircleFTP source URL",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_url"
+        ],
+        "type": "object"
+      },
       "Candidate": {
         "additionalProperties": false,
         "properties": {
@@ -106,6 +129,54 @@
         ],
         "type": "object"
       },
+      "CommitInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "Items to import",
+            "items": {
+              "$ref": "#/components/schemas/ImportCommitItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ContinueWatchingOut": {
+        "additionalProperties": false,
+        "properties": {
+          "episode": {
+            "$ref": "#/components/schemas/EpisodeOut"
+          },
+          "progress_fraction": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "runtime_seconds": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "$ref": "#/components/schemas/TitleOut"
+          }
+        },
+        "required": [
+          "title",
+          "episode",
+          "runtime_seconds",
+          "progress_fraction"
+        ],
+        "type": "object"
+      },
       "CreateDownloadsInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -121,6 +192,85 @@
         },
         "required": [
           "episode_ids"
+        ],
+        "type": "object"
+      },
+      "DeleteFilesInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "description": "watched or unwatched partition",
+            "enum": [
+              "watched",
+              "unwatched"
+            ],
+            "type": "string"
+          },
+          "season": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title_id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "scope"
+        ],
+        "type": "object"
+      },
+      "DeleteFilesOut": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted_files": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "episode_ids": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "freed_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "skipped": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted_files",
+          "freed_bytes",
+          "skipped",
+          "episode_ids"
+        ],
+        "type": "object"
+      },
+      "DeleteTitleOut": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "files_deleted": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted",
+          "files_deleted"
         ],
         "type": "object"
       },
@@ -344,6 +494,18 @@
         ],
         "type": "object"
       },
+      "EnrichOut": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
       "EpisodeOut": {
         "additionalProperties": false,
         "properties": {
@@ -459,6 +621,28 @@
         ],
         "type": "object"
       },
+      "EpisodePatchInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "season_number": {
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "FolderEntryOut": {
         "additionalProperties": false,
         "properties": {
@@ -528,6 +712,194 @@
         "required": [
           "status",
           "port"
+        ],
+        "type": "object"
+      },
+      "HomeOut": {
+        "additionalProperties": false,
+        "properties": {
+          "continue_watching": {
+            "items": {
+              "$ref": "#/components/schemas/ContinueWatchingOut"
+            },
+            "type": "array"
+          },
+          "recently_added": {
+            "items": {
+              "$ref": "#/components/schemas/TitleOut"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "continue_watching",
+          "recently_added"
+        ],
+        "type": "object"
+      },
+      "ImportCommitItem": {
+        "additionalProperties": false,
+        "properties": {
+          "episode_id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "new_movie": {
+            "$ref": "#/components/schemas/NewMovieIn"
+          },
+          "src_path": {
+            "description": "Scanned source file path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "src_path"
+        ],
+        "type": "object"
+      },
+      "ImportCommitOut": {
+        "additionalProperties": false,
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/ImportCommitResultOut"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "type": "object"
+      },
+      "ImportCommitResultOut": {
+        "additionalProperties": false,
+        "properties": {
+          "dest_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "src_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "src_path",
+          "ok",
+          "dest_path",
+          "error"
+        ],
+        "type": "object"
+      },
+      "ImportScanItemOut": {
+        "additionalProperties": false,
+        "properties": {
+          "parent_name": {
+            "type": "string"
+          },
+          "parsed_episode": {
+            "$ref": "#/components/schemas/ParsedEpisodeOut"
+          },
+          "path": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/ImportSuggestionOut"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "path",
+          "size_bytes",
+          "parsed_episode",
+          "parent_name",
+          "suggestions"
+        ],
+        "type": "object"
+      },
+      "ImportScanOut": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ImportScanItemOut"
+            },
+            "type": "array"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "items"
+        ],
+        "type": "object"
+      },
+      "ImportSuggestionOut": {
+        "additionalProperties": false,
+        "properties": {
+          "episode_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "file_url_filename": {
+            "type": "string"
+          },
+          "number": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "score": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "season_number": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "episode_id",
+          "title_id",
+          "title_name",
+          "season_number",
+          "number",
+          "file_url_filename",
+          "score"
         ],
         "type": "object"
       },
@@ -707,6 +1079,102 @@
         },
         "type": "object"
       },
+      "MatchInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "$ref": "#/components/schemas/MetadataCandidate",
+            "description": "Chosen metadata candidate"
+          }
+        },
+        "required": [
+          "candidate"
+        ],
+        "type": "object"
+      },
+      "MetadataCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "backdrop_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "external_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "external_source": {
+            "enum": [
+              "tvmaze",
+              "tmdb"
+            ],
+            "type": "string"
+          },
+          "genres": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "overview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rating": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "year": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "external_source",
+          "external_id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "NewMovieIn": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "Movie title name",
+            "type": "string"
+          },
+          "year": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "OpenOut": {
         "additionalProperties": false,
         "properties": {
@@ -720,6 +1188,24 @@
         "required": [
           "opened",
           "path"
+        ],
+        "type": "object"
+      },
+      "ParsedEpisodeOut": {
+        "additionalProperties": false,
+        "properties": {
+          "episode": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "season": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "season",
+          "episode"
         ],
         "type": "object"
       },
@@ -737,6 +1223,25 @@
         "required": [
           "queue_paused",
           "paused"
+        ],
+        "type": "object"
+      },
+      "PickFolderOut": {
+        "additionalProperties": false,
+        "properties": {
+          "cancelled": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "cancelled"
         ],
         "type": "object"
       },
@@ -807,6 +1312,64 @@
           "restart_required",
           "player_mode",
           "player_path"
+        ],
+        "type": "object"
+      },
+      "PlayerTestInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "player_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "PlayerTestOut": {
+        "additionalProperties": false,
+        "properties": {
+          "binary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "version_first_line": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "binary",
+          "version_first_line",
+          "error",
+          "detail"
         ],
         "type": "object"
       },
@@ -950,6 +1513,29 @@
           "image_url",
           "image_filename",
           "categories"
+        ],
+        "type": "object"
+      },
+      "PosterFallbackOut": {
+        "additionalProperties": false,
+        "properties": {
+          "poster_relpath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_post_id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "poster_relpath",
+          "source_post_id"
         ],
         "type": "object"
       },
@@ -1204,6 +1790,19 @@
           "queue_paused",
           "resumed"
         ],
+        "type": "object"
+      },
+      "ScanInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "Folder to scan (home-relative)",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "SeasonOut": {
@@ -2477,6 +3076,56 @@
         "tags": [
           "library"
         ]
+      },
+      "patch": {
+        "operationId": "patch_episode_api_episodes__episode_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "episode_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EpisodePatchInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodeOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Patch Episode",
+        "tags": [
+          "library"
+        ]
       }
     },
     "/api/episodes/{episode_id}/open": {
@@ -2695,6 +3344,160 @@
         "summary": "Health",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/home": {
+      "get": {
+        "operationId": "get_home_api_home_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get Home",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/import/commit": {
+      "post": {
+        "operationId": "commit_import_api_import_commit_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportCommitOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Commit Import",
+        "tags": [
+          "import"
+        ]
+      }
+    },
+    "/api/import/scan": {
+      "post": {
+        "operationId": "scan_import_api_import_scan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportScanOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Scan Import",
+        "tags": [
+          "import"
+        ]
+      }
+    },
+    "/api/library/delete-files": {
+      "post": {
+        "operationId": "delete_files_api_library_delete_files_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteFilesInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteFilesOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete Files",
+        "tags": [
+          "library"
         ]
       }
     },
@@ -2958,6 +3761,37 @@
         ]
       }
     },
+    "/api/settings/library/pick": {
+      "post": {
+        "operationId": "pick_library_folder_api_settings_library_pick_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PickFolderOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Pick Library Folder",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
     "/api/settings/player": {
       "patch": {
         "operationId": "patch_player_settings_api_settings_player_patch",
@@ -2994,6 +3828,47 @@
           }
         },
         "summary": "Patch Player Settings",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/player/test": {
+      "post": {
+        "operationId": "test_player_api_settings_player_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlayerTestInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerTestOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Test Player",
         "tags": [
           "settings"
         ]
@@ -3105,6 +3980,37 @@
           }
         },
         "summary": "Patch Update Check Settings",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/update-check/now": {
+      "post": {
+        "operationId": "check_update_now_api_settings_update_check_now_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateCheckOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Check Update Now",
         "tags": [
           "settings"
         ]
@@ -3342,9 +4248,98 @@
         "tags": [
           "library"
         ]
+      },
+      "post": {
+        "operationId": "add_title_api_titles_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddTitleInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleDetailOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Add Title",
+        "tags": [
+          "library"
+        ]
       }
     },
     "/api/titles/{title_id}": {
+      "delete": {
+        "operationId": "delete_title_api_titles__title_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "title_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Also delete library files of complete jobs",
+            "explode": false,
+            "in": "query",
+            "name": "delete_files",
+            "schema": {
+              "description": "Also delete library files of complete jobs",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteTitleOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete Title",
+        "tags": [
+          "library"
+        ]
+      },
       "get": {
         "operationId": "get_title_api_titles__title_id__get",
         "parameters": [
@@ -3476,6 +4471,142 @@
           }
         },
         "summary": "Get Title Metadata Candidates",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/titles/{title_id}/enrich": {
+      "post": {
+        "operationId": "enrich_title_api_titles__title_id__enrich_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "title_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrichOut"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Enrich Title",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/titles/{title_id}/match": {
+      "post": {
+        "operationId": "match_title_api_titles__title_id__match_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "title_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleDetailOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Match Title",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/titles/{title_id}/poster-fallback": {
+      "post": {
+        "operationId": "poster_fallback_api_titles__title_id__poster_fallback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "title_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosterFallbackOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Poster Fallback",
         "tags": [
           "library"
         ]

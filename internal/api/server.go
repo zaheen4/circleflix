@@ -56,6 +56,12 @@ type Deps struct {
 	// OpenFile launches the OS default handler (episode /open);
 	// nil uses the playback package fallback launcher.
 	OpenFile func(path string) error
+	// PickFolder is the native folder-dialog seam (settings pick);
+	// nil uses the platform picker.
+	PickFolder func() (*string, error)
+	// PlayerTestRunner probes `<binary> --version` for settings player
+	// test; nil runs the real command with a 3s bound.
+	PlayerTestRunner func(binary string) (stdout, stderr string, exitCode int, err error)
 }
 
 // Server is the HTTP API surface. JSON CRUD operations are Huma
@@ -133,6 +139,8 @@ var executableDir = func() string {
 	return filepath.Dir(exe)
 }
 
+func runtimeGOOS() string { return runtime.GOOS }
+
 func platformName() string {
 	if runtime.GOOS == "windows" {
 		return "win32"
@@ -163,12 +171,18 @@ func (s *Server) Handler(webFS fs.FS) http.Handler {
 	registerHealth(humaAPI, s)
 	if s.deps.Queries != nil {
 		registerLibrary(humaAPI, s)
+		registerHome(humaAPI, s)
+		registerEpisodePatch(humaAPI, s)
+		registerLibraryWrites(humaAPI, s)
+		registerImports(humaAPI, s)
+		registerMetadataEndpoints(humaAPI, s)
 		registerDownloadsRead(humaAPI, s)
 		registerCandidates(humaAPI, s)
 		registerUnifiedSearch(humaAPI, s)
 	}
 	if s.deps.Config != nil {
 		registerSettings(humaAPI, s)
+		registerSettingsExtra(humaAPI, s)
 		mux.HandleFunc("/api/sources/thumb", s.thumbHandler)
 	}
 	if s.deps.Worker != nil {

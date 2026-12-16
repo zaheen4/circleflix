@@ -8,7 +8,126 @@ package sqlc
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
+
+const deleteCompleteJobsByEpisodeIDs = `-- name: DeleteCompleteJobsByEpisodeIDs :exec
+DELETE FROM download_jobs
+WHERE status = 'complete' AND episode_id IN (/*SLICE:episode_ids*/?)
+`
+
+func (q *Queries) DeleteCompleteJobsByEpisodeIDs(ctx context.Context, episodeIds []sql.NullInt64) error {
+	query := deleteCompleteJobsByEpisodeIDs
+	var queryParams []interface{}
+	if len(episodeIds) > 0 {
+		for _, v := range episodeIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:episode_ids*/?", strings.Repeat(",?", len(episodeIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:episode_ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
+
+const deleteEpisodesByTitle = `-- name: DeleteEpisodesByTitle :exec
+DELETE FROM episodes
+WHERE title_id = ?
+`
+
+func (q *Queries) DeleteEpisodesByTitle(ctx context.Context, titleID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteEpisodesByTitle, titleID)
+	return err
+}
+
+const deleteJobsByTitle = `-- name: DeleteJobsByTitle :exec
+DELETE FROM download_jobs
+WHERE title_id = ?
+`
+
+func (q *Queries) DeleteJobsByTitle(ctx context.Context, titleID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteJobsByTitle, titleID)
+	return err
+}
+
+const deleteSeasonsByTitle = `-- name: DeleteSeasonsByTitle :exec
+DELETE FROM seasons
+WHERE title_id = ?
+`
+
+func (q *Queries) DeleteSeasonsByTitle(ctx context.Context, titleID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteSeasonsByTitle, titleID)
+	return err
+}
+
+const deleteSourcesByTitle = `-- name: DeleteSourcesByTitle :exec
+DELETE FROM sources
+WHERE title_id = ?
+`
+
+func (q *Queries) DeleteSourcesByTitle(ctx context.Context, titleID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteSourcesByTitle, titleID)
+	return err
+}
+
+const deleteTitleRow = `-- name: DeleteTitleRow :exec
+DELETE FROM titles
+WHERE id = ?
+`
+
+func (q *Queries) DeleteTitleRow(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, deleteTitleRow, id)
+	return err
+}
+
+const getFirstEpisodeByTitle = `-- name: GetFirstEpisodeByTitle :one
+SELECT id, title_id, season_number, number, name, airdate, filename, file_url, size_bytes, quality, host, status, watched_at, progress_seconds, runtime_seconds, thumb_relpath FROM episodes
+WHERE title_id = ?
+ORDER BY id ASC
+LIMIT 1
+`
+
+func (q *Queries) GetFirstEpisodeByTitle(ctx context.Context, titleID int64) (Episode, error) {
+	row := q.db.QueryRowContext(ctx, getFirstEpisodeByTitle, titleID)
+	var i Episode
+	err := row.Scan(
+		&i.ID,
+		&i.TitleID,
+		&i.SeasonNumber,
+		&i.Number,
+		&i.Name,
+		&i.Airdate,
+		&i.Filename,
+		&i.FileUrl,
+		&i.SizeBytes,
+		&i.Quality,
+		&i.Host,
+		&i.Status,
+		&i.WatchedAt,
+		&i.ProgressSeconds,
+		&i.RuntimeSeconds,
+		&i.ThumbRelpath,
+	)
+	return i, err
+}
+
+const getSeasonByTitleNumber = `-- name: GetSeasonByTitleNumber :one
+SELECT id, title_id, number FROM seasons
+WHERE title_id = ? AND number = ?
+`
+
+type GetSeasonByTitleNumberParams struct {
+	TitleID int64
+	Number  int64
+}
+
+func (q *Queries) GetSeasonByTitleNumber(ctx context.Context, arg GetSeasonByTitleNumberParams) (Season, error) {
+	row := q.db.QueryRowContext(ctx, getSeasonByTitleNumber, arg.TitleID, arg.Number)
+	var i Season
+	err := row.Scan(&i.ID, &i.TitleID, &i.Number)
+	return i, err
+}
 
 const getTitleByExternalID = `-- name: GetTitleByExternalID :one
 SELECT id, kind, name, year, synopsis, genres, rating, poster_relpath, backdrop_relpath, tvmaze_id, tmdb_id, source_url, auto_download_next, created_at FROM titles
@@ -64,6 +183,58 @@ func (q *Queries) GetTitleByTMDBID(ctx context.Context, tmdbID sql.NullInt64) (T
 	return i, err
 }
 
+const insertSeason = `-- name: InsertSeason :one
+INSERT INTO seasons (title_id, number)
+VALUES (?, ?)
+RETURNING id, title_id, number
+`
+
+type InsertSeasonParams struct {
+	TitleID int64
+	Number  int64
+}
+
+func (q *Queries) InsertSeason(ctx context.Context, arg InsertSeasonParams) (Season, error) {
+	row := q.db.QueryRowContext(ctx, insertSeason, arg.TitleID, arg.Number)
+	var i Season
+	err := row.Scan(&i.ID, &i.TitleID, &i.Number)
+	return i, err
+}
+
+const insertSource = `-- name: InsertSource :one
+INSERT INTO sources (title_id, base_url, host, quality, is_preferred)
+VALUES (?, ?, ?, ?, ?)
+RETURNING id, title_id, base_url, host, quality, is_preferred
+`
+
+type InsertSourceParams struct {
+	TitleID     int64
+	BaseUrl     string
+	Host        sql.NullString
+	Quality     sql.NullString
+	IsPreferred bool
+}
+
+func (q *Queries) InsertSource(ctx context.Context, arg InsertSourceParams) (Source, error) {
+	row := q.db.QueryRowContext(ctx, insertSource,
+		arg.TitleID,
+		arg.BaseUrl,
+		arg.Host,
+		arg.Quality,
+		arg.IsPreferred,
+	)
+	var i Source
+	err := row.Scan(
+		&i.ID,
+		&i.TitleID,
+		&i.BaseUrl,
+		&i.Host,
+		&i.Quality,
+		&i.IsPreferred,
+	)
+	return i, err
+}
+
 const libraryCounts = `-- name: LibraryCounts :one
 SELECT
     (SELECT COUNT(*) FROM titles) AS title_count,
@@ -84,6 +255,51 @@ func (q *Queries) LibraryCounts(ctx context.Context) (LibraryCountsRow, error) {
 	return i, err
 }
 
+const listAllCompleteJobs = `-- name: ListAllCompleteJobs :many
+SELECT id, episode_id, title_id, url, dest_path, aria2_gid, status, bytes_downloaded, total_bytes, download_speed_bps, error, priority, attempts, retry_at, created_at, updated_at FROM download_jobs
+WHERE status = 'complete'
+`
+
+func (q *Queries) ListAllCompleteJobs(ctx context.Context) ([]DownloadJob, error) {
+	rows, err := q.db.QueryContext(ctx, listAllCompleteJobs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DownloadJob
+	for rows.Next() {
+		var i DownloadJob
+		if err := rows.Scan(
+			&i.ID,
+			&i.EpisodeID,
+			&i.TitleID,
+			&i.Url,
+			&i.DestPath,
+			&i.Aria2Gid,
+			&i.Status,
+			&i.BytesDownloaded,
+			&i.TotalBytes,
+			&i.DownloadSpeedBps,
+			&i.Error,
+			&i.Priority,
+			&i.Attempts,
+			&i.RetryAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCompleteJobsByEpisode = `-- name: ListCompleteJobsByEpisode :many
 SELECT id, episode_id, title_id, url, dest_path, aria2_gid, status, bytes_downloaded, total_bytes, download_speed_bps, error, priority, attempts, retry_at, created_at, updated_at FROM download_jobs
 WHERE status = 'complete' AND episode_id = ?
@@ -92,6 +308,263 @@ ORDER BY id ASC
 
 func (q *Queries) ListCompleteJobsByEpisode(ctx context.Context, episodeID sql.NullInt64) ([]DownloadJob, error) {
 	rows, err := q.db.QueryContext(ctx, listCompleteJobsByEpisode, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DownloadJob
+	for rows.Next() {
+		var i DownloadJob
+		if err := rows.Scan(
+			&i.ID,
+			&i.EpisodeID,
+			&i.TitleID,
+			&i.Url,
+			&i.DestPath,
+			&i.Aria2Gid,
+			&i.Status,
+			&i.BytesDownloaded,
+			&i.TotalBytes,
+			&i.DownloadSpeedBps,
+			&i.Error,
+			&i.Priority,
+			&i.Attempts,
+			&i.RetryAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCompleteJobsByEpisodeIDs = `-- name: ListCompleteJobsByEpisodeIDs :many
+SELECT id, episode_id, title_id, url, dest_path, aria2_gid, status, bytes_downloaded, total_bytes, download_speed_bps, error, priority, attempts, retry_at, created_at, updated_at FROM download_jobs
+WHERE status = 'complete' AND episode_id IN (/*SLICE:episode_ids*/?)
+`
+
+func (q *Queries) ListCompleteJobsByEpisodeIDs(ctx context.Context, episodeIds []sql.NullInt64) ([]DownloadJob, error) {
+	query := listCompleteJobsByEpisodeIDs
+	var queryParams []interface{}
+	if len(episodeIds) > 0 {
+		for _, v := range episodeIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:episode_ids*/?", strings.Repeat(",?", len(episodeIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:episode_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DownloadJob
+	for rows.Next() {
+		var i DownloadJob
+		if err := rows.Scan(
+			&i.ID,
+			&i.EpisodeID,
+			&i.TitleID,
+			&i.Url,
+			&i.DestPath,
+			&i.Aria2Gid,
+			&i.Status,
+			&i.BytesDownloaded,
+			&i.TotalBytes,
+			&i.DownloadSpeedBps,
+			&i.Error,
+			&i.Priority,
+			&i.Attempts,
+			&i.RetryAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCompleteJobsByTitle = `-- name: ListCompleteJobsByTitle :many
+SELECT id, episode_id, title_id, url, dest_path, aria2_gid, status, bytes_downloaded, total_bytes, download_speed_bps, error, priority, attempts, retry_at, created_at, updated_at FROM download_jobs
+WHERE title_id = ? AND status = 'complete'
+`
+
+func (q *Queries) ListCompleteJobsByTitle(ctx context.Context, titleID int64) ([]DownloadJob, error) {
+	rows, err := q.db.QueryContext(ctx, listCompleteJobsByTitle, titleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DownloadJob
+	for rows.Next() {
+		var i DownloadJob
+		if err := rows.Scan(
+			&i.ID,
+			&i.EpisodeID,
+			&i.TitleID,
+			&i.Url,
+			&i.DestPath,
+			&i.Aria2Gid,
+			&i.Status,
+			&i.BytesDownloaded,
+			&i.TotalBytes,
+			&i.DownloadSpeedBps,
+			&i.Error,
+			&i.Priority,
+			&i.Attempts,
+			&i.RetryAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDownloadedCandidates = `-- name: ListDownloadedCandidates :many
+SELECT id, title_id, season_number, number, name, airdate, filename, file_url, size_bytes, quality, host, status, watched_at, progress_seconds, runtime_seconds, thumb_relpath FROM episodes
+WHERE status = 'downloaded'
+  AND ((? = 'watched' AND watched_at IS NOT NULL) OR (? = 'unwatched' AND watched_at IS NULL))
+  AND (? IS NULL OR title_id = ?)
+ORDER BY id ASC
+`
+
+type ListDownloadedCandidatesParams struct {
+	Column1 interface{}
+	Column2 interface{}
+	Column3 interface{}
+	TitleID int64
+}
+
+func (q *Queries) ListDownloadedCandidates(ctx context.Context, arg ListDownloadedCandidatesParams) ([]Episode, error) {
+	rows, err := q.db.QueryContext(ctx, listDownloadedCandidates,
+		arg.Column1,
+		arg.Column2,
+		arg.Column3,
+		arg.TitleID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Episode
+	for rows.Next() {
+		var i Episode
+		if err := rows.Scan(
+			&i.ID,
+			&i.TitleID,
+			&i.SeasonNumber,
+			&i.Number,
+			&i.Name,
+			&i.Airdate,
+			&i.Filename,
+			&i.FileUrl,
+			&i.SizeBytes,
+			&i.Quality,
+			&i.Host,
+			&i.Status,
+			&i.WatchedAt,
+			&i.ProgressSeconds,
+			&i.RuntimeSeconds,
+			&i.ThumbRelpath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEpisodesBySeasonNumber = `-- name: ListEpisodesBySeasonNumber :many
+SELECT id, title_id, season_number, number, name, airdate, filename, file_url, size_bytes, quality, host, status, watched_at, progress_seconds, runtime_seconds, thumb_relpath FROM episodes
+WHERE season_number = ? AND number = ?
+ORDER BY id ASC
+`
+
+type ListEpisodesBySeasonNumberParams struct {
+	SeasonNumber sql.NullInt64
+	Number       sql.NullInt64
+}
+
+func (q *Queries) ListEpisodesBySeasonNumber(ctx context.Context, arg ListEpisodesBySeasonNumberParams) ([]Episode, error) {
+	rows, err := q.db.QueryContext(ctx, listEpisodesBySeasonNumber, arg.SeasonNumber, arg.Number)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Episode
+	for rows.Next() {
+		var i Episode
+		if err := rows.Scan(
+			&i.ID,
+			&i.TitleID,
+			&i.SeasonNumber,
+			&i.Number,
+			&i.Name,
+			&i.Airdate,
+			&i.Filename,
+			&i.FileUrl,
+			&i.SizeBytes,
+			&i.Quality,
+			&i.Host,
+			&i.Status,
+			&i.WatchedAt,
+			&i.ProgressSeconds,
+			&i.RuntimeSeconds,
+			&i.ThumbRelpath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listJobsByTitle = `-- name: ListJobsByTitle :many
+SELECT id, episode_id, title_id, url, dest_path, aria2_gid, status, bytes_downloaded, total_bytes, download_speed_bps, error, priority, attempts, retry_at, created_at, updated_at FROM download_jobs
+WHERE title_id = ?
+ORDER BY id ASC
+`
+
+func (q *Queries) ListJobsByTitle(ctx context.Context, titleID int64) ([]DownloadJob, error) {
+	rows, err := q.db.QueryContext(ctx, listJobsByTitle, titleID)
 	if err != nil {
 		return nil, err
 	}
@@ -331,6 +804,82 @@ func (q *Queries) SearchTitlesByName(ctx context.Context, dollar_1 sql.NullStrin
 	return items, nil
 }
 
+const searchTitlesBySourceURL = `-- name: SearchTitlesBySourceURL :many
+SELECT id, kind, name, year, synopsis, genres, rating, poster_relpath, backdrop_relpath, tvmaze_id, tmdb_id, source_url, auto_download_next, created_at FROM titles
+WHERE source_url = ?
+ORDER BY id ASC
+`
+
+func (q *Queries) SearchTitlesBySourceURL(ctx context.Context, sourceUrl sql.NullString) ([]Title, error) {
+	rows, err := q.db.QueryContext(ctx, searchTitlesBySourceURL, sourceUrl)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Title
+	for rows.Next() {
+		var i Title
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Name,
+			&i.Year,
+			&i.Synopsis,
+			&i.Genres,
+			&i.Rating,
+			&i.PosterRelpath,
+			&i.BackdropRelpath,
+			&i.TvmazeID,
+			&i.TmdbID,
+			&i.SourceUrl,
+			&i.AutoDownloadNext,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setEpisodeNumber = `-- name: SetEpisodeNumber :exec
+UPDATE episodes
+SET number = ?
+WHERE id = ?
+`
+
+type SetEpisodeNumberParams struct {
+	Number sql.NullInt64
+	ID     int64
+}
+
+func (q *Queries) SetEpisodeNumber(ctx context.Context, arg SetEpisodeNumberParams) error {
+	_, err := q.db.ExecContext(ctx, setEpisodeNumber, arg.Number, arg.ID)
+	return err
+}
+
+const setEpisodeSeasonNumber = `-- name: SetEpisodeSeasonNumber :exec
+UPDATE episodes
+SET season_number = ?
+WHERE id = ?
+`
+
+type SetEpisodeSeasonNumberParams struct {
+	SeasonNumber sql.NullInt64
+	ID           int64
+}
+
+func (q *Queries) SetEpisodeSeasonNumber(ctx context.Context, arg SetEpisodeSeasonNumberParams) error {
+	_, err := q.db.ExecContext(ctx, setEpisodeSeasonNumber, arg.SeasonNumber, arg.ID)
+	return err
+}
+
 const titleEpisodeAggregates = `-- name: TitleEpisodeAggregates :many
 SELECT
     title_id,
@@ -389,4 +938,140 @@ func (q *Queries) TitleEpisodeAggregates(ctx context.Context) ([]TitleEpisodeAgg
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateEpisodeEnrichment = `-- name: UpdateEpisodeEnrichment :exec
+UPDATE episodes
+SET name = COALESCE(?, name),
+    airdate = COALESCE(?, airdate),
+    runtime_seconds = COALESCE(?, runtime_seconds)
+WHERE id = ?
+`
+
+type UpdateEpisodeEnrichmentParams struct {
+	Name           sql.NullString
+	Airdate        sql.NullString
+	RuntimeSeconds sql.NullInt64
+	ID             int64
+}
+
+func (q *Queries) UpdateEpisodeEnrichment(ctx context.Context, arg UpdateEpisodeEnrichmentParams) error {
+	_, err := q.db.ExecContext(ctx, updateEpisodeEnrichment,
+		arg.Name,
+		arg.Airdate,
+		arg.RuntimeSeconds,
+		arg.ID,
+	)
+	return err
+}
+
+const updateEpisodeEnrichmentBySeasonNumber = `-- name: UpdateEpisodeEnrichmentBySeasonNumber :exec
+UPDATE episodes
+SET name = COALESCE(?, name),
+    airdate = COALESCE(?, airdate),
+    runtime_seconds = COALESCE(?, runtime_seconds)
+WHERE title_id = ? AND COALESCE(season_number, 1) = ? AND COALESCE(number, 0) = ?
+`
+
+type UpdateEpisodeEnrichmentBySeasonNumberParams struct {
+	Name           sql.NullString
+	Airdate        sql.NullString
+	RuntimeSeconds sql.NullInt64
+	TitleID        int64
+	SeasonNumber   sql.NullInt64
+	Number         sql.NullInt64
+}
+
+func (q *Queries) UpdateEpisodeEnrichmentBySeasonNumber(ctx context.Context, arg UpdateEpisodeEnrichmentBySeasonNumberParams) error {
+	_, err := q.db.ExecContext(ctx, updateEpisodeEnrichmentBySeasonNumber,
+		arg.Name,
+		arg.Airdate,
+		arg.RuntimeSeconds,
+		arg.TitleID,
+		arg.SeasonNumber,
+		arg.Number,
+	)
+	return err
+}
+
+const updateTitleGenresRating = `-- name: UpdateTitleGenresRating :exec
+UPDATE titles
+SET genres = ?, rating = ?
+WHERE id = ?
+`
+
+type UpdateTitleGenresRatingParams struct {
+	Genres string
+	Rating sql.NullFloat64
+	ID     int64
+}
+
+func (q *Queries) UpdateTitleGenresRating(ctx context.Context, arg UpdateTitleGenresRatingParams) error {
+	_, err := q.db.ExecContext(ctx, updateTitleGenresRating, arg.Genres, arg.Rating, arg.ID)
+	return err
+}
+
+const updateTitleMetadata = `-- name: UpdateTitleMetadata :exec
+UPDATE titles
+SET synopsis = ?, genres = ?, rating = ?, tvmaze_id = ?, tmdb_id = ?,
+    poster_relpath = ?, backdrop_relpath = ?
+WHERE id = ?
+`
+
+type UpdateTitleMetadataParams struct {
+	Synopsis        sql.NullString
+	Genres          string
+	Rating          sql.NullFloat64
+	TvmazeID        sql.NullInt64
+	TmdbID          sql.NullInt64
+	PosterRelpath   sql.NullString
+	BackdropRelpath sql.NullString
+	ID              int64
+}
+
+func (q *Queries) UpdateTitleMetadata(ctx context.Context, arg UpdateTitleMetadataParams) error {
+	_, err := q.db.ExecContext(ctx, updateTitleMetadata,
+		arg.Synopsis,
+		arg.Genres,
+		arg.Rating,
+		arg.TvmazeID,
+		arg.TmdbID,
+		arg.PosterRelpath,
+		arg.BackdropRelpath,
+		arg.ID,
+	)
+	return err
+}
+
+const updateTitleNameYear = `-- name: UpdateTitleNameYear :exec
+UPDATE titles
+SET name = ?, year = ?
+WHERE id = ?
+`
+
+type UpdateTitleNameYearParams struct {
+	Name string
+	Year sql.NullInt64
+	ID   int64
+}
+
+func (q *Queries) UpdateTitleNameYear(ctx context.Context, arg UpdateTitleNameYearParams) error {
+	_, err := q.db.ExecContext(ctx, updateTitleNameYear, arg.Name, arg.Year, arg.ID)
+	return err
+}
+
+const updateTitlePosterRelpath = `-- name: UpdateTitlePosterRelpath :exec
+UPDATE titles
+SET poster_relpath = ?
+WHERE id = ?
+`
+
+type UpdateTitlePosterRelpathParams struct {
+	PosterRelpath sql.NullString
+	ID            int64
+}
+
+func (q *Queries) UpdateTitlePosterRelpath(ctx context.Context, arg UpdateTitlePosterRelpathParams) error {
+	_, err := q.db.ExecContext(ctx, updateTitlePosterRelpath, arg.PosterRelpath, arg.ID)
+	return err
 }

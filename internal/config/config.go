@@ -98,6 +98,18 @@ type Options struct {
 	GOOS      string
 }
 
+// ExpandUserPath expands a leading ~ or ~/ using the home directory
+// these Options resolve (OS home by default), the same expansion Load
+// applies to path settings.
+func (o Options) ExpandUserPath(p string) string {
+	trimmed := strings.TrimSpace(p)
+	home, err := o.home()
+	if err != nil {
+		return trimmed
+	}
+	return expandUser(trimmed, home)
+}
+
 func (o Options) lookup() func(string) (string, bool) {
 	if o.LookupEnv != nil {
 		return o.LookupEnv

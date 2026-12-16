@@ -1,0 +1,829 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/zaheen4/circleflix/internal/db/sqlc"
+	"github.com/zaheen4/circleflix/internal/downloads"
+	"github.com/zaheen4/circleflix/internal/scraper"
+)
+
+// DeleteTitleOut mirrors schemas.DeleteTitleOut.
+type DeleteTitleOut struct {
+	Deleted      bool  `json:"deleted"`
+	FilesDeleted int64 `json:"files_deleted"`
+}
+
+// DeleteFilesOut mirrors schemas.DeleteFilesOut.
+type DeleteFilesOut struct {
+	DeletedFiles int64   `json:"deleted_files"`
+	FreedBytes   int64   `json:"freed_bytes"`
+	Skipped      int64   `json:"skipped"`
+	EpisodeIDs   []int64 `json:"episode_ids"`
+}
+
+type deleteTitleOutput struct{ Body DeleteTitleOut }
+type deleteFilesOutput struct{ Body DeleteFilesOut }
+
+type addTitleInput struct {
+	Body struct {
+		SourceURL         string             `json:"source_url" doc:"CircleFTP source URL" minLength:"1"`
+		Quality           *string            `json:"quality,omitempty" nullable:"true"`
+		MetadataCandidate *metadataCandidate `json:"metadata_candidate,omitempty"`
+	}
+}
+
+// metadataCandidate is the request-side add payload (MetadataCandidateOut
+// subset of fields used by the server).
+type metadataCandidate struct {
+	ExternalSource string   `json:"external_source" enum:"tvmaze,tmdb"`
+	ExternalID     int64    `json:"external_id"`
+	Name           string   `json:"name"`
+	Year           *int64   `json:"year,omitempty" nullable:"true"`
+	PosterURL      *string  `json:"poster_url,omitempty" nullable:"true"`
+	Overview       *string  `json:"overview,omitempty" nullable:"true"`
+	BackdropURL    *string  `json:"backdrop_url,omitempty" nullable:"true"`
+	Genres         []string `json:"genres,omitempty"`
+	Rating         *float64 `json:"rating,omitempty" nullable:"true"`
+}
+
+type addTitleOutput struct {
+	Status int `yaml:"-"`
+	Body   TitleDetailOut
+}
+
+type deleteFilesInput struct {
+	Body struct {
+		Scope   string `json:"scope" enum:"watched,unwatched" doc:"watched or unwatched partition"`
+		TitleID *int64 `json:"title_id,omitempty" nullable:"true"`
+		Season  *int64 `json:"season,omitempty" nullable:"true"`
+	}
+}
+
+func (o *addTitleOutput) GetStatus() int { return o.Status }
+
+func registerLibraryWrites(api huma.API, s *Server) {
+	huma.Register(api, huma.Operation{
+		OperationID: "add_title_api_titles_post",
+		Method:      http.MethodPost,
+		Path:        "/api/titles",
+		Summary:     "Add Title",
+		Tags:        []string{"library"},
+	}, func(ctx context.Context, in *addTitleInput) (*addTitleOutput, error) {
+		return s.addTitle(ctx, in)
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "delete_title_api_titles__title_id__delete",
+		Method:      http.MethodDelete,
+		Path:        "/api/titles/{title_id}",
+		Summary:     "Delete Title",
+		Tags:        []string{"library"},
+	}, func(ctx context.Context, in *deleteTitleInput) (*deleteTitleOutput, error) {
+		out, err := s.deleteTitle(ctx, in.TitleID, in.DeleteFiles)
+		if err != nil {
+			return nil, err
+		}
+		return &deleteTitleOutput{Body: *out}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "delete_files_api_library_delete_files_post",
+		Method:      http.MethodPost,
+		Path:        "/api/library/delete-files",
+		Summary:     "Delete Files",
+		Tags:        []string{"library"},
+	}, func(ctx context.Context, in *deleteFilesInput) (*deleteFilesOutput, error) {
+		if in.Body.Season != nil && in.Body.TitleID == nil {
+			return nil, errUnprocessable("season scopes within a title; supply title_id")
+		}
+		if in.Body.TitleID != nil {
+			if _, err := s.getTitleOr404(ctx, *in.Body.TitleID); err != nil {
+				return nil, err
+			}
+		}
+		if in.Body.Scope != "watched" && in.Body.Scope != "unwatched" {
+			return nil, errUnprocessable(fmt.Sprintf("Invalid scope '%s'", in.Body.Scope))
+		}
+		result, err := s.deleteEpisodeFiles(ctx, in.Body.Scope, in.Body.TitleID, in.Body.Season)
+		if err != nil {
+			return nil, err
+		}
+		if s.deps.Worker != nil {
+			s.deps.Worker.Broadcast(ctx)
+		}
+		return &deleteFilesOutput{Body: *result}, nil
+	})
+}
+
+type deleteTitleInput struct {
+	TitleID     int64 `path:"title_id"`
+	DeleteFiles bool  `query:"delete_files" doc:"Also delete library files of complete jobs"`
+}
+
+// findExistingTitle mirrors library._find_existing: external id when a
+// candidate is given, then exact source_url, then normalized source_url.
+func (s *Server) findExistingTitle(ctx context.Context, sourceURL string, candidate *metadataCandidate) (*sqlc.Title, error) {
+	if candidate != nil {
+		var found sqlc.Title
+		var err error
+		switch candidate.ExternalSource {
+		case "tvmaze":
+			found, err = s.deps.Queries.GetTitleByExternalID(ctx, sql.NullInt64{Int64: candidate.ExternalID, Valid: true})
+		case "tmdb":
+			found, err = s.deps.Queries.GetTitleByTMDBID(ctx, sql.NullInt64{Int64: candidate.ExternalID, Valid: true})
+		default:
+			err = sql.ErrNoRows
+		}
+		if err == nil {
+			return &found, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+	for _, candidateURL := range []string{sourceURL, normalizeSourceURL(sourceURL)} {
+		if candidateURL == "" {
+			continue
+		}
+		matches, err := s.deps.Queries.SearchTitlesBySourceURL(ctx, sql.NullString{String: candidateURL, Valid: true})
+		if err != nil {
+			return nil, err
+		}
+		if len(matches) > 0 {
+			return &matches[0], nil
+		}
+	}
+	return nil, nil
+}
+
+// normalizeSourceURL strips a trailing slash and lowercases scheme+host.
+func normalizeSourceURL(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return ""
+	}
+	if idx := strings.Index(trimmed, "://"); idx >= 0 {
+		rest := trimmed[idx+3:]
+		if slash := strings.Index(rest, "/"); slash >= 0 {
+			return strings.ToLower(trimmed[:idx+3]+rest[:slash]) + rest[slash:]
+		}
+		return strings.ToLower(trimmed)
+	}
+	return trimmed
+}
+
+func (s *Server) addTitle(ctx context.Context, in *addTitleInput) (*addTitleOutput, error) {
+	sourceURL := strings.TrimSpace(in.Body.SourceURL)
+	quality := ""
+	if in.Body.Quality != nil {
+		quality = strings.ToLower(strings.TrimSpace(*in.Body.Quality))
+	}
+	candidate := in.Body.MetadataCandidate
+
+	existing, err := s.findExistingTitle(ctx, sourceURL, candidate)
+	if err != nil {
+		return nil, internalErr(s, "find existing title", err)
+	}
+	if existing != nil {
+		detail, err := s.getTitleDetail(ctx, existing.ID)
+		if err != nil {
+			return nil, err
+		}
+		return &addTitleOutput{Status: http.StatusOK, Body: detail.Body}, nil
+	}
+
+	folders, err := s.deps.Scraper.ResolveSourceURL(ctx, sourceURL)
+	if err != nil {
+		var unres *scraper.UnresolvableSourceError
+		if errors.As(err, &unres) {
+			return nil, errUnprocessable(err.Error())
+		}
+		return nil, errUnprocessable(err.Error())
+	}
+	preview := buildPreview(folders, sourceURL)
+	kind := preview.KindGuess
+
+	var selected []selectedFolder
+	for _, fp := range preview.Folders {
+		eps := []PreviewEpisodeOut{}
+		for _, ep := range fp.Episodes {
+			if quality == "" {
+				eps = append(eps, ep)
+				continue
+			}
+			epQuality := ""
+			if ep.Quality != nil {
+				epQuality = strings.ToLower(*ep.Quality)
+			}
+			if epQuality == quality {
+				eps = append(eps, ep)
+			}
+		}
+		if len(eps) > 0 {
+			selected = append(selected, selectedFolder{folder: fp, episodes: eps})
+		}
+	}
+	if len(selected) == 0 {
+		if quality != "" {
+			return nil, errUnprocessable(fmt.Sprintf("No video files found for quality '%s' in the resolved folders. Please pick another quality or paste a direct CircleFTP folder URL.", quality))
+		}
+		return nil, errUnprocessable("No video files found in the resolved folders. Please paste a direct CircleFTP folder URL instead.")
+	}
+	if kind == "tv" {
+		selected = dedupeTVEpisodes(selected)
+	}
+
+	name := ""
+	var year *int64
+	if candidate != nil && candidate.Name != "" {
+		name = candidate.Name
+		year = candidate.Year
+	} else {
+		name, year = deriveIdentity(folders, preview)
+	}
+	kindValue := "movie"
+	if kind == "tv" {
+		kindValue = "tv"
+	}
+
+	createdID, err := s.insertTitleGraph(ctx, kindValue, name, year, sourceURL, quality, selected)
+	if err != nil {
+		return nil, err
+	}
+	if candidate != nil {
+		if err := s.applyCandidate(ctx, createdID, candidate); err != nil {
+			return nil, internalErr(s, "apply metadata candidate", err)
+		}
+	}
+	detail, err := s.getTitleDetail(ctx, createdID)
+	if err != nil {
+		return nil, err
+	}
+	return &addTitleOutput{Status: http.StatusCreated, Body: detail.Body}, nil
+}
+
+type selectedFolder struct {
+	folder   PreviewFolderOut
+	episodes []PreviewEpisodeOut
+}
+
+type flatEpisode struct {
+	folderIdx int
+	ep        PreviewEpisodeOut
+}
+
+// dedupeTVEpisodes keeps one episode per (season, number): largest
+// size wins (nil smallest), ties keep the first; unmatched files always
+// pass through. Folder grouping order is preserved.
+func dedupeTVEpisodes(selected []selectedFolder) []selectedFolder {
+	var flat []flatEpisode
+	for i, sel := range selected {
+		for _, ep := range sel.episodes {
+			flat = append(flat, flatEpisode{folderIdx: i, ep: ep})
+		}
+	}
+	sizeValue := func(size *int64) int64 {
+		if size == nil {
+			return -1
+		}
+		return *size
+	}
+	type key struct{ season, number int64 }
+	winners := map[key]flatEpisode{}
+	keyOf := func(e flatEpisode) (key, bool) {
+		if !e.ep.Matched || e.ep.SeasonNumber == nil || e.ep.Number == nil {
+			return key{}, false
+		}
+		return key{*e.ep.SeasonNumber, *e.ep.Number}, true
+	}
+	for _, e := range flat {
+		k, ok := keyOf(e)
+		if !ok {
+			continue
+		}
+		current, exists := winners[k]
+		if !exists || sizeValue(e.ep.SizeBytes) > sizeValue(current.ep.SizeBytes) {
+			winners[k] = e
+		}
+	}
+	winnerURLs := map[string]bool{}
+	for _, winner := range winners {
+		winnerURLs[winner.ep.FileURL] = true
+	}
+	grouped := map[int][]PreviewEpisodeOut{}
+	for _, e := range flat {
+		if _, ok := keyOf(e); ok && !winnerURLs[e.ep.FileURL] {
+			continue
+		}
+		grouped[e.folderIdx] = append(grouped[e.folderIdx], e.ep)
+	}
+	out := make([]selectedFolder, 0, len(selected))
+	for i, sel := range selected {
+		if eps := grouped[i]; len(eps) > 0 {
+			out = append(out, selectedFolder{folder: sel.folder, episodes: eps})
+		}
+	}
+	return out
+}
+
+// insertTitleGraph creates the title and its seasons/sources/episodes in
+// one transaction.
+func (s *Server) insertTitleGraph(ctx context.Context, kind, name string, year *int64, sourceURL, quality string, selected []selectedFolder) (int64, error) {
+	var createdID int64
+	err := s.withTxQueries(ctx, func(q *sqlc.Queries) error {
+		title, err := q.InsertTitle(ctx, sqlc.InsertTitleParams{
+			Kind:      kind,
+			Name:      name,
+			Year:      sqlNullInt64(year),
+			SourceUrl: sql.NullString{String: sourceURL, Valid: true},
+			Genres:    "[]",
+		})
+		if err != nil {
+			return err
+		}
+		createdID = title.ID
+
+		seasonNumbers := []int64{}
+		if kind == "tv" {
+			seen := map[int64]bool{}
+			for _, sel := range selected {
+				for _, ep := range sel.episodes {
+					if ep.SeasonNumber != nil && !seen[*ep.SeasonNumber] {
+						seen[*ep.SeasonNumber] = true
+						seasonNumbers = append(seasonNumbers, *ep.SeasonNumber)
+					}
+				}
+			}
+			sort.Slice(seasonNumbers, func(i, j int) bool { return seasonNumbers[i] < seasonNumbers[j] })
+		} else {
+			seasonNumbers = []int64{1}
+		}
+		for _, number := range seasonNumbers {
+			if _, err := q.InsertSeason(ctx, sqlc.InsertSeasonParams{TitleID: title.ID, Number: number}); err != nil {
+				return err
+			}
+		}
+
+		firstSource := true
+		for _, sel := range selected {
+			folderQuality := quality
+			if folderQuality == "" {
+				for _, ep := range sel.episodes {
+					if ep.Quality != nil {
+						folderQuality = *ep.Quality
+						break
+					}
+				}
+			}
+			host := sel.folder.Host
+			var qualityParam sql.NullString
+			if folderQuality != "" {
+				qualityParam = sql.NullString{String: folderQuality, Valid: true}
+			}
+			if _, err := q.InsertSource(ctx, sqlc.InsertSourceParams{
+				TitleID: title.ID, BaseUrl: sel.folder.BaseURL,
+				Host:    sql.NullString{String: host, Valid: host != ""},
+				Quality: qualityParam, IsPreferred: firstSource,
+			}); err != nil {
+				return err
+			}
+			firstSource = false
+		}
+
+		movieCounter := int64(0)
+		for _, sel := range selected {
+			for _, ep := range sel.episodes {
+				var seasonNumber, number sql.NullInt64
+				status := "available"
+				if kind == "tv" {
+					if ep.SeasonNumber != nil {
+						seasonNumber = sql.NullInt64{Int64: *ep.SeasonNumber, Valid: true}
+					}
+					if ep.Number != nil {
+						number = sql.NullInt64{Int64: *ep.Number, Valid: true}
+					}
+					if !ep.Matched {
+						status = "unmatched"
+					}
+				} else {
+					movieCounter++
+					seasonNumber = sql.NullInt64{Int64: 1, Valid: true}
+					number = sql.NullInt64{Int64: movieCounter, Valid: true}
+				}
+				stem := strings.TrimSuffix(filepath.Base(ep.Filename), filepath.Ext(ep.Filename))
+				host := sel.folder.Host
+				var qualityParam sql.NullString
+				if ep.Quality != nil {
+					qualityParam = sql.NullString{String: *ep.Quality, Valid: true}
+				}
+				if _, err := q.InsertEpisode(ctx, sqlc.InsertEpisodeParams{
+					TitleID: title.ID, SeasonNumber: seasonNumber, Number: number,
+					Name:      sql.NullString{String: stem, Valid: stem != ""},
+					Filename:  sql.NullString{String: ep.Filename, Valid: ep.Filename != ""},
+					FileUrl:   sql.NullString{String: ep.FileURL, Valid: ep.FileURL != ""},
+					SizeBytes: sqlNullInt64(ep.SizeBytes),
+					Quality:   qualityParam,
+					Host:      sql.NullString{String: host, Valid: host != ""},
+					Status:    status,
+				}); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, internalErr(s, "create title", err)
+	}
+	return createdID, nil
+}
+
+func nullInt64Slice(ids []int64) []sql.NullInt64 {
+	out := make([]sql.NullInt64, len(ids))
+	for i, id := range ids {
+		out[i] = sql.NullInt64{Int64: id, Valid: true}
+	}
+	return out
+}
+
+func sqlNullInt64(v *int64) sql.NullInt64 {
+	if v == nil {
+		return sql.NullInt64{}
+	}
+	return sql.NullInt64{Int64: *v, Valid: true}
+}
+
+// withTxQueries runs fn in one transaction when a DB handle exists.
+func (s *Server) withTxQueries(ctx context.Context, fn func(q *sqlc.Queries) error) error {
+	if s.deps.DB == nil {
+		return fn(s.deps.Queries)
+	}
+	tx, err := s.deps.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	if err := fn(s.deps.Queries.WithTx(tx)); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// applyCandidate writes the candidate's scalar metadata onto the title
+// (artwork download is not ported; poster_relpath stays unset).
+func (s *Server) applyCandidate(ctx context.Context, titleID int64, candidate *metadataCandidate) error {
+	genres := candidate.Genres
+	if genres == nil {
+		genres = []string{}
+	}
+	genreJSON, err := json.Marshal(genres)
+	if err != nil {
+		return err
+	}
+	var tvmazeID, tmdbID sql.NullInt64
+	switch candidate.ExternalSource {
+	case "tvmaze":
+		tvmazeID = sql.NullInt64{Int64: candidate.ExternalID, Valid: true}
+	case "tmdb":
+		tmdbID = sql.NullInt64{Int64: candidate.ExternalID, Valid: true}
+	}
+	return s.deps.Queries.UpdateTitleMetadata(ctx, sqlc.UpdateTitleMetadataParams{
+		Synopsis: sqlNullString(candidate.Overview),
+		Genres:   string(genreJSON),
+		Rating:   sqlNullFloat64(candidate.Rating),
+		TvmazeID: tvmazeID,
+		TmdbID:   tmdbID,
+		ID:       titleID,
+	})
+}
+
+func sqlNullString(v *string) sql.NullString {
+	if v == nil {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: *v, Valid: true}
+}
+
+func sqlNullFloat64(v *float64) sql.NullFloat64 {
+	if v == nil {
+		return sql.NullFloat64{}
+	}
+	return sql.NullFloat64{Float64: *v, Valid: true}
+}
+
+// deleteTitle mirrors library.delete_title: rows commit first, then
+// files/artwork/stream-cache cleanup.
+func (s *Server) deleteTitle(ctx context.Context, titleID int64, deleteFiles bool) (*DeleteTitleOut, error) {
+	title, err := s.getTitleOr404(ctx, titleID)
+	if err != nil {
+		return nil, err
+	}
+	jobs, err := s.deps.Queries.ListJobsByTitle(ctx, title.ID)
+	if err != nil {
+		return nil, internalErr(s, "list title jobs", err)
+	}
+	var activeIDs []int64
+	var completeDests []string
+	for _, job := range jobs {
+		if job.Status == "active" {
+			activeIDs = append(activeIDs, job.ID)
+		}
+		if job.Status == "complete" && job.DestPath != "" {
+			completeDests = append(completeDests, job.DestPath)
+		}
+	}
+	posterRelpath := strPtrOrNil(title.PosterRelpath)
+	backdropRelpath := strPtrOrNil(title.BackdropRelpath)
+	episodes, err := s.deps.Queries.ListEpisodesByTitle(ctx, title.ID)
+	if err != nil {
+		return nil, internalErr(s, "list title episodes", err)
+	}
+	episodeIDs := make([]int64, len(episodes))
+	for i, ep := range episodes {
+		episodeIDs[i] = ep.ID
+	}
+	if s.deps.Worker != nil {
+		for _, jobID := range activeIDs {
+			if _, err := s.deps.Worker.CancelJob(ctx, jobID); err != nil {
+				s.deps.Logger.Warn("failed to cancel active job before title delete", "job_id", jobID, "error", err)
+			}
+		}
+	}
+	if err := s.withTxQueries(ctx, func(q *sqlc.Queries) error {
+		if err := q.DeleteJobsByTitle(ctx, title.ID); err != nil {
+			return err
+		}
+		if err := q.DeleteEpisodesByTitle(ctx, title.ID); err != nil {
+			return err
+		}
+		if err := q.DeleteSourcesByTitle(ctx, title.ID); err != nil {
+			return err
+		}
+		if err := q.DeleteSeasonsByTitle(ctx, title.ID); err != nil {
+			return err
+		}
+		return q.DeleteTitleRow(ctx, title.ID)
+	}); err != nil {
+		return nil, internalErr(s, "delete title rows", err)
+	}
+
+	var filesDeleted int64
+	if deleteFiles {
+		libraryRoot := resolvePath(s.deps.Config.LibraryPath)
+		for _, destPath := range completeDests {
+			dest := resolvePath(destPath)
+			if !pathWithin(dest, libraryRoot) {
+				continue
+			}
+			if info, err := os.Stat(dest); err == nil && !info.IsDir() {
+				if err := os.Remove(dest); err == nil {
+					filesDeleted++
+				} else {
+					s.deps.Logger.Warn("failed to delete library file", "path", dest, "error", err)
+				}
+			}
+		}
+	}
+	if s.deps.StreamCache != nil && len(episodeIDs) > 0 {
+		s.deps.StreamCache.PurgeAll(episodeIDs)
+	}
+	s.unlinkArtwork(posterRelpath)
+	s.unlinkArtwork(backdropRelpath)
+	s.deps.Logger.Info("deleted title", "title_id", titleID, "jobs", len(jobs), "files_deleted", filesDeleted)
+	return &DeleteTitleOut{Deleted: true, FilesDeleted: filesDeleted}, nil
+}
+
+// unlinkArtwork mirrors library._unlink_artwork (basename-scoped).
+func (s *Server) unlinkArtwork(relpath *string) {
+	if relpath == nil || *relpath == "" {
+		return
+	}
+	postersRoot := resolvePath(s.deps.Config.PostersDir())
+	candidates := []string{
+		resolvePath(filepath.Join(postersRoot, filepath.Base(*relpath))),
+		resolvePath(filepath.Join(filepath.Dir(postersRoot), *relpath)),
+	}
+	for _, candidate := range candidates {
+		if !pathWithin(candidate, postersRoot) {
+			continue
+		}
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			_ = os.Remove(candidate)
+			return
+		}
+	}
+}
+
+// deleteEpisodeFiles mirrors library.delete_episode_files.
+func (s *Server) deleteEpisodeFiles(ctx context.Context, scope string, titleID, season *int64) (*DeleteFilesOut, error) {
+	libraryRoot := resolvePath(s.deps.Config.LibraryPath)
+	var titleParam sql.NullInt64
+	if titleID != nil {
+		titleParam = sql.NullInt64{Int64: *titleID, Valid: true}
+	}
+	candidates, err := s.deps.Queries.ListDownloadedCandidates(ctx, sqlc.ListDownloadedCandidatesParams{
+		Column1: scope, Column2: scope, Column3: titleParam, TitleID: titleParam.Int64,
+	})
+	if err != nil {
+		return nil, internalErr(s, "list delete candidates", err)
+	}
+	if season != nil {
+		filtered := candidates[:0]
+		for _, ep := range candidates {
+			seasonNumber := int64(1)
+			if ep.SeasonNumber.Valid {
+				seasonNumber = ep.SeasonNumber.Int64
+			}
+			if seasonNumber == *season {
+				filtered = append(filtered, ep)
+			}
+		}
+		candidates = filtered
+	}
+	if len(candidates) == 0 {
+		return &DeleteFilesOut{EpisodeIDs: []int64{}}, nil
+	}
+	candidateIDs := make([]int64, len(candidates))
+	candidateSet := map[int64]bool{}
+	for i, ep := range candidates {
+		candidateIDs[i] = ep.ID
+		candidateSet[ep.ID] = true
+	}
+	completeJobs, err := s.deps.Queries.ListCompleteJobsByEpisodeIDs(ctx, nullInt64Slice(candidateIDs))
+	if err != nil {
+		return nil, internalErr(s, "complete jobs for candidates", err)
+	}
+	jobsByEpisode := map[int64][]sqlc.DownloadJob{}
+	for _, job := range completeJobs {
+		if job.EpisodeID.Valid {
+			jobsByEpisode[job.EpisodeID.Int64] = append(jobsByEpisode[job.EpisodeID.Int64], job)
+		}
+	}
+
+	type destEntry struct {
+		path       string
+		bytes      int64
+		episodeIDs map[int64]bool
+	}
+	dests := map[string]*destEntry{}
+	skipped := int64(0)
+	for _, ep := range candidates {
+		hasUsable := false
+		jobs := jobsByEpisode[ep.ID]
+		for _, job := range jobs {
+			if job.DestPath == "" {
+				continue
+			}
+			resolved := resolvePath(job.DestPath)
+			entry, ok := dests[resolved]
+			if !ok {
+				entry = &destEntry{path: resolved, episodeIDs: map[int64]bool{}}
+				dests[resolved] = entry
+			}
+			entry.episodeIDs[ep.ID] = true
+			if info, err := os.Stat(resolved); err == nil && !info.IsDir() && pathWithin(resolved, libraryRoot) {
+				hasUsable = true
+			}
+		}
+		if !hasUsable {
+			derived := s.derivedLibraryDest(ctx, ep, libraryRoot)
+			if derived != "" {
+				entry, ok := dests[derived]
+				if !ok {
+					entry = &destEntry{path: derived, episodeIDs: map[int64]bool{}}
+					dests[derived] = entry
+				}
+				entry.episodeIDs[ep.ID] = true
+			} else if len(jobs) == 0 {
+				skipped++
+			}
+		}
+	}
+
+	protected := map[string]bool{}
+	if len(dests) > 0 {
+		allComplete, err := s.deps.Queries.ListAllCompleteJobs(ctx)
+		if err != nil {
+			return nil, internalErr(s, "all complete jobs", err)
+		}
+		for _, job := range allComplete {
+			if (job.EpisodeID.Valid && candidateSet[job.EpisodeID.Int64]) || job.DestPath == "" {
+				continue
+			}
+			key := resolvePath(job.DestPath)
+			if _, ok := dests[key]; ok {
+				protected[key] = true
+			}
+		}
+	}
+
+	var deletable []*destEntry
+	for key, entry := range dests {
+		if entry.path == "" || protected[key] || !pathWithin(entry.path, libraryRoot) {
+			skipped++
+			continue
+		}
+		info, err := os.Stat(entry.path)
+		if err != nil || info.IsDir() {
+			skipped++
+			continue
+		}
+		entry.bytes = info.Size()
+		deletable = append(deletable, entry)
+	}
+
+	// DB first: candidates flip to available (watched_at kept) and their
+	// complete job rows go, in one transaction.
+	if err := s.withTxQueries(ctx, func(q *sqlc.Queries) error {
+		for _, ep := range candidates {
+			if err := q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{Status: "available", ID: ep.ID}); err != nil {
+				return err
+			}
+		}
+		return q.DeleteCompleteJobsByEpisodeIDs(ctx, nullInt64Slice(candidateIDs))
+	}); err != nil {
+		return nil, internalErr(s, "delete candidates rows", err)
+	}
+
+	out := &DeleteFilesOut{EpisodeIDs: candidateIDs, Skipped: skipped}
+	purgeIDs := map[int64]bool{}
+	for _, entry := range deletable {
+		if err := os.Remove(entry.path); err != nil {
+			s.deps.Logger.Warn("failed to delete library file", "path", entry.path, "error", err)
+			out.Skipped++
+			continue
+		}
+		out.DeletedFiles++
+		out.FreedBytes += entry.bytes
+		for id := range entry.episodeIDs {
+			purgeIDs[id] = true
+		}
+	}
+	if s.deps.StreamCache != nil && len(purgeIDs) > 0 {
+		ids := make([]int64, 0, len(purgeIDs))
+		for id := range purgeIDs {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		s.deps.StreamCache.PurgeAll(ids)
+	}
+	return out, nil
+}
+
+// derivedLibraryDest mirrors library._derived_library_dest (canonical
+// layout path inside the library, else a unique episode-tag match in the
+// canonical season folder).
+func (s *Server) derivedLibraryDest(ctx context.Context, ep sqlc.Episode, libraryRoot string) string {
+	title, err := s.deps.Queries.GetTitle(ctx, ep.TitleID)
+	if err != nil {
+		return ""
+	}
+	resolved := resolvePath(downloads.DestPathFor(libraryRoot, title.Name, int64PtrNullable(title.Year), title.Kind,
+		ep.ID, strPtrOrNil(ep.Filename), strPtrOrNil(ep.Name), strPtrOrNil(ep.FileUrl),
+		int64PtrNullable(ep.SeasonNumber)))
+	if pathWithin(resolved, libraryRoot) {
+		if info, err := os.Stat(resolved); err == nil && !info.IsDir() {
+			return resolved
+		}
+	}
+	if !ep.SeasonNumber.Valid || !ep.Number.Valid {
+		return ""
+	}
+	seasonDir := filepath.Dir(resolved)
+	entries, err := os.ReadDir(seasonDir)
+	if err != nil {
+		return ""
+	}
+	tag := fmt.Sprintf("s%de%d", ep.SeasonNumber.Int64, ep.Number.Int64)
+	tagAlt := fmt.Sprintf("%dx%d", ep.SeasonNumber.Int64, ep.Number.Int64)
+	var matches []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		lowered := strings.ToLower(entry.Name())
+		if !strings.Contains(lowered, tag) && !strings.Contains(lowered, tagAlt) {
+			continue
+		}
+		candidate := resolvePath(filepath.Join(seasonDir, entry.Name()))
+		if pathWithin(candidate, libraryRoot) {
+			matches = append(matches, candidate)
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0]
+	}
+	return ""
+}

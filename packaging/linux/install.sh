@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Install CircleFlix on Linux: uv tool entry + systemd user service +
-# desktop entry. Idempotent: safe to re-run (existing config .env and an
-# unchanged unit are preserved; a differing unit is backed up first).
+# Install CircleFlix on Linux: single Go binary + systemd user service +
+# desktop entry. Idempotent: safe to re-run (an existing config.json is
+# preserved; an unchanged unit is kept; a differing unit is backed up
+# first).
 #
 # Smoke semantics: the service is started/restarted for the health smoke
 # regardless of --no-autostart; that flag only controls `enable` (boot
@@ -14,43 +15,41 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SERVICE_TEMPLATE="$SCRIPT_DIR/circleflix.service"
 DESKTOP_TEMPLATE="$SCRIPT_DIR/circleflix.desktop"
 ICON_SOURCE="$REPO_ROOT/packaging/assets/circleflix.png"
-# Default wheel source until the first maintainer-published release
-# exists; bump the asset name with the pyproject version, or pass --wheel.
-LATEST_WHEEL_URL="https://github.com/zaheen4/circleflix/releases/latest/download/circleflix-0.1.0-py3-none-any.whl"
+# Default binary source until the first maintainer-published Go release
+# exists; bump the asset name with the release, or pass --binary.
+LATEST_BINARY_URL="https://github.com/zaheen4/circleflix/releases/latest/download/CircleFlix-linux-amd64"
 
-WHEEL_ARG=""
+BINARY_ARG=""
 LIBRARY_ARG=""
 PORT="18765"
 NO_AUTOSTART=0
 DRY_RUN=0
-ASSUME_YES=0
 
 usage() {
   cat <<'EOF'
-Usage: install.sh [--wheel <path>] [--library <path>] [--port <n>] [--no-autostart] [--yes] [--dry-run]
+Usage: install.sh [--binary <path>] [--library <path>] [--port <n>] [--no-autostart] [--dry-run]
 
-  --wheel <path>    local wheel file to install (default: latest GitHub
-                    release wheel URL; inert until a release is published)
+  --binary <path>   local circleflix binary to install (default: latest
+                    GitHub release binary URL; inert until a release exists)
   --library <path>  media library folder (default: prompt on a tty, else
                     $HOME/Videos/CircleLibrary)
-  --port <n>        loopback port in the generated config (default 18765)
+  --port <n>        loopback port for the service (default 18765)
   --no-autostart    do not enable the service at boot (still smoke-starts it)
-  --yes             bootstrap uv without prompting when uv is missing
   --dry-run         print every action (and file contents) without changes
 
-Honors HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, CIRCLEFLIX_CONFIG_DIR
-(config location), and UV_TOOL_BIN_DIR from the environment;
-UV_TOOL_DIR is honored through uv itself.
+Honors HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME,
+CIRCLEFLIX_CONFIG_DIR (config location) and CIRCLEFLIX_BIN_DIR
+(install location for the binary, default ~/.local/bin).
 EOF
 }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --wheel) WHEEL_ARG="${2:?--wheel needs a path}"; shift 2 ;;
+    --binary) BINARY_ARG="${2:?--binary needs a path}"; shift 2 ;;
     --library) LIBRARY_ARG="${2:?--library needs a path}"; shift 2 ;;
     --port) PORT="${2:?--port needs a number}"; shift 2 ;;
     --no-autostart) NO_AUTOSTART=1; shift ;;
-    --yes) ASSUME_YES=1; shift ;;
+    --yes) shift ;; # accepted for compatibility; no bootstrap prompt exists anymore
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "install.sh: unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -74,7 +73,9 @@ CURRENT_USER="${USER:-$(id -un)}"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONFIG_DIR="${CIRCLEFLIX_CONFIG_DIR:-$CONFIG_HOME/circleflix}"
-ENV_FILE="$CONFIG_DIR/.env"
+CONFIG_FILE="$CONFIG_DIR/config.json"
+BIN_DIR="${CIRCLEFLIX_BIN_DIR:-$HOME/.local/bin}"
+ENTRY_POINT="$BIN_DIR/circleflix"
 UNIT_DIR="$CONFIG_HOME/systemd/user"
 UNIT_PATH="$UNIT_DIR/circleflix.service"
 DESKTOP_DIR="$DATA_HOME/applications"
@@ -106,54 +107,16 @@ if [ "$DRY_RUN" = "0" ]; then
   fi
 fi
 
-if ! command -v uv >/dev/null 2>&1; then
-  # Bootstrapping downloads and executes a shell script: never do that
-  # without explicit consent (tty prompt, or --yes). Without a tty there
-  # is no way to ask, so fail with manual-install instructions.
-  echo "uv not found. Bootstrap command:"
-  echo "  curl -LsSf https://astral.sh/uv/install.sh | sh"
-  echo "This downloads the official uv installer script from astral.sh and"
-  echo "executes it with sh to install uv (into \$HOME/.local/bin by default)."
-  BOOTSTRAP_OK=0
-  if [ "$DRY_RUN" = "1" ]; then
-    echo "+ curl -LsSf https://astral.sh/uv/install.sh | sh  (would require confirmation or --yes)"
-  elif [ "$ASSUME_YES" = "1" ]; then
-    BOOTSTRAP_OK=1
-  elif [ -t 0 ]; then
-    read -r -p "Install uv now with the command above? [y/N] " BOOTSTRAP_REPLY
-    case "$BOOTSTRAP_REPLY" in
-      y|Y|yes|YES) BOOTSTRAP_OK=1 ;;
-      *)
-        echo "error: uv bootstrap declined. Install uv manually (https://docs.astral.sh/uv/getting-started/installation/) and re-run, or re-run with --yes to bootstrap it automatically." >&2
-        exit 1
-        ;;
-    esac
-  else
-    echo "error: uv is missing and stdin is not a tty, so bootstrap cannot be confirmed." >&2
-    echo "Install uv manually (https://docs.astral.sh/uv/getting-started/installation/)," >&2
-    echo "or re-run with --yes to bootstrap it automatically." >&2
-    exit 1
-  fi
-  if [ "$BOOTSTRAP_OK" = "1" ]; then
-    if ! curl -LsSf https://astral.sh/uv/install.sh | sh; then
-      echo "error: uv bootstrap failed. Install uv manually (https://docs.astral.sh/uv/getting-started/installation/) and re-run." >&2
-      exit 1
-    fi
-    hash -r
-    export PATH="$HOME/.local/bin:$PATH"
-  fi
-fi
-if [ "$DRY_RUN" = "0" ] && ! command -v uv >/dev/null 2>&1; then
-  echo "error: uv still not on PATH after bootstrap. Install it manually (https://docs.astral.sh/uv/getting-started/installation/) and re-run." >&2
+# python3 only backs the port bind-test below; the app itself is a single
+# static binary.
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "error: required tool not found: python3 (used for the port pre-check)" >&2
   exit 1
 fi
-
-for tool in python3 curl; do
-  if ! command -v "$tool" >/dev/null 2>&1; then
-    echo "error: required tool not found: $tool" >&2
-    exit 1
-  fi
-done
+if [ -z "$BINARY_ARG" ] && ! command -v curl >/dev/null 2>&1; then
+  echo "error: required tool not found: curl (used to download the binary; or pass --binary)" >&2
+  exit 1
+fi
 
 if ! command -v aria2c >/dev/null 2>&1; then
   DISTRO_ID=""
@@ -170,7 +133,7 @@ if ! command -v aria2c >/dev/null 2>&1; then
 fi
 
 # ffmpeg/ffprobe serve only the built-in browser player (external
-# players work without them); the wheel install does not bundle them.
+# players work without them); the binary install does not bundle them.
 if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
   DISTRO_ID=""
   if [ -r /etc/os-release ]; then
@@ -193,8 +156,9 @@ import socket
 import sys
 
 with socket.socket() as sock:
-    # SO_REUSEADDR mirrors the server listener: a just-closed listener's
-    # TIME_WAIT must not read as busy, an active listener still fails.
+    # SO_REUSEADDR mirrors the Go server listener on Linux (net.Listen
+    # sets it): a just-closed listener's TIME_WAIT must not read as busy,
+    # an active listener still fails.
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         sock.bind(("127.0.0.1", int(sys.argv[1])))
@@ -229,67 +193,51 @@ else
   LIBRARY_DIR="$HOME/Videos/CircleLibrary"
 fi
 
-run mkdir -p "$LIBRARY_DIR" "$CONFIG_DIR"
+run mkdir -p "$LIBRARY_DIR" "$CONFIG_DIR" "$BIN_DIR"
 
-# ------------------------------------------------------------------ config
+# ----------------------------------------------------------------- binary
 
-if [ -f "$ENV_FILE" ]; then
-  echo "keeping existing config: $ENV_FILE"
-else
-  if [ "$PORT" != "18765" ]; then
-    PORT_LINE="CIRCLEFLIX_PORT=$PORT"
-  else
-    PORT_LINE="# CIRCLEFLIX_PORT=18765 (default; uncomment to change)"
+if [ -n "$BINARY_ARG" ]; then
+  BINARY_SOURCE="$(expand_tilde "$BINARY_ARG")"
+  if [ "$DRY_RUN" = "0" ] && [ ! -f "$BINARY_SOURCE" ]; then
+    echo "error: binary not found: $BINARY_SOURCE" >&2
+    exit 1
   fi
-  ENV_CONTENT="# CircleFlix configuration. Generated by install.sh on $(date +%F); this installer never overwrites this file.
-# Full key list: .env.example in the repo. See README.md for details.
-CIRCLEFLIX_LIBRARY=$LIBRARY_DIR
-$PORT_LINE"
+else
+  BINARY_SOURCE="$LATEST_BINARY_URL"
+fi
+
+if [ -n "$BINARY_ARG" ]; then
+  run install -m 755 "$BINARY_SOURCE" "$ENTRY_POINT"
+else
+  TMP_BINARY="$(mktemp)"
+  trap 'rm -f "$TMP_BINARY"' EXIT
   if [ "$DRY_RUN" = "1" ]; then
-    echo "+ write $ENV_FILE with contents:"
-    printf '%s\n' "$ENV_CONTENT"
+    echo "+ curl -fL --retry 3 -o <tmp> $BINARY_SOURCE && install -m 755 <tmp> $ENTRY_POINT"
   else
-    # Create 0600 from the start (secret-holder file; keys added later
-    # stay protected). The umask subshell never touches an existing .env.
-    (umask 077; printf '%s\n' "$ENV_CONTENT" > "$ENV_FILE")
-    echo "wrote config: $ENV_FILE"
-  fi
-fi
-
-# ------------------------------------------------------------------- wheel
-
-if [ -n "$WHEEL_ARG" ]; then
-  WHEEL_SOURCE="$(expand_tilde "$WHEEL_ARG")"
-  if [ "$DRY_RUN" = "0" ] && [ ! -f "$WHEEL_SOURCE" ]; then
-    echo "error: wheel not found: $WHEEL_SOURCE" >&2
-    exit 1
-  fi
-else
-  WHEEL_SOURCE="$LATEST_WHEEL_URL"
-fi
-
-run uv tool install --force "$WHEEL_SOURCE"
-
-ENTRY_POINT=""
-if [ "$DRY_RUN" = "1" ]; then
-  ENTRY_POINT="<uv-tool-bin>/circleflix"
-else
-  TOOL_DIR="$(uv tool dir 2>/dev/null || true)"
-  for candidate in \
-    "${UV_TOOL_BIN_DIR:-$HOME/.local/bin}/circleflix" \
-    "${TOOL_DIR:+$TOOL_DIR/../bin/circleflix}" \
-    "$HOME/.local/bin/circleflix"; do
-    if [ -n "$candidate" ] && [ -x "$candidate" ]; then
-      ENTRY_POINT="$candidate"
-      break
-    fi
-  done
-  if [ -z "$ENTRY_POINT" ]; then
-    echo "error: uv tool install reported success but no circleflix entry point was found in the uv bin dir(s)." >&2
-    exit 1
+    curl -fL --retry 3 -o "$TMP_BINARY" "$BINARY_SOURCE"
+    install -m 755 "$TMP_BINARY" "$ENTRY_POINT"
   fi
 fi
 echo "entry point: $ENTRY_POINT"
+
+# ------------------------------------------------------------------ config
+
+if [ -f "$CONFIG_FILE" ] || [ -f "$CONFIG_DIR/.env" ] || [ -f "$CONFIG_DIR/settings.json" ]; then
+  # Existing config (or legacy Python files the first Go launch converts)
+  # is authoritative: never seed over it.
+  echo "keeping existing config in: $CONFIG_DIR"
+else
+  # The installer never writes config files: the app's own CLI persists
+  # the library choice through the same config layer the server uses.
+  if [ "$DRY_RUN" = "1" ]; then
+    echo "+ $ENTRY_POINT configure --library $LIBRARY_DIR"
+  elif "$ENTRY_POINT" configure --library "$LIBRARY_DIR" >/dev/null 2>&1; then
+    echo "seeded config: $CONFIG_FILE"
+  else
+    echo "note: could not seed $CONFIG_FILE; set the library from the app settings page."
+  fi
+fi
 
 # -------------------------------------------------------------------- unit
 
@@ -311,18 +259,22 @@ systemd_escape_path() {
 }
 
 render_template() {
-  # $1 = template, $2 = dest. Path tokens are systemd-escaped; __PORT__
-  # is the validated numeric port.
+  # $1 = template, $2 = dest. Path tokens are systemd-escaped; the port
+  # env line is either empty (default port, so in-app changes win) or an
+  # Environment= line.
   local src="$1" dest="$2" content
-  local esc_entry esc_env esc_home
+  local esc_entry esc_home port_env
   esc_entry="$(systemd_escape_path "$ENTRY_POINT")"
-  esc_env="$(systemd_escape_path "$ENV_FILE")"
   esc_home="$(systemd_escape_path "$HOME")"
+  if [ "$PORT" = "18765" ]; then
+    port_env=""
+  else
+    port_env="Environment=CIRCLEFLIX_PORT=$PORT"
+  fi
   content="$(cat "$src")"
   content="${content//__EXEC_START__/$esc_entry}"
-  content="${content//__ENV_FILE__/$esc_env}"
   content="${content//__WORKING_DIR__/$esc_home}"
-  content="${content//__PORT__/$PORT}"
+  content="${content//__PORT_ENV__/$port_env}"
   printf '%s\n' "$content" > "$dest"
 }
 
@@ -429,7 +381,8 @@ cat <<EOF
 CircleFlix installed.
   URL:        http://127.0.0.1:$PORT/
   Library:    $LIBRARY_DIR
-  Config:     $ENV_FILE
+  Binary:     $ENTRY_POINT
+  Config:     $CONFIG_FILE
   Unit:       $UNIT_PATH
   Logs:       journalctl --user -u circleflix -f
   Status:     systemctl --user status circleflix
