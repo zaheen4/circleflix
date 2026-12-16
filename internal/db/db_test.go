@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
@@ -317,7 +316,7 @@ func TestSQLCQueryRoundTrip(t *testing.T) {
 		Name:             "Parity Show",
 		Year:             sql.NullInt64{Int64: 2026, Valid: true},
 		Synopsis:         sql.NullString{String: "A parity-fixture television series.", Valid: true},
-		Genres:           json.RawMessage(`["Drama", "Sci-Fi"]`),
+		Genres:           `["Drama", "Sci-Fi"]`,
 		Rating:           sql.NullFloat64{Float64: 8.5, Valid: true},
 		TvmazeID:         sql.NullInt64{Int64: 999001, Valid: true},
 		AutoDownloadNext: false,

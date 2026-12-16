@@ -8,7 +8,6 @@ package sqlc
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 )
 
 const getTitle = `-- name: GetTitle :one
@@ -52,7 +51,7 @@ type InsertTitleParams struct {
 	Name             string
 	Year             sql.NullInt64
 	Synopsis         sql.NullString
-	Genres           json.RawMessage
+	Genres           string
 	Rating           sql.NullFloat64
 	PosterRelpath    sql.NullString
 	BackdropRelpath  sql.NullString

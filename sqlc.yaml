@@ -7,3 +7,8 @@ sql:
       go:
         package: "sqlc"
         out: "internal/db/sqlc"
+        overrides:
+          # Go 1.27 database/sql cannot scan TEXT into json.RawMessage;
+          # genres is stored JSON text, carried as a plain string.
+          - column: "titles.genres"
+            go_type: string

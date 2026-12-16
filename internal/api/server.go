@@ -1,0 +1,213 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"os/exec"
+	"path"
+	"runtime"
+	"strings"
+	"sync"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
+
+	"github.com/zaheen4/circleflix/internal/config"
+	"github.com/zaheen4/circleflix/internal/db/sqlc"
+	"github.com/zaheen4/circleflix/internal/downloads"
+	"github.com/zaheen4/circleflix/internal/metadata"
+	"github.com/zaheen4/circleflix/internal/playback"
+	"github.com/zaheen4/circleflix/internal/scraper"
+)
+
+// Deps carries the server's dependencies. Tests inject fakes through
+// these fields; nil fields fall back to production defaults where safe.
+type Deps struct {
+	Port    int
+	Config  *config.Config
+	Queries *sqlc.Queries
+	Logger  *slog.Logger
+	// AppVersion mirrors the Python package version (pyproject).
+	AppVersion string
+	// Platform mirrors sys.platform ("linux", "win32", ...).
+	Platform    string
+	QueuePaused func() bool
+	TVmaze      *metadata.TVmazeClient
+	TMDB        *metadata.TMDBClient
+	Scraper     *scraper.Client
+	// DetectPlayer overrides player discovery; nil uses the PATH stage.
+	DetectPlayer func(mode, playerPath string) playback.Detected
+	// Worker is the downloads worker; nil disables download writes/SSE.
+	Worker *downloads.Worker
+}
+
+// Server is the HTTP API surface. JSON CRUD operations are Huma
+// operations on the stdlib mux (humago adapter); streaming/SSE/download
+// live endpoints stay hand-rolled stdlib handlers (later phases).
+type Server struct {
+	deps       Deps
+	humaAPI    huma.API
+	settingsMu sync.Mutex
+}
+
+// NewServer builds a Server from deps, applying defaults.
+func NewServer(deps Deps) *Server {
+	s := &Server{deps: deps}
+	if s.deps.Logger == nil {
+		s.deps.Logger = slog.Default()
+	}
+	if s.deps.AppVersion == "" {
+		s.deps.AppVersion = "0.2.0"
+	}
+	if s.deps.Platform == "" {
+		s.deps.Platform = platformName()
+	}
+	if s.deps.TVmaze == nil {
+		s.deps.TVmaze = &metadata.TVmazeClient{}
+	}
+	if s.deps.TMDB == nil {
+		tmdb := &metadata.TMDBClient{Logger: s.deps.Logger}
+		if deps.Config != nil {
+			tmdb.APIKey = deps.Config.TMDBAPIKey
+		}
+		s.deps.TMDB = tmdb
+	}
+	if s.deps.Scraper == nil {
+		s.deps.Scraper = scraper.NewClient()
+	}
+	if s.deps.QueuePaused == nil && deps.Worker != nil {
+		s.deps.QueuePaused = deps.Worker.QueuePaused
+	}
+	if s.deps.DetectPlayer == nil {
+		s.deps.DetectPlayer = func(mode, playerPath string) playback.Detected {
+			return playback.DetectPlayer(mode, playerPath, exec.LookPath)
+		}
+	}
+	return s
+}
+
+func platformName() string {
+	if runtime.GOOS == "windows" {
+		return "win32"
+	}
+	return runtime.GOOS
+}
+
+// NewMux keeps the Phase 0 signature: health + JSON 404 + SPA only.
+func NewMux(port int, webFS fs.FS, logger *slog.Logger) http.Handler {
+	return NewServer(Deps{Port: port, Logger: logger}).Handler(webFS)
+}
+
+// Handler builds the root handler: Huma operations, thumb proxy, API
+// 404 catch-all, and SPA fallback, wrapped in the origin guard.
+func (s *Server) Handler(webFS fs.FS) http.Handler {
+	mux := http.NewServeMux()
+
+	humaConfig := huma.DefaultConfig("CircleFlix", s.deps.AppVersion)
+	// Disable the schema-link transformer: responses must not gain
+	// $schema fields (Python parity).
+	humaConfig.CreateHooks = nil
+	humaConfig.OpenAPIPath = "/openapi"
+	docsPath := "/docs"
+	humaConfig.DocsPath = docsPath
+	humaAPI := humago.New(mux, humaConfig)
+	s.humaAPI = humaAPI
+
+	registerHealth(humaAPI, s)
+	if s.deps.Queries != nil {
+		registerLibrary(humaAPI, s)
+		registerDownloadsRead(humaAPI, s)
+		registerCandidates(humaAPI, s)
+		registerUnifiedSearch(humaAPI, s)
+	}
+	if s.deps.Config != nil {
+		registerSettings(humaAPI, s)
+		mux.HandleFunc("/api/sources/thumb", s.thumbHandler)
+	}
+	if s.deps.Worker != nil {
+		registerDownloadsWrite(humaAPI, s)
+		mux.HandleFunc("/api/downloads/stream", s.downloadsStreamHandler)
+	}
+	registerSources(humaAPI, s)
+
+	mux.HandleFunc("/api", notFoundStdlib)
+	mux.HandleFunc("/api/", notFoundStdlib)
+	mux.HandleFunc("/", spaHandler(webFS))
+
+	lan := s.deps.Config != nil && s.deps.Config.LAN
+	return originGuard(lan, mux)
+}
+
+// GenerateOpenAPI builds the handler and returns the OpenAPI 3.1 JSON
+// document. Regenerate the committed artifact with:
+//
+//	CIRCLEFLIX_WRITE_OPENAPI=1 go test ./internal/api/ -run TestWriteOpenAPIArtifact
+func (s *Server) GenerateOpenAPI(webFS fs.FS) ([]byte, error) {
+	_ = s.Handler(webFS)
+	data, err := json.MarshalIndent(s.humaAPI.OpenAPI(), "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("marshal openapi: %w", err)
+	}
+	return append(data, '\n'), nil
+}
+
+type notFoundBody struct {
+	Detail string `json:"detail"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(data)
+	_, _ = w.Write([]byte("\n"))
+}
+
+func notFoundStdlib(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "Not Found"})
+}
+
+func spaHandler(webFS fs.FS) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			notFoundStdlib(w, r)
+			return
+		}
+		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if name == "" || !isFile(webFS, name) {
+			name = "index.html"
+		}
+		http.ServeFileFS(w, r, webFS, name)
+	}
+}
+
+func isFile(fsys fs.FS, name string) bool {
+	info, err := fs.Stat(fsys, name)
+	return err == nil && !info.IsDir()
+}
+
+type healthInput struct{}
+
+type healthOutput struct {
+	Body HealthResponse
+}
+
+func registerHealth(api huma.API, s *Server) {
+	huma.Register(api, huma.Operation{
+		OperationID: "health_api_health_get",
+		Method:      http.MethodGet,
+		Path:        "/api/health",
+		Summary:     "Health",
+		Tags:        []string{"health"},
+	}, func(ctx context.Context, _ *healthInput) (*healthOutput, error) {
+		return &healthOutput{Body: HealthResponse{Status: "ok", Port: s.deps.Port}}, nil
+	})
+}

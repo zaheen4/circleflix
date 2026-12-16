@@ -1,6 +1,5 @@
-// Command circleflix is the CircleFlix backend binary (Phase 0 skeleton:
-// health endpoint, JSON 404s for unknown API paths, embedded frontend
-// placeholder). It binds 127.0.0.1 only.
+// Command circleflix is the CircleFlix backend binary. It binds per
+// Settings: 127.0.0.1 by default, 0.0.0.0 only in LAN mode.
 package main
 
 import (
@@ -13,12 +12,17 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/zaheen4/circleflix/frontend/embed"
 	"github.com/zaheen4/circleflix/internal/api"
+	"github.com/zaheen4/circleflix/internal/config"
+	"github.com/zaheen4/circleflix/internal/db"
+	"github.com/zaheen4/circleflix/internal/db/sqlc"
+	"github.com/zaheen4/circleflix/internal/downloads"
 )
 
 // defaultPort matches the Python backend's Settings default.
@@ -74,13 +78,41 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 
+	cfg, _, err := config.Load(config.Options{})
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	bindPort := cfg.Port
+	if flagSet {
+		bindPort = port
+	}
+	if bindPort < 0 || bindPort > 65535 {
+		return fmt.Errorf("port %d out of range 0-65535", bindPort)
+	}
+	if cfg.DBPath != ":memory:" {
+		if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o755); err != nil {
+			return fmt.Errorf("create db dir: %w", err)
+		}
+	}
+	sqldb, err := db.Open(ctx, cfg.DBPath)
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer func() { _ = sqldb.Close() }()
+
+	worker := downloads.NewWorker(cfg, sqlc.New(sqldb), downloads.NewClient(cfg.Aria2cPath), downloads.Options{Logger: logger, DB: sqldb})
+	if err := worker.Start(ctx); err != nil {
+		return fmt.Errorf("start download worker: %w", err)
+	}
+	defer func() { _ = worker.Stop(context.Background()) }()
+
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	ln, err := lc.Listen(ctx, "tcp", net.JoinHostPort(cfg.Host(), strconv.Itoa(bindPort)))
 	if err != nil {
-		return fmt.Errorf("listen on 127.0.0.1:%d: %w", port, err)
+		return fmt.Errorf("listen on %s:%d: %w", cfg.Host(), bindPort, err)
 	}
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
 	if !ok {
@@ -89,9 +121,16 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	actualPort := tcpAddr.Port
 
+	server := api.NewServer(api.Deps{
+		Port:    actualPort,
+		Config:  cfg,
+		Queries: sqlc.New(sqldb),
+		Logger:  logger,
+		Worker:  worker,
+	})
 	srv := &http.Server{
 		Addr:              ln.Addr().String(),
-		Handler:           api.NewMux(actualPort, webui.FS, logger),
+		Handler:           server.Handler(webui.FS),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

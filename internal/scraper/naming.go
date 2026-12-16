@@ -1,0 +1,157 @@
+package scraper
+
+import (
+	"net/url"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// VideoExtensions mirrors naming.VIDEO_EXTENSIONS.
+var VideoExtensions = map[string]bool{
+	".mkv": true, ".mp4": true, ".avi": true, ".mov": true, ".wmv": true,
+	".flv": true, ".webm": true, ".m4v": true, ".mpg": true, ".mpeg": true,
+	".ts": true, ".m2ts": true, ".3gp": true,
+}
+
+// Go's RE2 has no lookahead/lookbehind, so patterns that Python spells
+// with (?<![a-z0-9]) / (?!\d) guards are matched plainly here and the
+// boundary checks are enforced in code at the match site.
+var (
+	episodeSXXEXXRe   = regexp.MustCompile(`(?i)s[.\-_ ]?(\d{1,2})[.\-_ ]*e[.\-_ ]?(\d{1,3})`)
+	episodeNxNRe      = regexp.MustCompile(`(?i)(\d{1,2})x(\d{1,3})`)
+	resolutionRe      = regexp.MustCompile(`(?i)\b(2160|1440|1080|720|576|480|540)p\b`)
+	dimensionsRe      = regexp.MustCompile(`\b(\d{3,4})x(\d{3,4})\b`)
+	fourKRe           = regexp.MustCompile(`(?i)\b4k\b|\buhd\b`)
+	yearParenRe       = regexp.MustCompile(`\(\s*[^()]*?\b((?:19|20)\d{2})\b[^()]*\)`)
+	seasonWordRe      = regexp.MustCompile(`(?i)\bseason\s*(\d{1,3})\b`)
+	seasonSXXRe       = regexp.MustCompile(`(?i)s(\d{1,2})`)
+	trailingBracketRe = regexp.MustCompile(`\s*\[.*\]\s*$`)
+)
+
+// IsVideoFile mirrors naming.is_video_file.
+func IsVideoFile(name string) bool {
+	ext := strings.ToLower(path.Ext(strings.TrimRight(name, "/")))
+	return VideoExtensions[ext]
+}
+
+func unquote(s string) string {
+	if u, err := url.PathUnescape(s); err == nil {
+		return u
+	}
+	return s
+}
+
+func basenameOf(name string) string {
+	b := unquote(strings.TrimRight(name, "/"))
+	if idx := strings.LastIndex(b, "/"); idx >= 0 {
+		return b[idx+1:]
+	}
+	return b
+}
+
+func isAlphaNum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+// ParseEpisodeTag mirrors naming.parse_episode_tag.
+func ParseEpisodeTag(filename string) (int, int, bool) {
+	base := basenameOf(filename)
+	if loc := episodeSXXEXXRe.FindStringIndex(base); loc != nil {
+		ok := true
+		if loc[0] > 0 && isAlphaNum(base[loc[0]-1]) {
+			ok = false
+		}
+		if loc[1] < len(base) && base[loc[1]] >= '0' && base[loc[1]] <= '9' {
+			ok = false
+		}
+		if ok {
+			m := episodeSXXEXXRe.FindStringSubmatch(base)
+			season, _ := strconv.Atoi(m[1])
+			number, _ := strconv.Atoi(m[2])
+			return season, number, true
+		}
+	}
+	if loc := episodeNxNRe.FindStringIndex(base); loc != nil {
+		if loc[0] > 0 && isAlphaNum(base[loc[0]-1]) {
+			return 0, 0, false
+		}
+		if loc[1] < len(base) && isAlphaNum(base[loc[1]]) {
+			return 0, 0, false
+		}
+		m := episodeNxNRe.FindStringSubmatch(base)
+		season, _ := strconv.Atoi(m[1])
+		number, _ := strconv.Atoi(m[2])
+		return season, number, true
+	}
+	return 0, 0, false
+}
+
+// ParseQuality mirrors naming.parse_quality.
+func ParseQuality(filename string) *string {
+	base := basenameOf(filename)
+	if m := resolutionRe.FindStringSubmatch(base); m != nil {
+		q := strings.ToLower(m[1]) + "p"
+		return &q
+	}
+	if m := dimensionsRe.FindStringSubmatch(base); m != nil {
+		a, _ := strconv.Atoi(m[1])
+		b, _ := strconv.Atoi(m[2])
+		min := a
+		if b < a {
+			min = b
+		}
+		q := strconv.Itoa(min) + "p"
+		return &q
+	}
+	if fourKRe.MatchString(base) {
+		q := "2160p"
+		return &q
+	}
+	return nil
+}
+
+// ParseShowFolder mirrors naming.parse_show_folder.
+func ParseShowFolder(name string) (string, *int64) {
+	cleaned := strings.TrimRight(strings.TrimSpace(unquote(name)), "/")
+	loc := yearParenRe.FindStringSubmatchIndex(cleaned)
+	if loc == nil {
+		return cleaned, nil
+	}
+	year, _ := strconv.ParseInt(cleaned[loc[2]:loc[3]], 10, 64)
+	var title string
+	if loc[0] > 0 {
+		title = cleaned[:loc[0]]
+	} else {
+		title = cleaned[loc[1]:]
+	}
+	title = trailingBracketRe.ReplaceAllString(strings.TrimSpace(title), "")
+	title = strings.Trim(title, " -–—")
+	if title == "" {
+		title = cleaned
+	}
+	return title, &year
+}
+
+// ParseSeasonNumber mirrors naming.parse_season_number.
+func ParseSeasonNumber(name string) *int64 {
+	cleaned := strings.TrimRight(unquote(name), "/")
+	if m := seasonWordRe.FindStringSubmatch(cleaned); m != nil {
+		n, _ := strconv.ParseInt(m[1], 10, 64)
+		return &n
+	}
+	loc := seasonSXXRe.FindStringIndex(cleaned)
+	if loc == nil {
+		return nil
+	}
+	if loc[0] > 0 && isAlphaNum(cleaned[loc[0]-1]) {
+		return nil
+	}
+	if loc[1] < len(cleaned) && isAlphaNum(cleaned[loc[1]]) {
+		return nil
+	}
+	m := seasonSXXRe.FindStringSubmatch(cleaned)
+	n, _ := strconv.ParseInt(m[1], 10, 64)
+	return &n
+}

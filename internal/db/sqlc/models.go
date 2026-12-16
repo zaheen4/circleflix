@@ -6,7 +6,6 @@ package sqlc
 
 import (
 	"database/sql"
-	"encoding/json"
 	"time"
 )
 
@@ -69,7 +68,7 @@ type Title struct {
 	Name             string
 	Year             sql.NullInt64
 	Synopsis         sql.NullString
-	Genres           json.RawMessage
+	Genres           string
 	Rating           sql.NullFloat64
 	PosterRelpath    sql.NullString
 	BackdropRelpath  sql.NullString
