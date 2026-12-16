@@ -286,8 +286,13 @@ func fileURLFilename(ep sqlc.Episode) string {
 // importSuggestions mirrors imports._suggestions / _movie_suggestions.
 func (s *Server) importSuggestions(ctx context.Context, path string, season, number int, matched bool) ([]ImportSuggestionOut, error) {
 	fileTokens := tokensOf(filepath.Base(path) + " " + filepath.Base(filepath.Dir(path)))
+	// Typed sort key: primary is the negated score (float for movie
+	// fractions, int for TV token counts) normalized to float64 at the
+	// source, so the comparator never asserts on interface values.
 	type scoredSuggestion struct {
-		key        []any
+		primary    float64
+		name       string
+		episodeID  int64
 		suggestion ImportSuggestionOut
 	}
 	var scored []scoredSuggestion
@@ -323,7 +328,9 @@ func (s *Server) importSuggestions(ctx context.Context, path string, season, num
 				capped = 1
 			}
 			scored = append(scored, scoredSuggestion{
-				key: []any{-fraction, strings.ToLower(title.Name), episode.ID},
+				primary:   -fraction,
+				name:      strings.ToLower(title.Name),
+				episodeID: episode.ID,
 				suggestion: ImportSuggestionOut{
 					EpisodeID: episode.ID, TitleID: title.ID, TitleName: title.Name,
 					FileURLFilename: fileURLFilename(episode),
@@ -349,7 +356,9 @@ func (s *Server) importSuggestions(ctx context.Context, path string, season, num
 				continue
 			}
 			scored = append(scored, scoredSuggestion{
-				key: []any{-score, strings.ToLower(title.Name), episode.ID},
+				primary:   -float64(score),
+				name:      strings.ToLower(title.Name),
+				episodeID: episode.ID,
 				suggestion: ImportSuggestionOut{
 					EpisodeID: episode.ID, TitleID: title.ID, TitleName: title.Name,
 					SeasonNumber:    int64PtrOrNil(episode.SeasonNumber),
@@ -361,14 +370,14 @@ func (s *Server) importSuggestions(ctx context.Context, path string, season, num
 		}
 	}
 	sort.SliceStable(scored, func(i, j int) bool {
-		a, b := scored[i].key, scored[j].key
-		if a[0].(float64) != b[0].(float64) {
-			return a[0].(float64) < b[0].(float64)
+		a, b := scored[i], scored[j]
+		if a.primary != b.primary {
+			return a.primary < b.primary
 		}
-		if a[1].(string) != b[1].(string) {
-			return a[1].(string) < b[1].(string)
+		if a.name != b.name {
+			return a.name < b.name
 		}
-		return a[2].(int64) < b[2].(int64)
+		return a.episodeID < b.episodeID
 	})
 	out := []ImportSuggestionOut{}
 	for i, entry := range scored {

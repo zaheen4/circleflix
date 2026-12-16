@@ -192,11 +192,18 @@ jobs:
         env:
           CIRCLEFLIX_VERSION: ${{ github.ref_name }}
         run: bash packaging/windows/build-portable.sh
+      - name: Name the Linux release asset
+        # install.sh downloads CircleFlix-linux-amd64. The local build keeps
+        # the plain dist/CircleFlix name (build-go.sh default, also read by
+        # build-portable.sh); the published asset is platform-suffixed like
+        # every other release asset (Windows Setup/Portable), so a future
+        # arm64 binary cannot collide with it.
+        run: cp dist/CircleFlix dist/CircleFlix-linux-amd64
       - uses: actions/upload-artifact@v7
         with:
           name: linux-assets
           path: |
-            dist/CircleFlix
+            dist/CircleFlix-linux-amd64
             dist/CircleFlix-Portable-*-linux.zip
 
   release:

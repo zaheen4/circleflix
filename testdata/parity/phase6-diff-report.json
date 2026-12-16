@@ -1,0 +1,574 @@
+{
+  "description": "Live both-servers diff (Python uvicorn :18793 vs Go binary :18794) on identically seeded tmp DBs.",
+  "denylist": [
+    {
+      "field": "health.port",
+      "justification": "servers intentionally listen on different audit ports"
+    },
+    {
+      "field": "**.free_bytes / stats.total_bytes",
+      "justification": "host disk figures at request time (Phase-0 volatile); stream_cache_max_bytes is pinned via env on both sides instead"
+    },
+    {
+      "field": "<ROOT> path prefix",
+      "justification": "per-server tmp roots differ by construction; replaced before compare"
+    },
+    {
+      "field": "created_at/updated_at (ts-flagged cases only)",
+      "justification": "wall-clock creation timestamps on newly created rows"
+    }
+  ],
+  "counts": {
+    "match": 40,
+    "diff": 4,
+    "skipped": 5
+  },
+  "cases": [
+    {
+      "id": "health",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "home",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "titles_list",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "titles_kind_tv",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "titles_q",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "titles_sort_az",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "titles_filter_empty",
+      "status_py": 400,
+      "status_go": 200,
+      "diff_paths": [
+        "<status>",
+        "<root>"
+      ],
+      "verdict": "diff",
+      "classification": "known intentional deviation (?filter= empty: Python 400, Go treats absent)",
+      "body_py": {
+        "detail": "Invalid filter ''; expected one of ('all', 'unwatched', 'downloaded')"
+      },
+      "body_go": [
+        {
+          "id": 4,
+          "kind": "tv",
+          "name": "Enrich Show",
+          "year": 2023,
+          "synopsis": null,
+          "genres": [],
+          "rating": null,
+          "poster_relpath": null,
+          "backdrop_relpath": null,
+          "tvmaze_id": 555003,
+          "tmdb_id": null,
+          "source_url": "https://example.invalid/enrich-show",
+          "auto_download_next": false,
+          "watched_episodes": 0,
+          "total_episodes": 2,
+          "downloaded_episodes": 0,
+          "last_watched_at": null,
+          "watch_progress_fraction": 0,
+          "created_at": "2026-01-05T12:00:00",
+          "metadata_complete": false
+        },
+        {
+          "id": 3,
+          "kind": "tv",
+          "name": "Delete Show",
+          "year": 2024,
+          "synopsis": null,
+          "genres": [],
+          "rating": null,
+          "poster_relpath": null,
+          "backdrop_relpath": null,
+          "tvmaze_id": null,
+          "tmdb_id": null,
+          "source_url": "https://example.invalid/delete-show",
+          "auto_download_next": false,
+          "watched_episodes": 0,
+          "total_episodes": 1,
+          "downloaded_episodes": 0,
+          "last_watched_at": null,
+          "watch_progress_fraction": 0,
+          "created_at": "2026-01-04T12:00:00",
+          "metadata_complete": false
+        },
+        {
+          "id": 2,
+          "kind": "movie",
+          "name": "Audit Movie",
+          "year": 2025,
+          "synopsis": "Audit fixture film.",
+          "genres": [
+            "Comedy"
+          ],
+          "rating": 7.25,
+          "poster_relpath": null,
+          "backdrop_relpath": null,
+          "tvmaze_id": null,
+          "tmdb_id": 555002,
+          "source_url": "https://example.invalid/audit-movie",
+          "auto_download_next": false,
+          "watched_episodes": 0,
+          "total_episodes": 1,
+          "downloaded_episodes": 1,
+          "last_watched_at": null,
+          "watch_progress_fraction": 0,
+          "created_at": "2026-01-03T12:00:00",
+          "metadata_complete": true
+        },
+        {
+          "id": 1,
+          "kind": "tv",
+          "name": "Audit Show",
+          "year": 2026,
+          "synopsis": "Audit fixture series.",
+          "genres": [
+            "Drama"
+          ],
+          "rating": 8,
+          "poster_relpath": null,
+          "backdrop_relpath": null,
+          "tvmaze_id": 555001,
+          "tmdb_id": null,
+          "source_url": "https://example.invalid/audit-show",
+          "auto_download_next": false,
+          "watched_episodes": 1,
+          "total_episodes": 3,
+          "downloaded_episodes": 2,
+          "last_watched_at": "2026-01-02T12:00:00",
+          "watch_progress_fraction": 0.3333333333333333,
+          "created_at": "2026-01-01T12:00:00",
+          "metadata_complete": true
+        }
+      ]
+    },
+    {
+      "id": "titles_sort_bogus",
+      "status_py": 400,
+      "status_go": 400,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "title1_detail",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "movie_detail",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "episode1",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "episode2",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "episode_unknown",
+      "status_py": 404,
+      "status_go": 404,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "title_unknown",
+      "status_py": 404,
+      "status_go": 404,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "library_stats",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [
+        "unwatched_downloaded_bytes"
+      ],
+      "verdict": "diff",
+      "classification": "known intentional deviation (stats derived-dest fallback missing in Go) if ep3 differs",
+      "body_py": {
+        "library_bytes": 193072,
+        "free_bytes": 90209484800,
+        "total_bytes": 509944528896,
+        "title_count": 4,
+        "downloaded_episodes": 3,
+        "watched_episodes": 1,
+        "watched_downloaded_bytes": 94036,
+        "watched_downloaded_count": 1,
+        "unwatched_downloaded_bytes": 99036,
+        "unwatched_downloaded_count": 2,
+        "stream_cache_bytes": 0,
+        "stream_cache_max_bytes": 3221225472
+      },
+      "body_go": {
+        "library_bytes": 193072,
+        "free_bytes": 90209484800,
+        "total_bytes": 509944528896,
+        "title_count": 4,
+        "downloaded_episodes": 3,
+        "watched_episodes": 1,
+        "watched_downloaded_bytes": 94036,
+        "watched_downloaded_count": 1,
+        "unwatched_downloaded_bytes": 94036,
+        "unwatched_downloaded_count": 2,
+        "stream_cache_bytes": 0,
+        "stream_cache_max_bytes": 3221225472
+      }
+    },
+    {
+      "id": "settings_get",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "update_check_get",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "limits_get",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "downloads_list",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "downloads_active_only",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "playback_active",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "tracks_ep1",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "settings_pick_headless",
+      "status_py": 501,
+      "status_go": 501,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "player_test_none",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "player_test_missing",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "limits_put_invalid_422",
+      "status_py": 422,
+      "status_go": 422,
+      "diff_paths": [
+        "detail"
+      ],
+      "verdict": "diff",
+      "classification": "known intentional deviation (Huma string detail vs FastAPI detail list) if body shape differs",
+      "body_py": {
+        "detail": [
+          {
+            "type": "less_than_equal",
+            "loc": [
+              "body",
+              "max_concurrent_downloads"
+            ],
+            "msg": "Input should be less than or equal to 4",
+            "input": 9,
+            "ctx": {
+              "le": 4
+            }
+          }
+        ]
+      },
+      "body_go": {
+        "detail": "max_concurrent_downloads must be between 1 and 4"
+      }
+    },
+    {
+      "id": "download_pause_complete_409",
+      "status_py": 409,
+      "status_go": 409,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "title_create_existing_200",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "episode_patch_remap",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "episode_patch_after",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "delete_files_watched",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "delete_files_watched_ep_after",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "delete_files_unwatched_movie",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "title_delete_files_false",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "title_delete_then_404",
+      "status_py": 404,
+      "status_go": 404,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "title_delete_files_true",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "import_scan",
+      "status_py": 200,
+      "status_go": 0,
+      "diff_paths": [
+        "<status>",
+        "_transport_error",
+        "items",
+        "path"
+      ],
+      "verdict": "diff",
+      "body_py": {
+        "path": "<ROOT>/home/scan-src",
+        "items": [
+          {
+            "path": "<ROOT>/home/scan-src/Audit.Show.S01E02.1080p.mkv",
+            "size_bytes": 94036,
+            "parsed_episode": {
+              "season": 1,
+              "episode": 2
+            },
+            "parent_name": "scan-src",
+            "suggestions": [
+              {
+                "episode_id": 2,
+                "title_id": 1,
+                "title_name": "Audit Show",
+                "season_number": 1,
+                "number": 2,
+                "file_url_filename": "audit.s01e02.mkv",
+                "score": 2
+              },
+              {
+                "episode_id": 7,
+                "title_id": 4,
+                "title_name": "Enrich Show",
+                "season_number": 1,
+                "number": 2,
+                "file_url_filename": "enrich.s01e02.mkv",
+                "score": 1
+              }
+            ]
+          },
+          {
+            "path": "<ROOT>/home/scan-src/Random.Movie.2025.mkv",
+            "size_bytes": 1234,
+            "parsed_episode": null,
+            "parent_name": "scan-src",
+            "suggestions": [
+              {
+                "episode_id": 4,
+                "title_id": 2,
+                "title_name": "Audit Movie",
+                "season_number": null,
+                "number": null,
+                "file_url_filename": "Audit.Movie.2025.1080p.mkv",
+                "score": 60
+              }
+            ]
+          }
+        ]
+      },
+      "body_go": {
+        "_transport_error": "RemoteDisconnected: Remote end closed connection without response"
+      }
+    },
+    {
+      "id": "import_commit_ep2",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "import_commit_episode_after",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "pause_all_seeded",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "limits_after_pause_all",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "resume_all_seeded",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "clear_finished_seeded",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "downloads_after_clear",
+      "status_py": 200,
+      "status_go": 200,
+      "diff_paths": [],
+      "verdict": "match"
+    },
+    {
+      "id": "title_create_new_live",
+      "verdict": "skipped",
+      "reason": "needs live CircleFTP resolver network; Python golden captured with fake resolver (capture_phase6.py)"
+    },
+    {
+      "id": "title_match_live",
+      "verdict": "skipped",
+      "reason": "needs fake TVmaze/posts transports; no injection point in released binaries (Python golden captured)"
+    },
+    {
+      "id": "title_enrich_live",
+      "verdict": "skipped",
+      "reason": "background upstream TVmaze enrichment; fake transports only in-process (Python golden captured). Go enrich is scalar-only known deviation."
+    },
+    {
+      "id": "poster_fallback_live",
+      "verdict": "skipped",
+      "reason": "needs fake posts-search transport (Python golden captured)"
+    },
+    {
+      "id": "update_check_now_live",
+      "verdict": "skipped",
+      "reason": "would call real GitHub API from both binaries non-deterministically; Python golden captured via app.state fetcher seam"
+    }
+  ]
+}

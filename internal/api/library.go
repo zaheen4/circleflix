@@ -352,12 +352,18 @@ func (s *Server) downloadedScopeTotals(ctx context.Context, libraryRoot string, 
 	if err != nil {
 		return 0, 0, err
 	}
+	// Mirrors library._downloaded_scope_totals: bytes come from EXISTING
+	// dest files inside the library, deduped by resolved path. Complete-job
+	// dests first; only when none resolves to an existing in-library file
+	// does the derived canonical dest (same resolution as delete-files)
+	// contribute. Count is the candidate episode count regardless.
 	sizes := map[string]int64{}
 	for _, ep := range episodes {
 		jobs, err := s.deps.Queries.ListCompleteJobsByEpisode(ctx, sql.NullInt64{Int64: ep.ID, Valid: true})
 		if err != nil {
 			return 0, 0, err
 		}
+		hasUsableJobDest := false
 		for _, job := range jobs {
 			if job.DestPath == "" {
 				continue
@@ -370,7 +376,19 @@ func (s *Server) downloadedScopeTotals(ctx context.Context, libraryRoot string, 
 			if err != nil || info.IsDir() {
 				continue
 			}
+			hasUsableJobDest = true
 			sizes[resolved] = info.Size()
+		}
+		if !hasUsableJobDest {
+			derived := s.derivedLibraryDest(ctx, ep, libraryRoot)
+			if derived == "" {
+				continue
+			}
+			info, err := os.Stat(derived)
+			if err != nil || info.IsDir() {
+				continue
+			}
+			sizes[derived] = info.Size()
 		}
 	}
 	var total int64

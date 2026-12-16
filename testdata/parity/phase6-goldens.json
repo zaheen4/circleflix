@@ -1,0 +1,834 @@
+{
+  "description": "Python goldens for Phase-6 endpoints via in-process TestClient against seeded tmp DBs (build_seed in capture_phase6.py). Fake transports: resolver/TVmaze/posts/update-check fetcher monkeypatched at the same seams as backend/tests. <ROOT> is the per-case tmp root; <TS>/<VERSION> mark wall-clock fields.",
+  "cases": [
+    {
+      "id": "home",
+      "status": 200,
+      "body": {
+        "continue_watching": [
+          {
+            "title": {
+              "id": 2,
+              "kind": "movie",
+              "name": "Audit Movie",
+              "year": 2025,
+              "synopsis": "Audit fixture film.",
+              "genres": [
+                "Comedy"
+              ],
+              "rating": 7.25,
+              "poster_relpath": null,
+              "backdrop_relpath": null,
+              "tvmaze_id": null,
+              "tmdb_id": 555002,
+              "source_url": "https://example.invalid/audit-movie",
+              "auto_download_next": false,
+              "watched_episodes": 0,
+              "total_episodes": 1,
+              "downloaded_episodes": 1,
+              "last_watched_at": null,
+              "watch_progress_fraction": 0.0,
+              "created_at": "2026-01-03T12:00:00",
+              "metadata_complete": true
+            },
+            "episode": {
+              "id": 4,
+              "title_id": 2,
+              "season_number": 1,
+              "number": 1,
+              "name": "Audit Movie",
+              "airdate": "2025-06-01",
+              "filename": "Audit.Movie.2025.1080p.mkv",
+              "file_url": "https://example.invalid/audit-movie/Audit.Movie.2025.1080p.mkv",
+              "size_bytes": 94036,
+              "quality": "1080p",
+              "host": "example.invalid",
+              "status": "downloaded",
+              "watched_at": null,
+              "progress_seconds": 0,
+              "runtime_seconds": 5400,
+              "thumb_relpath": null
+            },
+            "runtime_seconds": 5400,
+            "progress_fraction": 0.0
+          },
+          {
+            "title": {
+              "id": 1,
+              "kind": "tv",
+              "name": "Audit Show",
+              "year": 2026,
+              "synopsis": "Audit fixture series.",
+              "genres": [
+                "Drama"
+              ],
+              "rating": 8.0,
+              "poster_relpath": null,
+              "backdrop_relpath": null,
+              "tvmaze_id": 555001,
+              "tmdb_id": null,
+              "source_url": "https://example.invalid/audit-show",
+              "auto_download_next": false,
+              "watched_episodes": 1,
+              "total_episodes": 3,
+              "downloaded_episodes": 2,
+              "last_watched_at": "2026-01-02T12:00:00",
+              "watch_progress_fraction": 0.3333333333333333,
+              "created_at": "2026-01-01T12:00:00",
+              "metadata_complete": true
+            },
+            "episode": {
+              "id": 2,
+              "title_id": 1,
+              "season_number": 1,
+              "number": 2,
+              "name": "Audit Second",
+              "airdate": "2026-01-08",
+              "filename": "audit.s01e02.mkv",
+              "file_url": "https://example.invalid/audit-show/audit.s01e02.mkv",
+              "size_bytes": 7200000,
+              "quality": "1080p",
+              "host": "example.invalid",
+              "status": "available",
+              "watched_at": null,
+              "progress_seconds": 0,
+              "runtime_seconds": 3600,
+              "thumb_relpath": null
+            },
+            "runtime_seconds": 3600,
+            "progress_fraction": 0.0
+          }
+        ],
+        "recently_added": [
+          {
+            "id": 4,
+            "kind": "tv",
+            "name": "Enrich Show",
+            "year": 2023,
+            "synopsis": null,
+            "genres": [],
+            "rating": null,
+            "poster_relpath": null,
+            "backdrop_relpath": null,
+            "tvmaze_id": 555003,
+            "tmdb_id": null,
+            "source_url": "https://example.invalid/enrich-show",
+            "auto_download_next": false,
+            "watched_episodes": 0,
+            "total_episodes": 2,
+            "downloaded_episodes": 0,
+            "last_watched_at": null,
+            "watch_progress_fraction": 0.0,
+            "created_at": "2026-01-05T12:00:00",
+            "metadata_complete": false
+          },
+          {
+            "id": 3,
+            "kind": "tv",
+            "name": "Delete Show",
+            "year": 2024,
+            "synopsis": null,
+            "genres": [],
+            "rating": null,
+            "poster_relpath": null,
+            "backdrop_relpath": null,
+            "tvmaze_id": null,
+            "tmdb_id": null,
+            "source_url": "https://example.invalid/delete-show",
+            "auto_download_next": false,
+            "watched_episodes": 0,
+            "total_episodes": 1,
+            "downloaded_episodes": 0,
+            "last_watched_at": null,
+            "watch_progress_fraction": 0.0,
+            "created_at": "2026-01-04T12:00:00",
+            "metadata_complete": false
+          },
+          {
+            "id": 2,
+            "kind": "movie",
+            "name": "Audit Movie",
+            "year": 2025,
+            "synopsis": "Audit fixture film.",
+            "genres": [
+              "Comedy"
+            ],
+            "rating": 7.25,
+            "poster_relpath": null,
+            "backdrop_relpath": null,
+            "tvmaze_id": null,
+            "tmdb_id": 555002,
+            "source_url": "https://example.invalid/audit-movie",
+            "auto_download_next": false,
+            "watched_episodes": 0,
+            "total_episodes": 1,
+            "downloaded_episodes": 1,
+            "last_watched_at": null,
+            "watch_progress_fraction": 0.0,
+            "created_at": "2026-01-03T12:00:00",
+            "metadata_complete": true
+          },
+          {
+            "id": 1,
+            "kind": "tv",
+            "name": "Audit Show",
+            "year": 2026,
+            "synopsis": "Audit fixture series.",
+            "genres": [
+              "Drama"
+            ],
+            "rating": 8.0,
+            "poster_relpath": null,
+            "backdrop_relpath": null,
+            "tvmaze_id": 555001,
+            "tmdb_id": null,
+            "source_url": "https://example.invalid/audit-show",
+            "auto_download_next": false,
+            "watched_episodes": 1,
+            "total_episodes": 3,
+            "downloaded_episodes": 2,
+            "last_watched_at": "2026-01-02T12:00:00",
+            "watch_progress_fraction": 0.3333333333333333,
+            "created_at": "2026-01-01T12:00:00",
+            "metadata_complete": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "titles_filter_empty",
+      "status": 400,
+      "body": {
+        "detail": "Invalid filter ''; expected one of ('all', 'unwatched', 'downloaded')"
+      },
+      "note": "Python: empty filter is invalid -> 400 (known Go deviation)"
+    },
+    {
+      "id": "titles_sort_bogus",
+      "status": 400,
+      "body": {
+        "detail": "Invalid sort 'bogus'; expected one of ('recent', 'az', 'year_desc', 'year_asc', 'rating_desc')"
+      }
+    },
+    {
+      "id": "title_unknown",
+      "status": 404,
+      "body": {
+        "detail": "Title not found"
+      }
+    },
+    {
+      "id": "episode_unknown",
+      "status": 404,
+      "body": {
+        "detail": "Episode not found"
+      }
+    },
+    {
+      "id": "library_stats",
+      "status": 200,
+      "body": {
+        "library_bytes": 193072,
+        "free_bytes": "<VOLATILE>",
+        "total_bytes": "<VOLATILE>",
+        "title_count": 4,
+        "downloaded_episodes": 3,
+        "watched_episodes": 1,
+        "watched_downloaded_bytes": 94036,
+        "watched_downloaded_count": 1,
+        "unwatched_downloaded_bytes": 99036,
+        "unwatched_downloaded_count": 2,
+        "stream_cache_bytes": 0,
+        "stream_cache_max_bytes": "<VOLATILE>"
+      },
+      "note": "Includes ep3 derived-dest fallback bytes (Go known deviation)"
+    },
+    {
+      "id": "update_check_get",
+      "status": 200,
+      "body": {
+        "enabled": false,
+        "current_version": "<VERSION>",
+        "latest_version": null,
+        "update_available": false,
+        "checked_at": null,
+        "release_url": null
+      }
+    },
+    {
+      "id": "player_test_none",
+      "status": 200,
+      "body": {
+        "ok": false,
+        "binary": null,
+        "version_first_line": null,
+        "error": "player is disabled (mode=none); nothing to probe",
+        "detail": null
+      }
+    },
+    {
+      "id": "settings_pick_headless",
+      "status": 501,
+      "body": {
+        "detail": "No folder picker available on this system \u2014 type the path manually"
+      },
+      "note": "DISPLAY/WAYLAND_DISPLAY unset in capture process"
+    },
+    {
+      "id": "limits_put_invalid",
+      "status": 422,
+      "body": {
+        "detail": [
+          {
+            "type": "less_than_equal",
+            "loc": [
+              "body",
+              "max_concurrent_downloads"
+            ],
+            "msg": "Input should be less than or equal to 4",
+            "input": 9,
+            "ctx": {
+              "le": 4
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "tracks_ep1",
+      "status": 200,
+      "body": {
+        "audio": [
+          {
+            "index": 1,
+            "codec": "aac",
+            "language": null,
+            "title": null,
+            "default": false
+          }
+        ],
+        "subtitles": [
+          {
+            "index": 2,
+            "codec": "subrip",
+            "language": "eng",
+            "title": "English spike",
+            "default": false,
+            "convertible": true
+          }
+        ],
+        "video_codec": "h264",
+        "container": "mkv"
+      }
+    },
+    {
+      "id": "title_create_existing_200",
+      "status": 200,
+      "body": {
+        "id": 1,
+        "kind": "tv",
+        "name": "Audit Show",
+        "year": 2026,
+        "synopsis": "Audit fixture series.",
+        "genres": [
+          "Drama"
+        ],
+        "rating": 8.0,
+        "poster_relpath": null,
+        "backdrop_relpath": null,
+        "tvmaze_id": 555001,
+        "tmdb_id": null,
+        "source_url": "https://example.invalid/audit-show",
+        "auto_download_next": false,
+        "watched_episodes": 1,
+        "total_episodes": 3,
+        "downloaded_episodes": 2,
+        "last_watched_at": "2026-01-02T12:00:00",
+        "watch_progress_fraction": 0.3333333333333333,
+        "created_at": "2026-01-01T12:00:00",
+        "metadata_complete": true,
+        "seasons": [
+          {
+            "id": 1,
+            "title_id": 1,
+            "number": 1
+          }
+        ],
+        "episodes": [
+          {
+            "id": 1,
+            "title_id": 1,
+            "season_number": 1,
+            "number": 1,
+            "name": "Audit Pilot",
+            "airdate": "2026-01-01",
+            "filename": "audit.s01e01.mkv",
+            "file_url": "https://example.invalid/audit-show/audit.s01e01.mkv",
+            "size_bytes": 94036,
+            "quality": "1080p",
+            "host": "example.invalid",
+            "status": "downloaded",
+            "watched_at": "2026-01-02T12:00:00",
+            "progress_seconds": 2700,
+            "runtime_seconds": 3600,
+            "thumb_relpath": null
+          },
+          {
+            "id": 2,
+            "title_id": 1,
+            "season_number": 1,
+            "number": 2,
+            "name": "Audit Second",
+            "airdate": "2026-01-08",
+            "filename": "audit.s01e02.mkv",
+            "file_url": "https://example.invalid/audit-show/audit.s01e02.mkv",
+            "size_bytes": 7200000,
+            "quality": "1080p",
+            "host": "example.invalid",
+            "status": "available",
+            "watched_at": null,
+            "progress_seconds": 0,
+            "runtime_seconds": 3600,
+            "thumb_relpath": null
+          },
+          {
+            "id": 3,
+            "title_id": 1,
+            "season_number": 1,
+            "number": 3,
+            "name": "Audit Third",
+            "airdate": "2026-01-15",
+            "filename": "audit.s01e03.mkv",
+            "file_url": "https://example.invalid/audit-show/audit.s01e03.mkv",
+            "size_bytes": 5000,
+            "quality": "1080p",
+            "host": "example.invalid",
+            "status": "downloaded",
+            "watched_at": null,
+            "progress_seconds": 0,
+            "runtime_seconds": 3600,
+            "thumb_relpath": null
+          }
+        ],
+        "sources": [
+          {
+            "id": 1,
+            "title_id": 1,
+            "base_url": "https://example.invalid/audit-show/",
+            "host": "example.invalid",
+            "quality": "1080p",
+            "is_preferred": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "title_create_new_201",
+      "status": 201,
+      "body": {
+        "id": 5,
+        "kind": "tv",
+        "name": "New Show",
+        "year": null,
+        "synopsis": null,
+        "genres": [],
+        "rating": null,
+        "poster_relpath": null,
+        "backdrop_relpath": null,
+        "tvmaze_id": null,
+        "tmdb_id": null,
+        "source_url": "https://example.invalid/new-show/",
+        "auto_download_next": false,
+        "watched_episodes": 0,
+        "total_episodes": 2,
+        "downloaded_episodes": 0,
+        "last_watched_at": null,
+        "watch_progress_fraction": 0.0,
+        "created_at": "<TS>",
+        "metadata_complete": false,
+        "seasons": [
+          {
+            "id": 5,
+            "title_id": 5,
+            "number": 1
+          }
+        ],
+        "episodes": [
+          {
+            "id": 8,
+            "title_id": 5,
+            "season_number": 1,
+            "number": 1,
+            "name": "new.show.s01e01.1080p",
+            "airdate": null,
+            "filename": "new.show.s01e01.1080p.mkv",
+            "file_url": "https://example.invalid/new-show/new.show.s01e01.1080p.mkv",
+            "size_bytes": 1111,
+            "quality": "1080p",
+            "host": "example.invalid",
+            "status": "available",
+            "watched_at": null,
+            "progress_seconds": 0,
+            "runtime_seconds": null,
+            "thumb_relpath": null
+          },
+          {
+            "id": 9,
+            "title_id": 5,
+            "season_number": 1,
+            "number": 2,
+            "name": "new.show.s01e02.1080p",
+            "airdate": null,
+            "filename": "new.show.s01e02.1080p.mkv",
+            "file_url": "https://example.invalid/new-show/new.show.s01e02.1080p.mkv",
+            "size_bytes": 2222,
+            "quality": "1080p",
+            "host": "example.invalid",
+            "status": "available",
+            "watched_at": null,
+            "progress_seconds": 0,
+            "runtime_seconds": null,
+            "thumb_relpath": null
+          }
+        ],
+        "sources": [
+          {
+            "id": 2,
+            "title_id": 5,
+            "base_url": "https://example.invalid/new-show/",
+            "host": "example.invalid",
+            "quality": "1080p",
+            "is_preferred": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "title_delete_files_false",
+      "status": 200,
+      "body": {
+        "deleted": true,
+        "files_deleted": 0
+      }
+    },
+    {
+      "id": "title_delete_then_404",
+      "status": 404,
+      "body": {
+        "detail": "Title not found"
+      }
+    },
+    {
+      "id": "title_delete_files_true",
+      "status": 200,
+      "body": {
+        "deleted": true,
+        "files_deleted": 1
+      }
+    },
+    {
+      "id": "episode_patch_remap",
+      "status": 200,
+      "body": {
+        "id": 2,
+        "title_id": 1,
+        "season_number": 2,
+        "number": 5,
+        "name": "Audit Second",
+        "airdate": "2026-01-08",
+        "filename": "audit.s01e02.mkv",
+        "file_url": "https://example.invalid/audit-show/audit.s01e02.mkv",
+        "size_bytes": 7200000,
+        "quality": "1080p",
+        "host": "example.invalid",
+        "status": "available",
+        "watched_at": null,
+        "progress_seconds": 0,
+        "runtime_seconds": 3600,
+        "thumb_relpath": null
+      }
+    },
+    {
+      "id": "delete_files_watched",
+      "status": 200,
+      "body": {
+        "deleted_files": 1,
+        "freed_bytes": 94036,
+        "skipped": 0,
+        "episode_ids": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "delete_files_unwatched_movie",
+      "status": 200,
+      "body": {
+        "deleted_files": 1,
+        "freed_bytes": 94036,
+        "skipped": 0,
+        "episode_ids": [
+          4
+        ]
+      }
+    },
+    {
+      "id": "import_scan",
+      "status": 200,
+      "body": {
+        "path": "<ROOT>/home/scan-src",
+        "items": [
+          {
+            "path": "<ROOT>/home/scan-src/Audit.Show.S01E02.1080p.mkv",
+            "size_bytes": 94036,
+            "parsed_episode": {
+              "season": 1,
+              "episode": 2
+            },
+            "parent_name": "scan-src",
+            "suggestions": [
+              {
+                "episode_id": 2,
+                "title_id": 1,
+                "title_name": "Audit Show",
+                "season_number": 1,
+                "number": 2,
+                "file_url_filename": "audit.s01e02.mkv",
+                "score": 2
+              },
+              {
+                "episode_id": 7,
+                "title_id": 4,
+                "title_name": "Enrich Show",
+                "season_number": 1,
+                "number": 2,
+                "file_url_filename": "enrich.s01e02.mkv",
+                "score": 1
+              }
+            ]
+          },
+          {
+            "path": "<ROOT>/home/scan-src/Random.Movie.2025.mkv",
+            "size_bytes": 1234,
+            "parsed_episode": null,
+            "parent_name": "scan-src",
+            "suggestions": [
+              {
+                "episode_id": 4,
+                "title_id": 2,
+                "title_name": "Audit Movie",
+                "season_number": null,
+                "number": null,
+                "file_url_filename": "Audit.Movie.2025.1080p.mkv",
+                "score": 60
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "import_commit_ep2",
+      "status": 200,
+      "body": {
+        "results": [
+          {
+            "src_path": "<ROOT>/home/scan-src/Audit.Show.S01E02.1080p.mkv",
+            "ok": true,
+            "dest_path": "<ROOT>/library/TV/Audit Show (2026)/Season 01/audit.s01e02.mkv",
+            "error": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "import_commit_episode_after",
+      "status": 200,
+      "body": {
+        "id": 2,
+        "title_id": 1,
+        "season_number": 1,
+        "number": 2,
+        "name": "Audit Second",
+        "airdate": "2026-01-08",
+        "filename": "audit.s01e02.mkv",
+        "file_url": "https://example.invalid/audit-show/audit.s01e02.mkv",
+        "size_bytes": 7200000,
+        "quality": "1080p",
+        "host": "example.invalid",
+        "status": "downloaded",
+        "watched_at": null,
+        "progress_seconds": 0,
+        "runtime_seconds": 3600,
+        "thumb_relpath": null
+      }
+    },
+    {
+      "id": "title_match_tvmaze",
+      "status": 200,
+      "body": {
+        "id": 3,
+        "kind": "tv",
+        "name": "Delete Show",
+        "year": 2024,
+        "synopsis": "Matched overview.",
+        "genres": [
+          "Drama"
+        ],
+        "rating": 9.1,
+        "poster_relpath": null,
+        "backdrop_relpath": null,
+        "tvmaze_id": 555999,
+        "tmdb_id": null,
+        "source_url": "https://example.invalid/delete-show",
+        "auto_download_next": false,
+        "watched_episodes": 0,
+        "total_episodes": 1,
+        "downloaded_episodes": 0,
+        "last_watched_at": null,
+        "watch_progress_fraction": 0.0,
+        "created_at": "2026-01-04T12:00:00",
+        "metadata_complete": true,
+        "seasons": [
+          {
+            "id": 3,
+            "title_id": 3,
+            "number": 1
+          }
+        ],
+        "episodes": [
+          {
+            "id": 5,
+            "title_id": 3,
+            "season_number": 1,
+            "number": 1,
+            "name": "Matched Pilot",
+            "airdate": "2024-01-01",
+            "filename": "delete.s01e01.mkv",
+            "file_url": "https://example.invalid/delete-show/delete.s01e01.mkv",
+            "size_bytes": 1000,
+            "quality": null,
+            "host": null,
+            "status": "available",
+            "watched_at": null,
+            "progress_seconds": 0,
+            "runtime_seconds": 3600,
+            "thumb_relpath": null
+          }
+        ],
+        "sources": []
+      }
+    },
+    {
+      "id": "enrich_no_tvmaze_409",
+      "status": 409,
+      "body": {
+        "detail": "title has no TVmaze match yet"
+      }
+    },
+    {
+      "id": "enrich_scheduled_202",
+      "status": 202,
+      "body": {
+        "status": "scheduled"
+      }
+    },
+    {
+      "id": "enrich_completed_detail",
+      "status": 200,
+      "body": {
+        "id": 4,
+        "kind": "tv",
+        "name": "Enrich Show",
+        "year": 2023,
+        "synopsis": null,
+        "genres": [
+          "Drama",
+          "Sci-Fi"
+        ],
+        "rating": 8.8,
+        "poster_relpath": null,
+        "backdrop_relpath": null,
+        "tvmaze_id": 555003,
+        "tmdb_id": null,
+        "source_url": "https://example.invalid/enrich-show",
+        "auto_download_next": false,
+        "watched_episodes": 0,
+        "total_episodes": 2,
+        "downloaded_episodes": 0,
+        "last_watched_at": null,
+        "watch_progress_fraction": 0.0,
+        "created_at": "<TS>",
+        "metadata_complete": true,
+        "seasons": [
+          {
+            "id": 4,
+            "title_id": 4,
+            "number": 1
+          }
+        ],
+        "episodes": [
+          {
+            "id": 6,
+            "title_id": 4,
+            "season_number": 1,
+            "number": 1,
+            "name": "Enriched One",
+            "airdate": "2023-01-01",
+            "filename": "enrich.s01e01.mkv",
+            "file_url": "https://example.invalid/enrich-show/enrich.s01e01.mkv",
+            "size_bytes": 1000,
+            "quality": null,
+            "host": null,
+            "status": "available",
+            "watched_at": null,
+            "progress_seconds": 0,
+            "runtime_seconds": 2700,
+            "thumb_relpath": "data/posters/ep-701.jpg"
+          },
+          {
+            "id": 7,
+            "title_id": 4,
+            "season_number": 1,
+            "number": 2,
+            "name": "Enriched Two",
+            "airdate": "2023-01-08",
+            "filename": "enrich.s01e02.mkv",
+            "file_url": "https://example.invalid/enrich-show/enrich.s01e02.mkv",
+            "size_bytes": 1000,
+            "quality": null,
+            "host": null,
+            "status": "available",
+            "watched_at": null,
+            "progress_seconds": 0,
+            "runtime_seconds": 1800,
+            "thumb_relpath": null
+          }
+        ],
+        "sources": []
+      },
+      "note": "polled after enrich; fake thumb returns relpath without writing a file"
+    },
+    {
+      "id": "poster_fallback_movie",
+      "status": 200,
+      "body": {
+        "poster_relpath": "data/posters/circleftp-42.jpg",
+        "source_post_id": 42
+      }
+    },
+    {
+      "id": "update_check_now_fake",
+      "status": 200,
+      "body": {
+        "enabled": false,
+        "current_version": "<VERSION>",
+        "latest_version": "9.9.9",
+        "update_available": true,
+        "checked_at": "<TS>",
+        "release_url": "https://example.invalid/releases/9.9.9"
+      },
+      "note": "fetcher seam: async callable returning {latest_version, release_url}; checked_at normalized"
+    }
+  ]
+}
