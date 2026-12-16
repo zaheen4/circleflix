@@ -167,7 +167,7 @@ export interface components {
       /** Format: int64 */
       external_id: number;
       external_source: string;
-      genres: string[] | null;
+      genres: string[];
       name: string;
       overview: string | null;
       poster_url: string | null;
@@ -185,7 +185,7 @@ export interface components {
     };
     CreateDownloadsInputBody: {
       /** @description Episode ids to download */
-      episode_ids: number[] | null;
+      episode_ids: number[];
     };
     DetailError: {
       detail: string;
@@ -201,7 +201,7 @@ export interface components {
       estimated_bytes: number | null;
       /** Format: int64 */
       free_bytes: number;
-      jobs: components["schemas"]["DownloadJobOut"][] | null;
+      jobs: components["schemas"]["DownloadJobOut"][];
     };
     DownloadJobOut: {
       /** Format: int64 */
@@ -277,7 +277,7 @@ export interface components {
       url: string;
     };
     FolderListOut: {
-      entries: components["schemas"]["FolderEntryOut"][] | null;
+      entries: components["schemas"]["FolderEntryOut"][];
       url: string;
     };
     HealthResponse: {
@@ -381,7 +381,7 @@ export interface components {
     PlaylistPlayOut: {
       /** Format: int64 */
       episode_id: number;
-      episode_ids: number[] | null;
+      episode_ids: number[];
       mode: string;
       /** Format: int64 */
       player_episodes_started: number;
@@ -394,10 +394,10 @@ export interface components {
       title_id: number;
     };
     PostSearchOut: {
-      results: components["schemas"]["PostSummaryOut"][] | null;
+      results: components["schemas"]["PostSummaryOut"][];
     };
     PostSummaryOut: {
-      categories: string[] | null;
+      categories: string[];
       image_filename: string | null;
       image_url: string | null;
       name: string;
@@ -421,15 +421,15 @@ export interface components {
     };
     PreviewFolderOut: {
       base_url: string;
-      episodes: components["schemas"]["PreviewEpisodeOut"][] | null;
+      episodes: components["schemas"]["PreviewEpisodeOut"][];
       host: string;
       kind_guess: string;
       /** Format: int64 */
       season_number: number | null;
-      subfolders: string[] | null;
+      subfolders: string[];
       /** Format: int64 */
       total_bytes: number | null;
-      unmatched_filenames: string[] | null;
+      unmatched_filenames: string[];
     };
     PriorityInputBody: {
       /**
@@ -459,13 +459,13 @@ export interface components {
     ResolveOut: {
       /** Format: int64 */
       episode_count: number;
-      folders: components["schemas"]["PreviewFolderOut"][] | null;
+      folders: components["schemas"]["PreviewFolderOut"][];
       kind_guess: string;
       possible_duplicate: components["schemas"]["PossibleDuplicateOut"];
-      qualities: components["schemas"]["QualityTotalOut"][] | null;
+      qualities: components["schemas"]["QualityTotalOut"][];
       /** Format: int64 */
       total_bytes: number | null;
-      unmatched_filenames: string[] | null;
+      unmatched_filenames: string[];
       url: string;
     };
     ResumeAllOut: {
@@ -494,7 +494,7 @@ export interface components {
       /** Format: int64 */
       episode_id: number;
       player: string;
-      playlist_episode_ids: number[] | null;
+      playlist_episode_ids: number[];
       /** Format: int64 */
       playlist_index: number;
       /** Format: int64 */
@@ -529,7 +529,7 @@ export interface components {
       title_id: number;
     };
     SourceRootsOut: {
-      roots: components["schemas"]["IndexRootOut"][] | null;
+      roots: components["schemas"]["IndexRootOut"][];
     };
     TMDBPatchOut: {
       configured: boolean;
@@ -542,8 +542,8 @@ export interface components {
       created_at: string;
       /** Format: int64 */
       downloaded_episodes: number;
-      episodes: components["schemas"]["EpisodeOut"][] | null;
-      genres: string[] | null;
+      episodes: components["schemas"]["EpisodeOut"][];
+      genres: string[];
       /** Format: int64 */
       id: number;
       kind: string;
@@ -553,9 +553,9 @@ export interface components {
       poster_relpath: string | null;
       /** Format: double */
       rating: number | null;
-      seasons: components["schemas"]["SeasonOut"][] | null;
+      seasons: components["schemas"]["SeasonOut"][];
       source_url: string | null;
-      sources: components["schemas"]["SourceOut"][] | null;
+      sources: components["schemas"]["SourceOut"][];
       synopsis: string | null;
       /** Format: int64 */
       tmdb_id: number | null;
@@ -576,7 +576,7 @@ export interface components {
       created_at: string;
       /** Format: int64 */
       downloaded_episodes: number;
-      genres: string[] | null;
+      genres: string[];
       /** Format: int64 */
       id: number;
       kind: string;
@@ -623,20 +623,21 @@ export interface components {
       title: string | null;
     };
     TracksResult: {
-      audio: components["schemas"]["Track"][] | null;
+      audio: components["schemas"]["Track"][];
       container: string | null;
-      subtitles: components["schemas"]["Track"][] | null;
+      subtitles: components["schemas"]["Track"][];
       video_codec: string | null;
     };
     UnifiedSearchOut: {
-      library: components["schemas"]["TitleOut"][] | null;
-      remote: components["schemas"]["PostSummaryOut"][] | null;
+      library: components["schemas"]["TitleOut"][];
+      remote: components["schemas"]["PostSummaryOut"][];
       remote_error: string | null;
     };
     UpdateCheckOut: {
       checked_at: string | null;
       current_version: string;
       enabled: boolean;
+      error?: string;
       latest_version: string | null;
       release_url: string | null;
       update_available: boolean;
@@ -680,7 +681,7 @@ export interface operations {
       /** @description OK */
       200: {
         content: {
-          "application/json": components["schemas"]["DownloadJobOut"][] | null;
+          "application/json": components["schemas"]["DownloadJobOut"][];
         };
       };
       /** @description Error */
@@ -1386,7 +1387,7 @@ export interface operations {
       /** @description OK */
       200: {
         content: {
-          "application/json": components["schemas"]["TitleOut"][] | null;
+          "application/json": components["schemas"]["TitleOut"][];
         };
       };
       /** @description Error */
@@ -1457,7 +1458,7 @@ export interface operations {
       /** @description OK */
       200: {
         content: {
-          "application/json": components["schemas"]["Candidate"][] | null;
+          "application/json": components["schemas"]["Candidate"][];
         };
       };
       /** @description Error */

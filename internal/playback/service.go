@@ -11,7 +11,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,6 +42,10 @@ func ComputeResumeSeconds(progressSeconds int64, runtimeSeconds *int64) int64 {
 	}
 	return progressSeconds
 }
+
+// ErrEpisodeNotFound is returned by Play/PlayPlaylist for a missing
+// episode row (API maps it to its 404 detail shape).
+var ErrEpisodeNotFound = errors.New("episode not found")
 
 // PlayResult mirrors playback.PlayResult.
 type PlayResult struct {
@@ -104,6 +107,7 @@ type Session struct {
 	Port           int
 	SocketPath     string
 
+	mu             sync.Mutex
 	finalized      atomic.Bool
 	lastDBPosition *float64
 	lastDBRuntime  *int64
@@ -137,7 +141,7 @@ func (p *execProcess) Terminate() error {
 	if p.cmd.Process == nil {
 		return nil
 	}
-	return p.cmd.Process.Signal(os.Interrupt)
+	return p.cmd.Process.Signal(terminateSignal())
 }
 
 func (p *execProcess) Kill() error {
@@ -198,7 +202,7 @@ type Service struct {
 	opts    Options
 
 	mu      sync.Mutex
-	session *Session
+	session atomic.Pointer[Session]
 }
 
 func NewService(cfg *config.Config, q *sqlc.Queries, opts Options) *Service {
@@ -244,19 +248,17 @@ func (s *Service) withTx(ctx context.Context, fn func(q *sqlc.Queries) error) er
 
 // ActiveSession returns the live session (diagnostics/tests).
 func (s *Service) ActiveSession() *Session {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.session
+	return s.session.Load()
 }
 
 // Active mirrors PlaybackService.active().
 func (s *Service) Active() *SessionSnapshot {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	session := s.session
+	session := s.session.Load()
 	if session == nil {
 		return nil
 	}
+	session.mu.Lock()
+	defer session.mu.Unlock()
 	ids := session.PlaylistEpisodeIDs
 	if len(ids) == 0 {
 		ids = []int64{session.EpisodeID}
@@ -301,7 +303,7 @@ func (s *Service) detect() (*string, *string) {
 }
 
 func (s *Service) startSession(sess *Session) {
-	s.session = sess
+	s.session.Store(sess)
 	ctx, cancel := context.WithCancel(context.Background())
 	sess.pollCancel = cancel
 	sess.pollDone = make(chan struct{})
@@ -344,9 +346,7 @@ func (s *Service) stopSessionLocked(ctx context.Context, session *Session) {
 	if session.SocketPath != "" && !strings.HasPrefix(session.SocketPath, mpvPipePrefix) {
 		_ = os.Remove(session.SocketPath)
 	}
-	if s.session == session {
-		s.session = nil
-	}
+	s.session.CompareAndSwap(session, nil)
 }
 
 // Shutdown stops the tracked session, if any. Never raises in Python;
@@ -354,40 +354,38 @@ func (s *Service) stopSessionLocked(ctx context.Context, session *Session) {
 func (s *Service) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.session != nil {
-		s.stopSessionLocked(ctx, s.session)
+	if sess := s.session.Load(); sess != nil {
+		s.stopSessionLocked(ctx, sess)
 	}
 	return nil
 }
 
-// Play mirrors PlaybackService.play.
+// Play mirrors PlaybackService.play. The service lock is held across
+// stop-previous, spawn, and registration so concurrent plays cannot
+// interleave or orphan a spawned process (poll loops never take s.mu).
 func (s *Service) Play(ctx context.Context, episodeID int64, path string) (PlayResult, error) {
 	s.mu.Lock()
-	if s.session != nil {
-		s.stopSessionLocked(ctx, s.session)
+	defer s.mu.Unlock()
+	if sess := s.session.Load(); sess != nil {
+		s.stopSessionLocked(ctx, sess)
 	}
 	progress, runtimeSecs, err := s.readEpisodeProgress(ctx, episodeID)
 	if err != nil {
-		s.mu.Unlock()
-		return PlayResult{}, fmt.Errorf("episode %d not found", episodeID)
+		return PlayResult{}, fmt.Errorf("%w: %d", ErrEpisodeNotFound, episodeID)
 	}
 	resume := ComputeResumeSeconds(progress, runtimeSecs)
 	mode, binary := s.detect()
 	if mode == nil {
-		s.mu.Unlock()
 		if err := s.opts.LaunchFallback(ctx, path); err != nil {
 			return PlayResult{}, err
 		}
 		return PlayResult{Mode: "fallback", EpisodeID: episodeID, ResumedFrom: resume}, nil
 	}
 	sess, err := s.buildSession(*mode, *binary, resume, []int64{episodeID}, []string{path}, progress, runtimeSecs)
-	s.mu.Unlock()
 	if err != nil {
 		return PlayResult{}, err
 	}
-	s.mu.Lock()
 	s.startSession(sess)
-	s.mu.Unlock()
 	resumed := resume
 	if *mode == "mpc" {
 		resumed = 0
@@ -407,31 +405,27 @@ func (s *Service) PlayPlaylist(ctx context.Context, items []PlaylistItem) (Playl
 		paths[i] = it.Path
 	}
 	s.mu.Lock()
-	if s.session != nil {
-		s.stopSessionLocked(ctx, s.session)
+	defer s.mu.Unlock()
+	if sess := s.session.Load(); sess != nil {
+		s.stopSessionLocked(ctx, sess)
 	}
 	progress, runtimeSecs, err := s.readEpisodeProgress(ctx, items[0].EpisodeID)
 	if err != nil {
-		s.mu.Unlock()
-		return PlaylistPlayResult{}, fmt.Errorf("episode %d not found", items[0].EpisodeID)
+		return PlaylistPlayResult{}, fmt.Errorf("%w: %d", ErrEpisodeNotFound, items[0].EpisodeID)
 	}
 	resume := ComputeResumeSeconds(progress, runtimeSecs)
 	mode, binary := s.detect()
 	if mode == nil {
-		s.mu.Unlock()
 		if err := s.opts.LaunchFallback(ctx, paths[0]); err != nil {
 			return PlaylistPlayResult{}, err
 		}
 		return PlaylistPlayResult{Mode: "fallback", EpisodeIDs: episodeIDs, PlayerEpisodesStarted: 1, EpisodeID: items[0].EpisodeID, ResumedFrom: resume}, nil
 	}
 	sess, err := s.buildSession(*mode, *binary, resume, episodeIDs, paths, progress, runtimeSecs)
-	s.mu.Unlock()
 	if err != nil {
 		return PlaylistPlayResult{}, err
 	}
-	s.mu.Lock()
 	s.startSession(sess)
-	s.mu.Unlock()
 	resumed := resume
 	if *mode == "mpc" {
 		resumed = 0
@@ -492,9 +486,6 @@ func float64Ptr(f float64) *float64 { return &f }
 func (s *Service) LaunchFallback(ctx context.Context, path string) error {
 	return s.opts.LaunchFallback(ctx, path)
 }
-
-var _ = filepath.Dir
-var _ = errors.Is
 
 // DefaultLaunchFallback launches a file with the OS default handler.
 func DefaultLaunchFallback(ctx context.Context, path string) error {

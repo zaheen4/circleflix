@@ -403,6 +403,8 @@ func registerSettings(api huma.API, s *Server) {
 }
 
 // UpdateCheckOut mirrors update_check.build_payload's GET shape.
+// Error is present only on manual-check failure payloads (Python omits
+// the key otherwise); the GET route never sets it.
 type UpdateCheckOut struct {
 	Enabled         bool    `json:"enabled"`
 	CurrentVersion  string  `json:"current_version"`
@@ -410,6 +412,7 @@ type UpdateCheckOut struct {
 	UpdateAvailable bool    `json:"update_available"`
 	CheckedAt       *string `json:"checked_at"`
 	ReleaseURL      *string `json:"release_url"`
+	Error           *string `json:"error,omitempty"`
 }
 
 type updateCheckOutput struct {

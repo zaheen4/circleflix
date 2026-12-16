@@ -2,6 +2,10 @@ package streaming
 
 import (
 	"context"
+	"syscall"
+
+	"fmt"
+
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -310,4 +314,86 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func TestExtractSubtitlesOversizeTerminatesChild(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "ffmpeg.pid")
+	script := filepath.Join(dir, "fake-ffmpeg")
+	content := "#!/bin/sh\necho $$ > " + pidFile + "\nexec head -c 3000000 /dev/zero\n"
+	if err := os.WriteFile(script, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(dir, "in.mkv")
+	if err := os.WriteFile(src, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache")})
+	start := time.Now()
+	_, err := mgr.ExtractSubtitles(context.Background(), script, src, 2, 9)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("oversize extraction: want error, got nil")
+	}
+	herr, ok := err.(*Error)
+	if !ok || herr.Status != 422 || herr.Detail != "Could not convert subtitle track to WebVTT" {
+		t.Fatalf("oversize err = %v, want 422 convert detail", err)
+	}
+	if elapsed > 5*time.Second {
+		t.Errorf("oversize extraction took %v, want prompt termination", elapsed)
+	}
+	mgr.mu.Lock()
+	procs := len(mgr.procs)
+	mgr.mu.Unlock()
+	if procs != 0 {
+		t.Errorf("child registry holds %d procs after oversize abort, want 0", procs)
+	}
+	if data, err := os.ReadFile(pidFile); err == nil {
+		var pid int
+		if _, err := fmt.Sscanf(strings.TrimSpace(string(data)), "%d", &pid); err == nil && pid > 0 {
+			if procAlive(pid) {
+				t.Errorf("ffmpeg child pid %d still alive after oversize abort", pid)
+			}
+		}
+	}
+}
+
+func TestExtractSubtitlesTimeoutTerminatesChild(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-ffmpeg-slow")
+	content := "#!/bin/sh\nexec sleep 30\n"
+	if err := os.WriteFile(script, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(dir, "in.mkv")
+	if err := os.WriteFile(src, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache")})
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := mgr.ExtractSubtitles(ctx, script, src, 2, 9)
+	if err == nil {
+		t.Fatal("timeout extraction: want error, got nil")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("timeout extraction took %v, want prompt return", elapsed)
+	}
+	mgr.mu.Lock()
+	procs := len(mgr.procs)
+	mgr.mu.Unlock()
+	if procs != 0 {
+		t.Errorf("child registry holds %d procs after timeout, want 0", procs)
+	}
+}
+
+func procAlive(pid int) bool {
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	return proc.Signal(syscall.Signal(0)) == nil
 }

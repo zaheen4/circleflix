@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -104,6 +105,7 @@ func NewServer(deps Deps) *Server {
 			DB:               deps.DB,
 			OnEpisodeWatched: hook,
 			Logger:           s.deps.Logger,
+			Probes:           playback.Probes{FrozenExeDir: executableDir()},
 		})
 	}
 	if s.deps.StreamCache == nil && deps.Config != nil {
@@ -114,10 +116,21 @@ func NewServer(deps Deps) *Server {
 	}
 	if s.deps.DetectPlayer == nil {
 		s.deps.DetectPlayer = func(mode, playerPath string) playback.Detected {
-			return playback.DetectDetailed(mode, playerPath, playback.Probes{})
+			return playback.DetectDetailed(mode, playerPath, playback.Probes{FrozenExeDir: executableDir()})
 		}
 	}
 	return s
+}
+
+// executableDir is the running binary's directory. The Go binary is
+// always a packaged executable, so its directory is the bundled-tools
+// root (Python checks the PyInstaller frozen exe dir).
+var executableDir = func() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return filepath.Dir(exe)
 }
 
 func platformName() string {
@@ -256,6 +269,10 @@ func streamingOptions(deps Deps) streaming.Options {
 		MaxBytes:      cfg.StreamCacheMaxBytes,
 		MaxAgeSeconds: cfg.StreamCacheMaxAgeSeconds,
 		Logger:        deps.Logger,
+		ToolOptions: streaming.ToolOptions{
+			ExeDir: executableDir(),
+			Frozen: true,
+		},
 	}
 	if deps.Queries != nil {
 		opts.WatchedIDs = func() []int64 {

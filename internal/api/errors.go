@@ -23,6 +23,11 @@ func (e *detailError) GetStatus() int { return e.status }
 func (e *detailError) ContentType(ct string) string { return "application/json" }
 
 func init() {
+	// Arrays are never null on the wire (Python always emits []), so the
+	// generated spec must not advertise nullability for slice fields.
+	// Runtime side: handlers/converters always initialize slice fields
+	// non-nil (make/[]T{}), since a nil Go slice still marshals as null.
+	huma.DefaultArrayNullable = false
 	huma.NewError = func(status int, msg string, errs ...error) huma.StatusError {
 		detail := msg
 		if len(errs) > 0 {

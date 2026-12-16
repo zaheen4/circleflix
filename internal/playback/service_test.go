@@ -367,3 +367,122 @@ func TestServicePlaylistAdvanceAndSustained(t *testing.T) {
 	default:
 	}
 }
+
+func TestServiceConcurrentPlaySingleSession(t *testing.T) {
+	t.Parallel()
+	env := newSessionEnv(t, "vlc")
+	ctx := context.Background()
+	ep1 := env.seedEpisode(t, "Show", 1, 0, 1000)
+	ep2, err := env.queries.InsertEpisode(ctx, sqlc.InsertEpisodeParams{
+		TitleID: ep1.TitleID, SeasonNumber: sql.NullInt64{Int64: 1, Valid: true},
+		Number:         sql.NullInt64{Int64: 2, Valid: true},
+		Name:           sql.NullString{String: "Ep2", Valid: true},
+		Filename:       sql.NullString{String: "ep2.mkv", Valid: true},
+		RuntimeSeconds: sql.NullInt64{Int64: 1000, Valid: true},
+		Status:         "downloaded",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := env.service(Options{
+		VLCStatus: func(ctx context.Context, s *Session) (Position, error) {
+			return Position{Position: f64p(10), Duration: i64p(1000)}, nil
+		},
+	})
+	defer func() { _ = svc.Shutdown(context.Background()) }()
+
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	eps := []int64{ep1.ID, ep2.ID}
+	paths := []string{"/media/ep1.mkv", "/media/ep2.mkv"}
+	for i := range eps {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, errs[i] = svc.Play(ctx, eps[i], paths[i])
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent play %d: %v", i, err)
+		}
+	}
+	if n := env.spawn.count(); n != 2 {
+		t.Fatalf("spawned processes = %d, want 2 (one per play, loser terminated)", n)
+	}
+	procs := env.spawn.procs
+	// Exactly one proc still running: the registered session's proc.
+	running := 0
+	var runningPath string
+	for _, p := range procs {
+		if !p.Exited() {
+			running++
+			runningPath = p.argv[len(p.argv)-1]
+		}
+	}
+	if running != 1 {
+		t.Fatalf("running procs = %d, want exactly 1 (no orphan)", running)
+	}
+	active := svc.Active()
+	if active == nil {
+		t.Fatal("no active session after concurrent plays")
+	}
+	wantPath := paths[0]
+	if active.EpisodeID == ep2.ID {
+		wantPath = paths[1]
+	}
+	if runningPath != wantPath {
+		t.Errorf("running proc path = %q, want active episode path %q", runningPath, wantPath)
+	}
+}
+
+func TestServiceStuckFetcherFinalizePrompt(t *testing.T) {
+	// G4-05: a fetcher hung beyond the poll tick must not block exit
+	// finalization; the session clears promptly after process exit.
+	t.Parallel()
+	env := newSessionEnv(t, "vlc")
+	ep := env.seedEpisode(t, "Show", 1, 100, 1000)
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	svc := env.service(Options{
+		VLCStatus: func(ctx context.Context, s *Session) (Position, error) {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-release // ignores ctx: hung transport seam
+			return Position{Position: f64p(10), Duration: i64p(1000)}, nil
+		},
+	})
+	defer close(release)
+	defer func() { _ = svc.Shutdown(context.Background()) }()
+	if _, err := svc.Play(context.Background(), ep.ID, "/media/ep1.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("fetcher never entered")
+	}
+	proc := env.spawn.last()
+	if proc == nil {
+		t.Fatal("no process spawned")
+	}
+	proc.finish()
+	waitSession(t, "session cleared after stuck fetch + proc exit", func() bool {
+		return svc.Active() == nil
+	})
+	start := time.Now()
+	if err := svc.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("shutdown with abandoned stuck fetch took %v, want prompt", elapsed)
+	}
+	// Progress untouched (no poll was ever attributed).
+	got, _ := env.queries.GetEpisode(context.Background(), ep.ID)
+	if got.ProgressSeconds != 100 {
+		t.Errorf("progress = %d, want saved 100 preserved", got.ProgressSeconds)
+	}
+}

@@ -70,6 +70,63 @@ func (p Probes) withDefaults() Probes {
 	return p
 }
 
+// Safe seam wrappers: a panicking probe degrades to that stage being
+// skipped (Python guards each seam; DetectDetailed also recovers whole-call).
+func (p Probes) safeWhich(name string) (hit string, err error) {
+	defer func() {
+		if recover() != nil {
+			hit, err = "", errProbePanicked
+		}
+	}()
+	return p.Which(name)
+}
+
+func (p Probes) safeExists(path string) (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	return p.Exists(path)
+}
+
+func (p Probes) safeMime(mimetype string) (result string) {
+	defer func() {
+		if recover() != nil {
+			result = ""
+		}
+	}()
+	return p.MimeQuery(mimetype)
+}
+
+func (p Probes) safeWindowsAssociation() (classification *string, exe *string) {
+	defer func() {
+		if recover() != nil {
+			classification, exe = nil, nil
+		}
+	}()
+	return p.WindowsAssociation()
+}
+
+func (p Probes) safeGlob(pattern string) (matches []string) {
+	defer func() {
+		if recover() != nil {
+			matches = nil
+		}
+	}()
+	return p.Glob(pattern)
+}
+
+func (p Probes) safeEnvLookup(key string) (result string, found bool) {
+	defer func() {
+		if recover() != nil {
+			result, found = "", false
+		}
+	}()
+	result, found = p.EnvLookup(key)
+	return result, found
+}
+
 // defaultMimeQuery runs `xdg-mime query default <mimetype>` (5s bound).
 func defaultMimeQuery(mimetype string) string {
 	ctx, cancel := contextWithTimeout(5 * time.Second)
@@ -80,6 +137,12 @@ func defaultMimeQuery(mimetype string) string {
 	}
 	return strings.TrimSpace(string(out))
 }
+
+var errProbePanicked = &probePanicError{}
+
+type probePanicError struct{}
+
+func (e *probePanicError) Error() string { return "player probe panicked" }
 
 func classifyHint(text string) *string {
 	hint := strings.ToLower(strings.ReplaceAll(text, "_", "-"))
@@ -165,7 +228,19 @@ func windowsProbeCandidates(envLookup func(string) (string, bool)) []probeCandid
 }
 
 // DetectDetailed mirrors playback.detect_player_detailed's full chain.
-func DetectDetailed(preference, playerPath string, probes Probes) Detected {
+// It never panics: the whole call is recovered to the empty detection
+// (Python playback.py:305-343), and each probe seam is individually
+// guarded so one broken seam degrades to that stage being skipped.
+func DetectDetailed(preference, playerPath string, probes Probes) (result Detected) {
+	defer func() {
+		if recover() != nil {
+			result = Detected{}
+		}
+	}()
+	return detectDetailed(preference, playerPath, probes)
+}
+
+func detectDetailed(preference, playerPath string, probes Probes) Detected {
 	p := probes.withDefaults()
 	isWindows := strings.HasPrefix(strings.ToLower(p.Platform), "win")
 	pref := strings.ToLower(strings.TrimSpace(preference))
@@ -187,7 +262,7 @@ func DetectDetailed(preference, playerPath string, probes Probes) Detected {
 
 	whichFirst := func(mode string) *string {
 		for _, name := range pathCandidates[mode] {
-			if hit, err := p.Which(name); err == nil && hit != "" {
+			if hit, err := p.safeWhich(name); err == nil && hit != "" {
 				return &hit
 			}
 		}
@@ -197,12 +272,12 @@ func DetectDetailed(preference, playerPath string, probes Probes) Detected {
 		if !isWindows {
 			return "", "", false
 		}
-		for _, cand := range windowsProbeCandidates(p.EnvLookup) {
+		for _, cand := range windowsProbeCandidates(p.safeEnvLookup) {
 			if modeFilter != nil && cand.Mode != *modeFilter {
 				continue
 			}
 			if strings.Contains(cand.Path, "*") {
-				matches := p.Glob(cand.Path)
+				matches := p.safeGlob(cand.Path)
 				// Python sorts glob hits.
 				for i := 0; i < len(matches); i++ {
 					for j := i + 1; j < len(matches); j++ {
@@ -212,11 +287,11 @@ func DetectDetailed(preference, playerPath string, probes Probes) Detected {
 					}
 				}
 				for _, hit := range matches {
-					if p.Exists(hit) {
+					if p.safeExists(hit) {
 						return cand.Mode, hit, true
 					}
 				}
-			} else if p.Exists(cand.Path) {
+			} else if p.safeExists(cand.Path) {
 				return cand.Mode, cand.Path, true
 			}
 		}
@@ -234,7 +309,7 @@ func DetectDetailed(preference, playerPath string, probes Probes) Detected {
 			name = "mpv.exe"
 		}
 		candidate := filepath.Join(p.FrozenExeDir, "mpv", name)
-		if p.Exists(candidate) {
+		if p.safeExists(candidate) {
 			return "mpv", candidate, true
 		}
 		return "", "", false
@@ -273,11 +348,11 @@ func DetectDetailed(preference, playerPath string, probes Probes) Detected {
 	var assocClassification *string
 	var assocBinary *string
 	if isWindows {
-		assocClassification, assocBinary = p.WindowsAssociation()
+		assocClassification, assocBinary = p.safeWindowsAssociation()
 	} else {
 		var firstUntracked *string
 		for _, mimetype := range []string{"video/x-matroska", "video/mp4"} {
-			value := strings.ToLower(p.MimeQuery(mimetype))
+			value := strings.ToLower(p.safeMime(mimetype))
 			classified := classifyHint(value)
 			if isTrackedMode(classified) {
 				assocClassification = classified
@@ -298,7 +373,7 @@ func DetectDetailed(preference, playerPath string, probes Probes) Detected {
 	}
 	if isTrackedMode(assocClassification) {
 		var binary *string
-		if assocBinary != nil && p.Exists(*assocBinary) {
+		if assocBinary != nil && p.safeExists(*assocBinary) {
 			binary = assocBinary
 		} else {
 			binary = whichFirst(*assocClassification)
@@ -361,11 +436,11 @@ func resolvePlayerPath(playerPath string, p Probes) *string {
 	if raw == "" {
 		return nil
 	}
-	if p.Exists(raw) {
+	if p.safeExists(raw) {
 		return &raw
 	}
 	if !strings.Contains(raw, "/") && !strings.Contains(raw, "\\") {
-		if found, err := p.Which(raw); err == nil && found != "" {
+		if found, err := p.safeWhich(raw); err == nil && found != "" {
 			return &found
 		}
 	}

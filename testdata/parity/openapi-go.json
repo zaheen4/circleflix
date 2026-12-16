@@ -33,10 +33,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "name": {
             "type": "string"
@@ -119,10 +116,7 @@
               "minLength": 1,
               "type": "integer"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -193,10 +187,7 @@
             "items": {
               "$ref": "#/components/schemas/DownloadJobOut"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -511,10 +502,7 @@
             "items": {
               "$ref": "#/components/schemas/FolderEntryOut"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "url": {
             "type": "string"
@@ -854,10 +842,7 @@
               "format": "int64",
               "type": "integer"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "mode": {
             "type": "string"
@@ -904,10 +889,7 @@
             "items": {
               "$ref": "#/components/schemas/PostSummaryOut"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -922,10 +904,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "image_filename": {
             "type": [
@@ -1035,10 +1014,7 @@
             "items": {
               "$ref": "#/components/schemas/PreviewEpisodeOut"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "host": {
             "type": "string"
@@ -1057,10 +1033,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "total_bytes": {
             "format": "int64",
@@ -1073,10 +1046,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -1176,10 +1146,7 @@
             "items": {
               "$ref": "#/components/schemas/PreviewFolderOut"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "kind_guess": {
             "type": "string"
@@ -1191,10 +1158,7 @@
             "items": {
               "$ref": "#/components/schemas/QualityTotalOut"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "total_bytes": {
             "format": "int64",
@@ -1207,10 +1171,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "url": {
             "type": "string"
@@ -1313,10 +1274,7 @@
               "format": "int64",
               "type": "integer"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "playlist_index": {
             "format": "int64",
@@ -1458,10 +1416,7 @@
             "items": {
               "$ref": "#/components/schemas/IndexRootOut"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -1512,19 +1467,13 @@
             "items": {
               "$ref": "#/components/schemas/EpisodeOut"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "genres": {
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "id": {
             "format": "int64",
@@ -1562,10 +1511,7 @@
             "items": {
               "$ref": "#/components/schemas/SeasonOut"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "source_url": {
             "type": [
@@ -1577,10 +1523,7 @@
             "items": {
               "$ref": "#/components/schemas/SourceOut"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "synopsis": {
             "type": [
@@ -1672,10 +1615,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "id": {
             "format": "int64",
@@ -1863,10 +1803,7 @@
             "items": {
               "$ref": "#/components/schemas/Track"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "container": {
             "type": [
@@ -1878,10 +1815,7 @@
             "items": {
               "$ref": "#/components/schemas/Track"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "video_codec": {
             "type": [
@@ -1905,19 +1839,13 @@
             "items": {
               "$ref": "#/components/schemas/TitleOut"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "remote": {
             "items": {
               "$ref": "#/components/schemas/PostSummaryOut"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "remote_error": {
             "type": [
@@ -1947,6 +1875,9 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "error": {
+            "type": "string"
           },
           "latest_version": {
             "type": [
@@ -2051,10 +1982,7 @@
                   "items": {
                     "$ref": "#/components/schemas/DownloadJobOut"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -3393,10 +3321,7 @@
                   "items": {
                     "$ref": "#/components/schemas/TitleOut"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -3533,10 +3458,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Candidate"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },

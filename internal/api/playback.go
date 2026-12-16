@@ -234,6 +234,9 @@ func registerPlayback(api huma.API, s *Server) {
 		}
 		result, err := s.deps.Playback.Play(ctx, ep.ID, path)
 		if err != nil {
+			if errors.Is(err, playback.ErrEpisodeNotFound) {
+				return nil, errNotFound(fmt.Sprintf("Episode %d not found", ep.ID))
+			}
 			return nil, httpErr(http.StatusInternalServerError, fmt.Sprintf("Could not open file: %v", err))
 		}
 		return &playOutput{Body: PlayOut{Mode: result.Mode, EpisodeID: result.EpisodeID, ResumedFrom: result.ResumedFrom}}, nil
@@ -336,6 +339,9 @@ func registerPlayback(api huma.API, s *Server) {
 		}
 		result, err := s.deps.Playback.PlayPlaylist(ctx, items)
 		if err != nil {
+			if errors.Is(err, playback.ErrEpisodeNotFound) {
+				return nil, errNotFound(fmt.Sprintf("Episode %d not found", items[0].EpisodeID))
+			}
 			return nil, httpErr(http.StatusInternalServerError, fmt.Sprintf("Could not open file: %v", err))
 		}
 		return &playlistOutput{Body: PlaylistPlayOut{

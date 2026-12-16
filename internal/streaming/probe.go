@@ -196,12 +196,15 @@ func (p *ProbeData) Tracks() TracksResult {
 	return out
 }
 
-// VideoCodec mirrors _video_codec.
+// VideoCodec mirrors _video_codec: the first video stream's codec,
+// empty codec_name reads as null (no fallthrough to later streams).
 func (p *ProbeData) VideoCodec() *string {
 	for _, st := range p.Streams {
-		if st.CodecType == "video" && st.CodecName != "" {
-			s := st.CodecName
-			return &s
+		if st.CodecType == "video" {
+			if st.CodecName == "" {
+				return nil
+			}
+			return &st.CodecName
 		}
 	}
 	return nil

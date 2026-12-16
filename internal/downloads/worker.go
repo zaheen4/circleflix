@@ -745,6 +745,12 @@ func (w *Worker) popNextJobID(ctx context.Context) (int64, bool) {
 	w.mu.Lock()
 	drained := w.queue
 	w.queue = nil
+	if len(drained) > 0 {
+		// Counted as starting atomically with the dequeue so a
+		// concurrent poll-exit idle check cannot stop the engine
+		// between pop and tryStart's active mark.
+		w.starting++
+	}
 	w.mu.Unlock()
 	if len(drained) == 0 {
 		return 0, false
@@ -821,12 +827,6 @@ func (w *Worker) schedulerLoop(ctx context.Context, done chan struct{}) {
 			if !ok {
 				break
 			}
-			// Count the popped job as starting until tryStart resolves:
-			// a concurrent poll exit must not read queue-empty +
-			// active-empty and stop the engine mid-start.
-			w.mu.Lock()
-			w.starting++
-			w.mu.Unlock()
 			started, err := w.tryStart(ctx, jobID)
 			w.mu.Lock()
 			w.starting--

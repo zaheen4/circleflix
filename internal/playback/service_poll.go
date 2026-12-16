@@ -36,26 +36,52 @@ func vlcBaseURL(port int) string {
 	return "http://127.0.0.1:" + strconv.Itoa(port)
 }
 
-// pollLoop mirrors _poll_loop: race each poll against process exit,
-// final fetch on natural exit, then finalize.
+// pollLoop mirrors _poll_loop: each poll fetch races process exit in
+// its own goroutine (abandoned on exit; transports honor ctx), a final
+// attributed fetch runs on natural exit, then the session finalizes.
 func (s *Service) pollLoop(ctx context.Context, session *Session) {
-	defer close(session.pollDone)
+	defer func() {
+		s.session.CompareAndSwap(session, nil)
+		close(session.pollDone)
+	}()
 	attributed := false
+loop:
 	for !session.procExited.Load() || !attributed {
-		if s.pollOnce(ctx, session) {
-			attributed = true
+		fetchCtx, cancelFetch := context.WithCancel(ctx)
+		resultCh := make(chan bool, 1)
+		go func() { resultCh <- s.pollOnce(fetchCtx, session) }()
+		select {
+		case ok := <-resultCh:
+			cancelFetch()
+			if ok {
+				attributed = true
+			}
+		case <-session.waitDone:
+			cancelFetch()
+			// Brief grace for the in-flight poll to land its apply
+			// (Python captures a poll completing in the same race).
+			select {
+			case ok := <-resultCh:
+				if ok {
+					attributed = true
+				}
+			case <-time.After(200 * time.Millisecond):
+			}
+			break loop
+		case <-ctx.Done():
+			cancelFetch()
+			return
 		}
 		if session.procExited.Load() {
 			break
 		}
 		select {
 		case <-ctx.Done():
+			cancelFetch()
 			return
 		case <-session.waitDone:
+			break loop
 		case <-time.After(s.opts.PollInterval):
-		}
-		if session.procExited.Load() {
-			break
 		}
 	}
 	// Process exited: drain the wait, then one final attributed fetch.
@@ -66,15 +92,25 @@ func (s *Service) pollLoop(ctx context.Context, session *Session) {
 		func() {
 			fetchCtx, cancel := context.WithTimeout(context.Background(), s.opts.PollInterval)
 			defer cancel()
-			pos, err := s.fetchPosition(fetchCtx, session)
-			if err != nil {
-				s.logger().Debug("playback final fetch failed", "episode_id", session.EpisodeID, "error", err)
-				return
+			resultCh := make(chan Position, 1)
+			go func() {
+				pos, err := s.fetchPosition(fetchCtx, session)
+				if err == nil {
+					resultCh <- pos
+				}
+				close(resultCh)
+			}()
+			select {
+			case pos, ok := <-resultCh:
+				if ok {
+					s.applyPoll(session, pos, true)
+				}
+			case <-time.After(s.opts.PollInterval):
+				s.logger().Debug("playback final fetch timed out", "episode_id", session.episodeID())
 			}
-			s.applyPoll(session, pos, true)
 		}()
 	} else {
-		s.logger().Warn("playback process exited before first successful poll", "episode_id", session.EpisodeID)
+		s.logger().Warn("playback process exited before first successful poll", "episode_id", session.episodeID())
 	}
 	s.finalizeSession(context.Background(), session)
 }
@@ -82,23 +118,31 @@ func (s *Service) pollLoop(ctx context.Context, session *Session) {
 func (s *Service) pollOnce(ctx context.Context, session *Session) bool {
 	pos, err := s.fetchPosition(ctx, session)
 	if err != nil {
-		if session.Player == "mpc" && !session.mpcUnreachableWarned {
-			session.mpcUnreachableWarned = true
-			s.logger().Warn("MPC web interface unreachable; progress tracking unavailable until enabled (MPC Options → Player → Web Interface, port 13579)", "episode_id", session.EpisodeID)
+		if session.Player == "mpc" {
+			session.mu.Lock()
+			warned := session.mpcUnreachableWarned
+			if !warned {
+				session.mpcUnreachableWarned = true
+			}
+			session.mu.Unlock()
+			if !warned {
+				s.logger().Warn("MPC web interface unreachable; progress tracking unavailable until enabled (MPC Options → Player → Web Interface, port 13579)", "episode_id", session.episodeID())
+			}
 		}
-		s.logger().Debug("playback position fetch failed", "episode_id", session.EpisodeID, "error", err)
+		s.logger().Debug("playback position fetch failed", "episode_id", session.episodeID(), "error", err)
 		return false
 	}
 	if !s.applyPoll(session, pos, false) {
 		return false
 	}
-	positionChanged := pos.Position != nil && (session.lastDBPosition == nil ||
-		absFloat(*pos.Position-*session.lastDBPosition) >= persistMinDeltaSeconds)
-	runtimeNew := pos.Duration != nil && *pos.Duration > 0 && (session.lastDBRuntime == nil || *pos.Duration != *session.lastDBRuntime)
-	if positionChanged || runtimeNew {
-		s.persistPoll(context.Background(), session)
-	}
+	s.persistIfChanged(context.Background(), session, pos)
 	return true
+}
+
+func (sess *Session) episodeID() int64 {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return sess.EpisodeID
 }
 
 func absFloat(f float64) float64 {
@@ -125,10 +169,6 @@ func (s *Service) mapPlaylistIndex(session *Session, pos Position) *int {
 	}
 	key := *pos.KeyString
 	candidates := []string{key}
-	if unq, err := filepath.Abs(key); err == nil {
-		candidates = append(candidates, unq)
-	}
-	// Python also tries unquote(candidate).
 	if unq := unquotePath(key); unq != key {
 		candidates = append(candidates, unq)
 	}
@@ -184,7 +224,16 @@ func (s *Service) clearPendingAdvance(session *Session) {
 }
 
 // applyPoll mirrors _apply_poll attribution rules.
+// applyPoll must be called with no other applyPoll in flight for the
+// session (the poll goroutine owns attribution; an abandoned fetch
+// goroutine may briefly overlap the final fetch — session.mu serializes).
 func (s *Service) applyPoll(session *Session, pos Position, final bool) bool {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	return s.applyPollLocked(session, pos, final)
+}
+
+func (s *Service) applyPollLocked(session *Session, pos Position, final bool) bool {
 	if pos.Position != nil && pos.Duration != nil && *pos.Duration > 0 &&
 		*pos.Position > float64(*pos.Duration)+maxPositionOverrunSeconds {
 		return false
@@ -230,7 +279,7 @@ func (s *Service) applyPoll(session *Session, pos Position, final bool) bool {
 					return false
 				}
 			}
-			s.advanceToIndex(context.Background(), session, mapped)
+			s.advanceToIndexLocked(context.Background(), session, mapped)
 		}
 	}
 	s.notePosition(session, pos)
@@ -246,14 +295,15 @@ func (s *Service) notePosition(session *Session, pos Position) {
 	}
 }
 
-func (s *Service) advanceToIndex(ctx context.Context, session *Session, newIndex int) {
+// advanceToIndexLocked requires session.mu held.
+func (s *Service) advanceToIndexLocked(ctx context.Context, session *Session, newIndex int) {
 	newEpisodeID := session.PlaylistEpisodeIDs[newIndex]
 	s.clearPendingAdvance(session)
 	if newEpisodeID == session.EpisodeID {
 		session.PlaylistIndex = newIndex
 		return
 	}
-	s.finalizeCurrentEpisode(ctx, session)
+	s.finalizeCurrentEpisodeLocked(ctx, session)
 	progress, runtimeSecs, err := s.readEpisodeProgress(ctx, newEpisodeID)
 	if err != nil {
 		s.logger().Warn("playback advance DB read failed", "error", err)
@@ -267,7 +317,15 @@ func (s *Service) advanceToIndex(ctx context.Context, session *Session, newIndex
 	session.lastDBRuntime = runtimeSecs
 }
 
-func (s *Service) persistPoll(ctx context.Context, session *Session) {
+func (s *Service) persistIfChanged(ctx context.Context, session *Session, pos Position) {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	positionChanged := pos.Position != nil && (session.lastDBPosition == nil ||
+		absFloat(*pos.Position-*session.lastDBPosition) >= persistMinDeltaSeconds)
+	runtimeNew := pos.Duration != nil && *pos.Duration > 0 && (session.lastDBRuntime == nil || *pos.Duration != *session.lastDBRuntime)
+	if !positionChanged && !runtimeNew {
+		return
+	}
 	ep, err := s.queries.GetEpisode(ctx, session.EpisodeID)
 	if err != nil {
 		s.logger().Warn("playback progress persist failed", "error", err)
@@ -303,6 +361,13 @@ func (s *Service) finalizeSession(ctx context.Context, session *Session) {
 }
 
 func (s *Service) finalizeCurrentEpisode(ctx context.Context, session *Session) {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	s.finalizeCurrentEpisodeLocked(ctx, session)
+}
+
+// finalizeCurrentEpisodeLocked requires session.mu held.
+func (s *Service) finalizeCurrentEpisodeLocked(ctx context.Context, session *Session) {
 	ep, err := s.queries.GetEpisode(ctx, session.EpisodeID)
 	if err != nil {
 		s.logger().Warn("playback finalize failed", "error", err)

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zaheen4/circleflix/internal/downloads"
@@ -40,7 +41,7 @@ func (p *execChild) Terminate() error {
 	if p.cmd.Process == nil {
 		return nil
 	}
-	return p.cmd.Process.Signal(os.Interrupt)
+	return p.cmd.Process.Signal(terminateSignal())
 }
 
 func (p *execChild) Kill() error {
@@ -90,8 +91,9 @@ type PrepareState struct {
 }
 
 type prepareTask struct {
-	cancel context.CancelFunc
-	done   chan struct{}
+	cancel     context.CancelFunc
+	done       chan struct{}
+	cancelling atomic.Bool
 }
 
 // Options carries manager construction seams.
@@ -737,10 +739,19 @@ func (m *Manager) StartPrepare(episodeID int64, audioIndex *int64, sourcePath, f
 			delete(m.prepares, name)
 			m.mu.Unlock()
 		default:
-			return name, nil
+			if existing.cancelling.Load() {
+				// A cancel is in flight: await settlement, then start
+				// fresh instead of reusing the dying task.
+				<-existing.done
+				m.mu.Lock()
+				delete(m.prepares, name)
+				m.mu.Unlock()
+			} else {
+				return name, nil
+			}
 		}
 	}
-	m.setState(name, &PrepareState{State: "running"})
+	m.setState(name, &PrepareState{State: "running", Percent: float64Ptr(0)})
 	taskCtx, cancel := context.WithCancel(m.ctx)
 	task := &prepareTask{cancel: cancel, done: make(chan struct{})}
 	m.mu.Lock()
@@ -764,6 +775,12 @@ func (m *Manager) runPrepare(ctx context.Context, task *prepareTask, name string
 	}()
 	var startedAt *time.Time
 	onProgress := func(processed float64) {
+		m.mu.Lock()
+		_, known := m.state[name]
+		m.mu.Unlock()
+		if !known {
+			return
+		}
 		now := m.now()
 		if startedAt == nil {
 			t := now
@@ -869,6 +886,7 @@ func (m *Manager) CancelPrepareName(ctx context.Context, name string) PrepareSta
 	task := m.prepares[name]
 	m.mu.Unlock()
 	if task != nil {
+		task.cancelling.Store(true)
 		task.cancel()
 		select {
 		case <-task.done:
@@ -899,6 +917,7 @@ func (m *Manager) CancelPrepare(episodeID int64) bool {
 	case <-task.done:
 		return false
 	default:
+		task.cancelling.Store(true)
 		task.cancel()
 		return true
 	}
@@ -906,7 +925,9 @@ func (m *Manager) CancelPrepare(episodeID int64) bool {
 
 // ExtractSubtitles mirrors the subtitles endpoint extraction.
 func (m *Manager) ExtractSubtitles(ctx context.Context, ffmpeg, sourcePath string, trackIndex int64, episodeID int64) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, ffmpeg, "-v", "error", "-i", sourcePath,
+	extractCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(extractCtx, ffmpeg, "-v", "error", "-i", sourcePath,
 		"-map", fmt.Sprintf("0:%d", trackIndex), "-f", "webvtt", "pipe:1")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -924,15 +945,16 @@ func (m *Manager) ExtractSubtitles(ctx context.Context, ffmpeg, sourcePath strin
 	m.registerToken(token, proc)
 	defer m.retireToken(token, proc)
 
-	extractCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
-	defer cancel()
-	_ = extractCtx
-	body, err := io.ReadAll(io.LimitReader(stdout, SubtitleCapBytes+1))
-	waitErr := proc.Wait()
-	if err != nil || len(body) > SubtitleCapBytes {
+	body, readErr := io.ReadAll(io.LimitReader(stdout, SubtitleCapBytes+1))
+	if readErr != nil || len(body) > SubtitleCapBytes {
+		// Cap breach or timeout/cancel: kill and reap before waiting,
+		// so a still-writing child cannot block on the full pipe.
+		// Output is discarded on this path; no graceful flush applies.
+		_ = proc.Kill()
+		_ = proc.Wait()
 		return nil, httpError(422, "Could not convert subtitle track to WebVTT")
 	}
-	if waitErr != nil {
+	if waitErr := proc.Wait(); waitErr != nil {
 		return nil, httpError(422, "Could not convert subtitle track to WebVTT")
 	}
 	trimmed := strings.TrimLeft(string(body), " \t\r\n")

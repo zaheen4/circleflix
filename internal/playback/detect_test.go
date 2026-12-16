@@ -190,3 +190,85 @@ func TestDetectDetailedOrdering(t *testing.T) {
 		})
 	}
 }
+
+func TestDetectDetailedNeverPanicsOnBrokenSeams(t *testing.T) {
+	t.Parallel()
+	panicAny := func() { panic("seam exploded") }
+	tests := []struct {
+		name       string
+		probes     Probes
+		wantMode   string
+		wantBinary string
+		wantSource string
+	}{
+		{
+			name: "panicking mime degrades to PATH",
+			probes: Probes{
+				Which:     fakeWhich(map[string]string{"vlc": "/usr/bin/vlc"}),
+				Exists:    func(string) bool { return false },
+				MimeQuery: func(string) string { panicAny(); return "" },
+			},
+			wantMode: "vlc", wantBinary: "/usr/bin/vlc", wantSource: "path",
+		},
+		{
+			name: "panicking which degrades to empty",
+			probes: Probes{
+				Which:     func(string) (string, error) { panicAny(); return "", nil },
+				Exists:    func(string) bool { return false },
+				MimeQuery: func(string) string { return "" },
+			},
+		},
+		{
+			name: "panicking exists degrades to PATH bare-name resolution skipped",
+			probes: Probes{
+				Which:     fakeWhich(map[string]string{"mpv": "/usr/bin/mpv"}),
+				Exists:    func(string) bool { panicAny(); return false },
+				MimeQuery: func(string) string { return "" },
+			},
+			wantMode: "mpv", wantBinary: "/usr/bin/mpv", wantSource: "path",
+		},
+		{
+			name: "panicking windows association degrades to PATH",
+			probes: Probes{
+				Which:  fakeWhich(map[string]string{"vlc": "/usr/bin/vlc"}),
+				Exists: func(string) bool { return false },
+				WindowsAssociation: func() (*string, *string) {
+					panicAny()
+					return nil, nil
+				},
+				Platform: "windows",
+			},
+			wantMode: "vlc", wantBinary: "/usr/bin/vlc", wantSource: "path",
+		},
+		{
+			name: "panicking glob and env degrade to empty",
+			probes: Probes{
+				Which:     fakeWhich(map[string]string{}),
+				Exists:    func(string) bool { return false },
+				Platform:  "windows",
+				Glob:      func(string) []string { panicAny(); return nil },
+				EnvLookup: func(string) (string, bool) { panicAny(); return "", false },
+				MimeQuery: func(string) string { return "" },
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := DetectDetailed("auto", "/custom/player-path", tt.probes)
+			mode, binary, source := "", "", ""
+			if got.Mode != nil {
+				mode = *got.Mode
+			}
+			if got.Binary != nil {
+				binary = *got.Binary
+			}
+			if got.Source != nil {
+				source = *got.Source
+			}
+			if mode != tt.wantMode || binary != tt.wantBinary || source != tt.wantSource {
+				t.Errorf("got mode=%q binary=%q source=%q; want %q/%q/%q", mode, binary, source, tt.wantMode, tt.wantBinary, tt.wantSource)
+			}
+		})
+	}
+}
