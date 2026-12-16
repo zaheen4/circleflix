@@ -1,0 +1,26 @@
+-- name: ListEpisodesByTitle :many
+SELECT * FROM episodes
+WHERE title_id = ?
+ORDER BY season_number ASC, number ASC, id ASC;
+
+-- name: GetEpisode :one
+SELECT * FROM episodes
+WHERE id = ?;
+
+-- name: InsertEpisode :one
+INSERT INTO episodes (
+    title_id, season_number, number, name, airdate, filename,
+    file_url, size_bytes, quality, host, status, watched_at,
+    progress_seconds, runtime_seconds, thumb_relpath
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING *;
+
+-- name: UpdateEpisodeProgress :exec
+UPDATE episodes
+SET progress_seconds = ?
+WHERE id = ?;
+
+-- name: SetEpisodeWatchedAt :exec
+UPDATE episodes
+SET watched_at = ?
+WHERE id = ?;
