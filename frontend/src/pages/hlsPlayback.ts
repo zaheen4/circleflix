@@ -28,8 +28,9 @@ export function hlsPlaybackSupported(video: HTMLVideoElement): boolean {
  * supported, else via native HLS playback when available, else
  * report unsupported without touching the element. A fatal hls.js
  * error destroys the instance and fires `onFatalError` exactly
- * once. The returned `destroy` tears the attachment down and is
- * idempotent.
+ * once; the native path retries pre-canplay load errors a few
+ * times before firing `onFatalError` once. The returned `destroy`
+ * tears the attachment down and is idempotent.
  */
 export function attachHlsSource(
   video: HTMLVideoElement,
@@ -58,13 +59,54 @@ export function attachHlsSource(
     return { kind: "hls", destroy };
   }
   if (nativeHlsSupported(video)) {
-    video.src = url;
+    // Native playback has no built-in playlist retry: the server
+    // 503s until the first segment exists, which surfaces here as
+    // an element error. Retry the src a few times before first
+    // canplay; after canplay, later errors belong to the caller's
+    // existing handling and must not fire onFatalError.
+    const MAX_RETRIES = 3;
+    const RETRY_DELAY_MS = 600;
     let destroyed = false;
+    let canPlayed = false;
+    let fatalFired = false;
+    let retries = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearRetryTimer = () => {
+      if (retryTimer != null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    };
+    const onCanPlay = () => {
+      canPlayed = true;
+      clearRetryTimer();
+    };
+    const onError = () => {
+      if (destroyed || canPlayed || fatalFired) return;
+      if (retries < MAX_RETRIES) {
+        if (retryTimer != null) return;
+        retries += 1;
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          if (destroyed || canPlayed) return;
+          video.src = url;
+        }, RETRY_DELAY_MS);
+      } else {
+        fatalFired = true;
+        callbacks.onFatalError?.();
+      }
+    };
+    video.addEventListener("canplay", onCanPlay);
+    video.addEventListener("error", onError);
+    video.src = url;
     return {
       kind: "native",
       destroy: () => {
         if (destroyed) return;
         destroyed = true;
+        clearRetryTimer();
+        video.removeEventListener("canplay", onCanPlay);
+        video.removeEventListener("error", onError);
         video.removeAttribute("src");
       },
     };

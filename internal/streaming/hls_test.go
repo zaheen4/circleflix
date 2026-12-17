@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -310,8 +311,9 @@ func argvFieldAfter(fields []string, tok string) (string, int) {
 
 // TestStartHLSPrepareBucketArgvAndName pins seek-window naming and
 // argv: a raw start of 1799 quantises to bucket 1500 ("@1500" in the
-// name/dir), argv carries "-ss 1500" before "-i" and
-// "-output_ts_offset 1500"; bucket 0 keeps today's name with neither
+// name/dir), argv carries "-ss 1500" before "-i" and no
+// "-output_ts_offset" (window-relative timeline; frontend owns
+// absolute-time mapping); bucket 0 keeps today's name with neither
 // flag.
 func TestStartHLSPrepareBucketArgvAndName(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -361,8 +363,8 @@ func TestStartHLSPrepareBucketArgvAndName(t *testing.T) {
 	if _, iIdx := argvFieldAfter(bucketed, "-i"); ssIdx < 0 || iIdx < 0 || ssIdx > iIdx {
 		t.Errorf("-ss must precede -i (ssIdx=%d iIdx=%d argv=%v)", ssIdx, iIdx, bucketed)
 	}
-	if offVal, _ := argvFieldAfter(bucketed, "-output_ts_offset"); offVal != "1500" {
-		t.Errorf("bucketed argv -output_ts_offset = %q, want 1500 (argv=%v)", offVal, bucketed)
+	if _, idx := argvFieldAfter(bucketed, "-output_ts_offset"); idx >= 0 {
+		t.Errorf("bucketed argv unexpectedly has -output_ts_offset (window-relative timeline; argv=%v)", bucketed)
 	}
 	plain := strings.Fields(lines[1])
 	if _, idx := argvFieldAfter(plain, "-ss"); idx >= 0 {
@@ -544,6 +546,12 @@ func TestRewriteHLSPlaylist(t *testing.T) {
 			want:   "#EXTM3U\nseg-0000.m4s?start=300",
 		},
 		{
+			name:   "CRLF line endings preserved",
+			bucket: 300,
+			in:     "#EXTM3U\r\n#EXT-X-MAP:URI=\"init.mp4\"\r\nseg-0000.m4s\r\n",
+			want:   "#EXTM3U\r\n#EXT-X-MAP:URI=\"init.mp4?start=300\"\r\nseg-0000.m4s?start=300\r\n",
+		},
+		{
 			name:   "empty input",
 			bucket: 1800,
 			in:     "",
@@ -558,5 +566,149 @@ func TestRewriteHLSPlaylist(t *testing.T) {
 				t.Errorf("RewriteHLSPlaylist(bucket=%d)\n got: %q\nwant: %q", tc.bucket, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestStartHLSPrepareConcurrentClaimIsAtomic pins M3: 8 concurrent
+// StartHLSPrepare calls for the same episode/audio claim exactly one
+// task — one ffmpeg invocation, one registration, one coherent
+// segment dir — and every caller returns the same name.
+func TestStartHLSPrepareConcurrentClaimIsAtomic(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mkv")
+	if err := os.WriteFile(src, []byte("fake-media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n" +
+		"printf 'invoke\\n' >> '" + dir + "/invocations.log'\n" +
+		"for last; do :; done\n" +
+		"hlsdir=$(dirname \"$last\")\n" +
+		"sleep 0.5\n" +
+		"printf 'init' > \"$hlsdir/init.mp4\"\n" +
+		"printf 'seg' > \"$hlsdir/seg-0000.m4s\"\n" +
+		"printf '#EXTM3U\\n#EXT-X-VERSION:7\\n#EXT-X-MAP:URI=\"init.mp4\"\\n#EXTINF:1.000000,\\nseg-0000.m4s\\n#EXT-X-ENDLIST\\n' > \"$hlsdir/index.m3u8\"\n"
+	fake := writeFakeHLS(t, dir, "ffmpeg-concurrent", script)
+
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+
+	const callers = 8
+	names := make([]string, callers)
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			names[i], errs[i] = mgr.StartHLSPrepare(51, int64Ptr(1), src, fake, 100, 0)
+		}(i)
+	}
+	// While the single task runs (fake sleeps 0.5s), exactly one
+	// registration must exist.
+	time.Sleep(150 * time.Millisecond)
+	mgr.mu.Lock()
+	registered := len(mgr.prepares)
+	mgr.mu.Unlock()
+	if registered != 1 {
+		t.Errorf("registrations during run = %d, want exactly 1", registered)
+	}
+	wg.Wait()
+	for i := range errs {
+		if errs[i] != nil {
+			t.Fatalf("caller %d: %v", i, errs[i])
+		}
+		if names[i] != names[0] {
+			t.Errorf("caller %d name = %q, want shared %q", i, names[i], names[0])
+		}
+	}
+	waitForHLSState(t, mgr, names[0], "done", 10*time.Second)
+
+	logData, err := os.ReadFile(filepath.Join(dir, "invocations.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(strings.TrimSpace(string(logData)), "invoke"); got != 1 {
+		t.Errorf("ffmpeg invocations = %d, want exactly 1 (log: %q)", got, logData)
+	}
+	_, hlsDir, err := mgr.HLSLayout(51, int64Ptr(1), src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(filepath.Join(hlsDir, "index.m3u8"))
+	if err != nil {
+		t.Fatalf("coherent playlist missing: %v", err)
+	}
+	if !strings.Contains(string(content), "#EXT-X-ENDLIST") || !strings.Contains(string(content), "seg-0000.m4s") {
+		t.Errorf("playlist incoherent after concurrent claim:\n%s", content)
+	}
+	if _, err := os.Stat(filepath.Join(hlsDir, "seg-0000.m4s")); err != nil {
+		t.Errorf("segment missing after concurrent claim: %v", err)
+	}
+}
+
+// TestStartPrepareConcurrentClaimIsAtomic covers the same claim path
+// for the MP4 remux prepare (remuxLocked argv unchanged).
+func TestStartPrepareConcurrentClaimIsAtomic(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mkv")
+	if err := os.WriteFile(src, []byte("fake-media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n" +
+		"printf 'invoke\\n' >> '" + dir + "/invocations.log'\n" +
+		"sleep 0.4\n" +
+		"for last; do :; done\n" +
+		"printf 'remuxed' > \"$last\"\n"
+	fake := writeFakeHLS(t, dir, "ffmpeg-concurrent-remux", script)
+
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+
+	const callers = 8
+	names := make([]string, callers)
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			names[i], errs[i] = mgr.StartPrepare(52, int64Ptr(1), src, fake, 100)
+		}(i)
+	}
+	time.Sleep(150 * time.Millisecond)
+	mgr.mu.Lock()
+	registered := len(mgr.prepares)
+	mgr.mu.Unlock()
+	if registered != 1 {
+		t.Errorf("remux registrations during run = %d, want exactly 1", registered)
+	}
+	wg.Wait()
+	for i := range errs {
+		if errs[i] != nil {
+			t.Fatalf("caller %d: %v", i, errs[i])
+		}
+		if names[i] != names[0] {
+			t.Errorf("caller %d name = %q, want shared %q", i, names[i], names[0])
+		}
+	}
+	st := waitForHLSState(t, mgr, names[0], "done", 10*time.Second)
+	if st.State != "done" {
+		t.Errorf("remux state = %+v, want done", st)
+	}
+	logData, err := os.ReadFile(filepath.Join(dir, "invocations.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(strings.TrimSpace(string(logData)), "invoke"); got != 1 {
+		t.Errorf("remux ffmpeg invocations = %d, want exactly 1 (log: %q)", got, logData)
+	}
+	if _, err := os.Stat(filepath.Join(mgr.CacheDir, names[0])); err != nil {
+		t.Errorf("remux output missing: %v", err)
 	}
 }

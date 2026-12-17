@@ -425,6 +425,102 @@ func TestSaveDoesNotPersistResolvedDirs(t *testing.T) {
 	}
 }
 
+// TestSavePreservesCustomDBPath pins M2: a db_path differing from
+// the default-layout path is a deliberate user setting and must
+// survive Load -> Save -> Load; only the default-layout value is
+// dropped as a resolution output.
+func TestSavePreservesCustomDBPath(t *testing.T) {
+	t.Parallel()
+	d := newTestDirs(t)
+	cfg, _, err := Load(d.options(nil))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	custom := filepath.Join(d.root, "custom", "my-library.db")
+	cfg.DBPath = custom
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(d.configDir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted map[string]any
+	if err := json.Unmarshal(data, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted["db_path"] != custom {
+		t.Errorf("persisted db_path = %v, want custom %q preserved", persisted["db_path"], custom)
+	}
+	loaded, _, err := Load(d.options(nil))
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if loaded.DBPath != custom {
+		t.Errorf("DBPath after round-trip = %q, want custom %q", loaded.DBPath, custom)
+	}
+}
+
+// TestLegacyConversionDBPathRule pins the same rule for the sparse
+// legacy-conversion write: a settings.json db_path equal to the
+// default-layout path is not converted into config.json, while a
+// custom one is preserved (and honored on the next load).
+func TestLegacyConversionDBPathRule(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		setValue   func(d testDirs) string
+		wantInFile bool
+	}{
+		{
+			name:       "default-layout db_path not converted",
+			setValue:   func(d testDirs) string { return filepath.Join(d.stateDir, "circleflix.db") },
+			wantInFile: false,
+		},
+		{
+			name:       "custom db_path converted",
+			setValue:   func(d testDirs) string { return filepath.Join(d.root, "elsewhere", "mine.db") },
+			wantInFile: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := newTestDirs(t)
+			want := tc.setValue(d)
+			writeFile(t, filepath.Join(d.configDir, "settings.json"),
+				`{"db_path": `+jsonQuote(want)+`, "port": 21007}`)
+			cfg, _, err := Load(d.options(nil))
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.DBPath != want {
+				t.Fatalf("DBPath = %q, want %q", cfg.DBPath, want)
+			}
+			data, err := os.ReadFile(filepath.Join(d.configDir, "config.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var persisted map[string]any
+			if err := json.Unmarshal(data, &persisted); err != nil {
+				t.Fatal(err)
+			}
+			_, present := persisted["db_path"]
+			if present != tc.wantInFile {
+				t.Errorf("config.json db_path present = %v, want %v (file: %s)", present, tc.wantInFile, data)
+			}
+			if present && persisted["db_path"] != want {
+				t.Errorf("persisted db_path = %v, want %q", persisted["db_path"], want)
+			}
+		})
+	}
+}
+
+func jsonQuote(s string) string {
+	data, _ := json.Marshal(s)
+	return string(data)
+}
+
 func TestPortableDirs(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

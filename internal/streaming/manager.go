@@ -836,6 +836,59 @@ func (m *Manager) setState(name string, st *PrepareState) {
 	m.state[name] = st
 }
 
+// claimPrepare atomically registers a fresh prepare task for name
+// when no live task owns it. Exactly one concurrent caller claims
+// (claimed=true, running state set under the same lock); callers
+// that lose the race get the live task back with claimed=false and
+// must not touch the output dir. Settled or cancelling tasks are
+// awaited outside the lock, identity-deleted, and the claim loops.
+func (m *Manager) claimPrepare(name string) (*prepareTask, context.Context, bool) {
+	for {
+		m.mu.Lock()
+		existing := m.prepares[name]
+		if existing == nil {
+			ctx, cancel := context.WithCancel(m.ctx)
+			task := &prepareTask{cancel: cancel, done: make(chan struct{})}
+			m.prepares[name] = task
+			m.state[name] = &PrepareState{State: "running", Percent: float64Ptr(0)}
+			m.mu.Unlock()
+			return task, ctx, true
+		}
+		m.mu.Unlock()
+		select {
+		case <-existing.done:
+			// Settled: fall through to identity-checked delete + reclaim.
+		default:
+			if !existing.cancelling.Load() {
+				return existing, nil, false
+			}
+			// Cancel in flight: await settlement outside the lock.
+			<-existing.done
+		}
+		m.mu.Lock()
+		if cur, ok := m.prepares[name]; ok && cur == existing {
+			delete(m.prepares, name)
+		}
+		m.mu.Unlock()
+	}
+}
+
+// failClaimedPrepare settles a claimed task whose setup failed
+// before its goroutine spawned: identity-checked unregister, error
+// state, cancel, and done closure so claim waiters wake and can
+// re-claim.
+func (m *Manager) failClaimedPrepare(task *prepareTask, name string) {
+	msg := "Could not prepare this file for browser playback"
+	m.mu.Lock()
+	if cur, ok := m.prepares[name]; ok && cur == task {
+		delete(m.prepares, name)
+	}
+	m.state[name] = &PrepareState{State: "error", Error: &msg}
+	m.mu.Unlock()
+	task.cancel()
+	close(task.done)
+}
+
 // StartPrepare starts (or reuses) a background remux and returns its name.
 func (m *Manager) StartPrepare(episodeID int64, audioIndex *int64, sourcePath, ffmpeg string, durationSeconds float64) (string, error) {
 	info, err := os.Stat(sourcePath)
@@ -852,35 +905,10 @@ func (m *Manager) StartPrepare(episodeID int64, audioIndex *int64, sourcePath, f
 		m.setState(name, &PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)})
 		return name, nil
 	}
-	m.mu.Lock()
-	existing := m.prepares[name]
-	m.mu.Unlock()
-	if existing != nil {
-		select {
-		case <-existing.done:
-			// Settled (possibly cancelled): fall through to restart.
-			m.mu.Lock()
-			delete(m.prepares, name)
-			m.mu.Unlock()
-		default:
-			if existing.cancelling.Load() {
-				// A cancel is in flight: await settlement, then start
-				// fresh instead of reusing the dying task.
-				<-existing.done
-				m.mu.Lock()
-				delete(m.prepares, name)
-				m.mu.Unlock()
-			} else {
-				return name, nil
-			}
-		}
+	task, taskCtx, claimed := m.claimPrepare(name)
+	if !claimed {
+		return name, nil
 	}
-	m.setState(name, &PrepareState{State: "running", Percent: float64Ptr(0)})
-	taskCtx, cancel := context.WithCancel(m.ctx)
-	task := &prepareTask{cancel: cancel, done: make(chan struct{})}
-	m.mu.Lock()
-	m.prepares[name] = task
-	m.mu.Unlock()
 	go m.runPrepare(taskCtx, task, name, episodeID, audioIndex, sourcePath, ffmpeg, durationSeconds)
 	return name, nil
 }
@@ -1040,43 +1068,23 @@ func (m *Manager) StartHLSPrepare(episodeID int64, audioIndex *int64, sourcePath
 		m.setState(name, &PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)})
 		return name, nil
 	}
-	m.mu.Lock()
-	existing := m.prepares[name]
-	m.mu.Unlock()
-	if existing != nil {
-		select {
-		case <-existing.done:
-			// Settled (possibly cancelled/errored): fall through to restart.
-			m.mu.Lock()
-			delete(m.prepares, name)
-			m.mu.Unlock()
-		default:
-			if existing.cancelling.Load() {
-				// A cancel is in flight: await settlement, then start
-				// fresh instead of reusing the dying task.
-				<-existing.done
-				m.mu.Lock()
-				delete(m.prepares, name)
-				m.mu.Unlock()
-			} else {
-				return name, nil
-			}
-		}
+	// Atomically claim the registry slot: only the claimer cleans
+	// the dir and spawns ffmpeg, so concurrent callers can neither
+	// double-spawn nor RemoveAll a live task's segment dir.
+	task, taskCtx, claimed := m.claimPrepare(name)
+	if !claimed {
+		return name, nil
 	}
-	// Fresh attempt: no live task owns this dir, so clear any partial
-	// output from a previous settled attempt before segmenting again.
+	// Fresh attempt under the won claim: clear any partial output
+	// from a previous settled attempt before segmenting again.
 	if err := os.RemoveAll(dir); err != nil {
+		m.failClaimedPrepare(task, name)
 		return "", httpError(503, "Could not prepare this file for browser playback")
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
+		m.failClaimedPrepare(task, name)
 		return "", httpError(503, "Could not prepare this file for browser playback")
 	}
-	m.setState(name, &PrepareState{State: "running", Percent: float64Ptr(0)})
-	taskCtx, cancel := context.WithCancel(m.ctx)
-	task := &prepareTask{cancel: cancel, done: make(chan struct{})}
-	m.mu.Lock()
-	m.prepares[name] = task
-	m.mu.Unlock()
 	go m.runHLSPrepare(taskCtx, task, name, episodeID, audioIndex, sourcePath, ffmpeg, durationSeconds, bucket)
 	return name, nil
 }
@@ -1184,10 +1192,10 @@ func (m *Manager) segmentLocked(ctx context.Context, episodeID int64, audioIndex
 	bucket = QuantizeBucket(bucket)
 	cmd := []string{ffmpeg, "-y"}
 	if bucket > 0 {
-		// Input-seek to the bucket start (fast start); the output
-		// timestamp offset below keeps segment tfdt near absolute
-		// media time while hls.js still sees a window-relative
-		// playlist (frontend owns absolute-time mapping).
+		// Input-seek to the bucket start (fast start). No output
+		// timestamp offset: segments start near tfdt 0 and the
+		// playlist timeline stays window-relative; the frontend
+		// owns absolute-time mapping.
 		cmd = append(cmd, "-ss", strconv.FormatInt(bucket, 10))
 	}
 	cmd = append(cmd, "-i", sourcePath, "-map", "0:v:0")
@@ -1201,11 +1209,7 @@ func (m *Manager) segmentLocked(ctx context.Context, episodeID int64, audioIndex
 	if onProgress != nil {
 		cmd = append(cmd, "-progress", "pipe:2")
 	}
-	cmd = append(cmd, "-c:v", "copy")
-	if bucket > 0 {
-		cmd = append(cmd, "-output_ts_offset", strconv.FormatInt(bucket, 10))
-	}
-	cmd = append(cmd,
+	cmd = append(cmd, "-c:v", "copy",
 		"-f", "hls", "-hls_time", "4", "-hls_playlist_type", "event",
 		"-hls_segment_type", "fmp4",
 		"-hls_segment_filename", filepath.Join(dir, "seg-%04d.m4s"),
@@ -1402,16 +1406,21 @@ func RewriteHLSPlaylist(data []byte, bucket int64) []byte {
 	suffix := "?start=" + strconv.FormatInt(bucket, 10)
 	lines := strings.Split(string(data), "\n")
 	for i, line := range lines {
+		cr := ""
+		if strings.HasSuffix(line, "\r") {
+			cr = "\r"
+			line = strings.TrimSuffix(line, "\r")
+		}
 		switch {
 		case strings.HasPrefix(line, "#EXT-X-MAP:"):
 			if idx := strings.Index(line, `URI="`); idx >= 0 {
 				rest := line[idx+len(`URI="`):]
 				if end := strings.Index(rest, `"`); end >= 0 {
-					lines[i] = line[:idx+len(`URI="`)] + rest[:end] + suffix + rest[end:]
+					lines[i] = line[:idx+len(`URI="`)] + rest[:end] + suffix + rest[end:] + cr
 				}
 			}
 		case line != "" && !strings.HasPrefix(line, "#"):
-			lines[i] = line + suffix
+			lines[i] = line + suffix + cr
 		}
 	}
 	return []byte(strings.Join(lines, "\n"))

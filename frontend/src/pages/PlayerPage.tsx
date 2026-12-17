@@ -1149,6 +1149,20 @@ export function PlayerPage() {
     void video.play().catch(() => {});
   }, [episodeId, resumeChoice]);
 
+  // Restart the activation at bucket 0 through the stream-init
+  // effect with a resume override of 0 (bucket 0, no start param;
+  // mp4 initial flow when HLS is unavailable). Shared by Start-over
+  // and replay-after-ended while a seek bucket is active.
+  const restartAtBucketZero = useCallback(() => {
+    resumeOverrideRef.current = 0;
+    hlsOffsetRef.current = 0;
+    streamInitForRef.current = null;
+    setVideoError(null);
+    setStreamInitialized(false);
+    setIsPreparing(true);
+    setStreamRestartNonce((nonce) => nonce + 1);
+  }, []);
+
   const handleStartOverChoice = useCallback(() => {
     const video = videoRef.current;
     if (!video || !resumeChoice) return;
@@ -1156,16 +1170,8 @@ export function PlayerPage() {
     setResumeChoice(null);
     if (startOverNeedsBucketRestart(hlsOffsetRef.current)) {
       // Element 0 in a bucketed window is the bucket start, not the
-      // episode beginning: restart the activation at bucket 0 via
-      // the stream-init effect with a resume override of 0 (bucket
-      // 0, no start param; mp4 initial flow when HLS is unavailable).
-      resumeOverrideRef.current = 0;
-      hlsOffsetRef.current = 0;
-      streamInitForRef.current = null;
-      setVideoError(null);
-      setStreamInitialized(false);
-      setIsPreparing(true);
-      setStreamRestartNonce((nonce) => nonce + 1);
+      // episode beginning: restart the activation at bucket 0.
+      restartAtBucketZero();
       return;
     }
     pendingRestoreRef.current = { target: 0, wasPlaying: true, initial: true };
@@ -1176,7 +1182,7 @@ export function PlayerPage() {
     }
     saveProgress(0);
     void video.play().catch(() => {});
-  }, [episodeId, resumeChoice, saveProgress]);
+  }, [episodeId, restartAtBucketZero, resumeChoice, saveProgress]);
 
   // Shared by the keyboard handler and the transport bar buttons.
   const handleToggleCaptions = useCallback(() => {
@@ -1266,6 +1272,10 @@ export function PlayerPage() {
             // Space/K while the resume choice is pending resumes,
             // via the same path as the Resume button.
             handleResumeChoice();
+          } else if (video.ended && startOverNeedsBucketRestart(hlsOffsetRef.current)) {
+            // Replay in bucket mode restarts at the episode
+            // beginning via a fresh bucket-0 activation.
+            restartAtBucketZero();
           } else if (video.paused || video.ended) {
             void video.play().catch(() => {});
           } else {
@@ -1356,6 +1366,7 @@ export function PlayerPage() {
     navigate,
     nextEpisode,
     prevEpisode,
+    restartAtBucketZero,
     resumeChoice,
     showHint,
     title,
@@ -1380,6 +1391,12 @@ export function PlayerPage() {
   const togglePlayback = () => {
     const video = videoRef.current;
     if (!video) return;
+    if (video.ended && startOverNeedsBucketRestart(hlsOffsetRef.current)) {
+      // Replay in bucket mode restarts at the episode beginning
+      // via a fresh bucket-0 activation (as Start-over does).
+      restartAtBucketZero();
+      return;
+    }
     if (video.paused || video.ended) {
       void video.play().catch(() => {});
     } else {
@@ -1689,7 +1706,15 @@ export function PlayerPage() {
       reloadStream(targetPosition, { audio: index, wasPlaying });
       return;
     }
-    pendingRestoreRef.current = { target: targetPosition, wasPlaying };
+    const hlsProbe = video ?? document.createElement("video");
+    const useHls = hlsPlaybackSupported(hlsProbe);
+    // Non-HLS switch while bucketed: absolutize pending target + drop offset (mirrors reloadStream).
+    let pendingTarget = targetPosition;
+    if (!useHls && hlsOffsetRef.current > 0) {
+      pendingTarget = toAbsoluteTime(targetPosition, hlsOffsetRef.current);
+      hlsOffsetRef.current = 0;
+    }
+    pendingRestoreRef.current = { target: pendingTarget, wasPlaying };
     resumeAppliedRef.current = false;
     setVideoError(null);
     setPrepareError(null);
@@ -1699,8 +1724,6 @@ export function PlayerPage() {
     // when available; the attach effect destroys the previous
     // stream's attachment when the key bumps on start success.
     // Audio switches reuse the current activation's bucket.
-    const hlsProbe = video ?? document.createElement("video");
-    const useHls = hlsPlaybackSupported(hlsProbe);
     setPrepareRequest({
       episodeId,
       audio: index,
@@ -2165,7 +2188,7 @@ export function PlayerPage() {
               </div>
               <input
                 type="range"
-                min={0}
+                min={hlsOffset}
                 max={displayedDuration}
                 step={1}
                 value={

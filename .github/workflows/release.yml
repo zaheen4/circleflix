@@ -26,6 +26,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-tags: true
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -44,6 +46,7 @@ jobs:
         shell: bash
         env:
           GOOS: windows
+          CIRCLEFLIX_VERSION: ${{ github.ref_name }}
           # systray's Windows backend is pure Go (no cgo); keep the
           # shipped binary static.
           CGO_ENABLED: "0"
@@ -171,6 +174,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-tags: true
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -186,6 +191,7 @@ jobs:
         run: python3 packaging/download_components.py
       - name: Build Go binary
         env:
+          CIRCLEFLIX_VERSION: ${{ github.ref_name }}
           CGO_ENABLED: "0"
         run: bash packaging/build-go.sh dist/CircleFlix
       - name: Build portable zip

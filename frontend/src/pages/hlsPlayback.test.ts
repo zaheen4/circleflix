@@ -67,6 +67,23 @@ function makeVideo(canPlay: CanPlayTypeResult = ""): HTMLVideoElement {
   return video;
 }
 
+/** Native-path video counting `src` assignments (retry assertions). */
+function makeNativeVideo() {
+  const video = makeVideo("probably");
+  let srcSets = 0;
+  Object.defineProperty(video, "src", {
+    configurable: true,
+    get() {
+      return video.getAttribute("src") ?? "";
+    },
+    set(value: string) {
+      srcSets += 1;
+      video.setAttribute("src", value);
+    },
+  });
+  return { video, srcSets: () => srcSets };
+}
+
 const PLAYLIST_URL = "/api/playback/7/hls/index.m3u8?audio=1";
 
 describe("attachHlsSource", () => {
@@ -78,6 +95,7 @@ describe("attachHlsSource", () => {
 
   afterEach(() => {
     stubManagedMediaSource(false);
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -161,6 +179,90 @@ describe("attachHlsSource", () => {
     // Idempotent: a second destroy is a no-op.
     result.destroy();
     expect(video.getAttribute("src")).toBeNull();
+  });
+
+  it("retries native src up to 3 times on pre-canplay errors, then fires onFatalError once", () => {
+    MockHls.isSupported.mockReturnValue(false);
+    stubManagedMediaSource(true);
+    vi.useFakeTimers();
+    const onFatalError = vi.fn();
+    const { video, srcSets } = makeNativeVideo();
+
+    const result = attachHlsSource(video, PLAYLIST_URL, { onFatalError });
+    expect(result.kind).toBe("native");
+    expect(srcSets()).toBe(1);
+
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      video.dispatchEvent(new Event("error"));
+      expect(onFatalError).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(600);
+      expect(srcSets()).toBe(1 + attempt);
+      expect(video.getAttribute("src")).toBe(PLAYLIST_URL);
+    }
+
+    video.dispatchEvent(new Event("error"));
+    expect(onFatalError).toHaveBeenCalledTimes(1);
+    expect(srcSets()).toBe(4);
+
+    // Further errors do not refire.
+    video.dispatchEvent(new Event("error"));
+    expect(onFatalError).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry or fire onFatalError on errors after canplay", () => {
+    MockHls.isSupported.mockReturnValue(false);
+    stubManagedMediaSource(true);
+    vi.useFakeTimers();
+    const onFatalError = vi.fn();
+    const { video, srcSets } = makeNativeVideo();
+
+    attachHlsSource(video, PLAYLIST_URL, { onFatalError });
+    video.dispatchEvent(new Event("canplay"));
+    video.dispatchEvent(new Event("error"));
+    vi.advanceTimersByTime(5_000);
+
+    expect(srcSets()).toBe(1);
+    expect(onFatalError).not.toHaveBeenCalled();
+  });
+
+  it("cancels a pending native retry when canplay arrives first", () => {
+    MockHls.isSupported.mockReturnValue(false);
+    stubManagedMediaSource(true);
+    vi.useFakeTimers();
+    const onFatalError = vi.fn();
+    const { video, srcSets } = makeNativeVideo();
+
+    attachHlsSource(video, PLAYLIST_URL, { onFatalError });
+    video.dispatchEvent(new Event("error"));
+    video.dispatchEvent(new Event("canplay"));
+    vi.advanceTimersByTime(5_000);
+
+    expect(srcSets()).toBe(1);
+    expect(onFatalError).not.toHaveBeenCalled();
+  });
+
+  it("destroy during a pending native retry cancels the timer and clears src", () => {
+    MockHls.isSupported.mockReturnValue(false);
+    stubManagedMediaSource(true);
+    vi.useFakeTimers();
+    const onFatalError = vi.fn();
+    const { video, srcSets } = makeNativeVideo();
+
+    const result = attachHlsSource(video, PLAYLIST_URL, { onFatalError });
+    if (result.kind === "unsupported") throw new Error("expected native attach");
+    video.dispatchEvent(new Event("error"));
+    result.destroy();
+    vi.advanceTimersByTime(5_000);
+
+    expect(srcSets()).toBe(1);
+    expect(video.getAttribute("src")).toBeNull();
+    expect(onFatalError).not.toHaveBeenCalled();
+
+    // Listeners are gone: late errors are inert.
+    video.dispatchEvent(new Event("error"));
+    vi.advanceTimersByTime(5_000);
+    expect(srcSets()).toBe(1);
+    expect(onFatalError).not.toHaveBeenCalled();
   });
 });
 

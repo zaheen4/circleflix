@@ -254,7 +254,14 @@ func requestLog(logger *slog.Logger, next http.Handler) http.Handler {
 		}
 		switch {
 		case status >= 400:
-			logger.Warn("request", args...)
+			// Playlist-not-ready 503s are the expected live-edge
+			// transient while segmenting starts; keep them at DEBUG
+			// so hls.js polling does not flood the log at WARN.
+			if status == http.StatusServiceUnavailable && strings.Contains(r.URL.Path, "/hls/index.m3u8") {
+				logger.Debug("request", args...)
+			} else {
+				logger.Warn("request", args...)
+			}
 		case time.Since(start) > 2*time.Second:
 			logger.Info("request", args...)
 		default:

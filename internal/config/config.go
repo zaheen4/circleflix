@@ -327,10 +327,13 @@ func fileExists(p string) bool {
 // Save atomically writes the Config to <ConfigDir>/config.json
 // (unique temp file + fsync + rename, mode 0600 because the file may
 // contain TMDBAPIKey). Later settings-API writes use this single
-// writer. The resolved directory keys (config_dir, state_dir,
-// db_path) are never persisted: they are Load-time resolution
-// outputs, and writing them would pin a portable folder (or a
-// default-layout install) to the paths resolved at save time.
+// writer. The resolved directory keys (config_dir, state_dir) are
+// never persisted: they are Load-time resolution outputs, and
+// writing them would pin a portable folder to the paths resolved at
+// save time. db_path likewise is only dropped when it equals the
+// default-layout path for the current StateDir; a deliberately
+// custom db_path differing from the default is a user setting and
+// is preserved.
 func (c *Config) Save() error {
 	if c.ConfigDir == "" {
 		return fmt.Errorf("config: cannot Save with empty ConfigDir")
@@ -343,8 +346,11 @@ func (c *Config) Save() error {
 	if err := json.Unmarshal(data, &persisted); err != nil {
 		return fmt.Errorf("marshal config: %w", err)
 	}
-	for _, key := range []string{"config_dir", "state_dir", "db_path"} {
+	for _, key := range []string{"config_dir", "state_dir"} {
 		delete(persisted, key)
+	}
+	if c.DBPath == filepath.Join(c.StateDir, "circleflix.db") {
+		delete(persisted, "db_path")
 	}
 	data, err = json.MarshalIndent(persisted, "", "  ")
 	if err != nil {
@@ -676,6 +682,16 @@ func convertLegacy(cfg *Config, home, configDir string, lookup func(string) (str
 			converted[def.name] = v
 			report.Sources[def.name] = layer.source
 			break
+		}
+	}
+
+	// Same rule as Save: a db_path equal to the default-layout path
+	// is a resolution output, not a conversion; a custom value is
+	// preserved in the sparse config.json.
+	if v, ok := converted["db_path"]; ok {
+		if s, ok := v.(string); ok && s == filepath.Join(cfg.StateDir, "circleflix.db") {
+			delete(converted, "db_path")
+			delete(report.Sources, "db_path")
 		}
 	}
 

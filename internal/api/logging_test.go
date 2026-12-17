@@ -59,6 +59,34 @@ func TestRequestLog(t *testing.T) {
 		}
 	})
 
+	t.Run("playlist not-ready 503 is debug only", func(t *testing.T) {
+		var buf bytes.Buffer
+		h := requestLog(newLogger(&buf, slog.LevelInfo), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		serve(h, "/api/playback/7/hls/index.m3u8")
+		if buf.String() != "" {
+			t.Errorf("INFO log = %q, want empty (playlist 503 demoted to DEBUG)", buf.String())
+		}
+		var bufDebug bytes.Buffer
+		hDebug := requestLog(newLogger(&bufDebug, slog.LevelDebug), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		serve(hDebug, "/api/playback/7/hls/index.m3u8")
+		if out := bufDebug.String(); !strings.Contains(out, "level=DEBUG") || !strings.Contains(out, "status=503") {
+			t.Errorf("DEBUG log = %q, want DEBUG 503 line", out)
+		}
+		// Other 503s stay at WARN.
+		var bufWarn bytes.Buffer
+		hWarn := requestLog(newLogger(&bufWarn, slog.LevelInfo), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		serve(hWarn, "/api/playback/7/hls/seg-0000.m4s")
+		if out := bufWarn.String(); !strings.Contains(out, "level=WARN") {
+			t.Errorf("segment 503 log = %q, want WARN (only playlist demoted)", out)
+		}
+	})
+
 	t.Run("flusher preserved", func(t *testing.T) {
 		var buf bytes.Buffer
 		h := requestLog(newLogger(&buf, slog.LevelDebug), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
