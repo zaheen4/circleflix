@@ -381,11 +381,5 @@
       "verdict": "skipped",
       "reason": "would call real GitHub API from both binaries non-deterministically; Python golden captured via app.state fetcher seam"
     }
-  ],
-  "reverification": {
-    "note": "Cases re-run after HEAD ea24061 (import/scan panic fix + stats derived-dest fallback) with the same harness; only the listed case entries were replaced in this report.",
-    "rerun_cases": [
-      "titles_filter_empty"
-    ]
-  }
+  ]
 }

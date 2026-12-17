@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -396,4 +397,83 @@ func procAlive(pid int) bool {
 		return false
 	}
 	return proc.Signal(syscall.Signal(0)) == nil
+}
+
+// TestStartPrepareBoundsConcurrency pins the background-remux
+// semaphore: with 4 prepares queued and a 300ms fake ffmpeg, at
+// most maxConcurrentPrepares remuxes run at once, and all four
+// still complete.
+func TestStartPrepareBoundsConcurrency(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
+	dir := t.TempDir()
+	workDir := filepath.Join(dir, "fakeff")
+	if err := os.MkdirAll(filepath.Join(workDir, "active"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKEFF_DIR", workDir)
+	script := "#!/bin/sh\n" +
+		"mkdir -p \"$FAKEFF_DIR/active\"\n" +
+		"touch \"$FAKEFF_DIR/active/$$\"\n" +
+		"ls \"$FAKEFF_DIR/active\" | wc -l >> \"$FAKEFF_DIR/log\"\n" +
+		"sleep 0.3\n" +
+		"for last; do :; done\n" +
+		"printf 'x' > \"$last\"\n" +
+		"rm -f \"$FAKEFF_DIR/active/$$\"\n"
+	fake := filepath.Join(dir, "ffmpeg-fake")
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
+	names := make([]string, 0, 4)
+	for i := 1; i <= 4; i++ {
+		src := filepath.Join(dir, fmt.Sprintf("src%d.bin", i))
+		if err := os.WriteFile(src, []byte(strings.Repeat("v", i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		name, err := mgr.StartPrepare(int64(i), nil, src, fake, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, name)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		done := 0
+		mgr.mu.Lock()
+		for _, name := range names {
+			if st := mgr.state[name]; st != nil && st.State == "done" {
+				done++
+			}
+		}
+		mgr.mu.Unlock()
+		if done == len(names) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d/%d prepares done by deadline", done, len(names))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	logData, err := os.ReadFile(filepath.Join(workDir, "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxSeen := 0
+	for _, line := range strings.Split(strings.TrimSpace(string(logData)), "\n") {
+		var n int
+		if _, err := fmt.Sscan(line, &n); err == nil && n > maxSeen {
+			maxSeen = n
+		}
+	}
+	if maxSeen > maxConcurrentPrepares {
+		t.Errorf("max concurrent remuxes = %d, want <= %d", maxSeen, maxConcurrentPrepares)
+	}
+	if maxSeen < 2 {
+		t.Errorf("max concurrent remuxes = %d, want >= 2 (pool should overlap)", maxSeen)
+	}
 }

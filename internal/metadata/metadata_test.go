@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestStripHTMLAndParseYear(t *testing.T) {
@@ -257,4 +258,91 @@ func TestFindCandidatesMovieSkipsTVmaze(t *testing.T) {
 	if len(got) != 0 || tvHits.Load() != 0 {
 		t.Errorf("movie flow: %d candidates, %d tvmaze hits; want 0/0", len(got), tvHits.Load())
 	}
+}
+
+func TestFindCandidatesSearchesProvidersConcurrently(t *testing.T) {
+	t.Parallel()
+	const delay = 250 * time.Millisecond
+	tv, _ := tvmazeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(delay)
+		_, _ = w.Write([]byte(`[{"show":{"id":1,"name":"Concurrent Show","premiered":"2020-01-01"}}]`))
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(delay)
+		_, _ = w.Write([]byte(`{"results":[{"id":2,"name":"Concurrent Show TMDB","first_air_date":"2020-01-01"}]}`))
+	}))
+	defer srv.Close()
+	tm := &TMDBClient{BaseURL: srv.URL + "/3", APIKey: "k"}
+
+	start := time.Now()
+	got, err := FindCandidates(context.Background(), "Concurrent", nil, "tv", tv, tm)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("FindCandidates: %v", err)
+	}
+	if elapsed >= 400*time.Millisecond {
+		t.Errorf("FindCandidates took %v; sequential would need >= %v, want concurrent (< 400ms)", elapsed, 2*delay)
+	}
+	if len(got) != 2 {
+		t.Fatalf("merged = %d, want 2 (TVmaze + TMDB): %+v", len(got), got)
+	}
+	if got[0].ExternalSource != "tvmaze" || got[1].ExternalSource != "tmdb" {
+		t.Errorf("merge order = [%s %s], want [tvmaze tmdb]", got[0].ExternalSource, got[1].ExternalSource)
+	}
+}
+
+func TestFindCandidatesConcurrentSemantics(t *testing.T) {
+	t.Parallel()
+	t.Run("tvmaze error falls back to tmdb results", func(t *testing.T) {
+		t.Parallel()
+		tv, _ := tvmazeServer(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"results":[{"id":7,"name":"Fallback Show","first_air_date":"2018-01-01"}]}`))
+		}))
+		defer srv.Close()
+		tm := &TMDBClient{BaseURL: srv.URL + "/3", APIKey: "k"}
+		got, err := FindCandidates(context.Background(), "Fallback", nil, "tv", tv, tm)
+		if err != nil {
+			t.Fatalf("FindCandidates: %v (TVmaze error must not surface when TMDB found results)", err)
+		}
+		if len(got) != 1 || got[0].ExternalSource != "tmdb" || got[0].ExternalID != 7 {
+			t.Fatalf("merged = %+v, want the single TMDB candidate", got)
+		}
+	})
+	t.Run("tvmaze error surfaces when nothing found", func(t *testing.T) {
+		t.Parallel()
+		tv, _ := tvmazeServer(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"results":[]}`))
+		}))
+		defer srv.Close()
+		tm := &TMDBClient{BaseURL: srv.URL + "/3", APIKey: "k"}
+		got, err := FindCandidates(context.Background(), "Missing", nil, "tv", tv, tm)
+		var unavail *MetadataUnavailable
+		if !errors.As(err, &unavail) {
+			t.Fatalf("err = %v, want MetadataUnavailable", err)
+		}
+		if len(got) != 0 {
+			t.Errorf("candidates = %+v, want none", got)
+		}
+	})
+	t.Run("movie kind does not search tvmaze", func(t *testing.T) {
+		t.Parallel()
+		var tvHits atomic.Int32
+		tv, _ := tvmazeServer(t, func(w http.ResponseWriter, r *http.Request) {
+			tvHits.Add(1)
+			_, _ = w.Write([]byte(`[]`))
+		})
+		got, err := FindCandidates(context.Background(), "Film", nil, "movie", tv, nil)
+		if err != nil {
+			t.Fatalf("FindCandidates movie: %v", err)
+		}
+		if len(got) != 0 || tvHits.Load() != 0 {
+			t.Errorf("movie flow: %d candidates, %d tvmaze hits; want 0/0", len(got), tvHits.Load())
+		}
+	})
 }

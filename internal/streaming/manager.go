@@ -133,6 +133,41 @@ type Manager struct {
 	keyLocksMu  sync.Mutex
 	keyLocks    map[string]*keyLock
 	subtitleSeq uint64
+
+	// prepareSem bounds concurrently running background remuxes.
+	// Keep-next-ready can now spawn prepares in the background while
+	// the user watches; each remux is stream-copy video plus an AAC
+	// encode, so unbounded concurrency would oversubscribe CPU/IO.
+	// Foreground EnsureRemux calls (stream.mp4 on cache miss) do not
+	// take a slot — a watching user never queues behind background
+	// work. Nil (literal-constructed managers in tests) means
+	// unbounded.
+	prepareSem chan struct{}
+}
+
+// maxConcurrentPrepares bounds simultaneous background remuxes.
+const maxConcurrentPrepares = 2
+
+func (m *Manager) acquirePrepareSlot(ctx context.Context) bool {
+	if m.prepareSem == nil {
+		return true
+	}
+	select {
+	case m.prepareSem <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (m *Manager) releasePrepareSlot() {
+	if m.prepareSem == nil {
+		return
+	}
+	select {
+	case <-m.prepareSem:
+	default:
+	}
 }
 
 type keyLock struct {
@@ -175,6 +210,7 @@ func NewManager(opts Options) *Manager {
 		procs: map[string]Process{}, prepares: map[string]*prepareTask{},
 		state: map[string]*PrepareState{}, byEpisode: map[int64]string{},
 		activeKeys: map[string]int{}, keyLocks: map[string]*keyLock{},
+		prepareSem: make(chan struct{}, maxConcurrentPrepares),
 	}
 	m.sweepPartials()
 	m.SweepExpired("")
@@ -765,6 +801,17 @@ func float64Ptr(f float64) *float64 { return &f }
 func int64Ptr(n int64) *int64       { return &n }
 
 func (m *Manager) runPrepare(ctx context.Context, task *prepareTask, name string, episodeID int64, audioIndex *int64, sourcePath, ffmpeg string, durationSeconds float64) {
+	if !m.acquirePrepareSlot(ctx) {
+		m.setState(name, &PrepareState{State: "cancelled"})
+		m.mu.Lock()
+		if cur, ok := m.prepares[name]; ok && cur == task {
+			delete(m.prepares, name)
+		}
+		m.mu.Unlock()
+		close(task.done)
+		return
+	}
+	defer m.releasePrepareSlot()
 	defer func() {
 		m.mu.Lock()
 		if cur, ok := m.prepares[name]; ok && cur == task {

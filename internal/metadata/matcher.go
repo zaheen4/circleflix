@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Candidate mirrors matcher.py MetadataCandidate.
@@ -161,27 +162,43 @@ func dedupe(candidates []Candidate) []Candidate {
 	return kept
 }
 
-// FindCandidates mirrors matcher.find_candidates: TVmaze first for TV,
-// TMDB appended, deduped by normalized name/year, exact-year matches
-// ranked first (stable). A TVmaze failure re-raises MetadataUnavailable
-// only when nothing was found at all.
+// FindCandidates mirrors matcher.find_candidates: TVmaze searched for TV
+// concurrently with TMDB (independent providers), TMDB appended, deduped
+// by normalized name/year, exact-year matches ranked first (stable). A
+// TVmaze failure re-raises MetadataUnavailable only when nothing was
+// found at all.
 func FindCandidates(ctx context.Context, name string, year *int64, kind string, tv *TVmazeClient, tm *TMDBClient) ([]Candidate, error) {
 	normalized, err := NormalizeKind(kind)
 	if err != nil {
 		return nil, err
 	}
-	var primary []Candidate
-	var tvErr error
+	// Each goroutine writes only its own result slot; wg.Wait establishes
+	// the happens-before edge before the slots are read. Both clients honor
+	// ctx, so a cancelled context still terminates both goroutines.
+	var (
+		wg             sync.WaitGroup
+		primary        []Candidate
+		tvErr          error
+		tmdbCandidates []Candidate
+	)
 	if normalized == "tv" && tv != nil {
-		primary, tvErr = tv.Search(ctx, name)
-		if tvErr != nil {
-			primary = nil
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			primary, tvErr = tv.Search(ctx, name)
+			if tvErr != nil {
+				primary = nil
+			}
+		}()
 	}
-	var tmdbCandidates []Candidate
 	if tm != nil {
-		tmdbCandidates = tm.Search(ctx, name, normalized)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tmdbCandidates = tm.Search(ctx, name, normalized)
+		}()
 	}
+	wg.Wait()
 	merged := dedupe(append(primary, tmdbCandidates...))
 	if year != nil {
 		// Stable partition: exact-year matches first.
