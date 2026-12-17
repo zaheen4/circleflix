@@ -994,6 +994,38 @@ func (q *Queries) UpdateEpisodeEnrichmentBySeasonNumber(ctx context.Context, arg
 	return err
 }
 
+const updateEpisodeThumbRelpath = `-- name: UpdateEpisodeThumbRelpath :exec
+UPDATE episodes
+SET thumb_relpath = ?
+WHERE id = ?
+`
+
+type UpdateEpisodeThumbRelpathParams struct {
+	ThumbRelpath sql.NullString
+	ID           int64
+}
+
+func (q *Queries) UpdateEpisodeThumbRelpath(ctx context.Context, arg UpdateEpisodeThumbRelpathParams) error {
+	_, err := q.db.ExecContext(ctx, updateEpisodeThumbRelpath, arg.ThumbRelpath, arg.ID)
+	return err
+}
+
+const updateTitleBackdropRelpath = `-- name: UpdateTitleBackdropRelpath :exec
+UPDATE titles
+SET backdrop_relpath = ?
+WHERE id = ?
+`
+
+type UpdateTitleBackdropRelpathParams struct {
+	BackdropRelpath sql.NullString
+	ID              int64
+}
+
+func (q *Queries) UpdateTitleBackdropRelpath(ctx context.Context, arg UpdateTitleBackdropRelpathParams) error {
+	_, err := q.db.ExecContext(ctx, updateTitleBackdropRelpath, arg.BackdropRelpath, arg.ID)
+	return err
+}
+
 const updateTitleGenresRating = `-- name: UpdateTitleGenresRating :exec
 UPDATE titles
 SET genres = ?, rating = ?
@@ -1073,5 +1105,21 @@ type UpdateTitlePosterRelpathParams struct {
 
 func (q *Queries) UpdateTitlePosterRelpath(ctx context.Context, arg UpdateTitlePosterRelpathParams) error {
 	_, err := q.db.ExecContext(ctx, updateTitlePosterRelpath, arg.PosterRelpath, arg.ID)
+	return err
+}
+
+const updateTitleTmdbID = `-- name: UpdateTitleTmdbID :exec
+UPDATE titles
+SET tmdb_id = ?
+WHERE id = ?
+`
+
+type UpdateTitleTmdbIDParams struct {
+	TmdbID sql.NullInt64
+	ID     int64
+}
+
+func (q *Queries) UpdateTitleTmdbID(ctx context.Context, arg UpdateTitleTmdbIDParams) error {
+	_, err := q.db.ExecContext(ctx, updateTitleTmdbID, arg.TmdbID, arg.ID)
 	return err
 }

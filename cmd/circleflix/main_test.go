@@ -292,3 +292,26 @@ func TestConfigureSaveFailureNoPartialWrite(t *testing.T) {
 		t.Error("failed Save left a partial/modified config.json")
 	}
 }
+
+// TestAppVersion pins build-time version normalization: release tags
+// arrive as vX.Y.Z (ldflags), the API reports bare X.Y.Z, and the
+// unstamped default keeps the Python package version.
+func TestAppVersion(t *testing.T) {
+	orig := version
+	defer func() { version = orig }()
+	tests := []struct {
+		stamped string
+		want    string
+	}{
+		{stamped: "0.2.0", want: "0.2.0"},
+		{stamped: "v0.3.0", want: "0.3.0"},
+		{stamped: "v1.2.3", want: "1.2.3"},
+		{stamped: "0.2.0-29-ga193867", want: "0.2.0-29-ga193867"},
+	}
+	for _, tc := range tests {
+		version = tc.stamped
+		if got := appVersion(); got != tc.want {
+			t.Errorf("appVersion() with version=%q = %q, want %q", tc.stamped, got, tc.want)
+		}
+	}
+}

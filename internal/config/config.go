@@ -324,14 +324,29 @@ func fileExists(p string) bool {
 	return err == nil
 }
 
-// Save atomically writes the full Config to <ConfigDir>/config.json
+// Save atomically writes the Config to <ConfigDir>/config.json
 // (unique temp file + fsync + rename, mode 0600 because the file may
-// contain TMDBAPIKey). Later settings-API writes use this single writer.
+// contain TMDBAPIKey). Later settings-API writes use this single
+// writer. The resolved directory keys (config_dir, state_dir,
+// db_path) are never persisted: they are Load-time resolution
+// outputs, and writing them would pin a portable folder (or a
+// default-layout install) to the paths resolved at save time.
 func (c *Config) Save() error {
 	if c.ConfigDir == "" {
 		return fmt.Errorf("config: cannot Save with empty ConfigDir")
 	}
 	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal config: %w", err)
+	}
+	var persisted map[string]json.RawMessage
+	if err := json.Unmarshal(data, &persisted); err != nil {
+		return fmt.Errorf("marshal config: %w", err)
+	}
+	for _, key := range []string{"config_dir", "state_dir", "db_path"} {
+		delete(persisted, key)
+	}
+	data, err = json.MarshalIndent(persisted, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal config: %w", err)
 	}

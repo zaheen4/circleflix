@@ -35,6 +35,17 @@ import (
 // defaultPort matches the Python backend's Settings default.
 const defaultPort = 18765
 
+// version is stamped at build time by packaging/build-go.sh
+// (-X main.version=<release tag or git describe>). The default
+// keeps unstamped builds and tests at the Python package version.
+var version = "0.2.0"
+
+// appVersion returns the stamped version without a leading "v"
+// (release tags are vX.Y.Z; the API reports bare X.Y.Z).
+func appVersion() string {
+	return strings.TrimPrefix(version, "v")
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "configure" {
 		os.Exit(runConfigure(os.Args[2:], config.Options{}, os.Stdout, os.Stderr))
@@ -236,12 +247,13 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	})
 	return app.Run(ctx, func(port int) (http.Handler, func(context.Context)) {
 		server := api.NewServer(api.Deps{
-			Port:    port,
-			Config:  cfg,
-			Queries: sqlc.New(sqldb),
-			Logger:  serverLogger,
-			Worker:  worker,
-			DB:      sqldb,
+			Port:       port,
+			Config:     cfg,
+			Queries:    sqlc.New(sqldb),
+			Logger:     serverLogger,
+			Worker:     worker,
+			DB:         sqldb,
+			AppVersion: appVersion(),
 		})
 		return server.Handler(webui.FS), server.Close
 	})

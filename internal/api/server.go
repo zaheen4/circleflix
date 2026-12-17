@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -204,7 +205,62 @@ func (s *Server) Handler(webFS fs.FS) http.Handler {
 	mux.HandleFunc("/", spaHandler(webFS))
 
 	lan := s.deps.Config != nil && s.deps.Config.LAN
-	return originGuard(lan, emptyTitlesQueryGuard(mux))
+	return requestLog(s.deps.Logger, originGuard(lan, emptyTitlesQueryGuard(mux)))
+}
+
+// logResponseWriter captures the status code for request logging
+// while preserving Flush (SSE handlers) and unwrapping for
+// http.ResponseController users.
+type logResponseWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *logResponseWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *logResponseWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *logResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// requestLog logs one line per request: failures (>=400) at WARN,
+// slow successes (>2s) at INFO, routine successes at DEBUG. Python's
+// uvicorn access-logged every request; the Go server previously
+// logged only lifecycle lines, leaving dogfood bug reports with no
+// request trail to triage from.
+func requestLog(logger *slog.Logger, next http.Handler) http.Handler {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &logResponseWriter{ResponseWriter: w}
+		next.ServeHTTP(rec, r)
+		status := rec.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		args := []any{
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", status,
+			"duration_ms", time.Since(start).Milliseconds(),
+		}
+		switch {
+		case status >= 400:
+			logger.Warn("request", args...)
+		case time.Since(start) > 2*time.Second:
+			logger.Info("request", args...)
+		default:
+			logger.Debug("request", args...)
+		}
+	})
 }
 
 // emptyTitlesQueryGuard rejects present-but-empty filter/sort/kind

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -177,7 +178,8 @@ func (s *Server) batteryLowNow() bool {
 }
 
 // runLazyEnrichment mirrors library._run_lazy_enrichment (background,
-// never raises). Artwork/backdrop/thumbs are not ported.
+// never raises): scalar genres/rating, per-episode name/airdate/
+// runtime, episode still downloads, then the TMDB backdrop backfill.
 func (s *Server) runLazyEnrichment(ctx context.Context, titleID int64) {
 	title, err := s.deps.Queries.GetTitle(ctx, titleID)
 	if err != nil {
@@ -196,9 +198,11 @@ func (s *Server) runLazyEnrichment(ctx context.Context, titleID int64) {
 		return
 	}
 	genres := coerceGenres(title.Genres)
+	var lazyIMDbID *string
 	if len(genres) == 0 || !title.Rating.Valid {
 		show, err := s.deps.TVmaze.Show(ctx, title.TvmazeID.Int64)
 		if err == nil && show != nil {
+			lazyIMDbID = show.IMDbID
 			changed := false
 			if len(genres) == 0 && len(show.Genres) > 0 {
 				genres = show.Genres
@@ -247,6 +251,150 @@ func (s *Server) runLazyEnrichment(ctx context.Context, titleID int64) {
 		}); err != nil {
 			s.deps.Logger.Warn("lazy enrichment: episode update failed", "title_id", titleID, "error", err)
 			return
+		}
+	}
+	s.enrichEpisodeThumbs(ctx, title, episodes)
+	s.ensureTMDBBackdrop(ctx, title, lazyIMDbID)
+}
+
+// enrichEpisodeThumbs mirrors the still downloads in
+// _enrich_episodes_with_tvmaze: episodes whose thumb_relpath does
+// not already name ep-<tvmaze-id>.jpg get the still downloaded to
+// the posters dir, sequentially (Python downloads bounded-parallel;
+// the outcome is the same). The busy/battery guard is consulted
+// once before the batch; a tripped guard skips stills only. Every
+// per-item failure is logged and swallowed.
+func (s *Server) enrichEpisodeThumbs(ctx context.Context, title sqlc.Title, metas []metadata.EpisodeMeta) {
+	if s.deps.Config == nil {
+		return
+	}
+	dbEpisodes, err := s.deps.Queries.ListEpisodesByTitle(ctx, title.ID)
+	if err != nil {
+		s.deps.Logger.Warn("lazy enrichment: episode list for thumbs failed", "title_id", title.ID, "error", err)
+		return
+	}
+	type pending struct {
+		episodeID int64
+		imageURL  string
+		external  int64
+	}
+	var pend []pending
+	for _, meta := range metas {
+		if meta.ImageURL == nil || meta.ExternalID == nil || meta.Season == nil || meta.Number == nil {
+			continue
+		}
+		expected := fmt.Sprintf("ep-%d.jpg", *meta.ExternalID)
+		for _, ep := range dbEpisodes {
+			if !ep.SeasonNumber.Valid || !ep.Number.Valid {
+				continue
+			}
+			if ep.SeasonNumber.Int64 != *meta.Season || ep.Number.Int64 != *meta.Number {
+				continue
+			}
+			existing := ""
+			if ep.ThumbRelpath.Valid {
+				existing = ep.ThumbRelpath.String
+			}
+			if path.Base(existing) != expected {
+				pend = append(pend, pending{episodeID: ep.ID, imageURL: *meta.ImageURL, external: *meta.ExternalID})
+			}
+			break
+		}
+	}
+	if len(pend) == 0 {
+		return
+	}
+	if s.deps.Worker != nil && !s.deps.Worker.IsIdle() || s.batteryLowNow() {
+		s.deps.Logger.Info("lazy enrichment: skipping episode still downloads (guard tripped)", "title_id", title.ID)
+		return
+	}
+	postersDir := s.deps.Config.PostersDir()
+	for _, p := range pend {
+		dest := filepath.Join(postersDir, fmt.Sprintf("ep-%d.jpg", p.external))
+		if !metadata.DownloadImage(ctx, p.imageURL, dest) {
+			s.deps.Logger.Warn("lazy enrichment: episode still download failed", "title_id", title.ID, "episode_id", p.episodeID)
+			continue
+		}
+		relpath := fmt.Sprintf("posters/ep-%d.jpg", p.external)
+		if err := s.deps.Queries.UpdateEpisodeThumbRelpath(ctx, sqlc.UpdateEpisodeThumbRelpathParams{
+			ThumbRelpath: sql.NullString{String: relpath, Valid: true}, ID: p.episodeID,
+		}); err != nil {
+			s.deps.Logger.Warn("lazy enrichment: episode thumb update failed", "title_id", title.ID, "episode_id", p.episodeID, "error", err)
+		}
+	}
+}
+
+// ensureTMDBBackdrop mirrors matcher.ensure_tmdb_backdrop: TV titles
+// without a backdrop get one from TMDB (key-gated inside the client
+// methods), resolving the TMDB id from the title or via the IMDb id
+// (lazyIMDbID from the show fetch, else a TVmaze show fetch). Every
+// failure is logged and swallowed.
+func (s *Server) ensureTMDBBackdrop(ctx context.Context, title sqlc.Title, lazyIMDbID *string) {
+	if title.BackdropRelpath.Valid && title.BackdropRelpath.String != "" {
+		return
+	}
+	if title.Kind != "tv" || s.deps.Config == nil || s.deps.TMDB == nil {
+		return
+	}
+	var tmdbID int64
+	resolved := false
+	var backdropPath *string
+	if title.TmdbID.Valid {
+		tmdbID = title.TmdbID.Int64
+		backdropPath = s.deps.TMDB.FetchBackdropPath(ctx, "tv", tmdbID)
+	} else {
+		imdbID := ""
+		if lazyIMDbID != nil {
+			imdbID = *lazyIMDbID
+		}
+		if imdbID == "" && title.TvmazeID.Valid && s.deps.TVmaze != nil {
+			if show, err := s.deps.TVmaze.Show(ctx, title.TvmazeID.Int64); err == nil && show != nil && show.IMDbID != nil {
+				imdbID = *show.IMDbID
+			}
+		}
+		if imdbID == "" {
+			return
+		}
+		result := s.deps.TMDB.FindResult(ctx, "tv", imdbID)
+		if result == nil {
+			return
+		}
+		id, ok := result["id"].(float64)
+		if !ok {
+			return
+		}
+		tmdbID = int64(id)
+		resolved = true
+		if p, ok := result["backdrop_path"].(string); ok && p != "" {
+			backdropPath = &p
+		} else {
+			backdropPath = s.deps.TMDB.FetchBackdropPath(ctx, "tv", tmdbID)
+		}
+	}
+	if backdropPath == nil || *backdropPath == "" {
+		return
+	}
+	imageURL := metadata.ImageURL(backdropPath, "w500")
+	if imageURL == nil {
+		return
+	}
+	dest := filepath.Join(s.deps.Config.PostersDir(), fmt.Sprintf("tmdb-%d-backdrop.jpg", tmdbID))
+	if !metadata.DownloadImage(ctx, *imageURL, dest) {
+		s.deps.Logger.Warn("lazy enrichment: TMDB backdrop download failed", "title_id", title.ID, "tmdb_id", tmdbID)
+		return
+	}
+	relpath := fmt.Sprintf("posters/tmdb-%d-backdrop.jpg", tmdbID)
+	if err := s.deps.Queries.UpdateTitleBackdropRelpath(ctx, sqlc.UpdateTitleBackdropRelpathParams{
+		BackdropRelpath: sql.NullString{String: relpath, Valid: true}, ID: title.ID,
+	}); err != nil {
+		s.deps.Logger.Warn("lazy enrichment: backdrop update failed", "title_id", title.ID, "error", err)
+		return
+	}
+	if resolved {
+		if err := s.deps.Queries.UpdateTitleTmdbID(ctx, sqlc.UpdateTitleTmdbIDParams{
+			TmdbID: sql.NullInt64{Int64: tmdbID, Valid: true}, ID: title.ID,
+		}); err != nil {
+			s.deps.Logger.Warn("lazy enrichment: tmdb id update failed", "title_id", title.ID, "error", err)
 		}
 	}
 }

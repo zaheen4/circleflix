@@ -369,6 +369,62 @@ func TestSaveRoundTrip(t *testing.T) {
 	}
 }
 
+// TestSaveDoesNotPersistResolvedDirs pins F-08: config_dir/state_dir/
+// db_path are Load-time resolution outputs and must never be written
+// to config.json, or a moved portable folder resurrects the old
+// absolute paths on the next load.
+func TestSaveDoesNotPersistResolvedDirs(t *testing.T) {
+	t.Parallel()
+	d := newTestDirs(t)
+	cfg, _, err := Load(d.options(nil))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	cfg.LibraryPath = filepath.Join(d.root, "library")
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(d.configDir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted map[string]any
+	if err := json.Unmarshal(data, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"config_dir", "state_dir", "db_path"} {
+		if _, ok := persisted[key]; ok {
+			t.Errorf("config.json contains %q, want resolved dirs never persisted", key)
+		}
+	}
+	if persisted["library_path"] != cfg.LibraryPath {
+		t.Errorf("library_path = %v, want %q (user settings still persist)", persisted["library_path"], cfg.LibraryPath)
+	}
+
+	// Portable-move simulation: copy config.json into a fresh layout
+	// and confirm resolution follows the new dirs, not the saved ones.
+	d2 := newTestDirs(t)
+	if err := os.MkdirAll(d2.configDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d2.configDir, "config.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	moved, _, err := Load(d2.options(nil))
+	if err != nil {
+		t.Fatalf("Load after move: %v", err)
+	}
+	if moved.StateDir != d2.stateDir {
+		t.Errorf("StateDir after move = %q, want %q", moved.StateDir, d2.stateDir)
+	}
+	if moved.DBPath != filepath.Join(d2.stateDir, "circleflix.db") {
+		t.Errorf("DBPath after move = %q, want under new state dir", moved.DBPath)
+	}
+	if moved.LibraryPath != cfg.LibraryPath {
+		t.Errorf("LibraryPath after move = %q, want preserved %q", moved.LibraryPath, cfg.LibraryPath)
+	}
+}
+
 func TestPortableDirs(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

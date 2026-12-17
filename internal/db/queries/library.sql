@@ -164,6 +164,21 @@ UPDATE titles
 SET poster_relpath = ?
 WHERE id = ?;
 
+-- name: UpdateTitleBackdropRelpath :exec
+UPDATE titles
+SET backdrop_relpath = ?
+WHERE id = ?;
+
+-- name: UpdateTitleTmdbID :exec
+UPDATE titles
+SET tmdb_id = ?
+WHERE id = ?;
+
+-- name: UpdateEpisodeThumbRelpath :exec
+UPDATE episodes
+SET thumb_relpath = ?
+WHERE id = ?;
+
 -- name: UpdateTitleGenresRating :exec
 UPDATE titles
 SET genres = ?, rating = ?

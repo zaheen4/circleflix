@@ -16,7 +16,12 @@ if [ $# -gt 0 ]; then
 fi
 mkdir -p "$(dirname "$OUT")"
 
-LDFLAGS="-s -w"
+# Stamp the app version (release tag in CI, git describe locally)
+# so Settings/update-check report the shipped build, not the
+# in-source default. Mirrors build-portable.sh's version source.
+VERSION="${CIRCLEFLIX_VERSION:-$(git describe --tags --always 2>/dev/null || echo 0.2.0)}"
+
+LDFLAGS="-s -w -X main.version=$VERSION"
 case "${GOOS:-$(go env GOOS)}" in
   windows)
     # GUI subsystem: no console window when launched from shortcuts,
