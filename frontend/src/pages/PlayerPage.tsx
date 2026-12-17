@@ -47,6 +47,11 @@ import {
 
 const AUTO_SAVE_MS = 10_000;
 
+// Keep-next-ready prepare fires once playback enters its final
+// stretch (or ends, whichever first) so the next episode's remux
+// is warm by the time it is opened.
+const KEEP_NEXT_REMAINING_SEC = 300;
+
 interface PendingRestore {
   target: number;
   wasPlaying: boolean;
@@ -76,6 +81,31 @@ export function isBrowserNativeTracks(tracks: PlaybackTracksOut): boolean {
     tracks.video_codec === "h264" &&
     tracks.audio.every((track) => track.codec === "aac")
   );
+}
+
+/**
+ * First downloaded episode after `currentId` in (season, number)
+ * order, or null when there is none (series finale, movie).
+ * A missing season counts as season 1 and a missing number sorts
+ * last, mirroring the backend download-next ordering
+ * (downloads.nextEpisodeLess) so both keep-next paths agree.
+ * Powers the on-ended/near-end background prepare and the
+ * ended-state "Play next episode" affordance.
+ */
+export function findNextDownloadedEpisode<
+  T extends Pick<EpisodeOut, "id" | "season_number" | "number" | "status">,
+>(episodes: T[], currentId: number | null): T | null {
+  if (currentId == null) return null;
+  const ordered = [...episodes].sort((a, b) => {
+    const season = (a.season_number ?? 1) - (b.season_number ?? 1);
+    if (season !== 0) return season;
+    const number = (a.number ?? Infinity) - (b.number ?? Infinity);
+    if (number !== 0) return number;
+    return a.id - b.id;
+  });
+  const index = ordered.findIndex((entry) => entry.id === currentId);
+  if (index < 0) return null;
+  return ordered.slice(index + 1).find((entry) => entry.status === "downloaded") ?? null;
 }
 
 export function formatPrepareEta(etaSeconds: number | null): string | null {
@@ -334,6 +364,10 @@ export function PlayerPage() {
   // episode through its own endpoint so resume state is never guessed.
   const episode = resolved?.episode ?? episodeQuery.data ?? null;
   const title = resolved?.title ?? null;
+  const nextEpisode = useMemo(
+    () => (title ? findNextDownloadedEpisode(title.episodes, episodeId) : null),
+    [title, episodeId],
+  );
 
   const tracks = tracksQuery.data;
   const defaultAudioIndex =
@@ -763,11 +797,34 @@ export function PlayerPage() {
     markRestoreAppliedIfLanded();
   };
 
+  // Keep-next-ready (opt-in via the title's auto_download_next
+  // toggle, the same opt-in that queues the next download): start
+  // the browser prepare for the next downloaded episode in the
+  // background exactly once. Fire-and-forget — failures are
+  // swallowed; opening that episode runs the normal prepare flow.
+  const nextPrepareFiredRef = useRef<number | null>(null);
+  const fireNextPrepare = () => {
+    if (!nextEpisode || !title?.auto_download_next) return;
+    if (nextPrepareFiredRef.current === nextEpisode.id) return;
+    nextPrepareFiredRef.current = nextEpisode.id;
+    void api<PrepareStatusOut>(`/api/playback/${nextEpisode.id}/prepare`, {
+      method: "POST",
+    }).catch(() => undefined);
+  };
+
   const handleTimeUpdate = () => {
     const video = videoRef.current;
     if (!video) return;
     if (performance.now() - lastSaveAtRef.current >= AUTO_SAVE_MS) {
       saveProgress(video.currentTime);
+    }
+    const remaining = video.duration - video.currentTime;
+    if (
+      Number.isFinite(remaining) &&
+      remaining > 0 &&
+      remaining <= KEEP_NEXT_REMAINING_SEC
+    ) {
+      fireNextPrepare();
     }
   };
 
@@ -784,6 +841,13 @@ export function PlayerPage() {
     setIsPreparing(false);
     endedRef.current = false;
   };
+
+  // On-ended backstop for the near-end trigger in handleTimeUpdate:
+  // short episodes (or seek-to-end) may never cross the remaining-
+  // time threshold while playing.
+  useEffect(() => {
+    if (isEnded) fireNextPrepare();
+  }, [isEnded]);
 
   const handleEnded = () => {
     setIsEnded(true);
@@ -1223,6 +1287,15 @@ export function PlayerPage() {
           <div className="flex w-full flex-wrap items-center gap-3 sm:ml-auto sm:w-auto">
             {statusParts.length > 0 ? (
               <p className="text-xs text-muted">{statusParts.join(" · ")}</p>
+            ) : null}
+            {isEnded && nextEpisode && title ? (
+              <Button
+                size="sm"
+                onClick={() => navigate(`/play/${nextEpisode.id}?title=${title.id}`)}
+                className="w-full shrink-0 sm:w-auto"
+              >
+                Play next episode
+              </Button>
             ) : null}
             <Button
               variant="secondary"

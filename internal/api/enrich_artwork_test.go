@@ -4,13 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zaheen4/circleflix/internal/config"
 	"github.com/zaheen4/circleflix/internal/db"
@@ -154,5 +157,111 @@ func TestLazyEnrichmentDownloadsThumbsAndBackdrop(t *testing.T) {
 	gotTitle, _ = queries.GetTitle(ctx, title.ID)
 	if gotTitle.BackdropRelpath.String != "posters/tmdb-777-backdrop.jpg" {
 		t.Errorf("second run changed backdrop: %v", gotTitle.BackdropRelpath)
+	}
+}
+
+// TestLazyEnrichmentThumbsBoundedParallel pins the Go-native still
+// batch: downloads overlap (goroutine pool) but never exceed the
+// 4-worker bound, and every still lands with its relpath persisted.
+func TestLazyEnrichmentThumbsBoundedParallel(t *testing.T) {
+	var cur, maxCur atomic.Int32
+	imgServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := cur.Add(1)
+		for {
+			m := maxCur.Load()
+			if n <= m || maxCur.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		time.Sleep(150 * time.Millisecond)
+		cur.Add(-1)
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte{0xff, 0xd8, 'x'})
+	}))
+	defer imgServer.Close()
+
+	epsJSON := []map[string]any{}
+	for i := 1; i <= 6; i++ {
+		epsJSON = append(epsJSON, map[string]any{
+			"id": 5000 + i, "season": 1, "number": i, "name": "Ep",
+			"runtime": 30,
+			"image":   map[string]any{"medium": imgServer.URL + "/still.jpg"},
+		})
+	}
+	tvServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/shows/99/episodes" {
+			_ = json.NewEncoder(w).Encode(epsJSON)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer tvServer.Close()
+
+	root := t.TempDir()
+	cfg := &config.Config{
+		ConfigDir:   filepath.Join(root, "config"),
+		StateDir:    filepath.Join(root, "state"),
+		LibraryPath: filepath.Join(root, "library"),
+		Port:        18765,
+		PlayerMode:  "none",
+	}
+	dbPath := filepath.Join(root, "state", "test.db")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sqldb, err := db.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqldb.Close() })
+	queries := sqlc.New(sqldb)
+	ctx := context.Background()
+	title, err := queries.InsertTitle(ctx, sqlc.InsertTitleParams{
+		Kind: "tv", Name: "Parallel Show", Genres: `["Drama"]`,
+		Rating:   sql.NullFloat64{Float64: 8, Valid: true},
+		TvmazeID: sql.NullInt64{Int64: 99, Valid: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	epIDs := make([]int64, 0, 6)
+	for i := 1; i <= 6; i++ {
+		ep, err := queries.InsertEpisode(ctx, sqlc.InsertEpisodeParams{
+			TitleID:      title.ID,
+			SeasonNumber: sql.NullInt64{Int64: 1, Valid: true},
+			Number:       sql.NullInt64{Int64: int64(i), Valid: true},
+			Status:       "available",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		epIDs = append(epIDs, ep.ID)
+	}
+
+	srv := NewServer(Deps{
+		Port: 18765, Config: cfg, Queries: queries, DB: sqldb,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		TVmaze: &metadata.TVmazeClient{BaseURL: tvServer.URL},
+	})
+	start := time.Now()
+	srv.runLazyEnrichment(ctx, title.ID)
+	elapsed := time.Since(start)
+
+	if got := maxCur.Load(); got < 2 || got > 4 {
+		t.Errorf("max concurrent still downloads = %d, want between 2 and 4 (bounded pool)", got)
+	}
+	if elapsed > 900*time.Millisecond {
+		t.Errorf("6 stills at 150ms each took %v, want < 900ms (sequential would be ~900ms+)", elapsed)
+	}
+	for i, epID := range epIDs {
+		got, err := queries.GetEpisode(ctx, epID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf("posters/ep-%d.jpg", 5001+i)
+		if !got.ThumbRelpath.Valid || got.ThumbRelpath.String != want {
+			t.Errorf("episode %d thumb = %v, want %s", epID, got.ThumbRelpath, want)
+		}
 	}
 }

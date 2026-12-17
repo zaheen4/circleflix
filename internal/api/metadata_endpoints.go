@@ -260,10 +260,12 @@ func (s *Server) runLazyEnrichment(ctx context.Context, titleID int64) {
 // enrichEpisodeThumbs mirrors the still downloads in
 // _enrich_episodes_with_tvmaze: episodes whose thumb_relpath does
 // not already name ep-<tvmaze-id>.jpg get the still downloaded to
-// the posters dir, sequentially (Python downloads bounded-parallel;
-// the outcome is the same). The busy/battery guard is consulted
-// once before the batch; a tripped guard skips stills only. Every
-// per-item failure is logged and swallowed.
+// the posters dir. Downloads run on a bounded goroutine pool
+// (4 workers — the stills are small image-CDN fetches, IO-bound,
+// and Python bounded the same batch at 4); DB updates ride the
+// sql.DB pool. The busy/battery guard is consulted once before
+// the batch; a tripped guard skips stills only. Every per-item
+// failure is logged and swallowed.
 func (s *Server) enrichEpisodeThumbs(ctx context.Context, title sqlc.Title, metas []metadata.EpisodeMeta) {
 	if s.deps.Config == nil {
 		return
@@ -309,19 +311,33 @@ func (s *Server) enrichEpisodeThumbs(ctx context.Context, title sqlc.Title, meta
 		return
 	}
 	postersDir := s.deps.Config.PostersDir()
-	for _, p := range pend {
-		dest := filepath.Join(postersDir, fmt.Sprintf("ep-%d.jpg", p.external))
-		if !metadata.DownloadImage(ctx, p.imageURL, dest) {
-			s.deps.Logger.Warn("lazy enrichment: episode still download failed", "title_id", title.ID, "episode_id", p.episodeID)
-			continue
-		}
-		relpath := fmt.Sprintf("posters/ep-%d.jpg", p.external)
-		if err := s.deps.Queries.UpdateEpisodeThumbRelpath(ctx, sqlc.UpdateEpisodeThumbRelpathParams{
-			ThumbRelpath: sql.NullString{String: relpath, Valid: true}, ID: p.episodeID,
-		}); err != nil {
-			s.deps.Logger.Warn("lazy enrichment: episode thumb update failed", "title_id", title.ID, "episode_id", p.episodeID, "error", err)
-		}
+	const thumbWorkers = 4
+	jobs := make(chan pending)
+	var wg sync.WaitGroup
+	for i := 0; i < thumbWorkers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for p := range jobs {
+				dest := filepath.Join(postersDir, fmt.Sprintf("ep-%d.jpg", p.external))
+				if !metadata.DownloadImage(ctx, p.imageURL, dest) {
+					s.deps.Logger.Warn("lazy enrichment: episode still download failed", "title_id", title.ID, "episode_id", p.episodeID)
+					continue
+				}
+				relpath := fmt.Sprintf("posters/ep-%d.jpg", p.external)
+				if err := s.deps.Queries.UpdateEpisodeThumbRelpath(ctx, sqlc.UpdateEpisodeThumbRelpathParams{
+					ThumbRelpath: sql.NullString{String: relpath, Valid: true}, ID: p.episodeID,
+				}); err != nil {
+					s.deps.Logger.Warn("lazy enrichment: episode thumb update failed", "title_id", title.ID, "episode_id", p.episodeID, "error", err)
+				}
+			}
+		}()
 	}
+	for _, p := range pend {
+		jobs <- p
+	}
+	close(jobs)
+	wg.Wait()
 }
 
 // ensureTMDBBackdrop mirrors matcher.ensure_tmdb_backdrop: TV titles

@@ -1,9 +1,14 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import type { PlaybackTrackOut, PlaybackTracksOut } from "../api/client";
+import type {
+  EpisodeStatus,
+  PlaybackTrackOut,
+  PlaybackTracksOut,
+} from "../api/client";
 import {
   PrepareProgress,
+  findNextDownloadedEpisode,
   formatPrepareEta,
   isBrowserNativeTracks,
 } from "./PlayerPage";
@@ -75,5 +80,55 @@ describe("PrepareProgress", () => {
   it("renders nothing when percent is unknown", () => {
     const { container } = render(<PrepareProgress percent={null} eta={null} />);
     expect(container.firstChild).toBeNull();
+  });
+});
+
+describe("findNextDownloadedEpisode", () => {
+  const ep = (id: number, season: number | null, number: number | null, status: EpisodeStatus) => ({
+    id,
+    season_number: season,
+    number,
+    status,
+  });
+
+  it("returns the next downloaded episode in season order", () => {
+    const eps = [ep(3, 1, 3, "downloaded"), ep(2, 1, 2, "downloaded"), ep(1, 1, 1, "watched")];
+    expect(findNextDownloadedEpisode(eps, 1)?.id).toBe(2);
+  });
+
+  it("skips episodes that are not downloaded", () => {
+    const eps = [ep(1, 1, 1, "watched"), ep(2, 1, 2, "available"), ep(3, 1, 3, "downloaded")];
+    expect(findNextDownloadedEpisode(eps, 1)?.id).toBe(3);
+  });
+
+  it("crosses into the next season", () => {
+    const eps = [ep(1, 1, 10, "watched"), ep(4, 2, 1, "downloaded"), ep(2, 1, 9, "downloaded")];
+    expect(findNextDownloadedEpisode(eps, 1)?.id).toBe(4);
+  });
+
+  it("returns null at the end and for unknown current", () => {
+    const eps = [ep(1, 1, 1, "watched"), ep(2, 1, 2, "downloaded")];
+    expect(findNextDownloadedEpisode(eps, 2)).toBeNull();
+    expect(findNextDownloadedEpisode(eps, 999)).toBeNull();
+    expect(findNextDownloadedEpisode(eps, null)).toBeNull();
+  });
+
+  it("returns null for a movie (single episode)", () => {
+    const eps = [ep(7, 1, 1, "downloaded")];
+    expect(findNextDownloadedEpisode(eps, 7)).toBeNull();
+  });
+
+  it("returns null when later episodes exist but none are downloaded", () => {
+    const eps = [
+      ep(1, 1, 1, "downloaded"),
+      ep(2, 1, 2, "available"),
+      ep(3, 2, 1, "queued"),
+    ];
+    expect(findNextDownloadedEpisode(eps, 1)).toBeNull();
+  });
+
+  it("treats a missing season as season 1", () => {
+    const eps = [ep(1, null, 1, "watched"), ep(2, 1, 2, "downloaded"), ep(3, 2, 1, "downloaded")];
+    expect(findNextDownloadedEpisode(eps, 1)?.id).toBe(2);
   });
 });
