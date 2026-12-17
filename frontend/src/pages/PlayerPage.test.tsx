@@ -24,6 +24,9 @@ import {
   startOverNeedsBucketRestart,
   storedPlaybackRate,
   storedVolume,
+  storedAudioLangPref,
+  preferredAudioIndex,
+  audioLangOptions,
   subtitleSizeCue,
   subtitleStartParam,
   audioRenditionOrdinal,
@@ -440,6 +443,69 @@ describe("chapterMarkerPercent", () => {
     expect(chapterMarkerPercent(1800, 1500, 0)).toBeNull();
     expect(chapterMarkerPercent(1800, 1500, Number.NaN)).toBeNull();
     expect(chapterMarkerPercent(Number.NaN, 1500, 600)).toBeNull();
+  });
+});
+
+describe("preferredAudioIndex / audioLangOptions / storedAudioLangPref", () => {
+  const dune = [
+    { index: 1, language: "hin", title: "mkvCinemas", default: true },
+    { index: 2, language: "eng", title: "mkvCinemas", default: false },
+  ];
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("prefers English over the file default by default", () => {
+    expect(preferredAudioIndex(dune, "eng")).toBe(2);
+    expect(preferredAudioIndex(dune, "ENG")).toBe(2);
+  });
+
+  it("honors the file default for auto, and falls back when absent", () => {
+    expect(preferredAudioIndex(dune, "auto")).toBe(1);
+    expect(preferredAudioIndex(dune, "spa")).toBe(1);
+    expect(preferredAudioIndex(dune, "")).toBe(1);
+  });
+
+  it("matches by language name/title and handles edge cases", () => {
+    expect(preferredAudioIndex(dune, "hindi")).toBe(1);
+    expect(preferredAudioIndex([], "eng")).toBeNull();
+    const noDefault = [
+      { index: 5, language: "fra", title: null, default: false },
+      { index: 7, language: "eng", title: null, default: false },
+    ];
+    expect(preferredAudioIndex(noDefault, "auto")).toBe(5);
+    expect(preferredAudioIndex(noDefault, "eng")).toBe(7);
+  });
+
+  it("stored pref defaults to eng and validates values", () => {
+    expect(storedAudioLangPref()).toBe("eng");
+    localStorage.setItem("circleflix-player-audio-lang", "hin");
+    expect(storedAudioLangPref()).toBe("hin");
+    localStorage.setItem("circleflix-player-audio-lang", "auto");
+    expect(storedAudioLangPref()).toBe("auto");
+    localStorage.setItem("circleflix-player-audio-lang", "not a lang!");
+    expect(storedAudioLangPref()).toBe("eng");
+  });
+
+  it("options are English, File default, then other file languages", () => {
+    expect(audioLangOptions(dune)).toEqual([
+      { value: "eng", label: "English" },
+      { value: "auto", label: "File default" },
+      { value: "hin", label: "Hindi" },
+    ]);
+    // Duplicate eng tracks and language-less tracks add nothing.
+    expect(
+      audioLangOptions([
+        ...dune,
+        { index: 9, language: "eng", title: null, default: false },
+        { index: 10, language: null, title: "Commentary", default: false },
+      ]),
+    ).toHaveLength(3);
   });
 });
 

@@ -1,20 +1,9 @@
 import {
   ArrowLeft,
   Captions,
-  List,
   Loader2,
-  Maximize,
-  MonitorPlay,
-  Pause,
-  PictureInPicture2,
   Play,
   RotateCcw,
-  RotateCw,
-  SkipBack,
-  SkipForward,
-  SlidersHorizontal,
-  Volume2,
-  VolumeX,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -55,7 +44,6 @@ import { useToast } from "../components/Toast";
 import {
   episodeCode,
   episodeDisplayName,
-  formatResumeAt,
   playPath,
   titlePath,
 } from "../lib/format";
@@ -79,12 +67,33 @@ import {
 } from "./trickplay";
 import {
   PLAYBACK_RATES,
-  SHORTCUT_HELP,
   nextPlaybackRate,
   playerKeyAction,
   type PlayerKeyEventLike,
 } from "./playerKeyboard";
 import { useUpNextCountdown } from "./useUpNextCountdown";
+import {
+  ChaptersPanel,
+  LoadingPlayer,
+  PrepareOverlay,
+  PrepareProgress,
+  ResumePrompt,
+  SUBTITLE_SIZES,
+  Seekbar,
+  SettingsPopover,
+  ShortcutsPanel,
+  TransportBar,
+  UpNextBar,
+  formatPlayerTime,
+  languageName,
+  trackLabel,
+} from "./player-panels";
+
+export {
+  formatPlayerTime,
+  PrepareProgress,
+  SUBTITLE_SIZES,
+} from "./player-panels";
 
 const AUTO_SAVE_MS = 10_000;
 
@@ -216,16 +225,8 @@ export function formatPrepareEta(etaSeconds: number | null): string | null {
   return `about ${Math.round(seconds / 60)}m left`;
 }
 
-/** Transport clock: `m:ss` under an hour, `h:mm:ss` above. */
-export function formatPlayerTime(totalSeconds: number): string {
-  if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return "0:00";
-  const seconds = Math.floor(totalSeconds);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const secs = seconds % 60;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}:${pad(secs)}`;
-  const hours = Math.floor(seconds / 3600);
-  return `${hours}:${pad(Math.floor(seconds / 60) % 60)}:${pad(secs)}`;
-}
+// formatPlayerTime now lives in player-panels.tsx (re-exported
+// below the imports so existing importers keep working).
 
 /**
  * Timeline position (percent) of a chapter starting at absolute
@@ -386,11 +387,8 @@ export function shouldDeferPendingSeek(target: number, duration: number): boolea
   return Number.isFinite(target) && Number.isFinite(duration) && target > duration;
 }
 
-export const SUBTITLE_SIZES = [
-  { value: "small", label: "Small", cue: "0.85em" },
-  { value: "default", label: "Default", cue: "1em" },
-  { value: "large", label: "Large", cue: "1.3em" },
-] as const;
+// SUBTITLE_SIZES now lives in player-panels.tsx (re-exported below
+// the imports so existing importers keep working).
 
 /** Cue font size for a subtitle-size value; unknown/null use Default. */
 export function subtitleSizeCue(value: string | null): string {
@@ -446,6 +444,83 @@ function persistVolume(volume: number) {
   }
 }
 
+const AUDIO_LANG_STORAGE_KEY = "circleflix-player-audio-lang";
+
+/**
+ * Preferred audio language (localStorage): an ISO language code
+ * ("eng") or "auto" (honor each file's own default track). Unset or
+ * invalid values fall back to English — most files either carry an
+ * English track or fall back to their file default anyway.
+ */
+export function storedAudioLangPref(): string {
+  try {
+    const raw = localStorage.getItem(AUDIO_LANG_STORAGE_KEY);
+    if (raw == null) return "eng";
+    const value = raw.trim().toLowerCase();
+    return value === "auto" || /^[a-z]{2,3}(-[a-z0-9]+)*$/.test(value)
+      ? value
+      : "eng";
+  } catch {
+    return "eng";
+  }
+}
+
+export interface AudioTrackLike {
+  index: number;
+  language: string | null;
+  title: string | null;
+  default: boolean;
+}
+
+/**
+ * Initial audio track for a language preference: the first track
+ * matching the preferred language (ISO code match first, then
+ * language-name/title match), else the file default (the track
+ * marked default, else the first track). "auto" always honors the
+ * file default. Null when the file has no audio tracks.
+ */
+export function preferredAudioIndex(
+  tracks: AudioTrackLike[],
+  pref: string,
+): number | null {
+  if (tracks.length === 0) return null;
+  const fileDefault =
+    tracks.find((track) => track.default)?.index ?? tracks[0].index;
+  const want = pref.trim().toLowerCase();
+  if (!want || want === "auto") return fileDefault;
+  const byCode = tracks.find(
+    (track) => track.language?.trim().toLowerCase() === want,
+  );
+  if (byCode) return byCode.index;
+  const byName = tracks.find(
+    (track) =>
+      languageName(track.language)?.toLowerCase() === want ||
+      track.title?.trim().toLowerCase() === want,
+  );
+  return byName?.index ?? fileDefault;
+}
+
+/**
+ * Preference-menu options: English and File default first, then any
+ * other languages present in this file's audio tracks (deduped by
+ * ISO code).
+ */
+export function audioLangOptions(
+  tracks: AudioTrackLike[],
+): { value: string; label: string }[] {
+  const seen = new Map<string, string>();
+  for (const track of tracks) {
+    const code = track.language?.trim().toLowerCase();
+    if (!code || code === "eng" || seen.has(code)) continue;
+    seen.set(code, languageName(code) ?? code);
+  }
+  return [
+    { value: "eng", label: "English" },
+    { value: "auto", label: "File default" },
+    ...[...seen].map(([value, label]) => ({ value, label })),
+  ];
+}
+
 function initialSubtitleSize(): string {
   try {
     const stored = localStorage.getItem(SUBTITLE_SIZE_STORAGE_KEY);
@@ -456,32 +531,8 @@ function initialSubtitleSize(): string {
   }
 }
 
-export function PrepareProgress({
-  percent,
-  eta,
-}: {
-  percent: number | null;
-  eta: string | null;
-}) {
-  if (percent == null) return null;
-  return (
-    <div className="w-full max-w-sm space-y-1.5 px-6">
-      <div
-        role="progressbar"
-        aria-label="Preparing playback"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-        className="h-2 w-full overflow-hidden rounded-full bg-surface2"
-      >
-        <div className="h-full bg-accent" style={{ width: `${percent}%` }} />
-      </div>
-      <p className="text-center text-xs">
-        {percent}%{eta ? ` · ${eta}` : ""}
-      </p>
-    </div>
-  );
-}
+// PrepareProgress now lives in player-panels.tsx (re-exported
+// below the imports so existing importers keep working).
 
 function streamUrl(
   episodeId: number,
@@ -591,51 +642,8 @@ function unsupportedVideoCodecLabel(videoCodec: string | null): string | null {
   return mimes.some(mimeSupported) ? null : label;
 }
 
-const LANGUAGE_NAMES: Record<string, string> = {
-  eng: "English",
-  spa: "Spanish",
-  fre: "French",
-  fra: "French",
-  ger: "German",
-  deu: "German",
-  ita: "Italian",
-  por: "Portuguese",
-  jpn: "Japanese",
-  kor: "Korean",
-  chi: "Chinese",
-  zho: "Chinese",
-  rus: "Russian",
-  ara: "Arabic",
-  hin: "Hindi",
-  dut: "Dutch",
-  nld: "Dutch",
-  swe: "Swedish",
-  nor: "Norwegian",
-  dan: "Danish",
-  fin: "Finnish",
-  pol: "Polish",
-  tur: "Turkish",
-  ukr: "Ukrainian",
-};
-
-function languageName(language: string | null): string | null {
-  if (!language) return null;
-  const trimmed = language.trim();
-  if (!trimmed) return null;
-  return LANGUAGE_NAMES[trimmed.toLowerCase()] ?? trimmed;
-}
-
-function trackLabel(
-  track: PlaybackTrackOut,
-  kind: "Audio" | "Subtitle",
-  ordinal: number,
-): string {
-  const parts = [track.title, languageName(track.language)]
-    .map((part) => part?.trim())
-    .filter((part): part is string => Boolean(part));
-  const unique = [...new Set(parts)];
-  return unique.length > 0 ? unique.join(" · ") : `${kind} ${ordinal}`;
-}
+// LANGUAGE_NAMES/languageName/trackLabel now live in
+// player-panels.tsx (trackLabel imported back for <track> labels).
 
 function srclangFor(language: string | null): string {
   if (language && /^[A-Za-z]{2,3}([_-][A-Za-z0-9]+)*$/.test(language.trim())) {
@@ -666,8 +674,7 @@ function videoErrorDetail(code: number, message: string): string {
   }
 }
 
-const selectClassName =
-  "mt-1 block min-h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent sm:w-auto";
+// selectClassName now lives in player-panels.tsx with the popover.
 
 /**
  * Built-in browser player: custom transport controls over the
@@ -742,10 +749,11 @@ export function PlayerPage() {
 
   const tracks = tracksQuery.data;
   const chapters = tracks?.chapters ?? [];
-  const defaultAudioIndex =
-    tracks?.audio.find((track) => track.default)?.index ??
-    tracks?.audio[0]?.index ??
-    null;
+  const [audioLangPref, setAudioLangPref] =
+    useState<string>(storedAudioLangPref);
+  const defaultAudioIndex = tracks
+    ? preferredAudioIndex(tracks.audio, audioLangPref)
+    : null;
 
   // Capture the saved resume position once, before any of our own
   // periodic saves refetch the title and move progress_seconds.
@@ -2424,6 +2432,15 @@ export function PlayerPage() {
       }
     }
     setRenditionAudio(null);
+    // Cancel a still-preparing superseded request so its ffmpeg
+    // child does not keep segmenting/remuxing in the background
+    // after the user has moved on to a different audio.
+    if (prepareRequest && episodeIdValid && episodeId != null) {
+      void api<PrepareStatusOut>(
+        `/api/playback/${episodeId}/prepare${playbackQuery(prepareRequest.audio, prepareRequest.format, prepareRequest.start)}`,
+        { method: "DELETE" },
+      ).catch(() => {});
+    }
     const video = videoRef.current;
     const targetPosition = video ? video.currentTime : 0;
     const wasPlaying = !!video && !video.paused && !video.ended;
@@ -2475,6 +2492,18 @@ export function PlayerPage() {
       localStorage.setItem(SUBTITLE_SIZE_STORAGE_KEY, value);
     } catch {
       // Storage unavailable: the size still applies for this session.
+    }
+  };
+
+  const handleAudioLangPrefChange = (
+    event: ChangeEvent<HTMLSelectElement>,
+  ) => {
+    const value = event.target.value;
+    setAudioLangPref(value);
+    try {
+      localStorage.setItem(AUDIO_LANG_STORAGE_KEY, value);
+    } catch {
+      // Storage unavailable: the preference still applies for this session.
     }
   };
 
@@ -2865,35 +2894,11 @@ export function PlayerPage() {
             </button>
           ) : null}
           {resumeChoice ? (
-            <div
-              role="dialog"
-              aria-label="Resume playback"
-              className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 px-4"
-            >
-              <div className="w-full max-w-sm space-y-3 rounded-xl border border-border bg-surface px-5 py-4 text-center">
-                <p className="text-sm font-medium text-text">
-                  Resume from {formatResumeAt(resumeChoice.target)}?
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-3">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    className="min-h-11"
-                    onClick={handleResumeChoice}
-                  >
-                    Resume
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="min-h-11"
-                    onClick={handleStartOverChoice}
-                  >
-                    Start over
-                  </Button>
-                </div>
-              </div>
-            </div>
+            <ResumePrompt
+              target={resumeChoice.target}
+              onResume={handleResumeChoice}
+              onStartOver={handleStartOverChoice}
+            />
           ) : null}
           {tracks && streamInitialized && !fatalDetail ? (
             <>
@@ -2924,520 +2929,144 @@ export function PlayerPage() {
                   className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/70 to-transparent"
                 />
                 <div className="relative space-y-2 px-3 pb-2 sm:px-4">
-                  {upNext.remaining != null && nextEpisode ? (
-                    <div className="flex flex-wrap items-center gap-3">
-                      <p className="text-sm text-text">
-                        {nextEpisodeLabel(nextEpisode)} · playing in{" "}
-                        {upNext.remaining}s
-                      </p>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        className="min-h-11"
-                        onClick={upNext.cancel}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  ) : null}
-                  {isEnded && nextEpisode && title ? (
-                    <Button
-                      size="sm"
-                      onClick={() =>
-                        navigate(playPath(nextEpisode, title))
-                      }
-                      className="w-full shrink-0 sm:w-auto"
-                    >
-                      {nextEpisodeLabel(nextEpisode)}
-                    </Button>
-                  ) : null}
-                  <div className="flex items-center gap-3">
-                    <div
-                      className="relative flex h-11 flex-1 items-center"
-                      onPointerMove={handleTimelinePointerMove}
-                      onPointerLeave={handleTimelinePointerLeave}
-                    >
-                      <div className="absolute left-0 h-1.5 w-full overflow-hidden rounded-full bg-surface2">
-                        <div
-                          className="h-full bg-muted/40"
-                          style={{ width: `${bufferedPercent}%` }}
-                        />
-                      </div>
-                      {chapters.map((chapter) => {
-                        const pct = chapterMarkerPercent(
-                          chapter.start_seconds,
-                          hlsOffset,
-                          transport.duration,
-                        );
-                        return pct == null ? null : (
-                          <div
-                            key={chapter.index}
-                            aria-hidden="true"
-                            className="pointer-events-none absolute top-1/2 h-3 w-px -translate-y-1/2 bg-text/60"
-                            style={{ left: `${pct}%` }}
-                          />
-                        );
-                      })}
-                      <input
-                        type="range"
-                        min={hlsOffset}
-                        max={displayedDuration}
-                        step={1}
-                        value={
-                          transport.duration > 0
-                            ? Math.min(displayedCurrentTime, displayedDuration)
-                            : 0
-                        }
-                        aria-label="Seek"
-                        aria-valuetext={formatPlayerTime(displayedCurrentTime)}
-                        onChange={handleSeekInput}
-                        className="absolute inset-0 h-full w-full cursor-pointer accent-accent"
-                      />
-                      {storyboardPreview ? (
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute -top-24 z-10 -translate-x-1/2"
-                          style={{
-                            left: `clamp(80px, ${storyboardPreview.pct}%, calc(100% - 80px))`,
-                          }}
-                        >
-                          <div
-                            className="overflow-hidden rounded-md border border-border bg-surface"
-                            style={{
-                              width: 160,
-                              height: Math.round(
-                                (160 / storyboardPreview.cue.w) *
-                                  storyboardPreview.cue.h,
-                              ),
-                            }}
-                          >
-                            <div
-                              className="h-full w-full"
-                              style={previewStyle(storyboardPreview.cue)}
-                            />
-                          </div>
-                          <p className="mt-1 text-center text-xs text-muted tabular-nums">
-                            {formatPlayerTime(storyboardPreview.abs)}
-                          </p>
-                        </div>
-                      ) : null}
-                      {!storyboardCues && framePreview ? (
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute -top-24 z-10 -translate-x-1/2"
-                          style={{
-                            left: `clamp(80px, ${framePreview.pct}%, calc(100% - 80px))`,
-                          }}
-                        >
-                          <div
-                            className="overflow-hidden rounded-md border border-border bg-surface"
-                            style={{ width: 160, height: 90 }}
-                          >
-                            <img
-                              src={framePreview.url}
-                              alt=""
-                              className="h-full w-full object-cover"
-                            />
-                          </div>
-                          <p className="mt-1 text-center text-xs text-muted tabular-nums">
-                            {formatPlayerTime(framePreview.abs)}
-                          </p>
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {prevEpisode && title ? (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        className="min-h-11 min-w-11"
-                        onClick={() =>
-                          navigate(playPath(prevEpisode, title))
-                        }
-                        icon={
-                          <SkipBack aria-hidden="true" className="size-4 shrink-0" />
-                        }
-                        aria-label="Previous episode (Shift+N)"
-                        title="Previous episode (Shift+N)"
-                      >
-                        <span className="sr-only">Previous episode (Shift+N)</span>
-                      </Button>
-                    ) : null}
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      className="min-h-11 min-w-11"
-                      onClick={togglePlayback}
-                      icon={
-                        isPaused ? (
-                          <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
-                        ) : (
-                          <Pause aria-hidden="true" className="size-4 shrink-0" />
-                        )
-                      }
-                      aria-label={isPaused ? "Play" : "Pause"}
-                      title="Play/Pause (Space)"
-                    >
-                      <span className="sr-only">{isPaused ? "Play" : "Pause"}</span>
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      className="min-h-11 min-w-11"
-                      onClick={() => seekBySeconds(-10)}
-                      icon={
-                        <RotateCcw aria-hidden="true" className="size-4 shrink-0" />
-                      }
-                      aria-label="Back 10 seconds (Left/J)"
-                      title="Back 10 seconds (Left/J)"
-                    >
-                      -10s
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      className="min-h-11 min-w-11"
-                      onClick={() => seekBySeconds(10)}
-                      icon={
-                        <RotateCw aria-hidden="true" className="size-4 shrink-0" />
-                      }
-                      aria-label="Forward 10 seconds (Right/L)"
-                      title="Forward 10 seconds (Right/L)"
-                    >
-                      +10s
-                    </Button>
-                    {nextEpisode && !isEnded && title ? (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        className="min-h-11 min-w-11"
-                        onClick={() =>
-                          navigate(playPath(nextEpisode, title))
-                        }
-                        icon={
-                          <SkipForward aria-hidden="true" className="size-4 shrink-0" />
-                        }
-                        aria-label="Next episode (N)"
-                        title="Next episode (N)"
-                      >
-                        <span className="sr-only">Next episode (N)</span>
-                      </Button>
-                    ) : null}
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      className="min-h-11 min-w-11"
-                      onClick={handleToggleMute}
-                      icon={
-                        transportMuted ? (
-                          <VolumeX aria-hidden="true" className="size-4 shrink-0" />
-                        ) : (
-                          <Volume2 aria-hidden="true" className="size-4 shrink-0" />
-                        )
-                      }
-                      aria-label={transportMuted ? "Unmute (M)" : "Mute (M)"}
-                      title={transportMuted ? "Unmute (M)" : "Mute (M)"}
-                    >
-                      <span className="sr-only">
-                        {transportMuted ? "Unmute (M)" : "Mute (M)"}
-                      </span>
-                    </Button>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={transportMuted ? 0 : transport.volume}
-                      onChange={handleVolumeInput}
-                      aria-label="Volume"
-                      className="hidden h-11 w-24 cursor-pointer accent-accent sm:block"
-                    />
-                    <span className="text-xs whitespace-nowrap text-muted tabular-nums">
-                      {formatPlayerTime(displayedCurrentTime)} /{" "}
-                      {formatPlayerTime(displayedDuration)}
-                    </span>
-                    <div className="ml-auto flex items-center gap-2">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        className="min-h-11 min-w-11"
-                        onClick={() => setShowChapters((v) => !v)}
-                        icon={<List aria-hidden="true" className="size-4 shrink-0" />}
-                        aria-label="Chapters"
-                        title="Chapters"
-                        aria-expanded={showChapters}
-                        disabled={chapters.length === 0}
-                      >
-                        <span className="sr-only">Chapters</span>
-                      </Button>
-                      <span ref={settingsTriggerRef} className="flex">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          className="min-h-11 min-w-11"
-                          onClick={() => setShowSettings((v) => !v)}
-                          icon={
-                            <SlidersHorizontal
-                              aria-hidden="true"
-                              className="size-4 shrink-0"
-                            />
-                          }
-                          aria-label="Player settings"
-                          title="Player settings"
-                          aria-expanded={showSettings}
-                        >
-                          <span className="sr-only">Player settings</span>
-                        </Button>
-                      </span>
-                      {pipAvailable ? (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          className="min-h-11 min-w-11"
-                          onClick={handleTogglePip}
-                          icon={
-                            <PictureInPicture2
-                              aria-hidden="true"
-                              className="size-4 shrink-0"
-                            />
-                          }
-                          aria-label="Picture in picture (I)"
-                          title="Picture in picture (I)"
-                        >
-                          <span className="sr-only">Picture in picture (I)</span>
-                        </Button>
-                      ) : null}
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        className="min-h-11 min-w-11"
-                        onClick={handleToggleFullscreen}
-                        icon={
-                          <Maximize aria-hidden="true" className="size-4 shrink-0" />
-                        }
-                        aria-label="Fullscreen (F)"
-                        title="Fullscreen (F)"
-                      >
-                        <span className="sr-only">Fullscreen (F)</span>
-                      </Button>
-                    </div>
-                  </div>
+                  <UpNextBar
+                    countdownRemaining={upNext.remaining}
+                    countdownLabel={
+                      nextEpisode ? nextEpisodeLabel(nextEpisode) : null
+                    }
+                    onCancelCountdown={upNext.cancel}
+                    playNextLabel={
+                      isEnded && nextEpisode && title
+                        ? nextEpisodeLabel(nextEpisode)
+                        : null
+                    }
+                    onPlayNext={() => {
+                      if (nextEpisode && title)
+                        navigate(playPath(nextEpisode, title));
+                    }}
+                  />
+                  <Seekbar
+                    onPointerMove={handleTimelinePointerMove}
+                    onPointerLeave={handleTimelinePointerLeave}
+                    bufferedPercent={bufferedPercent}
+                    chapterMarkers={chapters.flatMap((chapter) => {
+                      const pct = chapterMarkerPercent(
+                        chapter.start_seconds,
+                        hlsOffset,
+                        transport.duration,
+                      );
+                      return pct == null ? [] : [{ index: chapter.index, pct }];
+                    })}
+                    seekMin={hlsOffset}
+                    seekMax={displayedDuration}
+                    seekValue={
+                      transport.duration > 0
+                        ? Math.min(displayedCurrentTime, displayedDuration)
+                        : 0
+                    }
+                    seekValueText={formatPlayerTime(displayedCurrentTime)}
+                    onSeekInput={handleSeekInput}
+                    previews={{
+                      storyboard: storyboardPreview,
+                      frame: storyboardCues ? null : framePreview,
+                    }}
+                  />
+                  <TransportBar
+                    showPrevious={Boolean(prevEpisode && title)}
+                    onPrevious={() => {
+                      if (prevEpisode && title) navigate(playPath(prevEpisode, title));
+                    }}
+                    isPaused={isPaused}
+                    onTogglePlayback={togglePlayback}
+                    onSeekBy={seekBySeconds}
+                    showNext={Boolean(nextEpisode && !isEnded && title)}
+                    onNext={() => {
+                      if (nextEpisode && title) navigate(playPath(nextEpisode, title));
+                    }}
+                    muted={transportMuted}
+                    volumeValue={transportMuted ? 0 : transport.volume}
+                    onToggleMute={handleToggleMute}
+                    onVolumeInput={handleVolumeInput}
+                    currentSeconds={displayedCurrentTime}
+                    durationSeconds={displayedDuration}
+                    chaptersDisabled={chapters.length === 0}
+                    showChapters={showChapters}
+                    onToggleChapters={() => setShowChapters((v) => !v)}
+                    settingsTriggerRef={settingsTriggerRef}
+                    showSettings={showSettings}
+                    onToggleSettings={() => setShowSettings((v) => !v)}
+                    pipAvailable={pipAvailable}
+                    onTogglePip={handleTogglePip}
+                    onToggleFullscreen={handleToggleFullscreen}
+                  />
                 </div>
               </div>
               {showSettings ? (
-                <div
-                  ref={settingsPopoverRef}
-                  role="dialog"
-                  aria-label="Player settings"
-                  className="absolute inset-x-3 bottom-32 z-20 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-xl sm:left-auto sm:right-3 sm:w-80"
-                >
-                  {tracks.audio.length > 1 ? (
-                    <label className="block text-xs text-muted">
-                      Audio
-                      <select
-                        value={
-                          renditionAudio ??
-                          streamState.audio ??
-                          defaultAudioIndex ??
-                          tracks.audio[0].index
-                        }
-                        onChange={handleAudioChange}
-                        className={selectClassName}
-                      >
-                        {tracks.audio.map((track, audioIdx) => (
-                          <option key={track.index} value={track.index}>
-                            {trackLabel(track, "Audio", audioIdx + 1)}
-                            {track.default ? " (default)" : ""}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ) : null}
-                  {selectableSubtitles.length > 0 ? (
-                    <label className="block text-xs text-muted">
-                      Subtitles
-                      <select
-                        value={selectedSub}
-                        onChange={handleSubtitleChange}
-                        className={selectClassName}
-                      >
-                        <option value="off">Off</option>
-                        {selectableSubtitles.map((track, subtitleIdx) => (
-                          <option key={track.index} value={track.index}>
-                            {trackLabel(track, "Subtitle", subtitleIdx + 1)}
-                            {track.default ? " (default)" : ""}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ) : null}
-                  {selectableSubtitles.length > 0 ? (
-                    <label className="block text-xs text-muted">
-                      Subtitle size
-                      <select
-                        value={subtitleSize}
-                        onChange={handleSubtitleSizeChange}
-                        className={selectClassName}
-                      >
-                        {SUBTITLE_SIZES.map((size) => (
-                          <option key={size.value} value={size.value}>
-                            {size.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ) : null}
-                  <label className="block text-xs text-muted">
-                    Playback speed
-                    <select
-                      value={currentRate}
-                      onChange={handleSpeedChange}
-                      aria-label="Playback speed"
-                      className={selectClassName}
-                    >
-                      {PLAYBACK_RATES.map((rate) => (
-                        <option key={rate} value={rate}>
-                          {`${rate}x`}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    loading={playEpisode.isPending}
-                    onClick={handleExternalPlay}
-                    icon={
-                      <MonitorPlay aria-hidden="true" className="size-4 shrink-0" />
+                <SettingsPopover
+                  popoverRef={settingsPopoverRef}
+                  audioLangValue={audioLangPref}
+                  audioLangOptions={(() => {
+                    const options = audioLangOptions(tracks.audio);
+                    if (
+                      audioLangPref !== "auto" &&
+                      !options.some((option) => option.value === audioLangPref)
+                    ) {
+                      options.push({
+                        value: audioLangPref,
+                        label: languageName(audioLangPref) ?? audioLangPref,
+                      });
                     }
-                    className="w-full"
-                    aria-label="Play in your player (external player)"
-                  >
-                    {playEpisode.isPending ? "Starting…" : "External player"}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setShowShortcuts((value) => !value);
-                      setShowSettings(false);
-                    }}
-                    aria-expanded={showShortcuts}
-                    className="w-full"
-                  >
-                    Shortcuts
-                  </Button>
-                </div>
+                    return options;
+                  })()}
+                  onAudioLangChange={handleAudioLangPrefChange}
+                  audioTracks={tracks.audio}
+                  audioValue={
+                    renditionAudio ??
+                    streamState.audio ??
+                    defaultAudioIndex ??
+                    tracks.audio[0].index
+                  }
+                  onAudioChange={handleAudioChange}
+                  subtitles={selectableSubtitles}
+                  selectedSub={selectedSub}
+                  onSubtitleChange={handleSubtitleChange}
+                  subtitleSize={subtitleSize}
+                  onSubtitleSizeChange={handleSubtitleSizeChange}
+                  currentRate={currentRate}
+                  onSpeedChange={handleSpeedChange}
+                  externalPending={playEpisode.isPending}
+                  onExternalPlay={handleExternalPlay}
+                  shortcutsExpanded={showShortcuts}
+                  onToggleShortcuts={() => {
+                    setShowShortcuts((value) => !value);
+                    setShowSettings(false);
+                  }}
+                />
               ) : null}
               {showChapters && chapters.length > 0 ? (
-                <div
-                  role="dialog"
-                  aria-label="Chapters"
-                  className="absolute inset-x-3 bottom-32 z-20 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-xl sm:left-3 sm:right-auto sm:w-80"
-                >
-                  <ul className="space-y-2">
-                    {chapters.map((chapter) => (
-                      <li key={chapter.index}>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          className="min-h-11 w-full justify-start"
-                          onClick={() =>
-                            seekToAbsolute(chapter.start_seconds)
-                          }
-                        >
-                          <span className="tabular-nums">
-                            {formatPlayerTime(chapter.start_seconds)}
-                          </span>
-                          <span>
-                            {chapter.title ?? `Chapter ${chapter.index + 1}`}
-                          </span>
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="flex justify-end">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      className="min-h-11"
-                      onClick={() => setShowChapters(false)}
-                    >
-                      Close
-                    </Button>
-                  </div>
-                </div>
+                <ChaptersPanel
+                  chapters={chapters}
+                  onSeek={seekToAbsolute}
+                  onClose={() => setShowChapters(false)}
+                />
               ) : null}
             </>
           ) : null}
         </div>
       ) : prepareRequest ? (
-        <div
-          role="status"
-          aria-busy="true"
-          className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-xl border border-border bg-surface px-6 text-sm text-muted"
-        >
-          <Loader2
-            aria-hidden="true"
-            className="size-8 animate-spin text-accent motion-reduce:animate-none"
-          />
-          <h2 className="text-sm font-medium text-text">Preparing playback…</h2>
-          <p className="max-w-sm text-center text-xs">
-            First play prepares a browser-friendly copy of this file. Long
-            episodes can take a moment.
-          </p>
-          <PrepareProgress percent={preparePercent} eta={prepareEta} />
-          <Button variant="secondary" size="sm" onClick={handleCancelPrepare}>
-            Cancel
-          </Button>
-        </div>
+        <PrepareOverlay
+          percent={preparePercent}
+          eta={prepareEta}
+          onCancel={handleCancelPrepare}
+        />
       ) : (
-        <div
-          role="status"
-          aria-busy="true"
-          className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-xl border border-border bg-surface text-sm text-muted"
-        >
-          <Loader2
-            aria-hidden="true"
-            className="size-8 animate-spin text-accent motion-reduce:animate-none"
-          />
-          Loading player…
-        </div>
+        <LoadingPlayer />
       )}
 
       {tracks && streamInitialized && !fatalDetail ? (
         <>
         {showShortcuts ? (
-          <div
-            role="dialog"
-            aria-label="Keyboard shortcuts"
-            className="space-y-3 rounded-xl border border-border bg-surface p-4"
-          >
-            <ul className="space-y-2">
-              {SHORTCUT_HELP.map((row) => (
-                <li
-                  key={row.keys}
-                  className="flex flex-wrap items-center gap-2 text-sm text-text"
-                >
-                  <kbd className="rounded border border-border bg-surface2 px-1.5 py-0.5 font-mono text-xs text-text">
-                    {row.keys}
-                  </kbd>
-                  <span>{row.action}</span>
-                </li>
-              ))}
-            </ul>
-            <div className="flex justify-end">
-              <Button
-                variant="secondary"
-                size="sm"
-                className="min-h-11"
-                onClick={() => setShowShortcuts(false)}
-              >
-                Close
-              </Button>
-            </div>
-          </div>
+          <ShortcutsPanel onClose={() => setShowShortcuts(false)} />
         ) : null}
         </>
       ) : null}
