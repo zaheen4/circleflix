@@ -22,6 +22,8 @@ type Stream struct {
 	Index       int64          `json:"index"`
 	CodecName   string         `json:"codec_name"`
 	CodecType   string         `json:"codec_type"`
+	Width       int64          `json:"width"`
+	Height      int64          `json:"height"`
 	Tags        map[string]any `json:"tags"`
 	Disposition map[string]any `json:"disposition"`
 }
@@ -131,6 +133,12 @@ func Probe(ctx context.Context, ffprobe *string, path string, cache *ProbeCache)
 			st := Stream{CodecName: stringVal(m["codec_name"]), CodecType: stringVal(m["codec_type"])}
 			if f, ok := m["index"].(float64); ok {
 				st.Index = int64(f)
+			}
+			if f, ok := m["width"].(float64); ok {
+				st.Width = int64(f)
+			}
+			if f, ok := m["height"].(float64); ok {
+				st.Height = int64(f)
 			}
 			if tags, ok := m["tags"].(map[string]any); ok {
 				st.Tags = tags

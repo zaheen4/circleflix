@@ -77,6 +77,8 @@ func registerStreamingRoutes(mux *http.ServeMux, s *Server) {
 	mux.HandleFunc("/api/playback/{episode_id}/prepare-status", s.prepareStatusHandler)
 	mux.HandleFunc("/api/playback/{episode_id}/hls/index.m3u8", s.hlsPlaylistHandler)
 	mux.HandleFunc("/api/playback/{episode_id}/hls/{file}", s.hlsSegmentHandler)
+	mux.HandleFunc("/api/playback/{episode_id}/storyboard.vtt", s.storyboardHandler)
+	mux.HandleFunc("/api/playback/{episode_id}/trickplay/{file}", s.trickplayFileHandler)
 	mux.HandleFunc("/api/playback/{episode_id}/subtitles/{track_index}", s.subtitleHandler)
 }
 
@@ -676,6 +678,154 @@ func (s *Server) hlsSegmentHandler(w http.ResponseWriter, r *http.Request) {
 	defer s.deps.StreamCache.UnmarkActive(name)
 	streaming.TouchFile(filepath.Join(dir, "index.m3u8"))
 	w.Header().Set("Content-Type", "video/mp4")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	http.ServeContent(w, r, file, info.ModTime(), f)
+}
+
+// storyboardHandler ensures trickplay generation is running and
+// serves storyboard.vtt verbatim once generation has completed
+// (written atomically by the manager). Before that it 503s; on low
+// battery it 503s without starting generation unless a storyboard
+// already exists.
+func (s *Server) storyboardHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		notFoundStdlib(w, r)
+		return
+	}
+	if err := s.openGuards(r.RemoteAddr); err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	epID, err := strconv.ParseInt(r.PathValue("episode_id"), 10, 64)
+	if err != nil {
+		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
+		return
+	}
+	ep, path, _, probe, err := s.resolveHLSSource(r, epID)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	_, dir, err := s.deps.StreamCache.TrickplayLayout(ep.ID, path)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	storyboardPath := filepath.Join(dir, "storyboard.vtt")
+	serveStoryboard := func() bool {
+		data, err := os.ReadFile(storyboardPath)
+		if err != nil {
+			return false
+		}
+		w.Header().Set("Content-Type", "text/vtt")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		if r.Method == http.MethodGet {
+			_, _ = w.Write(data)
+		}
+		return true
+	}
+	if serveStoryboard() {
+		return
+	}
+	if s.batteryLowNow() {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusServiceUnavailable, notFoundBody{Detail: "Storyboard not ready yet"})
+		return
+	}
+	ffmpeg := s.deps.StreamCache.FFmpeg()
+	if ffmpeg == nil {
+		s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
+		return
+	}
+	ffprobePath := ""
+	if fp := s.deps.StreamCache.FFprobe(); fp != nil {
+		ffprobePath = *fp
+	}
+	videoW, videoH := 0, 0
+	for _, st := range probe.Streams {
+		if st.CodecType == "video" {
+			videoW, videoH = int(st.Width), int(st.Height)
+			break
+		}
+	}
+	if _, err := s.deps.StreamCache.EnsureTrickplay(ep.ID, path, *ffmpeg, ffprobePath, probe.DurationSeconds(), videoW, videoH); err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	// Generation may have finished synchronously-fast (tiny files,
+	// fakes); otherwise the client retries at the live edge.
+	if serveStoryboard() {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusServiceUnavailable, notFoundBody{Detail: "Storyboard not ready yet"})
+}
+
+// validTrickplayFile reports whether file is exactly a sprite name
+// of the shape sprite-NNN.jpg (3 digits, ffmpeg %03d output).
+func validTrickplayFile(file string) bool {
+	if !strings.HasPrefix(file, "sprite-") || !strings.HasSuffix(file, ".jpg") {
+		return false
+	}
+	digits := file[len("sprite-") : len(file)-len(".jpg")]
+	if len(digits) != 3 {
+		return false
+	}
+	for _, c := range digits {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// trickplayFileHandler serves one immutable sprite tile sheet. It
+// does not start generation; missing sprites are 404.
+func (s *Server) trickplayFileHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		notFoundStdlib(w, r)
+		return
+	}
+	if err := s.openGuards(r.RemoteAddr); err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	epID, err := strconv.ParseInt(r.PathValue("episode_id"), 10, 64)
+	if err != nil {
+		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
+		return
+	}
+	file := r.PathValue("file")
+	if !validTrickplayFile(file) {
+		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "Trickplay sprite not found"})
+		return
+	}
+	ep, path, _, _, err := s.resolveHLSSource(r, epID)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	name, dir, err := s.deps.StreamCache.TrickplayLayout(ep.ID, path)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	f, err := os.Open(filepath.Join(dir, file))
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "Trickplay sprite not found"})
+		return
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, notFoundBody{Detail: "Internal Server Error"})
+		return
+	}
+	s.deps.StreamCache.MarkActive(name)
+	defer s.deps.StreamCache.UnmarkActive(name)
+	streaming.TouchFile(filepath.Join(dir, "storyboard.vtt"))
+	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	http.ServeContent(w, r, file, info.ModTime(), f)
 }

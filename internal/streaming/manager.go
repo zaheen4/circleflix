@@ -144,6 +144,15 @@ type Manager struct {
 	// work. Nil (literal-constructed managers in tests) means
 	// unbounded.
 	prepareSem chan struct{}
+
+	// trickSem bounds trickplay decode passes to 1-wide, separate
+	// from prepareSem: a decode+scale pass is a different resource
+	// profile from copy+AAC encodes and must never starve
+	// segmenting. trickInflight single-flights per-name generation
+	// (guarded by trickMu).
+	trickSem      chan struct{}
+	trickMu       sync.Mutex
+	trickInflight map[string]struct{}
 }
 
 // maxConcurrentPrepares bounds simultaneous background remuxes.
@@ -212,6 +221,7 @@ func NewManager(opts Options) *Manager {
 		state: map[string]*PrepareState{}, byEpisode: map[int64]string{},
 		activeKeys: map[string]int{}, keyLocks: map[string]*keyLock{},
 		prepareSem: make(chan struct{}, maxConcurrentPrepares),
+		trickSem:   make(chan struct{}, 1), trickInflight: map[string]struct{}{},
 	}
 	m.sweepPartials()
 	m.SweepExpired("")
@@ -314,6 +324,7 @@ func (m *Manager) cacheEntries() []cacheEntry {
 		entries = append(entries, cacheEntry{mtimeNs: info.ModTime().UnixNano(), name: filepath.Base(p), path: p, size: info.Size()})
 	}
 	entries = append(entries, m.hlsEntries()...)
+	entries = append(entries, m.trickplayEntries()...)
 	return entries
 }
 
@@ -323,6 +334,39 @@ func (m *Manager) cacheEntries() []cacheEntry {
 func (m *Manager) hlsEntries() []cacheEntry {
 	entries := []cacheEntry{}
 	found, _ := filepath.Glob(filepath.Join(m.CacheDir, "hls", "*.hls"))
+	for _, p := range found {
+		dirInfo, err := os.Stat(p)
+		if err != nil || !dirInfo.IsDir() {
+			continue
+		}
+		var totalSize, latestNs int64
+		files, _ := os.ReadDir(p)
+		for _, f := range files {
+			if f.IsDir() {
+				continue
+			}
+			info, err := f.Info()
+			if err != nil {
+				continue
+			}
+			totalSize += info.Size()
+			if ns := info.ModTime().UnixNano(); ns > latestNs {
+				latestNs = ns
+			}
+		}
+		if latestNs == 0 {
+			latestNs = dirInfo.ModTime().UnixNano()
+		}
+		entries = append(entries, cacheEntry{mtimeNs: latestNs, name: filepath.Base(p), path: p, size: totalSize, isDir: true})
+	}
+	return entries
+}
+
+// trickplayEntries lists trickplay dirs under <CacheDir>/trickplay/
+// (size/recency like hlsEntries: summed files, latest mtime).
+func (m *Manager) trickplayEntries() []cacheEntry {
+	entries := []cacheEntry{}
+	found, _ := filepath.Glob(filepath.Join(m.CacheDir, "trickplay", "ep*"))
 	for _, p := range found {
 		dirInfo, err := os.Stat(p)
 		if err != nil || !dirInfo.IsDir() {
@@ -381,7 +425,7 @@ func (m *Manager) SweepExpired(keepName string) int {
 	}
 	cutoff := m.now().UnixNano() - m.MaxAgeSeconds*1_000_000_000
 	removed := 0
-	sweepEntries := append(m.mp4Entries(), m.hlsEntries()...)
+	sweepEntries := append(append(m.mp4Entries(), m.hlsEntries()...), m.trickplayEntries()...)
 	for _, e := range sweepEntries {
 		if e.mtimeNs >= cutoff || e.name == keepName || m.isActive(e.name) {
 			continue
@@ -471,6 +515,19 @@ func (m *Manager) PurgeEpisode(episodeID int64) int {
 			m.log().Warn("could not purge HLS dir", "name", base, "error", err)
 		}
 	}
+	trickFound, _ := filepath.Glob(filepath.Join(m.CacheDir, "trickplay", fmt.Sprintf("ep%d-*", episodeID)))
+	for _, p := range trickFound {
+		base := filepath.Base(p)
+		if m.isActive(base) {
+			continue
+		}
+		if err := os.RemoveAll(p); err == nil {
+			removed++
+			m.forgetPrepare(base)
+		} else {
+			m.log().Warn("could not purge trickplay dir", "name", base, "error", err)
+		}
+	}
 	return removed
 }
 
@@ -483,15 +540,16 @@ func (m *Manager) PurgeAll(episodeIDs []int64) int {
 		}
 		removed := 0
 		for _, e := range entries {
-			if e.Name() == "hls" && e.IsDir() {
-				// HLS dirs live one level down; purge each non-active
-				// entry dir, then the (now empty) hls root.
-				subs, _ := os.ReadDir(filepath.Join(m.CacheDir, "hls"))
+			if (e.Name() == "hls" || e.Name() == "trickplay") && e.IsDir() {
+				// HLS/trickplay dirs live one level down; purge each
+				// non-active entry dir, then the (now empty) root.
+				root := filepath.Join(m.CacheDir, e.Name())
+				subs, _ := os.ReadDir(root)
 				for _, sub := range subs {
 					if m.isActive(sub.Name()) {
 						continue
 					}
-					p := filepath.Join(m.CacheDir, "hls", sub.Name())
+					p := filepath.Join(root, sub.Name())
 					var err error
 					if sub.IsDir() {
 						err = os.RemoveAll(p)
@@ -503,7 +561,7 @@ func (m *Manager) PurgeAll(episodeIDs []int64) int {
 						m.forgetPrepare(sub.Name())
 					}
 				}
-				_ = os.Remove(filepath.Join(m.CacheDir, "hls"))
+				_ = os.Remove(root)
 				continue
 			}
 			if e.IsDir() || m.isActive(e.Name()) {

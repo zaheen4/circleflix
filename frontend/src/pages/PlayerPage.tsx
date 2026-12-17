@@ -24,6 +24,7 @@ import {
   useState,
   type ChangeEvent,
   type CSSProperties,
+  type PointerEvent,
 } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
@@ -62,6 +63,12 @@ import {
   hlsPlaybackSupported,
   type HlsAttachResult,
 } from "./hlsPlayback";
+import {
+  cueAtTime,
+  parseStoryboard,
+  previewStyle,
+  type StoryboardCue,
+} from "./trickplay";
 import {
   PLAYBACK_RATES,
   SHORTCUT_HELP,
@@ -662,6 +669,9 @@ export function PlayerPage() {
   // episode change. All app-facing times are absolute; the element
   // time is window-relative while this is > 0.
   const hlsOffsetRef = useRef(0);
+  // Episode whose storyboard fetch was already attempted (once per
+  // episode; reset on episode change via the cleanup effect below).
+  const storyboardTriedRef = useRef<number | null>(null);
   const selectedSubRef = useRef<string>("off");
   const savedCaptionsRef = useRef<string | null>(null);
   const keyHintTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -693,6 +703,14 @@ export function PlayerPage() {
   const [keyHint, setKeyHint] = useState<string | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showChapters, setShowChapters] = useState(false);
+  const [storyboardCues, setStoryboardCues] = useState<StoryboardCue[] | null>(
+    null,
+  );
+  const [storyboardPreview, setStoryboardPreview] = useState<{
+    cue: StoryboardCue;
+    pct: number;
+    abs: number;
+  } | null>(null);
   // Incrementing this re-runs the stream-init effect for a fresh
   // initial activation (start-over bucket restart).
   const [streamRestartNonce, setStreamRestartNonce] = useState(0);
@@ -1211,6 +1229,9 @@ export function PlayerPage() {
       hlsOffsetRef.current = 0;
       resumeOverrideRef.current = null;
       resumeOverrideWasPlayingRef.current = false;
+      storyboardTriedRef.current = null;
+      setStoryboardCues(null);
+      setStoryboardPreview(null);
     };
   }, [episodeId]);
 
@@ -1654,7 +1675,10 @@ export function PlayerPage() {
     return () => {
       events.forEach((event) => video.removeEventListener(event, sync));
     };
-  }, [streamState.key, episodeId]);
+    // streamInitialized gates the element's mount on the direct-play
+    // path (key stays 0 there), so it must re-run the effect when
+    // the element first appears or listeners never attach.
+  }, [streamState.key, episodeId, streamInitialized]);
 
   const seekBySeconds = (seconds: number) => {
     const video = videoRef.current;
@@ -1674,6 +1698,57 @@ export function PlayerPage() {
       Number(event.target.value),
       hlsOffsetRef.current,
     );
+  };
+
+  // Lazy storyboard fetch: at most once per episode, triggered by
+  // the first timeline hover. Failures (not generated yet, offline)
+  // simply leave previews unavailable for this episode.
+  const ensureStoryboard = useCallback(() => {
+    if (episodeId == null || storyboardTriedRef.current === episodeId) return;
+    storyboardTriedRef.current = episodeId;
+    const targetEpisodeId = episodeId;
+    void (async () => {
+      try {
+        const response = await fetch(
+          `/api/playback/${targetEpisodeId}/storyboard.vtt`,
+        );
+        if (!response.ok) {
+          // 503 = still generating (lazy backend): allow the next
+          // hover to retry instead of disabling previews for good.
+          if (response.status === 503) storyboardTriedRef.current = null;
+          return;
+        }
+        const text = await response.text();
+        const cues = parseStoryboard(text).map((cue) => ({
+          ...cue,
+          image: `/api/playback/${targetEpisodeId}/trickplay/${cue.image}`,
+        }));
+        if (cues.length > 0 && storyboardTriedRef.current === targetEpisodeId) {
+          setStoryboardCues(cues);
+        }
+      } catch {
+        // No storyboard available; previews stay off for this episode.
+      }
+    })();
+  }, [episodeId]);
+
+  const handleTimelinePointerMove = (
+    event: PointerEvent<HTMLDivElement>,
+  ) => {
+    ensureStoryboard();
+    if (!storyboardCues || transport.duration <= 0) {
+      if (storyboardPreview) setStoryboardPreview(null);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const fraction = Math.min(
+      1,
+      Math.max(0, (event.clientX - rect.left) / rect.width),
+    );
+    const abs = hlsOffset + fraction * (displayedDuration - hlsOffset);
+    const cue = cueAtTime(storyboardCues, abs);
+    setStoryboardPreview(cue ? { cue, pct: fraction * 100, abs } : null);
   };
 
   const handleVolumeInput = (event: ChangeEvent<HTMLInputElement>) => {
@@ -2398,7 +2473,11 @@ export function PlayerPage() {
             <span className="shrink-0 text-xs text-muted tabular-nums">
               {formatPlayerTime(displayedCurrentTime)}
             </span>
-            <div className="relative flex h-11 flex-1 items-center">
+            <div
+              className="relative flex h-11 flex-1 items-center"
+              onPointerMove={handleTimelinePointerMove}
+              onPointerLeave={() => setStoryboardPreview(null)}
+            >
               <div className="absolute left-0 h-1.5 w-full overflow-hidden rounded-full bg-surface2">
                 <div
                   className="h-full bg-muted/40"
@@ -2435,6 +2514,34 @@ export function PlayerPage() {
                 onChange={handleSeekInput}
                 className="absolute inset-0 h-full w-full cursor-pointer accent-accent"
               />
+              {storyboardPreview ? (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-24 z-10 -translate-x-1/2"
+                  style={{
+                    left: `clamp(80px, ${storyboardPreview.pct}%, calc(100% - 80px))`,
+                  }}
+                >
+                  <div
+                    className="overflow-hidden rounded-md border border-border bg-surface"
+                    style={{
+                      width: 160,
+                      height: Math.round(
+                        (160 / storyboardPreview.cue.w) *
+                          storyboardPreview.cue.h,
+                      ),
+                    }}
+                  >
+                    <div
+                      className="h-full w-full"
+                      style={previewStyle(storyboardPreview.cue)}
+                    />
+                  </div>
+                  <p className="mt-1 text-center text-xs text-muted tabular-nums">
+                    {formatPlayerTime(storyboardPreview.abs)}
+                  </p>
+                </div>
+              ) : null}
             </div>
             <span className="shrink-0 text-xs text-muted tabular-nums">
               {formatPlayerTime(displayedDuration)}
