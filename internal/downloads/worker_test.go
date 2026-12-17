@@ -1592,3 +1592,131 @@ func TestWorkerResumeNoFreeSlotQueuesThenUnpausesSameGid(t *testing.T) {
 		t.Errorf("unpause gids = %v, want gid-paused-2", unpaused)
 	}
 }
+
+// TestAdoptableFile pins the adoption predicate: exact filename at
+// the destination (inherent in destPath), exact size when known, no
+// aria2 control file, regular non-empty file.
+func TestAdoptableFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	mk := func(name string, size int) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	exact := int64(100)
+	full := mk("full.mkv", 100)
+	if size, ok := adoptableFile(full, &exact); !ok || size != 100 {
+		t.Errorf("exact match = %d,%v, want 100,true", size, ok)
+	}
+	if _, ok := adoptableFile(full, nil); !ok {
+		t.Error("nil expected size should adopt on filename+existence")
+	}
+	short := mk("short.mkv", 50)
+	if _, ok := adoptableFile(short, &exact); ok {
+		t.Error("size mismatch must not adopt")
+	}
+	partial := mk("partial.mkv", 100)
+	if err := os.WriteFile(partial+".aria2", []byte("ctl"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := adoptableFile(partial, &exact); ok {
+		t.Error("aria2 control file present must not adopt")
+	}
+	if _, ok := adoptableFile(filepath.Join(dir, "missing.mkv"), &exact); ok {
+		t.Error("missing file must not adopt")
+	}
+	if _, ok := adoptableFile(dir, nil); ok {
+		t.Error("directory must not adopt")
+	}
+}
+
+// TestWorkerAdoptsExistingLibraryFile: a queued job whose
+// destination already holds the complete file (the title was
+// removed without deleting files and re-added) completes without
+// any aria2 transfer.
+func TestWorkerAdoptsExistingLibraryFile(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t, Options{})
+	title, ep := env.seedTitleEpisode(t, "Show", "available")
+	job := env.enqueueEpisode(t, title, ep)
+	jobRow, err := env.queries.GetDownloadJob(context.Background(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(jobRow.DestPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(jobRow.DestPath, make([]byte, 100), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.worker.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "job adopted complete", func() bool { return env.jobStatus(t, job.ID) == "complete" })
+	gotEp, err := env.queries.GetEpisode(context.Background(), ep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotEp.Status != "downloaded" {
+		t.Errorf("episode status = %q, want downloaded", gotEp.Status)
+	}
+	env.engine.mu.Lock()
+	adds := len(env.engine.addCalls)
+	env.engine.mu.Unlock()
+	if adds != 0 {
+		t.Errorf("addUri calls = %d, want 0 (adoption must not transfer)", adds)
+	}
+}
+
+// TestWorkerNoAdoptOnMismatchOrPartial: a wrong-size file or an
+// aria2 control file falls through to the normal download path.
+func TestWorkerNoAdoptOnMismatchOrPartial(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		size int
+		ctl  bool
+	}{
+		{"size mismatch", 50, false},
+		{"control file", 100, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := newTestEnv(t, Options{})
+			total := int64(100)
+			env.engine.statusFunc = func(gid string, call int) (StatusResult, error) {
+				return StatusResult{Status: "complete", Completed: 100, Total: &total}, nil
+			}
+			title, ep := env.seedTitleEpisode(t, "Show", "available")
+			job := env.enqueueEpisode(t, title, ep)
+			jobRow, err := env.queries.GetDownloadJob(context.Background(), job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(jobRow.DestPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(jobRow.DestPath, make([]byte, tc.size), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.ctl {
+				if err := os.WriteFile(jobRow.DestPath+".aria2", []byte("ctl"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := env.worker.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "job complete via engine", func() bool { return env.jobStatus(t, job.ID) == "complete" })
+			env.engine.mu.Lock()
+			adds := len(env.engine.addCalls)
+			env.engine.mu.Unlock()
+			if adds != 1 {
+				t.Errorf("addUri calls = %d, want 1 (no adoption)", adds)
+			}
+		})
+	}
+}

@@ -1,3 +1,6 @@
+import { FolderSearch, Trash2 } from "lucide-react";
+import { useState } from "react";
+
 import {
   LibraryPanel,
   PlayerPanel,
@@ -7,8 +10,9 @@ import {
 import { Button } from "../components/Button";
 import { ErrorState } from "../components/ErrorState";
 import { Skeleton } from "../components/Skeleton";
-import { apiErrorDetail } from "../api/client";
+import { api, apiErrorDetail } from "../api/client";
 import { useDownloadLimits, useSettings, useUpdateCheck } from "../api/hooks";
+import { formatBytes } from "../lib/format";
 
 const REPO_URL = "https://github.com/zaheen4/circleflix";
 const INSTALL_GUIDE_URL = `${REPO_URL}/blob/main/INSTALL.md`;
@@ -59,6 +63,146 @@ function AboutRow({
           value
         )}
       </dd>
+    </div>
+  );
+}
+
+interface OrphanFileOut {
+  path: string;
+  size_bytes: number;
+  modified_at: string;
+}
+
+interface OrphansOut {
+  root: string;
+  total_bytes: number;
+  files: OrphanFileOut[];
+}
+
+/**
+ * Files on disk under the library root that no download job tracks
+ * (for example, kept when a title was removed without deleting its
+ * files). Scan/delete are explicit user actions; nothing runs in
+ * the background.
+ */
+function OrphanFilesPanel() {
+  const [scan, setScan] = useState<OrphansOut | null>(null);
+  const [busy, setBusy] = useState<"scan" | "delete" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const runScan = async () => {
+    setBusy("scan");
+    setError(null);
+    try {
+      const data = await api<OrphansOut>("/api/library/orphans");
+      setScan(data);
+    } catch (err) {
+      setError(apiErrorDetail(err) || "Could not scan the library folder.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const removeFiles = async (paths: string[]) => {
+    setBusy("delete");
+    setError(null);
+    try {
+      await api<{ deleted_files: number; deleted_bytes: number }>(
+        "/api/library/orphans/delete",
+        { method: "POST", body: JSON.stringify({ paths }) },
+      );
+      const removed = new Set(paths);
+      setScan((prev) => {
+        if (!prev) return prev;
+        const files = prev.files.filter((f) => !removed.has(f.path));
+        return {
+          ...prev,
+          files,
+          total_bytes: files.reduce((sum, f) => sum + f.size_bytes, 0),
+        };
+      });
+    } catch (err) {
+      setError(apiErrorDetail(err) || "Could not delete the selected files.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
+      <p className="text-sm text-muted">
+        Files in your library folder that CircleFlix isn&apos;t tracking —
+        for example, files kept when a title was removed without deleting
+        them. Scanning only reads; deleting is permanent.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="secondary"
+          loading={busy === "scan"}
+          onClick={() => void runScan()}
+          icon={<FolderSearch aria-hidden="true" className="size-4 shrink-0" />}
+        >
+          Scan for untracked files
+        </Button>
+        {scan && scan.files.length > 0 ? (
+          <Button
+            variant="danger"
+            loading={busy === "delete"}
+            onClick={() => void removeFiles(scan.files.map((f) => f.path))}
+            icon={<Trash2 aria-hidden="true" className="size-4 shrink-0" />}
+          >
+            Delete all ({formatBytes(scan.total_bytes)})
+          </Button>
+        ) : null}
+      </div>
+      {error ? (
+        <p role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      ) : null}
+      {scan && scan.files.length === 0 ? (
+        <p role="status" className="text-sm text-muted">
+          No untracked files found in {scan.root}.
+        </p>
+      ) : null}
+      {scan && scan.files.length > 0 ? (
+        <>
+          <p role="status" className="text-sm text-text">
+            {scan.files.length}{" "}
+            {scan.files.length === 1 ? "file" : "files"} ·{" "}
+            {formatBytes(scan.total_bytes)} not tracked by CircleFlix
+          </p>
+          <ul className="space-y-2">
+            {scan.files.map((file) => (
+              <li
+                key={file.path}
+                className="flex items-center gap-2 rounded-md border border-border bg-surface2 px-3 py-2"
+              >
+                <span
+                  className="min-w-0 flex-1 truncate font-mono text-xs text-text"
+                  title={file.path}
+                >
+                  {file.path}
+                </span>
+                <span className="shrink-0 text-xs text-muted tabular-nums">
+                  {formatBytes(file.size_bytes)}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<Trash2 aria-hidden="true" className="size-4 shrink-0" />}
+                  aria-label={`Delete untracked file ${file.path}`}
+                  disabled={busy === "delete"}
+                  onClick={() => void removeFiles([file.path])}
+                  className="shrink-0"
+                >
+                  <span className="sr-only">Delete {file.path}</span>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -117,6 +261,11 @@ export function SettingsPage() {
           <section id="library" aria-label="Library settings" className="scroll-mt-6 space-y-3">
             <h2 className="text-base font-semibold text-text">Library</h2>
             <LibraryPanel />
+          </section>
+
+          <section id="library-files" aria-label="Library files" className="scroll-mt-6 space-y-3">
+            <h2 className="text-base font-semibold text-text">Library files</h2>
+            <OrphanFilesPanel />
           </section>
 
           <section id="metadata" aria-label="Metadata settings" className="scroll-mt-6 space-y-3">

@@ -15,3 +15,6 @@ LEFT JOIN titles t ON t.id = j.title_id
 LEFT JOIN episodes e ON e.id = j.episode_id
 WHERE (? = 0 OR j.status IN ('queued', 'active', 'paused'))
 ORDER BY j.id ASC;
+
+-- name: ListAllJobDestPaths :many
+SELECT dest_path FROM download_jobs WHERE dest_path != '';

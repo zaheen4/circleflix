@@ -93,6 +93,47 @@ func (w *Worker) tryStart(ctx context.Context, jobID int64) (bool, error) {
 		return false, nil
 	}
 
+	// Adoption: the destination file already exists complete (e.g.
+	// the title was removed without deleting files and re-added, or
+	// the file was placed manually). The filename check is inherent
+	// — destPath's leaf is the episode filename (DestPathFor) — and
+	// when the expected size is known it must match exactly. An
+	// aria2 control file means a partial transfer: never adopt.
+	if size, ok := adoptableFile(destPath, needed); ok {
+		if err := w.withTx(ctx, func(q *sqlc.Queries) error {
+			if episodeID.Valid && episode != nil {
+				if err := q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{Status: "downloaded", ID: episodeID.Int64}); err != nil {
+					return err
+				}
+			}
+			return q.CompleteJob(ctx, sqlc.CompleteJobParams{BytesDownloaded: size, ID: jobID})
+		}); err != nil {
+			return false, err
+		}
+		w.logger().Info("adopted existing library file for job", "job_id", jobID, "path", destPath, "bytes", size)
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					w.logger().Warn("auto-next enqueue after adoption failed", "title_id", job.TitleID, "panic", r)
+				}
+			}()
+			if id, err := w.MaybeEnqueueNext(ctx, job.TitleID); err == nil && id != nil {
+				w.ScheduleJobIDsSync(ctx, []int64{*id})
+			}
+		}()
+		var notifyTitle, notifyCode *string
+		if episode != nil {
+			notifyCode = EpisodeCodeFrom(nullInt64(episode.SeasonNumber), nullInt64(episode.Number))
+		}
+		if title, err := w.queries.GetTitle(ctx, job.TitleID); err == nil {
+			name := title.Name
+			notifyTitle = &name
+		}
+		w.dispatchNotify(notifyTitle, notifyCode)
+		w.Broadcast(ctx)
+		return false, nil
+	}
+
 	if _, err := w.CheckFits(needed); err != nil {
 		var insufficient *InsufficientSpaceError
 		if errors.As(err, &insufficient) {
@@ -179,6 +220,28 @@ func (w *Worker) tryStart(ctx context.Context, jobID int64) (bool, error) {
 	w.mu.Unlock()
 	w.Broadcast(ctx)
 	return true, nil
+}
+
+// adoptableFile reports whether destPath already holds the complete
+// file for a queued job and returns its size. Requirements: a
+// regular non-empty file at the exact destination, no aria2 control
+// file beside it, and an exact size match when the expected size is
+// known (nil expected size adopts on filename+existence alone).
+func adoptableFile(destPath string, expectedSize *int64) (int64, bool) {
+	if destPath == "" {
+		return 0, false
+	}
+	info, err := os.Stat(destPath)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+		return 0, false
+	}
+	if _, err := os.Stat(destPath + ".aria2"); err == nil {
+		return 0, false
+	}
+	if expectedSize != nil && info.Size() != *expectedSize {
+		return 0, false
+	}
+	return info.Size(), true
 }
 
 // pollLoop mirrors worker._poll_job: ticker only while active; every

@@ -294,6 +294,24 @@ export function useSetWatched() {
   });
 }
 
+/** Promote one copy of a duplicated episode/movie to primary:
+ * other copies are hidden server-side and progress/watched move
+ * to the primary, so title/home queries must refetch. */
+export function useMakePrimaryEpisode() {
+  const queryClient = useQueryClient();
+  return useMutation<EpisodeOut, Error, number>({
+    mutationFn: (episodeId) =>
+      api<EpisodeOut>(`/api/episodes/${episodeId}/make-primary`, {
+        method: "POST",
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["title"] });
+      void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+      void queryClient.invalidateQueries({ queryKey: ["titles"] });
+    },
+  });
+}
+
 export function useEnqueueDownloads() {
   const queryClient = useQueryClient();
   return useMutation<

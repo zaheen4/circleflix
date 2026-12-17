@@ -11,6 +11,33 @@ import (
 	"time"
 )
 
+const listAllJobDestPaths = `-- name: ListAllJobDestPaths :many
+SELECT dest_path FROM download_jobs WHERE dest_path != ''
+`
+
+func (q *Queries) ListAllJobDestPaths(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listAllJobDestPaths)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var dest_path string
+		if err := rows.Scan(&dest_path); err != nil {
+			return nil, err
+		}
+		items = append(items, dest_path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDownloadJobsWithLabels = `-- name: ListDownloadJobsWithLabels :many
 SELECT
     j.id, j.episode_id, j.title_id, j.status, j.dest_path,

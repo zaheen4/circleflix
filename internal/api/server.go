@@ -197,6 +197,7 @@ func (s *Server) Handler(webFS fs.FS) http.Handler {
 	if s.deps.StreamCache != nil {
 		registerStreamingTracks(humaAPI, s)
 		registerStreamingRoutes(mux, s)
+		registerOrphansRoutes(mux, s)
 	}
 	registerSources(humaAPI, s)
 

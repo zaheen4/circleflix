@@ -171,6 +171,10 @@ type watchedInput struct {
 	}
 }
 
+type makePrimaryInput struct {
+	EpisodeID int64 `path:"episode_id"`
+}
+
 type titleWatchedInput struct {
 	TitleID int64 `path:"title_id"`
 	Body    struct {
@@ -405,6 +409,126 @@ func registerPlayback(api huma.API, s *Server) {
 			return nil, internalErr(s, "set watched", err)
 		}
 		if in.Body.Watched && s.deps.Worker != nil {
+			s.deps.Worker.NotifyWatched(ctx, ep.TitleID)
+		}
+		got, err := s.deps.Queries.GetEpisode(ctx, ep.ID)
+		if err != nil {
+			return nil, internalErr(s, "reload episode", err)
+		}
+		return &episodeOutput{Body: episodeOutFrom(got)}, nil
+	})
+
+	// make_primary: promote one copy of a duplicated episode/movie to
+	// the primary copy. Siblings (same season+number for TV, all other
+	// episode rows for movies) are hidden with status "superseded"
+	// (their progress/watched transfer to the primary first: max
+	// progress, earliest watched_at), so no schema change is needed
+	// and the choice is reversible by promoting another copy.
+	huma.Register(api, huma.Operation{
+		OperationID: "make_primary_api_episodes__episode_id__make_primary_post",
+		Method:      http.MethodPost,
+		Path:        "/api/episodes/{episode_id}/make-primary",
+		Summary:     "Make Episode Primary Copy",
+		Tags:        []string{"library"},
+	}, func(ctx context.Context, in *makePrimaryInput) (*episodeOutput, error) {
+		ep, err := s.getEpisodeOr404(ctx, in.EpisodeID)
+		if err != nil {
+			return nil, err
+		}
+		var watchedTransferred bool
+		err = s.withTxQueries(ctx, func(q *sqlc.Queries) error {
+			title, terr := q.GetTitle(ctx, ep.TitleID)
+			if terr != nil {
+				return internalErr(s, "make primary: load title", terr)
+			}
+			all, lerr := q.ListEpisodesByTitle(ctx, ep.TitleID)
+			if lerr != nil {
+				return internalErr(s, "make primary: list episodes", lerr)
+			}
+			sameSeason := func(a, b sql.NullInt64) bool {
+				return (a.Valid && b.Valid && a.Int64 == b.Int64) || (!a.Valid && !b.Valid)
+			}
+			var siblings []sqlc.Episode
+			for _, other := range all {
+				if other.ID == ep.ID || other.Status == "superseded" {
+					continue
+				}
+				if title.Kind == "movie" {
+					siblings = append(siblings, other)
+					continue
+				}
+				if ep.Number.Valid && other.Number.Valid &&
+					ep.Number.Int64 == other.Number.Int64 &&
+					sameSeason(ep.SeasonNumber, other.SeasonNumber) {
+					siblings = append(siblings, other)
+				}
+			}
+			if len(siblings) == 0 {
+				return nil
+			}
+			progress := ep.ProgressSeconds
+			watchedAt := ep.WatchedAt
+			for _, sib := range siblings {
+				if sib.ProgressSeconds > progress {
+					progress = sib.ProgressSeconds
+				}
+				if sib.WatchedAt.Valid && (!watchedAt.Valid || sib.WatchedAt.Time.Before(watchedAt.Time)) {
+					watchedAt = sib.WatchedAt
+				}
+			}
+			if progress != ep.ProgressSeconds {
+				if uerr := q.UpdateEpisodeProgress(ctx, sqlc.UpdateEpisodeProgressParams{
+					ProgressSeconds: progress, ID: ep.ID,
+				}); uerr != nil {
+					return internalErr(s, "make primary: transfer progress", uerr)
+				}
+			}
+			if watchedAt.Valid && (!ep.WatchedAt.Valid || watchedAt.Time.Before(ep.WatchedAt.Time)) {
+				if uerr := q.SetEpisodeWatchedAt(ctx, sqlc.SetEpisodeWatchedAtParams{
+					WatchedAt: watchedAt, ID: ep.ID,
+				}); uerr != nil {
+					return internalErr(s, "make primary: transfer watched", uerr)
+				}
+				watchedTransferred = true
+			}
+			if ep.Status == "superseded" {
+				// Promoting a previously hidden copy: restore the
+				// status its download state implies.
+				status := "available"
+				if jobs, jerr := q.ListCompleteJobsByEpisode(ctx, sql.NullInt64{Int64: ep.ID, Valid: true}); jerr == nil && len(jobs) > 0 {
+					status = "downloaded"
+				}
+				if uerr := q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{
+					Status: status, ID: ep.ID,
+				}); uerr != nil {
+					return internalErr(s, "make primary: restore status", uerr)
+				}
+			}
+			for _, sib := range siblings {
+				if uerr := q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{
+					Status: "superseded", ID: sib.ID,
+				}); uerr != nil {
+					return internalErr(s, "make primary: supersede sibling", uerr)
+				}
+				if uerr := q.UpdateEpisodeProgress(ctx, sqlc.UpdateEpisodeProgressParams{
+					ProgressSeconds: 0, ID: sib.ID,
+				}); uerr != nil {
+					return internalErr(s, "make primary: clear sibling progress", uerr)
+				}
+				if sib.WatchedAt.Valid {
+					if uerr := q.SetEpisodeWatchedAt(ctx, sqlc.SetEpisodeWatchedAtParams{
+						WatchedAt: sql.NullTime{}, ID: sib.ID,
+					}); uerr != nil {
+						return internalErr(s, "make primary: clear sibling watched", uerr)
+					}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		if watchedTransferred && s.deps.Worker != nil {
 			s.deps.Worker.NotifyWatched(ctx, ep.TitleID)
 		}
 		got, err := s.deps.Queries.GetEpisode(ctx, ep.ID)

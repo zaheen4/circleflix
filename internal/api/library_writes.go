@@ -245,6 +245,8 @@ func (s *Server) addTitle(ctx context.Context, in *addTitleInput) (*addTitleOutp
 	}
 	if kind == "tv" {
 		selected = dedupeTVEpisodes(selected)
+	} else {
+		selected = dedupeMovieEpisodes(selected)
 	}
 
 	name := ""
@@ -338,6 +340,37 @@ func dedupeTVEpisodes(selected []selectedFolder) []selectedFolder {
 		}
 	}
 	return out
+}
+
+// dedupeMovieEpisodes keeps only the largest file (nil smallest,
+// ties keep the first) across all selected folders: a movie has no
+// (season, number) identity to dedupe on, so multiple copies would
+// otherwise become sequential fake episode rows. The surviving
+// folder is the only source row created.
+func dedupeMovieEpisodes(selected []selectedFolder) []selectedFolder {
+	var winner *flatEpisode
+	sizeValue := func(size *int64) int64 {
+		if size == nil {
+			return -1
+		}
+		return *size
+	}
+	for i, sel := range selected {
+		for _, ep := range sel.episodes {
+			cand := flatEpisode{folderIdx: i, ep: ep}
+			if winner == nil || sizeValue(ep.SizeBytes) > sizeValue(winner.ep.SizeBytes) {
+				c := cand
+				winner = &c
+			}
+		}
+	}
+	if winner == nil {
+		return selected
+	}
+	return []selectedFolder{{
+		folder:   selected[winner.folderIdx].folder,
+		episodes: []PreviewEpisodeOut{winner.ep},
+	}}
 }
 
 // insertTitleGraph creates the title and its seasons/sources/episodes in

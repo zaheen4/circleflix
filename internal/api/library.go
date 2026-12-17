@@ -247,6 +247,15 @@ func (s *Server) getTitleDetail(ctx context.Context, titleID int64) (*titleDetai
 	if err != nil {
 		return nil, internalErr(s, "list episodes", err)
 	}
+	// Superseded copies (hidden by make-primary) never surface in
+	// title detail or its aggregates; direct episode links still work.
+	visible := make([]sqlc.Episode, 0, len(episodes))
+	for _, ep := range episodes {
+		if ep.Status != "superseded" {
+			visible = append(visible, ep)
+		}
+	}
+	episodes = visible
 	// Python sort key: null season/number last, then season, number, id.
 	sort.SliceStable(episodes, func(i, j int) bool {
 		return episodeLess(episodes[i], episodes[j])

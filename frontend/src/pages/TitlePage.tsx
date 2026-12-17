@@ -427,7 +427,13 @@ function RemoveTitleDialog({
       { titleId: title.id, deleteFiles },
       {
         onSuccess: () => {
-          toast.success(`Removed ${title.name} from your library`);
+          toast.success(
+            `Removed ${title.name} from your library${
+              !deleteFiles && completeBytes > 0
+                ? " — downloaded files kept in your library folder"
+                : ""
+            }`,
+          );
           navigate("/");
         },
         onError: (error) =>
@@ -486,6 +492,13 @@ function RemoveTitleDialog({
               Also delete downloaded files ({formatBytes(completeBytes)})
             </span>
           </label>
+        ) : null}
+        {completeJobs.length > 0 ? (
+          <p className="text-xs text-muted">
+            {deleteFiles
+              ? `Deletes ${formatBytes(completeBytes)} of downloaded files from your library folder.`
+              : "If left unchecked, downloaded files stay in your library folder, untracked by CircleFlix. Review or clean them anytime under Settings → Library files."}
+          </p>
         ) : null}
         {deleteError ? <InlineAlert message={deleteError} /> : null}
         <div className="flex flex-wrap justify-end gap-2">
@@ -1016,6 +1029,20 @@ export function TitlePage() {
       : episodeFilter === "unwatched"
         ? seasonEpisodes.filter((e) => e.watched_at == null)
         : seasonEpisodes;
+  // Duplicate copies of the same episode/movie (backend hides
+  // superseded copies, so any copy still listed counts): the row
+  // menu offers "Make primary copy" only when a choice exists.
+  const hasDuplicateCopies = (episode: EpisodeOut): boolean => {
+    if (data.kind === "movie") return matchedEpisodes.length > 1;
+    if (episode.number == null) return false;
+    return (
+      matchedEpisodes.filter(
+        (other) =>
+          other.number === episode.number &&
+          (other.season_number ?? 1) === (episode.season_number ?? 1),
+      ).length > 1
+    );
+  };
   const seasonCounts: Record<number, number> = {};
   for (const ep of matchedEpisodes) {
     const season = ep.season_number ?? 1;
@@ -1822,6 +1849,7 @@ export function TitlePage() {
               episode={episode}
               kind={data.kind}
               title={data}
+              hasDuplicates={hasDuplicateCopies(episode)}
               highlighted={
                 episode.id === highlightedEpisodeId ||
                 episode.id === viewedEpisodeId

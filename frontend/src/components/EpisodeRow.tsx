@@ -2,6 +2,7 @@ import {
   Check,
   ChevronDown,
   Clock,
+  Copy,
   Download,
   Film,
   History,
@@ -35,6 +36,7 @@ import {
   usePauseJob,
   usePlaybackActive,
   usePlayEpisode,
+  useMakePrimaryEpisode,
   usePlayPlaylist,
   useResumeJob,
   useRetryJob,
@@ -64,6 +66,8 @@ interface EpisodeRowProps {
   kind: TitleKind;
   title: Pick<TitleOut, "id" | "name" | "year">;
   highlighted?: boolean;
+  /** True when another visible copy of this episode/movie exists. */
+  hasDuplicates?: boolean;
   onActionError?: (detail: string) => void;
 }
 
@@ -98,9 +102,11 @@ export function EpisodeRow({
   kind,
   title,
   highlighted = false,
+  hasDuplicates = false,
   onActionError,
 }: EpisodeRowProps) {
   const setWatched = useSetWatched();
+  const makePrimary = useMakePrimaryEpisode();
   const { byEpisodeId } = useLiveJobs();
   const pauseJob = usePauseJob();
   const resumeJob = useResumeJob();
@@ -257,6 +263,23 @@ export function EpisodeRow({
         : error.message || "Download action failed.";
     onActionError?.(detail);
     toast.error(detail);
+  };
+
+  const handleMakePrimary = () => {
+    makePrimary.mutate(episode.id, {
+      onSuccess: () => {
+        setRowMenuOpen(false);
+        toast.success(`Primary copy updated for ${episodeAriaLabel}`);
+      },
+      onError: (error) => {
+        const detail =
+          error instanceof ApiError
+            ? error.detail
+            : error.message || "Could not update the primary copy.";
+        onActionError?.(detail);
+        toast.error(detail);
+      },
+    });
   };
 
   const handlePause = () => {
@@ -680,6 +703,21 @@ export function EpisodeRow({
                     <ListVideo aria-hidden="true" className="size-4 shrink-0" />
                     {playPlaylist.isPending ? "Starting…" : "Play from here"}
                   </button>
+                  {hasDuplicates ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={makePrimary.isPending}
+                      aria-label={`Make ${episodeAriaLabel} the primary copy`}
+                      onClick={handleMakePrimary}
+                      className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Copy aria-hidden="true" className="size-4 shrink-0" />
+                      {makePrimary.isPending
+                        ? "Making primary…"
+                        : "Make primary copy"}
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </div>
