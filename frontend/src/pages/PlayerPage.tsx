@@ -262,6 +262,45 @@ export function bucketForResume(savedSeconds: number): number {
 }
 
 /**
+ * Quantised bucket to SEND (prepare/playlist/subtitle/cancel URLs):
+ * the backend expects an integer bucket and resolves the actual
+ * PTS itself from it. The mapping offset is the actual PTS, which
+ * is always <= its bucket (keyframe undershoot), so round to the
+ * nearest bucket — floor would send the previous bucket, and a
+ * >=300 gate would drop bucket-300 actuals like 298.173 to 0.
+ */
+export function subtitleStartParam(offset: number): number {
+  return Number.isFinite(offset) && offset > 0
+    ? Math.round(offset / 300) * 300
+    : 0;
+}
+
+/**
+ * True total duration for display/seek math: the probe runtime
+ * when known, else the mapping offset plus the element's current
+ * (live-edge) duration.
+ */
+export function fullDurationSeconds(
+  runtimeSeconds: number | null | undefined,
+  offset: number,
+  elementDuration: number,
+): number {
+  if (
+    runtimeSeconds != null &&
+    Number.isFinite(runtimeSeconds) &&
+    runtimeSeconds > 0
+  ) {
+    return runtimeSeconds;
+  }
+  return (
+    offset +
+    (Number.isFinite(elementDuration) && elementDuration > 0
+      ? elementDuration
+      : 0)
+  );
+}
+
+/**
  * Mapping offset for a started HLS activation: the actual
  * first-segment PTS when the server reported one (exact, correcting
  * keyframe undershoot), else the requested quantised bucket.
@@ -1066,6 +1105,32 @@ export function PlayerPage() {
           fail(started.error ?? "Preparing this file was cancelled.");
           return;
         }
+        if (!initial) {
+          // Audio switch: keep the old stream playing until the new
+          // playlist actually serves; only then mount (which destroys
+          // the old attach via cleanup). Probe timeout takes the
+          // non-initial fail() path — old stream keeps playing.
+          const playlistUrl = hlsPlaylistUrl(prepareEpisodeId, audio, start);
+          const probeDeadline = Date.now() + 15000;
+          let ready = false;
+          while (!cancelled && Date.now() < probeDeadline) {
+            try {
+              const probe = await fetch(playlistUrl);
+              if (probe.ok) {
+                ready = true;
+                break;
+              }
+            } catch {
+              // Transient failure: retry until the deadline.
+            }
+            await new Promise((resolve) => setTimeout(resolve, 500));
+          }
+          if (cancelled) return;
+          if (!ready) {
+            fail(PREPARE_TIMEOUT_ERROR);
+            return;
+          }
+        }
         hlsFallbackRef.current = null;
         // Fresh mount: drop any stale fatal error from a superseded
         // activation so it cannot block this stream from mounting.
@@ -1576,17 +1641,13 @@ export function PlayerPage() {
         }
         case "seek-percent": {
           if (Number.isFinite(video.duration) && video.duration > 0) {
-            // Percent is of the full absolute media (probe runtime
-            // when a bucket is active, else offset + window length).
-            const offset = hlsOffsetRef.current;
-            const runtime = episode?.runtime_seconds;
-            const fullDuration =
-              offset > 0 &&
-              runtime != null &&
-              Number.isFinite(runtime) &&
-              runtime > 0
-                ? runtime
-                : offset + video.duration;
+            // Percent is of the true full runtime (probe runtime when
+            // known, else offset + current element duration).
+            const fullDuration = fullDurationSeconds(
+              episode?.runtime_seconds,
+              hlsOffsetRef.current,
+              video.duration,
+            );
             seekToAbsolute((action.percent / 100) * fullDuration);
             showHint(`${action.percent}%`);
           }
@@ -2062,13 +2123,15 @@ export function PlayerPage() {
     // saves remain suppressed while the choice is pending; the
     // choice actions re-arm the pending restore. Audio-switch
     // restores never carry `initial`, so they never land here.
-    // Initial pendings carry window-relative targets while a seek
-    // bucket is active; the choice itself is offered/displayed in
-    // absolute seconds, so convert back for the gate here.
-    const absolutePendingTarget = toAbsoluteTime(
-      pending.target,
-      hlsOffsetRef.current,
-    );
+    // The choice target is the captured absolute resume position
+    // (resumeRef) — reconverting the window-relative pending via
+    // the ACTUAL PTS offset would drift it by the undershoot.
+    // Fall back to conversion only if the capture is unavailable.
+    const capturedResume = resumeRef.current;
+    const absolutePendingTarget =
+      capturedResume != null && Number.isFinite(capturedResume)
+        ? capturedResume
+        : toAbsoluteTime(pending.target, hlsOffsetRef.current);
     if (
       pending.initial &&
       shouldOfferResume(absolutePendingTarget) &&
@@ -2263,13 +2326,13 @@ export function PlayerPage() {
     // when available; the attach effect destroys the previous
     // stream's attachment when the key bumps on start success.
     // Audio switches reuse the current activation's bucket.
+    const reusedBucket = subtitleStartParam(hlsOffsetRef.current);
     setPrepareRequest({
       episodeId,
       audio: index,
       initial: false,
       format: useHls ? "hls" : undefined,
-      start:
-        useHls && hlsOffsetRef.current > 0 ? hlsOffsetRef.current : undefined,
+      start: useHls && reusedBucket > 0 ? reusedBucket : undefined,
     });
   };
 
@@ -2382,7 +2445,7 @@ export function PlayerPage() {
     const targetStart = prepareRequest
       ? prepareRequest.start
       : streamState.format === "hls"
-        ? hlsOffsetRef.current
+        ? subtitleStartParam(hlsOffsetRef.current)
         : undefined;
     // Cancelling an already-mounted HLS stream (preparing overlay
     // still up) tears it down and leaves, like an initial cancel.
@@ -2414,27 +2477,32 @@ export function PlayerPage() {
     }
   };
 
-  const statusParts = [
-    watched
-      ? "Watched"
-      : resume > 0
-        ? `Resuming at ${formatResumeAt(resume)}`
-        : null,
-  ].filter((part): part is string => Boolean(part));
+  const statusParts = [watched ? "Watched" : null].filter(
+    (part): part is string => Boolean(part),
+  );
 
-  const bufferedPercent =
-    transport.duration > 0
-      ? Math.min(100, (transport.bufferedEnd / transport.duration) * 100)
-      : 0;
   // Transport state is element-relative; display/slider speak
-  // absolute seconds while a seek bucket is active.
+  // absolute seconds while a seek bucket is active. The total is
+  // the true runtime when known, so the slider does not grow
+  // with the live edge while segmenting catches up.
   const hlsOffset = hlsOffsetRef.current;
+  const subtitleBucket = subtitleStartParam(hlsOffset);
   const displayedCurrentTime = toAbsoluteTime(
     transport.currentTime,
     hlsOffset,
   );
-  const displayedDuration =
-    transport.duration > 0 ? hlsOffset + transport.duration : 0;
+  const displayedDuration = fullDurationSeconds(
+    episode?.runtime_seconds,
+    hlsOffset,
+    transport.duration,
+  );
+  const bufferedPercent =
+    displayedDuration > hlsOffset
+      ? Math.min(
+          100,
+          (transport.bufferedEnd / (displayedDuration - hlsOffset)) * 100,
+        )
+      : 0;
   const transportMuted = transport.muted || transport.volume === 0;
   const currentRate = PLAYBACK_RATES.reduce(
     (best, rate) =>
@@ -2590,7 +2658,7 @@ export function PlayerPage() {
                 key={subtitle.index}
                 kind="subtitles"
                 label={trackLabel(subtitle, "Subtitle", subtitleIdx + 1)}
-                src={`/api/playback/${episodeId}/subtitles/${subtitle.index}.vtt${hlsOffset > 0 ? `?start=${hlsOffset}` : ""}`}
+                src={`/api/playback/${episodeId}/subtitles/${subtitle.index}.vtt${subtitleBucket > 0 ? `?start=${subtitleBucket}` : ""}`}
                 srcLang={srclangFor(subtitle.language)}
                 default={String(subtitle.index) === selectedSub}
               />

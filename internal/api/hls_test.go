@@ -329,8 +329,8 @@ func TestHLSPlaybackStartOffsetBucket(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("bucket-0 playlist = %d (%s)", rec.Code, rec.Body.String())
 	}
-	if strings.Contains(rec.Body.String(), "?start=") {
-		t.Errorf("bucket-0 playlist rewritten unexpectedly: %q", rec.Body.String())
+	if strings.Contains(rec.Body.String(), "?start=") || strings.Contains(rec.Body.String(), "?audio=") {
+		t.Errorf("bucket-0 default-audio playlist rewritten unexpectedly (want byte-identical file): %q", rec.Body.String())
 	}
 	allMatches, _ := filepath.Glob(filepath.Join(hlsRoot, "*.hls"))
 	if len(allMatches) != 2 {
@@ -439,6 +439,7 @@ func TestSubtitleShiftUsesActualStartPTS(t *testing.T) {
 	fakeFFprobe = filepath.Join(env.root, "ffprobe-fake")
 	ffprobeScript := "#!/bin/sh\n" +
 		"case \"$*\" in\n" +
+		"  *packet=pts_time*) printf '297.600000,K__\\n298.000000,___\\n'; exit 0 ;;\n" +
 		"  *start_time*) printf '%s\\n' '{\"format\":{\"start_time\":\"297.600000\"}}'; exit 0 ;;\n" +
 		"esac\n" +
 		"exec '" + ffprobeReal + "' \"$@\"\n"
@@ -490,5 +491,92 @@ func TestSubtitleShiftUsesActualStartPTS(t *testing.T) {
 	}
 	if strings.Contains(body, "before cue") {
 		t.Errorf("shifted subtitles = %q, want before cue dropped", body)
+	}
+}
+
+// TestHLSPlaylistCarriesAudioAndBucket pins BL1/BL2: served playlist
+// URIs carry the effective audio (and bucket) so hls.js relative
+// segment requests resolve to the same rendition dir — including
+// at bucket 0 with a non-default audio.
+func TestHLSPlaylistCarriesAudioAndBucket(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
+	ffmpegReal, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not available")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not available")
+	}
+	t.Parallel()
+
+	var fakePath string
+	env := newPlaybackEnv(t, playback.Options{}, streaming.Options{
+		MaxBytes: 1 << 30,
+		ToolOptions: streaming.ToolOptions{
+			EnvLookup: func(k string) (string, bool) {
+				if k == "CIRCLEFLIX_FFMPEG" && fakePath != "" {
+					return fakePath, true
+				}
+				return "", false
+			},
+		},
+	})
+	fakePath = filepath.Join(env.root, "ffmpeg-fake")
+	if err := os.WriteFile(fakePath, []byte(fakeHLSAPIFFmpeg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Two-audio clip: video 0, audio 1 (default), audio 2.
+	clip := filepath.Join(env.root, "two-audio.mkv")
+	gen := exec.Command(ffmpegReal, "-y",
+		"-f", "lavfi", "-i", "testsrc=duration=2:size=128x96:rate=10",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+		"-f", "lavfi", "-i", "sine=frequency=880:duration=2",
+		"-map", "0:v", "-map", "1:a", "-map", "2:a",
+		"-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+		clip)
+	if out, err := gen.CombinedOutput(); err != nil {
+		t.Skipf("two-audio clip generation failed: %v\n%s", err, out)
+	}
+	_, ep, _ := env.seedEpisodeFile(t, "downloaded")
+	ctx := context.Background()
+	if _, err := env.db.ExecContext(ctx, `UPDATE download_jobs SET dest_path=? WHERE episode_id=? AND status='complete'`, clip, ep.ID); err != nil {
+		t.Fatal(err)
+	}
+	pollPlaylist := func(path string) string {
+		t.Helper()
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			rec := doPlayback(env.handler, http.MethodGet, path, "", loopbackAddr)
+			if rec.Code == http.StatusOK {
+				return rec.Body.String()
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("playlist %s never servable; last = %d (%s)", path, rec.Code, rec.Body.String())
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+
+	// Non-default audio + bucket: URIs carry audio then start, in order.
+	body := pollPlaylist(fmt.Sprintf("/api/playback/%d/hls/index.m3u8?audio=2&start=1800", ep.ID))
+	if !strings.Contains(body, `URI="init.mp4?audio=2&start=1800"`) {
+		t.Errorf("MAP URI not rewritten with audio+start:\n%s", body)
+	}
+	if !strings.Contains(body, "seg-0000.m4s?audio=2&start=1800") {
+		t.Errorf("segment URI not rewritten with audio+start:\n%s", body)
+	}
+
+	// Non-default audio at bucket 0: ?audio= present, no ?start=.
+	body = pollPlaylist(fmt.Sprintf("/api/playback/%d/hls/index.m3u8?audio=2", ep.ID))
+	if !strings.Contains(body, "seg-0000.m4s?audio=2") || strings.Contains(body, "?start=") {
+		t.Errorf("bucket-0 audio=2 playlist URIs wrong:\n%s", body)
+	}
+
+	// Segment route with the rewritten query resolves the same dir.
+	rec := doPlayback(env.handler, http.MethodGet, fmt.Sprintf("/api/playback/%d/hls/seg-0000.m4s?audio=2&start=1800", ep.ID), "", loopbackAddr)
+	if rec.Code != http.StatusOK || rec.Body.String() != "seg0-bytes" {
+		t.Errorf("bucketed audio segment = %d (%q), want 200 seg0-bytes", rec.Code, rec.Body.String())
 	}
 }

@@ -3,7 +3,6 @@ package streaming
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -165,8 +164,10 @@ type Manager struct {
 	frameInflight map[string]chan struct{}
 
 	// startPTS caches probed actual first-segment start times by
-	// HLS name (guarded by mu).
-	startPTS map[string]float64
+	// HLS name (guarded by mu); startPTSSources remembers each
+	// name's source path so StatusForName can lazily re-probe.
+	startPTS        map[string]float64
+	startPTSSources map[string]string
 }
 
 // maxConcurrentPrepares bounds simultaneous background remuxes.
@@ -236,8 +237,9 @@ func NewManager(opts Options) *Manager {
 		activeKeys: map[string]int{}, keyLocks: map[string]*keyLock{},
 		prepareSem: make(chan struct{}, maxConcurrentPrepares),
 		trickSem:   make(chan struct{}, 1), trickInflight: map[string]struct{}{},
-		frameInflight: map[string]chan struct{}{},
-		startPTS:      map[string]float64{},
+		frameInflight:   map[string]chan struct{}{},
+		startPTS:        map[string]float64{},
+		startPTSSources: map[string]string{},
 	}
 	m.sweepPartials()
 	m.SweepExpired("")
@@ -1161,13 +1163,16 @@ func (m *Manager) ffprobePath() string {
 	return ""
 }
 
-// actualStartPTS returns the probed actual media start (seconds) of
-// the first segment for an HLS name, caching per name. The playlist
-// is probed (a standalone .m4s is invalid without its init segment);
-// format=start_time there is the first segment's tfdt start, which
-// undershoots the seek bucket by up to one GOP under input seeking.
-// Returns false when nothing exists to probe yet or probing fails.
-func (m *Manager) actualStartPTS(name, dir, ffprobe string) (float64, bool) {
+// actualStartPTS resolves the actual media start (seconds) of the
+// first segment for a bucket: segmenting input-seeks to the bucket
+// and lands on the source video KEYFRAME at-or-before it, so the
+// actual start is that keyframe's PTS in the SOURCE (not the
+// playlist, whose start_time is window-relative ~0). Probes source
+// packets in [bucket-120, bucket+1] via ffprobe -read_intervals
+// ("lo%hi"), widening once to [bucket-600, bucket+1] when no
+// keyframe is found. Cached per HLS name. Returns false on any
+// probe failure or when no keyframe exists in either window.
+func (m *Manager) actualStartPTS(name, sourcePath string, bucket int64, ffprobe string) (float64, bool) {
 	m.mu.Lock()
 	if v, ok := m.startPTS[name]; ok {
 		m.mu.Unlock()
@@ -1177,48 +1182,104 @@ func (m *Manager) actualStartPTS(name, dir, ffprobe string) (float64, bool) {
 	if ffprobe == "" {
 		return 0, false
 	}
-	target := filepath.Join(dir, "index.m3u8")
-	if _, err := os.Stat(target); err != nil {
-		target = filepath.Join(dir, "seg-0000.m4s")
-		if _, err := os.Stat(target); err != nil {
-			return 0, false
+	// Callers pass the already-quantised bucket (HLSLayout/StartHLSPrepare
+	// floor via QuantizeBucket); use it as-is.
+	for _, lo := range []int64{maxInt64(0, bucket-120), maxInt64(0, bucket-600)} {
+		if pts, ok := probeKeyframeAtOrBefore(ffprobe, sourcePath, lo, bucket); ok {
+			m.mu.Lock()
+			if m.startPTS == nil {
+				m.startPTS = map[string]float64{}
+			}
+			m.startPTS[name] = pts
+			m.mu.Unlock()
+			return pts, true
 		}
 	}
-	probeCtx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	return 0, false
+}
+
+func maxInt64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// probeKeyframeAtOrBefore scans source packets in [lo, bucket+1]
+// and returns the largest keyframe pts_time <= bucket.
+func probeKeyframeAtOrBefore(ffprobe, sourcePath string, lo, bucket int64) (float64, bool) {
+	interval := fmt.Sprintf("%d%%%d", lo, bucket+1)
+	probeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(probeCtx, ffprobe, "-v", "error", "-show_entries", "format=start_time", "-of", "json", target).Output()
+	out, err := exec.CommandContext(probeCtx, ffprobe, "-v", "error",
+		"-select_streams", "v:0", "-show_packets",
+		"-show_entries", "packet=pts_time,flags", "-of", "csv=p=0",
+		"-read_intervals", interval, sourcePath).Output()
 	if err != nil {
 		return 0, false
 	}
-	var parsed struct {
-		Format struct {
-			StartTime string `json:"start_time"`
-		} `json:"format"`
+	best := -1.0
+	found := false
+	for _, line := range strings.Split(string(out), "\n") {
+		parts := strings.Split(line, ",")
+		if len(parts) != 2 {
+			continue
+		}
+		if !strings.HasPrefix(parts[1], "K") {
+			continue
+		}
+		pts, err := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+		if err != nil || pts > float64(bucket) {
+			continue
+		}
+		if !found || pts > best {
+			best = pts
+			found = true
+		}
 	}
-	if err := json.Unmarshal(out, &parsed); err != nil || parsed.Format.StartTime == "" {
-		return 0, false
-	}
-	pts, err := strconv.ParseFloat(parsed.Format.StartTime, 64)
-	if err != nil {
-		return 0, false
-	}
-	m.mu.Lock()
-	if m.startPTS == nil {
-		m.startPTS = map[string]float64{}
-	}
-	m.startPTS[name] = pts
-	m.mu.Unlock()
-	return pts, true
+	return best, found
 }
 
 // StartPTSFor resolves the actual first-segment start for an
-// episode/audio/bucket (probing lazily, cached per HLS name).
+// episode/audio/bucket by probing the source keyframe at-or-before
+// the bucket (cached per HLS name).
 func (m *Manager) StartPTSFor(episodeID int64, audioIndex *int64, sourcePath string, bucket int64) (float64, bool) {
-	name, dir, err := m.HLSLayout(episodeID, audioIndex, sourcePath, bucket)
+	name, _, err := m.HLSLayout(episodeID, audioIndex, sourcePath, bucket)
 	if err != nil {
 		return 0, false
 	}
-	return m.actualStartPTS(name, dir, m.ffprobePath())
+	return m.actualStartPTS(name, sourcePath, bucket, m.ffprobePath())
+}
+
+func (m *Manager) noteStartPTSSource(name, sourcePath string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.startPTSSources == nil {
+		m.startPTSSources = map[string]string{}
+	}
+	m.startPTSSources[name] = sourcePath
+}
+
+func (m *Manager) startPTSSource(name string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	src, ok := m.startPTSSources[name]
+	return src, ok
+}
+
+// bucketFromHLSName extracts the @bucket infix from an HLS name
+// (0 when absent).
+func bucketFromHLSName(name string) int64 {
+	stem := strings.TrimSuffix(name, ".hls")
+	idx := strings.LastIndex(stem, "@")
+	if idx < 0 {
+		return 0
+	}
+	n, err := strconv.ParseInt(stem[idx+1:], 10, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 func (m *Manager) setStartPTS(name string, pts float64) {
@@ -1229,35 +1290,6 @@ func (m *Manager) setStartPTS(name string, pts float64) {
 		cur.StartPTS = &v
 	} else {
 		m.state[name] = &PrepareState{State: "running", StartPTS: &v}
-	}
-}
-
-// waitForStartPTS polls briefly for the first segment after spawn,
-// then probes + stamps StartPTS so the initiating response can
-// carry it. Bounded (~2s); on timeout StartPTS stays nil and lazy
-// probing in StatusForName fills it later.
-func (m *Manager) waitForStartPTS(ctx context.Context, name, dir string) {
-	ffprobe := m.ffprobePath()
-	if ffprobe == "" {
-		return
-	}
-	seg := filepath.Join(dir, "seg-0000.m4s")
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if _, err := os.Stat(seg); err == nil {
-			if pts, ok := m.actualStartPTS(name, dir, ffprobe); ok {
-				m.setStartPTS(name, pts)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(50 * time.Millisecond):
-		}
 	}
 }
 
@@ -1278,6 +1310,10 @@ func (m *Manager) StartHLSPrepare(episodeID int64, audioIndex *int64, sourcePath
 	if playlistComplete(playlist) {
 		TouchFile(playlist)
 		m.setState(name, &PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)})
+		m.noteStartPTSSource(name, sourcePath)
+		if pts, ok := m.actualStartPTS(name, sourcePath, bucket, m.ffprobePath()); ok {
+			m.setStartPTS(name, pts)
+		}
 		return name, nil
 	}
 	// Atomically claim the registry slot: only the claimer cleans
@@ -1298,9 +1334,13 @@ func (m *Manager) StartHLSPrepare(episodeID int64, audioIndex *int64, sourcePath
 		return "", httpError(503, "Could not prepare this file for browser playback")
 	}
 	go m.runHLSPrepare(taskCtx, task, name, episodeID, audioIndex, sourcePath, ffmpeg, durationSeconds, bucket)
-	// Populate start_pts before returning so the initiating
-	// response carries the actual first-segment start when healthy.
-	m.waitForStartPTS(taskCtx, name, dir)
+	// Probe the source keyframe synchronously (independent of
+	// ffmpeg progress) and stamp StartPTS so this response carries
+	// the actual first-segment start when probing succeeds.
+	m.noteStartPTSSource(name, sourcePath)
+	if pts, ok := m.actualStartPTS(name, sourcePath, bucket, m.ffprobePath()); ok {
+		m.setStartPTS(name, pts)
+	}
 	return name, nil
 }
 
@@ -1358,13 +1398,13 @@ func (m *Manager) runHLSPrepare(ctx context.Context, task *prepareTask, name str
 
 func (m *Manager) evictOtherEpisodeHLS(episodeID int64, keepName string) {
 	found, _ := filepath.Glob(filepath.Join(m.CacheDir, "hls", fmt.Sprintf("ep%d-*.hls", episodeID)))
-	keepStem := hlsNameStem(keepName)
+	keepStem := sourceStem(keepName)
 	for _, p := range found {
 		base := filepath.Base(p)
-		// Same source stem in another start bucket coexists (seek
-		// windows are independent cache entries); only stale-source
-		// dirs for this episode are evicted here.
-		if base == keepName || hlsNameStem(base) == keepStem || m.isActive(base) {
+		// Same SOURCE (episode+mtime+size) in any audio/bucket
+		// coexists — audio switches must not delete the previous
+		// rendition; only stale-source dirs evict here.
+		if base == keepName || sourceStem(base) == keepStem || m.isActive(base) {
 			continue
 		}
 		if err := os.RemoveAll(p); err != nil {
@@ -1375,12 +1415,23 @@ func (m *Manager) evictOtherEpisodeHLS(episodeID int64, keepName string) {
 	}
 }
 
-// hlsNameStem strips the ".hls" suffix and any "@<bucket>" infix,
-// yielding the episode/audio/source identity shared by all buckets.
-func hlsNameStem(name string) string {
+// sourceStem strips ".hls", any "@<bucket>" infix, and the
+// "-a<idx>" audio component from an HLS name, yielding the
+// episode+mtime+size source identity shared across audios/buckets
+// (ep<id>-<mtime>-<size>).
+func sourceStem(name string) string {
 	stem := strings.TrimSuffix(name, ".hls")
 	if idx := strings.Index(stem, "@"); idx >= 0 {
 		stem = stem[:idx]
+	}
+	// Remove the audio component: ep<id>-a<idx>-<rest> -> ep<id>-<rest>
+	if dash := strings.Index(stem, "-"); dash >= 0 {
+		rest := stem[dash+1:]
+		if strings.HasPrefix(rest, "a") {
+			if dash2 := strings.Index(rest, "-"); dash2 >= 0 {
+				stem = stem[:dash+1] + rest[dash2+1:]
+			}
+		}
 	}
 	return stem
 }
@@ -1477,9 +1528,18 @@ func idleState() *PrepareState { return &PrepareState{State: "idle"} }
 func (m *Manager) StatusForName(name string) PrepareState {
 	if strings.HasSuffix(name, ".hls") {
 		dir := m.hlsDir(name)
+		// Lazily resolve the actual start from the recorded source
+		// (source-keyframe probe, cached per name).
+		lazyPTS := func() (float64, bool) {
+			src, ok := m.startPTSSource(name)
+			if !ok {
+				return 0, false
+			}
+			return m.actualStartPTS(name, src, bucketFromHLSName(name), m.ffprobePath())
+		}
 		if playlistComplete(filepath.Join(dir, "index.m3u8")) {
 			st := PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)}
-			if pts, ok := m.actualStartPTS(name, dir, m.ffprobePath()); ok {
+			if pts, ok := lazyPTS(); ok {
 				st.StartPTS = &pts
 			}
 			return st
@@ -1492,10 +1552,8 @@ func (m *Manager) StatusForName(name string) PrepareState {
 			out = *idleState()
 		}
 		m.mu.Unlock()
-		// Lazily probe+cache the actual start once segments exist
-		// (e.g. after a server restart), stamping the live state too.
 		if out.StartPTS == nil {
-			if pts, ok := m.actualStartPTS(name, dir, m.ffprobePath()); ok {
+			if pts, ok := lazyPTS(); ok {
 				out.StartPTS = &pts
 				m.setStartPTS(name, pts)
 			}
@@ -1629,17 +1687,25 @@ func formatVTTTimestamp(ms int64) string {
 	return fmt.Sprintf("%02d:%02d:%02d.%03d", ms/3600000, (ms/60000)%60, (ms/1000)%60, ms%1000)
 }
 
-// RewriteHLSPlaylist appends ?start=<bucket> to the init MAP URI
-// and every segment URI in a playlist, so relative segment requests
-// resolve back to the same start bucket (hls.js drops the playlist
-// URL's query when resolving segment URIs). Everything else is
-// byte-identical, including trailing-newline structure. Bucket
-// <= 0 is the identity.
-func RewriteHLSPlaylist(data []byte, bucket int64) []byte {
-	if bucket <= 0 || len(data) == 0 {
+// RewriteHLSPlaylist appends the effective query (?audio=<idx> and/or
+// ?start=<bucket>, in that stable order, each only when applicable)
+// to the init MAP URI and every segment URI, so hls.js relative
+// segment requests resolve back to the same audio+bucket dir
+// (hls.js drops the playlist URL's query when resolving). Everything
+// else is byte-identical, including trailing-newline structure.
+// audioIndex==nil && bucket<=0 is the identity.
+func RewriteHLSPlaylist(data []byte, audioIndex *int64, bucket int64) []byte {
+	var params []string
+	if audioIndex != nil {
+		params = append(params, "audio="+strconv.FormatInt(*audioIndex, 10))
+	}
+	if bucket > 0 {
+		params = append(params, "start="+strconv.FormatInt(bucket, 10))
+	}
+	if len(params) == 0 || len(data) == 0 {
 		return data
 	}
-	suffix := "?start=" + strconv.FormatInt(bucket, 10)
+	suffix := "?" + strings.Join(params, "&")
 	lines := strings.Split(string(data), "\n")
 	for i, line := range lines {
 		cr := ""

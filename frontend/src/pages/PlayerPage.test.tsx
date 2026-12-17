@@ -15,6 +15,7 @@ import {
   findPrevDownloadedEpisode,
   formatPlayerTime,
   formatPrepareEta,
+  fullDurationSeconds,
   isBrowserNativeTracks,
   nextEpisodeLabel,
   seekNeedsRestart,
@@ -24,6 +25,7 @@ import {
   storedPlaybackRate,
   storedVolume,
   subtitleSizeCue,
+  subtitleStartParam,
   toAbsoluteTime,
   toWindowTime,
 } from "./PlayerPage";
@@ -289,6 +291,46 @@ describe("activationOffset", () => {
   it("falls back to the requested bucket for negative or NaN start_pts", () => {
     expect(activationOffset({ start_pts: -1 }, 2700)).toBe(2700);
     expect(activationOffset({ start_pts: Number.NaN }, 2700)).toBe(2700);
+  });
+});
+
+describe("subtitleStartParam", () => {
+  it("quantises actual PTS offsets back to their bucket", () => {
+    expect(subtitleStartParam(1794.626)).toBe(1800);
+    expect(subtitleStartParam(298.173)).toBe(300);
+    expect(subtitleStartParam(2915.5)).toBe(3000);
+    expect(subtitleStartParam(300)).toBe(300);
+  });
+
+  it("rounds near-boundary offsets to the nearest bucket", () => {
+    expect(subtitleStartParam(299.9)).toBe(300);
+    expect(subtitleStartParam(0.083)).toBe(0);
+    expect(subtitleStartParam(0)).toBe(0);
+  });
+
+  it("returns 0 for negative and non-finite offsets", () => {
+    expect(subtitleStartParam(-5)).toBe(0);
+    expect(subtitleStartParam(Number.NaN)).toBe(0);
+    expect(subtitleStartParam(Number.POSITIVE_INFINITY)).toBe(0);
+  });
+});
+
+describe("fullDurationSeconds", () => {
+  it("prefers the known runtime over offset + element duration", () => {
+    expect(fullDurationSeconds(3240, 2700, 100)).toBe(3240);
+    expect(fullDurationSeconds(3240, 0, 100)).toBe(3240);
+  });
+
+  it("falls back to offset + element duration without a runtime", () => {
+    expect(fullDurationSeconds(null, 2700, 540)).toBe(3240);
+    expect(fullDurationSeconds(undefined, 0, 30)).toBe(30);
+    expect(fullDurationSeconds(0, 2700, 540)).toBe(3240);
+    expect(fullDurationSeconds(Number.NaN, 100, 50)).toBe(150);
+  });
+
+  it("treats unusable element durations as 0 beyond the offset", () => {
+    expect(fullDurationSeconds(null, 2700, 0)).toBe(2700);
+    expect(fullDurationSeconds(null, 2700, Number.NaN)).toBe(2700);
   });
 });
 

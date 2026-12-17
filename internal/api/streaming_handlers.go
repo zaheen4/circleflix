@@ -605,11 +605,18 @@ func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, notFoundBody{Detail: "HLS playlist not ready yet"})
 		return
 	}
-	if bucket > 0 {
-		// hls.js resolves segment URIs relative to the playlist URL
-		// without the ?start= query; carry the bucket on every URI.
-		data = streaming.RewriteHLSPlaylist(data, bucket)
+	// hls.js resolves segment URIs relative to the playlist URL
+	// without its query; carry the effective audio+bucket on every
+	// URI. The default audio needs no ?audio= (segment requests
+	// without it resolve to the same default dir), so pass nil for
+	// it — bucket-0 default playlists stay byte-identical.
+	rewriteAudio := audioIndex
+	if audioIndex != nil {
+		if def, _ := probe.PickAudio(nil); def != nil && def.Index == *audioIndex {
+			rewriteAudio = nil
+		}
 	}
+	data = streaming.RewriteHLSPlaylist(data, rewriteAudio, bucket)
 	// Keep the watched dir recent in the LRU: segment writes stop once
 	// encoding finishes, but playback continues from these files.
 	streaming.TouchFile(filepath.Join(dir, "index.m3u8"))

@@ -519,6 +519,7 @@ func TestRewriteHLSPlaylist(t *testing.T) {
 		"#EXT-X-ENDLIST\n"
 	cases := []struct {
 		name   string
+		audio  *int64
 		bucket int64
 		in     string
 		want   string
@@ -552,6 +553,40 @@ func TestRewriteHLSPlaylist(t *testing.T) {
 				"#EXT-X-ENDLIST\n",
 		},
 		{
+			name:   "audio only at bucket 0",
+			audio:  int64Ptr(2),
+			bucket: 0,
+			in:     sample,
+			want: "#EXTM3U\n" +
+				"#EXT-X-VERSION:7\n" +
+				"#EXT-X-TARGETDURATION:4\n" +
+				"#EXT-X-MEDIA-SEQUENCE:0\n" +
+				"#EXT-X-PLAYLIST-TYPE:EVENT\n" +
+				`#EXT-X-MAP:URI="init.mp4?audio=2"` + "\n" +
+				"#EXTINF:1.000000,\n" +
+				"seg-0000.m4s?audio=2\n" +
+				"#EXTINF:2.500000,\n" +
+				"seg-0001.m4s?audio=2\n" +
+				"#EXT-X-ENDLIST\n",
+		},
+		{
+			name:   "audio and bucket in stable order",
+			audio:  int64Ptr(2),
+			bucket: 1800,
+			in:     sample,
+			want: "#EXTM3U\n" +
+				"#EXT-X-VERSION:7\n" +
+				"#EXT-X-TARGETDURATION:4\n" +
+				"#EXT-X-MEDIA-SEQUENCE:0\n" +
+				"#EXT-X-PLAYLIST-TYPE:EVENT\n" +
+				`#EXT-X-MAP:URI="init.mp4?audio=2&start=1800"` + "\n" +
+				"#EXTINF:1.000000,\n" +
+				"seg-0000.m4s?audio=2&start=1800\n" +
+				"#EXTINF:2.500000,\n" +
+				"seg-0001.m4s?audio=2&start=1800\n" +
+				"#EXT-X-ENDLIST\n",
+		},
+		{
 			name:   "no trailing newline preserved",
 			bucket: 300,
 			in:     "#EXTM3U\nseg-0000.m4s",
@@ -573,9 +608,9 @@ func TestRewriteHLSPlaylist(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := string(RewriteHLSPlaylist([]byte(tc.in), tc.bucket))
+			got := string(RewriteHLSPlaylist([]byte(tc.in), tc.audio, tc.bucket))
 			if got != tc.want {
-				t.Errorf("RewriteHLSPlaylist(bucket=%d)\n got: %q\nwant: %q", tc.bucket, got, tc.want)
+				t.Errorf("RewriteHLSPlaylist(audio=%v,bucket=%d)\n got: %q\nwant: %q", tc.audio, tc.bucket, got, tc.want)
 			}
 		})
 	}
@@ -726,9 +761,9 @@ func TestStartPrepareConcurrentClaimIsAtomic(t *testing.T) {
 }
 
 // TestStartHLSPrepareCachesActualStartPTS: with a stub ffprobe
-// returning start_time 1797.6, StartHLSPrepare's post-spawn probe
-// stamps StartPTS and later status reads hit the cache (one probe
-// invocation total).
+// returning packet CSV with a keyframe at 1797.6, StartHLSPrepare's
+// synchronous source probe stamps StartPTS and later status reads
+// hit the cache (one probe invocation total).
 func TestStartHLSPrepareCachesActualStartPTS(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake ffmpeg/ffprobe are POSIX shell scripts")
@@ -748,7 +783,7 @@ func TestStartHLSPrepareCachesActualStartPTS(t *testing.T) {
 	probeLog := filepath.Join(dir, "ffprobe.log")
 	fakeFFprobe := writeFakeHLS(t, dir, "ffprobe-fake", "#!/bin/sh\n"+
 		"printf 'probe\\n' >> '"+probeLog+"'\n"+
-		"printf '%s\\n' '{\"format\":{\"start_time\":\"1797.600000\"}}'\n")
+		"printf '1790.000000,K__\\n1797.600000,K__\\n1805.000000,___\\n'\n")
 
 	mgr := NewManager(Options{
 		CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30,
@@ -782,5 +817,154 @@ func TestStartHLSPrepareCachesActualStartPTS(t *testing.T) {
 	}
 	if got := strings.Count(strings.TrimSpace(string(logData)), "probe"); got != 1 {
 		t.Errorf("ffprobe invocations = %d, want exactly 1 (cached)", got)
+	}
+}
+
+// TestActualStartPTSStubbedFFprobe pins source-keyframe probing:
+// largest K-flag packet at-or-before the bucket wins, a miss in the
+// 120s window widens once to 600s, total miss is not-ok, and results
+// cache per name (no re-probe).
+func TestActualStartPTSStubbedFFprobe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffprobe is a POSIX shell script")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mkv")
+	if err := os.WriteFile(src, []byte("fake-media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func(t *testing.T, scriptBody string) (*Manager, string, string) {
+		t.Helper()
+		sub := t.TempDir()
+		logPath := filepath.Join(sub, "probe.log")
+		script := "#!/bin/sh\nprintf 'probe\\n' >> '" + logPath + "'\n" + scriptBody
+		stub := writeFakeHLS(t, sub, "ffprobe-stub", script)
+		mgr := NewManager(Options{CacheDir: filepath.Join(sub, "cache"), MaxBytes: 1 << 30})
+		t.Cleanup(func() { mgr.Shutdown(context.Background()) })
+		return mgr, stub, logPath
+	}
+
+	// Widen: first window [1680,1801] has no keyframe, widened
+	// [1200,1801] finds 1797.6.
+	mgr, stub, logPath := run(t, "case \"$*\" in\n"+
+		"  *1680%1801*) printf '1790.000000,___\\n' ;;\n"+
+		"  *1200%1801*) printf '1797.600000,K__\\n1805.000000,K__\\n' ;;\n"+
+		"  *) printf '1797.600000,K__\\n' ;;\n"+
+		"esac\n")
+	pts, ok := mgr.actualStartPTS("widen-hls", src, 1800, stub)
+	if !ok || pts != 1797.6 {
+		t.Fatalf("widened probe = %v,%v, want 1797.6,true", pts, ok)
+	}
+	if pts2, ok2 := mgr.actualStartPTS("widen-hls", src, 1800, stub); !ok2 || pts2 != 1797.6 {
+		t.Fatalf("cached probe = %v,%v, want 1797.6,true", pts2, ok2)
+	}
+	logData, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(strings.TrimSpace(string(logData)), "probe"); got != 2 {
+		t.Errorf("probe invocations = %d, want 2 (first + widen, then cached)", got)
+	}
+
+	// Total miss: no keyframes in either window.
+	mgr2, stub2, _ := run(t, "printf '100.000000,___\\n200.000000,___\\n'\n")
+	if pts, ok := mgr2.actualStartPTS("miss-hls", src, 1800, stub2); ok {
+		t.Errorf("total-miss probe = %v,true, want not-ok", pts)
+	}
+}
+
+// TestActualStartPTSRealFFmpeg: -g 107 @10fps GOP is 10.7s, so the
+// keyframe at-or-before bucket 20 is at 10.7.
+func TestActualStartPTSRealFFmpeg(t *testing.T) {
+	t.Parallel()
+	ffmpeg, ffprobe := requireFFmpeg(t)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "clip.mkv")
+	runCmd(t, ffmpeg, "-y",
+		"-f", "lavfi", "-i", "testsrc2=duration=30:size=128x96:rate=10",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=30",
+		"-map", "0:v", "-map", "1:a",
+		"-c:v", "libx264", "-preset", "ultrafast", "-g", "107", "-c:a", "aac",
+		src)
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+	pts, ok := mgr.actualStartPTS("real-hls", src, 20, ffprobe)
+	if !ok {
+		t.Fatal("real probe returned not-ok")
+	}
+	if pts < 10.55 || pts > 10.85 {
+		t.Errorf("actualStartPTS(bucket=20) = %v, want 10.7 ±0.15", pts)
+	}
+	// Bucket 0: first keyframe at ~0.
+	pts0, ok := mgr.actualStartPTS("real-hls0", src, 0, ffprobe)
+	if !ok || pts0 < 0 || pts0 > 0.15 {
+		t.Errorf("actualStartPTS(bucket=0) = %v,%v, want ~0", pts0, ok)
+	}
+}
+
+// TestHLSBranchEvictionPreservesOtherAudiosOfSameSource pins B4:
+// starting segmenting for audio 2 must not evict audio 1's dir for
+// the same source (same mtime/size) in any bucket, while a
+// stale-source dir for the episode is still evicted.
+func TestHLSBranchEvictionPreservesOtherAudiosOfSameSource(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
+	t.Parallel()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mkv")
+	if err := os.WriteFile(src, []byte(strings.Repeat("x", 100)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mtime := time.Unix(0, 111)
+	if err := os.Chtimes(src, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	cacheDir := filepath.Join(dir, "cache")
+	seedDir := func(name string) {
+		d := filepath.Join(cacheDir, "hls", name)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "index.m3u8"), []byte("#EXTM3U\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedDir("ep61-a1-111-100.hls")      // same source, audio 1 — must survive
+	seedDir("ep61-a1-111-100@1800.hls") // same source, audio 1 bucketed — must survive
+	seedDir("ep61-a2-999-555.hls")      // stale source (mtime/size) — must evict
+	seedDir("ep62-a1-111-100.hls")      // other episode — untouched
+
+	fake := writeFakeHLSCapturing(t, dir)
+	mgr := NewManager(Options{CacheDir: cacheDir, MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+
+	name, err := mgr.StartHLSPrepare(61, int64Ptr(2), src, fake, 100, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "ep61-a2-111-100.hls"; name != want {
+		t.Fatalf("name = %q, want %q (mtime/size fixture mismatch)", name, want)
+	}
+	waitForHLSState(t, mgr, name, "done", 10*time.Second)
+
+	exists := func(n string) bool {
+		_, err := os.Stat(filepath.Join(cacheDir, "hls", n))
+		return err == nil
+	}
+	if !exists("ep61-a1-111-100.hls") {
+		t.Error("audio1 same-source dir was evicted (B4 regression)")
+	}
+	if !exists("ep61-a1-111-100@1800.hls") {
+		t.Error("audio1 bucketed same-source dir was evicted")
+	}
+	if exists("ep61-a2-999-555.hls") {
+		t.Error("stale-source dir survived, want evicted")
+	}
+	if !exists("ep62-a1-111-100.hls") {
+		t.Error("other episode dir was touched")
+	}
+	if !exists(name) {
+		t.Error("new audio2 dir missing after completion")
 	}
 }
