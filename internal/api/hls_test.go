@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -201,5 +202,141 @@ func TestHLSPlaybackEndpoints(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"state":"idle"`) {
 		t.Errorf("mp4 prepare-status = %s, want idle (HLS state must not leak)", rec.Body.String())
+	}
+}
+
+func TestHLSInvalidStartParam422(t *testing.T) {
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not available")
+	}
+	t.Parallel()
+	env := newPlaybackEnv(t, playback.Options{}, streaming.Options{MaxBytes: 1 << 30})
+	_, ep, _ := env.seedEpisodeFile(t, "downloaded")
+
+	for _, suffix := range []string{"start=abc", "start=-5", "start="} {
+		for _, path := range []string{
+			fmt.Sprintf("/api/playback/%d/hls/index.m3u8?%s", ep.ID, suffix),
+			fmt.Sprintf("/api/playback/%d/hls/seg-0000.m4s?%s", ep.ID, suffix),
+			fmt.Sprintf("/api/playback/%d/subtitles/2.vtt?%s", ep.ID, suffix),
+			fmt.Sprintf("/api/playback/%d/prepare?format=hls&%s", ep.ID, suffix),
+		} {
+			method := http.MethodGet
+			if strings.Contains(path, "/prepare?") {
+				method = http.MethodPost
+			}
+			rec := doPlayback(env.handler, method, path, "", loopbackAddr)
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Errorf("%s %s = %d (%s), want 422", method, path, rec.Code, rec.Body.String())
+				continue
+			}
+			if !strings.Contains(rec.Body.String(), "Invalid start offset") {
+				t.Errorf("%s %s body = %s, want Invalid start offset detail", method, path, rec.Body.String())
+			}
+		}
+	}
+	// Valid start values (incl. quantised 1799 -> bucket 1500 route
+	// shape) are accepted by the parser: playlist route must not 422
+	// (it may 503 while segmenting starts, or beyond).
+	rec := doPlayback(env.handler, http.MethodGet, fmt.Sprintf("/api/playback/%d/hls/index.m3u8?start=1799", ep.ID), "", loopbackAddr)
+	if rec.Code == http.StatusUnprocessableEntity {
+		t.Errorf("valid start=1799 playlist = 422 (%s), want non-422", rec.Body.String())
+	}
+}
+
+func TestHLSPlaybackStartOffsetBucket(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not available")
+	}
+	t.Parallel()
+
+	var fakePath string
+	env := newPlaybackEnv(t, playback.Options{}, streaming.Options{
+		MaxBytes: 1 << 30,
+		ToolOptions: streaming.ToolOptions{
+			EnvLookup: func(k string) (string, bool) {
+				if k == "CIRCLEFLIX_FFMPEG" && fakePath != "" {
+					return fakePath, true
+				}
+				return "", false
+			},
+		},
+	})
+	fakePath = filepath.Join(env.root, "ffmpeg-fake")
+	if err := os.WriteFile(fakePath, []byte(fakeHLSAPIFFmpeg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clip := makeMediaClip(t, env.root)
+	_, ep, _ := env.seedEpisodeFile(t, "downloaded")
+	ctx := context.Background()
+	if _, err := env.db.ExecContext(ctx, `UPDATE download_jobs SET dest_path=? WHERE episode_id=? AND status='complete'`, clip, ep.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	pollPlaylist := func(path string) *httptest.ResponseRecorder {
+		t.Helper()
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			rec := doPlayback(env.handler, http.MethodGet, path, "", loopbackAddr)
+			if rec.Code == http.StatusOK {
+				return rec
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("playlist %s never servable; last = %d (%s)", path, rec.Code, rec.Body.String())
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+
+	// Bucketed playlist: start=1800 serves from the @1800 cache entry.
+	rec := pollPlaylist(fmt.Sprintf("/api/playback/%d/hls/index.m3u8?start=1800", ep.ID))
+	if ct := rec.Header().Get("Content-Type"); ct != "application/vnd.apple.mpegurl" {
+		t.Errorf("bucketed playlist Content-Type = %q, want application/vnd.apple.mpegurl", ct)
+	}
+	if !strings.Contains(rec.Body.String(), "seg-0000.m4s") {
+		t.Errorf("bucketed playlist body = %q, want seg-0000", rec.Body.String())
+	}
+	// Segment/MAP URIs must carry the bucket: hls.js resolves them
+	// relative to the playlist URL and drops its ?start= query.
+	if !strings.Contains(rec.Body.String(), `URI="init.mp4?start=1800"`) {
+		t.Errorf("bucketed playlist MAP not rewritten: %q", rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "seg-0000.m4s?start=1800") {
+		t.Errorf("bucketed playlist segment URI not rewritten: %q", rec.Body.String())
+	}
+	hlsRoot := filepath.Join(env.root, "state", "stream-cache", "hls")
+	matches, _ := filepath.Glob(filepath.Join(hlsRoot, "*@1800.hls"))
+	if len(matches) != 1 {
+		t.Fatalf("@1800.hls dirs = %v, want exactly 1", matches)
+	}
+	if _, err := os.Stat(filepath.Join(matches[0], "index.m3u8")); err != nil {
+		t.Errorf("bucketed playlist file missing: %v", err)
+	}
+
+	// Segment route resolves the same bucketed dir.
+	rec = doPlayback(env.handler, http.MethodGet, fmt.Sprintf("/api/playback/%d/hls/init.mp4?start=1800", ep.ID), "", loopbackAddr)
+	if rec.Code != http.StatusOK || rec.Body.String() != "init-bytes" {
+		t.Errorf("bucketed segment = %d (%q), want 200 init-bytes", rec.Code, rec.Body.String())
+	}
+
+	// Bucket 0 remains a distinct entry with its own playlist.
+	rec = pollPlaylist(fmt.Sprintf("/api/playback/%d/hls/index.m3u8", ep.ID))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bucket-0 playlist = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "?start=") {
+		t.Errorf("bucket-0 playlist rewritten unexpectedly: %q", rec.Body.String())
+	}
+	allMatches, _ := filepath.Glob(filepath.Join(hlsRoot, "*.hls"))
+	if len(allMatches) != 2 {
+		t.Errorf("HLS dirs = %v, want bucket-0 and @1800 coexisting", allMatches)
+	}
+
+	// prepare-status?format=hls&start=1800 reports the bucket entry.
+	rec = doPlayback(env.handler, http.MethodGet, fmt.Sprintf("/api/playback/%d/prepare-status?format=hls&start=1800", ep.ID), "", loopbackAddr)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"state":"idle"`) {
+		t.Errorf("bucketed prepare-status = %d (%s), want 200 non-idle", rec.Code, rec.Body.String())
 	}
 }

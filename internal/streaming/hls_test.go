@@ -76,7 +76,7 @@ func TestStartHLSPrepareIncrementalPlaylist(t *testing.T) {
 	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
 	defer mgr.Shutdown(context.Background())
 
-	name, err := mgr.StartHLSPrepare(11, int64Ptr(1), src, fake, 3)
+	name, err := mgr.StartHLSPrepare(11, int64Ptr(1), src, fake, 3, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestStartHLSPrepareIncrementalPlaylist(t *testing.T) {
 	if mp4 := CacheName(11, int64Ptr(1), modNs, size); name == mp4 {
 		t.Errorf("HLS name collides with mp4 cache name %q", mp4)
 	}
-	_, hlsDir, err := mgr.HLSLayout(11, int64Ptr(1), src)
+	_, hlsDir, err := mgr.HLSLayout(11, int64Ptr(1), src, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestStartHLSPrepareIncrementalPlaylist(t *testing.T) {
 	}
 
 	// Fast path: restarting a completed HLS prepare is a done no-op.
-	again, err := mgr.StartHLSPrepare(11, int64Ptr(1), src, fake, 3)
+	again, err := mgr.StartHLSPrepare(11, int64Ptr(1), src, fake, 3, 0)
 	if err != nil || again != name {
 		t.Errorf("restart completed = %q, %v; want %q", again, err, name)
 	}
@@ -192,7 +192,7 @@ func TestStartHLSPrepareBoundsConcurrency(t *testing.T) {
 		if err := os.WriteFile(src, []byte(strings.Repeat("v", i)), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		name, err := mgr.StartHLSPrepare(int64(i), nil, src, fake, 100)
+		name, err := mgr.StartHLSPrepare(int64(i), nil, src, fake, 100, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -257,13 +257,13 @@ func TestStartHLSPrepareDownmixesMultichannelAudioToStereo(t *testing.T) {
 
 	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
 	defer mgr.Shutdown(context.Background())
-	name, err := mgr.StartHLSPrepare(21, int64Ptr(1), src, ffmpeg, 3)
+	name, err := mgr.StartHLSPrepare(21, int64Ptr(1), src, ffmpeg, 3, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	waitForHLSState(t, mgr, name, "done", 15*time.Second)
 
-	_, hlsDir, err := mgr.HLSLayout(21, int64Ptr(1), src)
+	_, hlsDir, err := mgr.HLSLayout(21, int64Ptr(1), src, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,5 +277,286 @@ func TestStartHLSPrepareDownmixesMultichannelAudioToStereo(t *testing.T) {
 	}
 	if ch := probeAudioChannels(t, ffprobe, playlistPath); ch != 2 {
 		t.Errorf("HLS output audio channels = %d, want 2 (stereo downmix)", ch)
+	}
+}
+
+// writeFakeHLSCapturing builds a fake ffmpeg that logs its argv (one
+// invocation per line) to <dir>/argv.log and immediately finalizes a
+// minimal playlist in the output dir (last argv element's dirname).
+func writeFakeHLSCapturing(t *testing.T, dir string) string {
+	t.Helper()
+	script := "#!/bin/sh\n" +
+		"printf '%s ' \"$@\" >> '" + dir + "/argv.log'\n" +
+		"printf '\\n' >> '" + dir + "/argv.log'\n" +
+		"for last; do :; done\n" +
+		"hlsdir=$(dirname \"$last\")\n" +
+		"printf 'init' > \"$hlsdir/init.mp4\"\n" +
+		"printf 'seg' > \"$hlsdir/seg-0000.m4s\"\n" +
+		"printf '#EXTM3U\\n#EXT-X-VERSION:7\\n#EXT-X-MAP:URI=\"init.mp4\"\\n#EXTINF:1.000000,\\nseg-0000.m4s\\n#EXT-X-ENDLIST\\n' > \"$hlsdir/index.m3u8\"\n"
+	return writeFakeHLS(t, dir, "ffmpeg-capture", script)
+}
+
+func argvFieldAfter(fields []string, tok string) (string, int) {
+	for i, f := range fields {
+		if f == tok {
+			if i+1 < len(fields) {
+				return fields[i+1], i
+			}
+			return "", i
+		}
+	}
+	return "", -1
+}
+
+// TestStartHLSPrepareBucketArgvAndName pins seek-window naming and
+// argv: a raw start of 1799 quantises to bucket 1500 ("@1500" in the
+// name/dir), argv carries "-ss 1500" before "-i" and
+// "-output_ts_offset 1500"; bucket 0 keeps today's name with neither
+// flag.
+func TestStartHLSPrepareBucketArgvAndName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
+	t.Parallel()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mkv")
+	if err := os.WriteFile(src, []byte("fake-media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake := writeFakeHLSCapturing(t, dir)
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+
+	name, err := mgr.StartHLSPrepare(31, int64Ptr(1), src, fake, 2000, 1799)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(name, "@1500.hls") {
+		t.Errorf("bucketed name = %q, want @1500.hls suffix (1799 floored to 1500)", name)
+	}
+	waitForHLSState(t, mgr, name, "done", 10*time.Second)
+
+	name0, err := mgr.StartHLSPrepare(32, int64Ptr(1), src, fake, 2000, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(name0, "@") || !strings.HasSuffix(name0, ".hls") {
+		t.Errorf("bucket-0 name = %q, want plain .hls with no @bucket", name0)
+	}
+	waitForHLSState(t, mgr, name0, "done", 10*time.Second)
+
+	logData, err := os.ReadFile(filepath.Join(dir, "argv.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(logData)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("argv log lines = %d, want 2 invocations:\n%s", len(lines), logData)
+	}
+	bucketed := strings.Fields(lines[0])
+	ssVal, ssIdx := argvFieldAfter(bucketed, "-ss")
+	if ssVal != "1500" {
+		t.Errorf("bucketed argv -ss value = %q, want 1500 (argv=%v)", ssVal, bucketed)
+	}
+	if _, iIdx := argvFieldAfter(bucketed, "-i"); ssIdx < 0 || iIdx < 0 || ssIdx > iIdx {
+		t.Errorf("-ss must precede -i (ssIdx=%d iIdx=%d argv=%v)", ssIdx, iIdx, bucketed)
+	}
+	if offVal, _ := argvFieldAfter(bucketed, "-output_ts_offset"); offVal != "1500" {
+		t.Errorf("bucketed argv -output_ts_offset = %q, want 1500 (argv=%v)", offVal, bucketed)
+	}
+	plain := strings.Fields(lines[1])
+	if _, idx := argvFieldAfter(plain, "-ss"); idx >= 0 {
+		t.Errorf("bucket-0 argv unexpectedly has -ss (argv=%v)", plain)
+	}
+	if _, idx := argvFieldAfter(plain, "-output_ts_offset"); idx >= 0 {
+		t.Errorf("bucket-0 argv unexpectedly has -output_ts_offset (argv=%v)", plain)
+	}
+}
+
+// TestStartHLSPrepareBucketsCoexist pins that bucket 0 and a seek
+// bucket of the same episode/audio/source are independent entries:
+// starting (and finishing) the bucketed entry must not evict the
+// bucket-0 dir or its state.
+func TestStartHLSPrepareBucketsCoexist(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
+	t.Parallel()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mkv")
+	if err := os.WriteFile(src, []byte("fake-media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake := writeFakeHLSCapturing(t, dir)
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+
+	name0, err := mgr.StartHLSPrepare(41, int64Ptr(1), src, fake, 2000, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForHLSState(t, mgr, name0, "done", 10*time.Second)
+	_, dir0, err := mgr.HLSLayout(41, int64Ptr(1), src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nameB, err := mgr.StartHLSPrepare(41, int64Ptr(1), src, fake, 2000, 1800)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(nameB, "@1800.hls") {
+		t.Errorf("bucketed name = %q, want @1800.hls", nameB)
+	}
+	waitForHLSState(t, mgr, nameB, "done", 10*time.Second)
+	_, dirB, err := mgr.HLSLayout(41, int64Ptr(1), src, 1800)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dirB == dir0 {
+		t.Fatalf("bucket dirs collide at %q", dirB)
+	}
+	for _, d := range []string{dir0, dirB} {
+		if _, err := os.Stat(filepath.Join(d, "index.m3u8")); err != nil {
+			t.Errorf("playlist missing in %s: %v (buckets must coexist)", d, err)
+		}
+	}
+	if st := mgr.StatusForName(name0); st.State != "done" {
+		t.Errorf("bucket-0 state after bucketed run = %+v, want done", st)
+	}
+	if st := mgr.StatusForName(nameB); st.State != "done" {
+		t.Errorf("bucketed state = %+v, want done", st)
+	}
+}
+
+func TestShiftWebVTT(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		offset int64
+		in     string
+		want   string
+	}{
+		{
+			name:   "identity at zero offset",
+			offset: 0,
+			in:     "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nhello\n",
+			want:   "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nhello\n",
+		},
+		{
+			name:   "drop before, clamp straddle, shift after",
+			offset: 1800,
+			in: "WEBVTT\n\n" +
+				"00:00:01.000 --> 00:00:03.000\nearly cue\n\n" +
+				"00:29:30.000 --> 00:31:00.000\nstraddle cue\n\n" +
+				"cue-3\n00:31:05.500 --> 00:31:07.250\nafter cue\n",
+			want: "WEBVTT\n\n" +
+				"00:00:00.000 --> 00:01:00.000\nstraddle cue\n\n" +
+				"cue-3\n00:01:05.500 --> 00:01:07.250\nafter cue\n",
+		},
+		{
+			name:   "settings suffix preserved",
+			offset: 1800,
+			in:     "WEBVTT\n\n00:31:05.500 --> 00:31:07.250 align:start position:0%\nstyled\n",
+			want:   "WEBVTT\n\n00:01:05.500 --> 00:01:07.250 align:start position:0%\nstyled\n",
+		},
+		{
+			name:   "cue ending exactly at offset dropped",
+			offset: 1800,
+			in:     "WEBVTT\n\n00:29:58.000 --> 00:30:00.000\ngone\n\n00:30:00.000 --> 00:30:02.000\nkept at zero\n",
+			want:   "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nkept at zero\n",
+		},
+		{
+			name:   "header and NOTE preserved",
+			offset: 60,
+			in:     "WEBVTT - Title\n\nNOTE\nmulti line note\n\n00:01:05.500 --> 00:01:07.250\nafter\n",
+			want:   "WEBVTT - Title\n\nNOTE\nmulti line note\n\n00:00:05.500 --> 00:00:07.250\nafter\n",
+		},
+		{
+			name:   "multi-line payload preserved",
+			offset: 1800,
+			in:     "WEBVTT\n\n00:31:05.500 --> 00:31:07.250\nline one\nline two\n",
+			want:   "WEBVTT\n\n00:01:05.500 --> 00:01:07.250\nline one\nline two\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := string(ShiftWebVTT([]byte(tc.in), tc.offset))
+			if got != tc.want {
+				t.Errorf("ShiftWebVTT(offset=%d)\n got: %q\nwant: %q", tc.offset, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRewriteHLSPlaylist(t *testing.T) {
+	t.Parallel()
+	const sample = "#EXTM3U\n" +
+		"#EXT-X-VERSION:7\n" +
+		"#EXT-X-TARGETDURATION:4\n" +
+		"#EXT-X-MEDIA-SEQUENCE:0\n" +
+		"#EXT-X-PLAYLIST-TYPE:EVENT\n" +
+		`#EXT-X-MAP:URI="init.mp4"` + "\n" +
+		"#EXTINF:1.000000,\n" +
+		"seg-0000.m4s\n" +
+		"#EXTINF:2.500000,\n" +
+		"seg-0001.m4s\n" +
+		"#EXT-X-ENDLIST\n"
+	cases := []struct {
+		name   string
+		bucket int64
+		in     string
+		want   string
+	}{
+		{
+			name:   "bucket 0 identity",
+			bucket: 0,
+			in:     sample,
+			want:   sample,
+		},
+		{
+			name:   "negative bucket identity",
+			bucket: -300,
+			in:     sample,
+			want:   sample,
+		},
+		{
+			name:   "map and segments rewritten, rest untouched",
+			bucket: 1800,
+			in:     sample,
+			want: "#EXTM3U\n" +
+				"#EXT-X-VERSION:7\n" +
+				"#EXT-X-TARGETDURATION:4\n" +
+				"#EXT-X-MEDIA-SEQUENCE:0\n" +
+				"#EXT-X-PLAYLIST-TYPE:EVENT\n" +
+				`#EXT-X-MAP:URI="init.mp4?start=1800"` + "\n" +
+				"#EXTINF:1.000000,\n" +
+				"seg-0000.m4s?start=1800\n" +
+				"#EXTINF:2.500000,\n" +
+				"seg-0001.m4s?start=1800\n" +
+				"#EXT-X-ENDLIST\n",
+		},
+		{
+			name:   "no trailing newline preserved",
+			bucket: 300,
+			in:     "#EXTM3U\nseg-0000.m4s",
+			want:   "#EXTM3U\nseg-0000.m4s?start=300",
+		},
+		{
+			name:   "empty input",
+			bucket: 1800,
+			in:     "",
+			want:   "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := string(RewriteHLSPlaylist([]byte(tc.in), tc.bucket))
+			if got != tc.want {
+				t.Errorf("RewriteHLSPlaylist(bucket=%d)\n got: %q\nwant: %q", tc.bucket, got, tc.want)
+			}
+		})
 	}
 }

@@ -8,6 +8,7 @@ import type {
 } from "../api/client";
 import {
   PrepareProgress,
+  bucketForResume,
   findNextDownloadedEpisode,
   findPrevDownloadedEpisode,
   formatPlayerTime,
@@ -15,7 +16,10 @@ import {
   isBrowserNativeTracks,
   nextEpisodeLabel,
   shouldOfferResume,
+  startOverNeedsBucketRestart,
   subtitleSizeCue,
+  toAbsoluteTime,
+  toWindowTime,
 } from "./PlayerPage";
 
 function track(partial: Partial<PlaybackTrackOut>): PlaybackTrackOut {
@@ -244,6 +248,57 @@ describe("formatPlayerTime", () => {
   it("formats NaN and negative positions as 0:00", () => {
     expect(formatPlayerTime(Number.NaN)).toBe("0:00");
     expect(formatPlayerTime(-5)).toBe("0:00");
+  });
+});
+
+describe("bucketForResume", () => {
+  it("uses bucket 0 below 300 seconds", () => {
+    expect(bucketForResume(0)).toBe(0);
+    expect(bucketForResume(299)).toBe(0);
+  });
+
+  it("floors resumes at or above 300 seconds to 300s buckets", () => {
+    expect(bucketForResume(300)).toBe(300);
+    expect(bucketForResume(1581)).toBe(1500);
+  });
+
+  it("returns 0 for NaN and negative positions", () => {
+    expect(bucketForResume(Number.NaN)).toBe(0);
+    expect(bucketForResume(-5)).toBe(0);
+  });
+});
+
+describe("startOverNeedsBucketRestart", () => {
+  it("is false when no bucket offset is active", () => {
+    expect(startOverNeedsBucketRestart(0)).toBe(false);
+  });
+
+  it("is true when a seek bucket offset is active", () => {
+    expect(startOverNeedsBucketRestart(1500)).toBe(true);
+  });
+
+  it("is false for negative offsets", () => {
+    expect(startOverNeedsBucketRestart(-300)).toBe(false);
+  });
+});
+
+describe("toAbsoluteTime / toWindowTime", () => {
+  it("maps window time to absolute with the bucket offset", () => {
+    expect(toAbsoluteTime(81, 1500)).toBe(1581);
+    expect(toAbsoluteTime(0, 1500)).toBe(1500);
+    expect(toAbsoluteTime(81, 0)).toBe(81);
+  });
+
+  it("maps absolute time to window time, clamped at 0", () => {
+    expect(toWindowTime(1581, 1500)).toBe(81);
+    expect(toWindowTime(1500, 1500)).toBe(0);
+    expect(toWindowTime(1000, 1500)).toBe(0);
+    expect(toWindowTime(81, 0)).toBe(81);
+  });
+
+  it("returns the offset for non-finite window times", () => {
+    expect(toAbsoluteTime(Number.NaN, 1500)).toBe(1500);
+    expect(toAbsoluteTime(Number.POSITIVE_INFINITY, 1500)).toBe(1500);
   });
 });
 

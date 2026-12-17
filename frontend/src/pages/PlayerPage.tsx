@@ -98,12 +98,17 @@ interface PrepareRequest {
   // "hls" requests background HLS segmenting for this activation
   // (instant start); absent means the existing remux-then-play flow.
   format?: "hls";
+  // HLS seek bucket (absolute seconds) to start segmenting at;
+  // only sent with format=hls when > 0. The element timeline is
+  // window-relative to this offset while the bucket is active.
+  start?: number;
 }
 
 interface HlsActivation {
   episodeId: number;
   audio: number | null;
   initial: boolean;
+  start: number;
 }
 
 type ActiveHlsAttach = Exclude<HlsAttachResult, { kind: "unsupported" }>;
@@ -207,6 +212,37 @@ export function formatPlayerTime(totalSeconds: number): string {
 }
 
 /**
+ * HLS seek bucket for a resume position: the 300s floor the server
+ * quantises `start` to, so segmenting can begin near the resume
+ * point. Positions under 300s (and invalid ones) use bucket 0.
+ */
+export function bucketForResume(savedSeconds: number): number {
+  return Number.isFinite(savedSeconds) && savedSeconds >= 300
+    ? Math.floor(savedSeconds / 300) * 300
+    : 0;
+}
+
+/**
+ * Whether "Start over" must restart the activation at bucket 0:
+ * in a bucketed window, element 0 is the bucket start, not the
+ * episode beginning, so only a fresh bucket-0 activation can
+ * honour restart-from-the-beginning.
+ */
+export function startOverNeedsBucketRestart(offset: number): boolean {
+  return offset > 0;
+}
+
+/** Element (window-relative) time -> absolute source time. */
+export function toAbsoluteTime(windowSeconds: number, offset: number): number {
+  return Number.isFinite(windowSeconds) ? offset + windowSeconds : offset;
+}
+
+/** Absolute source time -> element (window-relative) time, clamped at 0. */
+export function toWindowTime(absoluteSeconds: number, offset: number): number {
+  return Math.max(0, absoluteSeconds - offset);
+}
+
+/**
  * Whether a saved position is far enough in to be worth an explicit
  * resume/start-over choice instead of a silent seek.
  */
@@ -278,17 +314,26 @@ function streamUrl(
     : base;
 }
 
-/** `?audio=…&format=hls` query for prepare/prepare-status/cancel calls. */
-function playbackQuery(audio: number | null, format?: string): string {
+/** `?audio=…&format=hls&start=…` query for prepare/prepare-status/cancel calls. */
+function playbackQuery(
+  audio: number | null,
+  format?: string,
+  start?: number,
+): string {
   const params = new URLSearchParams();
   if (audio != null) params.set("audio", String(audio));
   if (format) params.set("format", format);
+  if (start != null && start > 0) params.set("start", String(start));
   const query = params.toString();
   return query ? `?${query}` : "";
 }
 
-function hlsPlaylistUrl(episodeId: number, audio: number | null): string {
-  return `/api/playback/${episodeId}/hls/index.m3u8${playbackQuery(audio)}`;
+function hlsPlaylistUrl(
+  episodeId: number,
+  audio: number | null,
+  start?: number,
+): string {
+  return `/api/playback/${episodeId}/hls/index.m3u8${playbackQuery(audio, undefined, start)}`;
 }
 
 function mimeSupported(mime: string): boolean {
@@ -544,12 +589,22 @@ export function PlayerPage() {
   // Episode for which the resume/start-over choice was already made,
   // so the initial restore is offered at most once per mount.
   const resumeChoiceMadeRef = useRef<number | null>(null);
+  // One-shot resume override for the stream-init effect (start-over
+  // bucket restart): when set, it replaces the captured resume
+  // position for bucket + initial pending computation, then clears.
+  const resumeOverrideRef = useRef<number | null>(null);
   // Current HLS attachment + the activation that started it; the
   // fallback guard keys the at-most-once mp4 fallback per episode/audio.
   const hlsAttachRef = useRef<ActiveHlsAttach | null>(null);
   const hlsActivationRef = useRef<HlsActivation | null>(null);
   const hlsFallbackRef = useRef<string | null>(null);
   const hlsPlayingRef = useRef(false);
+  // Absolute-time offset of the active HLS bucket (0 when the
+  // element timeline is absolute: bucket 0, mp4, native). Set when
+  // an HLS activation starts; reset on mp4 fallback/reload and on
+  // episode change. All app-facing times are absolute; the element
+  // time is window-relative while this is > 0.
+  const hlsOffsetRef = useRef(0);
   const selectedSubRef = useRef<string>("off");
   const savedCaptionsRef = useRef<string | null>(null);
   const keyHintTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -580,6 +635,9 @@ export function PlayerPage() {
   );
   const [keyHint, setKeyHint] = useState<string | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  // Incrementing this re-runs the stream-init effect for a fresh
+  // initial activation (start-over bucket restart).
+  const [streamRestartNonce, setStreamRestartNonce] = useState(0);
   // Custom transport state, synced from the <video> element by the
   // stream-key effect below (the element remounts per stream key).
   const [transport, setTransport] = useState({
@@ -654,16 +712,37 @@ export function PlayerPage() {
       );
       return;
     }
-    const resume = resumeRef.current ?? 0;
+    // A start-over restart sets a one-shot override (0) that
+    // replaces the captured resume position for this activation.
+    const resumeOverride = resumeOverrideRef.current;
+    resumeOverrideRef.current = null;
+    const resume = resumeOverride ?? resumeRef.current ?? 0;
     const defaultSub = tracks.subtitles.find(
       (track) => track.default && track.convertible !== false,
     );
     const subValue = defaultSub ? String(defaultSub.index) : "off";
     selectedSubRef.current = subValue;
     setSelectedSub(subValue);
+    // HLS seek bucket for resuming viewers: segmenting starts at
+    // the bucket so playback is instant at the resume point, and
+    // the element timeline becomes window-relative to it. Bucket 0
+    // (native/mp4/short resumes) leaves every time absolute.
+    const hlsProbe = videoRef.current ?? document.createElement("video");
+    const useHls =
+      !isBrowserNativeTracks(tracks) && hlsPlaybackSupported(hlsProbe);
+    const resumeBucket = useHls ? bucketForResume(resume) : 0;
     if (resume > 0) {
       pendingRestoreRef.current = {
-        target: resume,
+        target: toWindowTime(resume, resumeBucket),
+        wasPlaying: false,
+        initial: true,
+      };
+      resumeAppliedRef.current = false;
+    } else if (resumeOverride != null) {
+      // Start-over restart at absolute 0: pending at element 0 with
+      // saves suppressed until the seek lands (existing machinery).
+      pendingRestoreRef.current = {
+        target: 0,
         wasPlaying: false,
         initial: true,
       };
@@ -684,13 +763,12 @@ export function PlayerPage() {
       setPrepareError(null);
       setPrepareStatus(null);
       setIsPreparing(true);
-      const hlsProbe =
-        videoRef.current ?? document.createElement("video");
       setPrepareRequest({
         episodeId,
         audio: defaultAudioIndex,
         initial: true,
-        format: hlsPlaybackSupported(hlsProbe) ? "hls" : undefined,
+        format: useHls ? "hls" : undefined,
+        start: resumeBucket > 0 ? resumeBucket : undefined,
       });
     }
   }, [
@@ -698,6 +776,7 @@ export function PlayerPage() {
     episodeResolutionPending,
     episodeId,
     episodeIdValid,
+    streamRestartNonce,
     tracks,
   ]);
 
@@ -710,7 +789,7 @@ export function PlayerPage() {
   // through prepareError. Transient poll failures keep polling.
   useEffect(() => {
     if (!prepareRequest) return;
-    const { episodeId: prepareEpisodeId, audio, initial, format } =
+    const { episodeId: prepareEpisodeId, audio, initial, format, start } =
       prepareRequest;
     const isHlsRequest = format === "hls";
     let cancelled = false;
@@ -767,7 +846,7 @@ export function PlayerPage() {
       }
       try {
         const status = await api<PrepareStatusOut>(
-          `/api/playback/${prepareEpisodeId}/prepare-status${playbackQuery(audio, format)}`,
+          `/api/playback/${prepareEpisodeId}/prepare-status${playbackQuery(audio, format, start)}`,
         );
         if (cancelled) return;
         if (!handleStatus(status)) return;
@@ -784,7 +863,7 @@ export function PlayerPage() {
       let started: PrepareStatusOut;
       try {
         started = await api<PrepareStatusOut>(
-          `/api/playback/${prepareEpisodeId}/prepare${playbackQuery(audio, format)}`,
+          `/api/playback/${prepareEpisodeId}/prepare${playbackQuery(audio, format, start)}`,
           { method: "POST" },
         );
       } catch (error) {
@@ -812,10 +891,12 @@ export function PlayerPage() {
           return;
         }
         hlsFallbackRef.current = null;
+        hlsOffsetRef.current = start ?? 0;
         hlsActivationRef.current = {
           episodeId: prepareEpisodeId,
           audio,
           initial,
+          start: start ?? 0,
         };
         setPrepareStatus(null);
         setPrepareRequest(null);
@@ -847,6 +928,19 @@ export function PlayerPage() {
     hlsAttachRef.current?.destroy();
     hlsAttachRef.current = null;
     hlsPlayingRef.current = false;
+    // The mp4 timeline is absolute: convert any pending restore
+    // (window-relative while the bucket was active) back before
+    // dropping the offset, so the remounted element seeks right.
+    if (pendingRestoreRef.current) {
+      pendingRestoreRef.current = {
+        ...pendingRestoreRef.current,
+        target: toAbsoluteTime(
+          pendingRestoreRef.current.target,
+          hlsOffsetRef.current,
+        ),
+      };
+    }
+    hlsOffsetRef.current = 0;
     setPrepareRequest({
       episodeId: activation.episodeId,
       audio: activation.audio,
@@ -876,7 +970,7 @@ export function PlayerPage() {
     hlsPlayingRef.current = false;
     const result = attachHlsSource(
       video,
-      hlsPlaylistUrl(activation.episodeId, activation.audio),
+      hlsPlaylistUrl(activation.episodeId, activation.audio, activation.start),
       {
         onFatalError: () => {
           if (!hlsPlayingRef.current) {
@@ -918,7 +1012,9 @@ export function PlayerPage() {
       // Never overwrite saved progress before this mount's resume (or
       // audio-restore) seek has landed — currentTime is still 0 then.
       if (!resumeAppliedRef.current) return;
-      const rounded = Math.floor(position);
+      if (!Number.isFinite(position)) return;
+      // Callers pass element time; the DB stores absolute seconds.
+      const rounded = Math.floor(toAbsoluteTime(position, hlsOffsetRef.current));
       if (!Number.isFinite(rounded) || rounded < 0) return;
       if (rounded === lastSavedRef.current) return;
       lastSavedRef.current = rounded;
@@ -944,8 +1040,12 @@ export function PlayerPage() {
     const save = () => {
       if (endedRef.current) return;
       if (!resumeAppliedRef.current) return;
-      const position = Math.floor(videoRef.current?.currentTime ?? 0);
-      if (!Number.isFinite(position) || position < 0) return;
+      const elementPosition = Math.floor(videoRef.current?.currentTime ?? 0);
+      if (!Number.isFinite(elementPosition) || elementPosition < 0) return;
+      // Element time -> absolute seconds for storage/dedupe.
+      const position = Math.floor(
+        toAbsoluteTime(elementPosition, hlsOffsetRef.current),
+      );
       if (position === lastSavedRef.current) return;
       lastSavedRef.current = position;
       saveProgressKeepalive(episodeId, position);
@@ -970,10 +1070,14 @@ export function PlayerPage() {
   const reloadStream = useCallback(
     (target: number, options: { audio?: number | null; wasPlaying?: boolean } = {}) => {
       if (!episodeIdValid) return;
+      // Reloads always mount the absolute mp4 timeline: convert the
+      // element-relative target (when an HLS bucket was active) and
+      // drop the offset so saves/display follow the new stream.
       pendingRestoreRef.current = {
-        target,
+        target: toAbsoluteTime(target, hlsOffsetRef.current),
         wasPlaying: options.wasPlaying ?? false,
       };
+      hlsOffsetRef.current = 0;
       // Suppress saves until the restore seek lands on the new source.
       resumeAppliedRef.current = false;
       setVideoError(null);
@@ -1016,18 +1120,29 @@ export function PlayerPage() {
   useEffect(() => {
     return () => {
       setResumeChoice(null);
+      hlsOffsetRef.current = 0;
+      resumeOverrideRef.current = null;
     };
   }, [episodeId]);
 
   const handleResumeChoice = useCallback(() => {
     const video = videoRef.current;
     if (!video || !resumeChoice) return;
-    const target = resumeChoice.target;
+    // resumeChoice.target is absolute (for display); the element
+    // seek and re-armed pending restore use window-relative time.
+    const windowTarget = toWindowTime(
+      resumeChoice.target,
+      hlsOffsetRef.current,
+    );
     resumeChoiceMadeRef.current = episodeId;
     setResumeChoice(null);
-    pendingRestoreRef.current = { target, wasPlaying: true, initial: true };
+    pendingRestoreRef.current = {
+      target: windowTarget,
+      wasPlaying: true,
+      initial: true,
+    };
     try {
-      video.currentTime = target;
+      video.currentTime = windowTarget;
     } catch {
       // Seeking to the restore point is best-effort.
     }
@@ -1039,6 +1154,20 @@ export function PlayerPage() {
     if (!video || !resumeChoice) return;
     resumeChoiceMadeRef.current = episodeId;
     setResumeChoice(null);
+    if (startOverNeedsBucketRestart(hlsOffsetRef.current)) {
+      // Element 0 in a bucketed window is the bucket start, not the
+      // episode beginning: restart the activation at bucket 0 via
+      // the stream-init effect with a resume override of 0 (bucket
+      // 0, no start param; mp4 initial flow when HLS is unavailable).
+      resumeOverrideRef.current = 0;
+      hlsOffsetRef.current = 0;
+      streamInitForRef.current = null;
+      setVideoError(null);
+      setStreamInitialized(false);
+      setIsPreparing(true);
+      setStreamRestartNonce((nonce) => nonce + 1);
+      return;
+    }
     pendingRestoreRef.current = { target: 0, wasPlaying: true, initial: true };
     try {
       video.currentTime = 0;
@@ -1158,7 +1287,14 @@ export function PlayerPage() {
         }
         case "seek-percent": {
           if (Number.isFinite(video.duration) && video.duration > 0) {
-            video.currentTime = video.duration * (action.percent / 100);
+            // Percent is of the full absolute media; convert the
+            // absolute target into the bucket window for the element.
+            const offset = hlsOffsetRef.current;
+            const absoluteDuration = offset + video.duration;
+            video.currentTime = toWindowTime(
+              (action.percent / 100) * absoluteDuration,
+              offset,
+            );
             showHint(`${action.percent}%`);
           }
           break;
@@ -1324,7 +1460,11 @@ export function PlayerPage() {
   const handleSeekInput = (event: ChangeEvent<HTMLInputElement>) => {
     const video = videoRef.current;
     if (!video) return;
-    video.currentTime = Number(event.target.value);
+    // The slider speaks absolute seconds; the element is window-relative.
+    video.currentTime = toWindowTime(
+      Number(event.target.value),
+      hlsOffsetRef.current,
+    );
   };
 
   const handleVolumeInput = (event: ChangeEvent<HTMLInputElement>) => {
@@ -1389,12 +1529,19 @@ export function PlayerPage() {
     // saves remain suppressed while the choice is pending; the
     // choice actions re-arm the pending restore. Audio-switch
     // restores never carry `initial`, so they never land here.
+    // Initial pendings carry window-relative targets while a seek
+    // bucket is active; the choice itself is offered/displayed in
+    // absolute seconds, so convert back for the gate here.
+    const absolutePendingTarget = toAbsoluteTime(
+      pending.target,
+      hlsOffsetRef.current,
+    );
     if (
       pending.initial &&
-      shouldOfferResume(pending.target) &&
+      shouldOfferResume(absolutePendingTarget) &&
       resumeChoiceMadeRef.current !== episodeId
     ) {
-      setResumeChoice({ target: pending.target });
+      setResumeChoice({ target: absolutePendingTarget });
       pendingRestoreRef.current = null;
       setIsPreparing(false);
       return;
@@ -1551,12 +1698,16 @@ export function PlayerPage() {
     // Same prepare cycle as initial playback, with HLS segmenting
     // when available; the attach effect destroys the previous
     // stream's attachment when the key bumps on start success.
+    // Audio switches reuse the current activation's bucket.
     const hlsProbe = video ?? document.createElement("video");
+    const useHls = hlsPlaybackSupported(hlsProbe);
     setPrepareRequest({
       episodeId,
       audio: index,
       initial: false,
-      format: hlsPlaybackSupported(hlsProbe) ? "hls" : undefined,
+      format: useHls ? "hls" : undefined,
+      start:
+        useHls && hlsOffsetRef.current > 0 ? hlsOffsetRef.current : undefined,
     });
   };
 
@@ -1666,13 +1817,18 @@ export function PlayerPage() {
     const targetFormat = prepareRequest
       ? prepareRequest.format
       : streamState.format;
+    const targetStart = prepareRequest
+      ? prepareRequest.start
+      : streamState.format === "hls"
+        ? hlsOffsetRef.current
+        : undefined;
     // Cancelling an already-mounted HLS stream (preparing overlay
     // still up) tears it down and leaves, like an initial cancel.
     const cancellingActiveHls =
       !prepareRequest && streamState.format === "hls";
     if (episodeIdValid && episodeId != null) {
       void api<PrepareStatusOut>(
-        `/api/playback/${episodeId}/prepare${playbackQuery(targetAudio, targetFormat)}`,
+        `/api/playback/${episodeId}/prepare${playbackQuery(targetAudio, targetFormat, targetStart)}`,
         { method: "DELETE" },
       ).catch(() => {});
     }
@@ -1708,6 +1864,15 @@ export function PlayerPage() {
     transport.duration > 0
       ? Math.min(100, (transport.bufferedEnd / transport.duration) * 100)
       : 0;
+  // Transport state is element-relative; display/slider speak
+  // absolute seconds while a seek bucket is active.
+  const hlsOffset = hlsOffsetRef.current;
+  const displayedCurrentTime = toAbsoluteTime(
+    transport.currentTime,
+    hlsOffset,
+  );
+  const displayedDuration =
+    transport.duration > 0 ? hlsOffset + transport.duration : 0;
   const transportMuted = transport.muted || transport.volume === 0;
   const currentRate = PLAYBACK_RATES.reduce(
     (best, rate) =>
@@ -1861,7 +2026,7 @@ export function PlayerPage() {
                 key={subtitle.index}
                 kind="subtitles"
                 label={trackLabel(subtitle, "Subtitle", subtitleIdx + 1)}
-                src={`/api/playback/${episodeId}/subtitles/${subtitle.index}.vtt`}
+                src={`/api/playback/${episodeId}/subtitles/${subtitle.index}.vtt${hlsOffset > 0 ? `?start=${hlsOffset}` : ""}`}
                 srcLang={srclangFor(subtitle.language)}
                 default={String(subtitle.index) === selectedSub}
               />
@@ -1989,7 +2154,7 @@ export function PlayerPage() {
         <div className="space-y-2">
           <div className="flex items-center gap-3">
             <span className="shrink-0 text-xs text-muted tabular-nums">
-              {formatPlayerTime(transport.currentTime)}
+              {formatPlayerTime(displayedCurrentTime)}
             </span>
             <div className="relative flex h-11 flex-1 items-center">
               <div className="absolute left-0 h-1.5 w-full overflow-hidden rounded-full bg-surface2">
@@ -2001,17 +2166,21 @@ export function PlayerPage() {
               <input
                 type="range"
                 min={0}
-                max={transport.duration}
+                max={displayedDuration}
                 step={1}
-                value={Math.min(transport.currentTime, transport.duration)}
+                value={
+                  transport.duration > 0
+                    ? Math.min(displayedCurrentTime, displayedDuration)
+                    : 0
+                }
                 aria-label="Seek"
-                aria-valuetext={formatPlayerTime(transport.currentTime)}
+                aria-valuetext={formatPlayerTime(displayedCurrentTime)}
                 onChange={handleSeekInput}
                 className="absolute inset-0 h-full w-full cursor-pointer accent-accent"
               />
             </div>
             <span className="shrink-0 text-xs text-muted tabular-nums">
-              {formatPlayerTime(transport.duration)}
+              {formatPlayerTime(displayedDuration)}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">

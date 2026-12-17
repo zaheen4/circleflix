@@ -110,6 +110,25 @@ func parseAudioQuery(r *http.Request) (*int64, error) {
 	return &n, nil
 }
 
+// parseStartQuery extracts the optional ?start= seek offset in
+// seconds, quantised to its 300s bucket. Absent means bucket 0;
+// present-but-empty, unparseable, or negative is a 422. Callers on
+// non-HLS (mp4) paths simply do not call this.
+func parseStartQuery(r *http.Request) (int64, error) {
+	raw := r.URL.Query().Get("start")
+	if raw == "" {
+		if _, present := r.URL.Query()["start"]; !present {
+			return 0, nil
+		}
+		return 0, httpErr(http.StatusUnprocessableEntity, "Invalid start offset")
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 0 {
+		return 0, httpErr(http.StatusUnprocessableEntity, "Invalid start offset")
+	}
+	return streaming.QuantizeBucket(n), nil
+}
+
 func (s *Server) streamFileHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		notFoundStdlib(w, r)
@@ -242,6 +261,14 @@ func (s *Server) preparePostHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeStreamingError(w, err)
 		return
 	}
+	var startBucket int64
+	if r.URL.Query().Get("format") == "hls" {
+		startBucket, err = parseStartQuery(r)
+		if err != nil {
+			s.writeStreamingError(w, err)
+			return
+		}
+	}
 	path, err := s.resolveEpisodeFile(r.Context(), ep)
 	if err != nil {
 		s.writeStreamingError(w, err)
@@ -267,7 +294,7 @@ func (s *Server) preparePostHandler(w http.ResponseWriter, r *http.Request) {
 			s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
 			return
 		}
-		name, err := s.deps.StreamCache.StartHLSPrepare(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds())
+		name, err := s.deps.StreamCache.StartHLSPrepare(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds(), startBucket)
 		if err != nil {
 			s.writeStreamingError(w, err)
 			return
@@ -362,6 +389,14 @@ func (s *Server) prepareStatusHandler(w http.ResponseWriter, r *http.Request) {
 	if audioStream != nil {
 		audioIndex = &audioStream.Index
 	}
+	var startBucket int64
+	if r.URL.Query().Get("format") == "hls" {
+		startBucket, err = parseStartQuery(r)
+		if err != nil {
+			s.writeStreamingError(w, err)
+			return
+		}
+	}
 	defaultStream, _ := probe.PickAudio(nil)
 	var defaultIndex *int64
 	if defaultStream != nil {
@@ -376,7 +411,7 @@ func (s *Server) prepareStatusHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	name := streaming.CacheName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size())
 	if r.URL.Query().Get("format") == "hls" {
-		st := s.deps.StreamCache.StatusForName(streaming.HLSName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size()))
+		st := s.deps.StreamCache.StatusForName(streaming.HLSName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size(), startBucket))
 		writeJSON(w, http.StatusOK, map[string]any{
 			"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error,
 		})
@@ -434,6 +469,14 @@ func (s *Server) prepareDeleteHandler(w http.ResponseWriter, r *http.Request) {
 	if audioStream != nil {
 		audioIndex = &audioStream.Index
 	}
+	var startBucket int64
+	if r.URL.Query().Get("format") == "hls" {
+		startBucket, err = parseStartQuery(r)
+		if err != nil {
+			s.writeStreamingError(w, err)
+			return
+		}
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		s.writeStreamingError(w, httpErr(http.StatusNotFound, "Downloaded file not found on disk"))
@@ -441,7 +484,7 @@ func (s *Server) prepareDeleteHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	name := streaming.CacheName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size())
 	if r.URL.Query().Get("format") == "hls" {
-		st := s.deps.StreamCache.CancelPrepareName(r.Context(), streaming.HLSName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size()))
+		st := s.deps.StreamCache.CancelPrepareName(r.Context(), streaming.HLSName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size(), startBucket))
 		writeJSON(w, http.StatusOK, map[string]any{
 			"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error,
 		})
@@ -502,6 +545,11 @@ func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
 		return
 	}
+	bucket, err := parseStartQuery(r)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
 	ep, path, audioIndex, probe, err := s.resolveHLSSource(r, epID)
 	if err != nil {
 		s.writeStreamingError(w, err)
@@ -512,7 +560,7 @@ func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
 		return
 	}
-	name, err := s.deps.StreamCache.StartHLSPrepare(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds())
+	name, err := s.deps.StreamCache.StartHLSPrepare(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds(), bucket)
 	if err != nil {
 		s.writeStreamingError(w, err)
 		return
@@ -526,7 +574,7 @@ func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, notFoundBody{Detail: detail})
 		return
 	}
-	_, dir, err := s.deps.StreamCache.HLSLayout(ep.ID, audioIndex, path)
+	_, dir, err := s.deps.StreamCache.HLSLayout(ep.ID, audioIndex, path, bucket)
 	if err != nil {
 		s.writeStreamingError(w, err)
 		return
@@ -536,6 +584,11 @@ func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusServiceUnavailable, notFoundBody{Detail: "HLS playlist not ready yet"})
 		return
+	}
+	if bucket > 0 {
+		// hls.js resolves segment URIs relative to the playlist URL
+		// without the ?start= query; carry the bucket on every URI.
+		data = streaming.RewriteHLSPlaylist(data, bucket)
 	}
 	// Keep the watched dir recent in the LRU: segment writes stop once
 	// encoding finishes, but playback continues from these files.
@@ -587,6 +640,11 @@ func (s *Server) hlsSegmentHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
 		return
 	}
+	bucket, err := parseStartQuery(r)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
 	file := r.PathValue("file")
 	if !validHLSSegmentFile(file) {
 		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "HLS segment not found"})
@@ -597,7 +655,7 @@ func (s *Server) hlsSegmentHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeStreamingError(w, err)
 		return
 	}
-	name, dir, err := s.deps.StreamCache.HLSLayout(ep.ID, audioIndex, path)
+	name, dir, err := s.deps.StreamCache.HLSLayout(ep.ID, audioIndex, path, bucket)
 	if err != nil {
 		s.writeStreamingError(w, err)
 		return
@@ -633,6 +691,11 @@ func (s *Server) subtitleHandler(w http.ResponseWriter, r *http.Request) {
 	epID, err := strconv.ParseInt(r.PathValue("episode_id"), 10, 64)
 	if err != nil {
 		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
+		return
+	}
+	bucket, err := parseStartQuery(r)
+	if err != nil {
+		s.writeStreamingError(w, err)
 		return
 	}
 	if !strings.HasSuffix(r.PathValue("track_index"), ".vtt") {
@@ -679,6 +742,9 @@ func (s *Server) subtitleHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.writeStreamingError(w, err)
 		return
+	}
+	if bucket > 0 {
+		body = streaming.ShiftWebVTT(body, bucket)
 	}
 	w.Header().Set("Content-Type", "text/vtt")
 	w.WriteHeader(http.StatusOK)

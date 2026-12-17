@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -971,12 +972,27 @@ func (m *Manager) runPrepare(ctx context.Context, task *prepareTask, name string
 
 // ---- HLS segmented prepare ---------------------------------------------------
 
+// QuantizeBucket floors a start offset to its 300s bucket. Negative
+// or zero offsets are bucket 0 (the sequential-from-start entry).
+func QuantizeBucket(start int64) int64 {
+	if start <= 0 {
+		return 0
+	}
+	return (start / 300) * 300
+}
+
 // HLSName derives the HLS prepare/cache key from the remux cache name
 // by swapping the .mp4 suffix for .hls, so one episode/audio/source
 // has one key per format and both share the ep<id>-a<idx>-<mtime>-<size>
-// identity (source changes re-key both).
-func HLSName(episodeID int64, audioIndex *int64, modTimeNs int64, size int64) string {
-	return strings.TrimSuffix(CacheName(episodeID, audioIndex, modTimeNs, size), ".mp4") + ".hls"
+// identity (source changes re-key both). A start bucket > 0 (already
+// quantised by callers; floored defensively here) inserts "@<bucket>"
+// before ".hls" so each seek window is a separate cache entry.
+func HLSName(episodeID int64, audioIndex *int64, modTimeNs int64, size int64, bucket int64) string {
+	base := strings.TrimSuffix(CacheName(episodeID, audioIndex, modTimeNs, size), ".mp4")
+	if b := QuantizeBucket(bucket); b > 0 {
+		return fmt.Sprintf("%s@%d.hls", base, b)
+	}
+	return base + ".hls"
 }
 
 func (m *Manager) hlsDir(name string) string {
@@ -984,13 +1000,14 @@ func (m *Manager) hlsDir(name string) string {
 }
 
 // HLSLayout resolves the HLS name + segment dir for a source file
-// (404 when the source is missing, mirroring EnsureRemux).
-func (m *Manager) HLSLayout(episodeID int64, audioIndex *int64, sourcePath string) (string, string, error) {
+// and start bucket (404 when the source is missing, mirroring
+// EnsureRemux). The bucket is floored to 300s boundaries.
+func (m *Manager) HLSLayout(episodeID int64, audioIndex *int64, sourcePath string, bucket int64) (string, string, error) {
 	info, err := os.Stat(sourcePath)
 	if err != nil {
 		return "", "", httpError(404, "Downloaded file not found on disk")
 	}
-	name := HLSName(episodeID, audioIndex, info.ModTime().UnixNano(), info.Size())
+	name := HLSName(episodeID, audioIndex, info.ModTime().UnixNano(), info.Size(), bucket)
 	return name, m.hlsDir(name), nil
 }
 
@@ -1004,14 +1021,16 @@ func playlistComplete(playlistPath string) bool {
 	return strings.Contains(string(data), "#EXT-X-ENDLIST")
 }
 
-// StartHLSPrepare starts (or reuses) background HLS segmenting and
-// returns the HLS prepare name. Lifecycle mirrors StartPrepare: a
+// StartHLSPrepare starts (or reuses) background HLS segmenting for a
+// start bucket (already quantised by the caller; floored defensively)
+// and returns the HLS prepare name. Lifecycle mirrors StartPrepare: a
 // finalized playlist (ENDLIST) is a fast-path done, a running task is
 // reused, and a settled non-done task (error/cancelled/incomplete)
 // restarts with the segment dir cleaned first. Tasks are registered
 // in m.prepares keyed by the HLS name and bounded by prepareSem.
-func (m *Manager) StartHLSPrepare(episodeID int64, audioIndex *int64, sourcePath, ffmpeg string, durationSeconds float64) (string, error) {
-	name, dir, err := m.HLSLayout(episodeID, audioIndex, sourcePath)
+func (m *Manager) StartHLSPrepare(episodeID int64, audioIndex *int64, sourcePath, ffmpeg string, durationSeconds float64, bucket int64) (string, error) {
+	bucket = QuantizeBucket(bucket)
+	name, dir, err := m.HLSLayout(episodeID, audioIndex, sourcePath, bucket)
 	if err != nil {
 		return "", err
 	}
@@ -1058,11 +1077,11 @@ func (m *Manager) StartHLSPrepare(episodeID int64, audioIndex *int64, sourcePath
 	m.mu.Lock()
 	m.prepares[name] = task
 	m.mu.Unlock()
-	go m.runHLSPrepare(taskCtx, task, name, episodeID, audioIndex, sourcePath, ffmpeg, durationSeconds)
+	go m.runHLSPrepare(taskCtx, task, name, episodeID, audioIndex, sourcePath, ffmpeg, durationSeconds, bucket)
 	return name, nil
 }
 
-func (m *Manager) runHLSPrepare(ctx context.Context, task *prepareTask, name string, episodeID int64, audioIndex *int64, sourcePath, ffmpeg string, durationSeconds float64) {
+func (m *Manager) runHLSPrepare(ctx context.Context, task *prepareTask, name string, episodeID int64, audioIndex *int64, sourcePath, ffmpeg string, durationSeconds float64, bucket int64) {
 	if !m.acquirePrepareSlot(ctx) {
 		m.setState(name, &PrepareState{State: "cancelled"})
 		m.mu.Lock()
@@ -1082,10 +1101,19 @@ func (m *Manager) runHLSPrepare(ctx context.Context, task *prepareTask, name str
 		m.mu.Unlock()
 		close(task.done)
 	}()
-	onProgress := m.progressReporter(name, durationSeconds)
-	_, dir, err := m.HLSLayout(episodeID, audioIndex, sourcePath)
+	// Percent/ETA track the window from the bucket to EOF, not the
+	// whole file, when segmenting a seek window.
+	remaining := durationSeconds
+	if bucket > 0 {
+		remaining = durationSeconds - float64(bucket)
+		if remaining < 0 {
+			remaining = 0
+		}
+	}
+	onProgress := m.progressReporter(name, remaining)
+	_, dir, err := m.HLSLayout(episodeID, audioIndex, sourcePath, bucket)
 	if err == nil {
-		err = m.segmentLocked(ctx, episodeID, audioIndex, sourcePath, ffmpeg, name, dir, onProgress)
+		err = m.segmentLocked(ctx, episodeID, audioIndex, sourcePath, ffmpeg, name, dir, bucket, onProgress)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -1107,9 +1135,13 @@ func (m *Manager) runHLSPrepare(ctx context.Context, task *prepareTask, name str
 
 func (m *Manager) evictOtherEpisodeHLS(episodeID int64, keepName string) {
 	found, _ := filepath.Glob(filepath.Join(m.CacheDir, "hls", fmt.Sprintf("ep%d-*.hls", episodeID)))
+	keepStem := hlsNameStem(keepName)
 	for _, p := range found {
 		base := filepath.Base(p)
-		if base == keepName || m.isActive(base) {
+		// Same source stem in another start bucket coexists (seek
+		// windows are independent cache entries); only stale-source
+		// dirs for this episode are evicted here.
+		if base == keepName || hlsNameStem(base) == keepStem || m.isActive(base) {
 			continue
 		}
 		if err := os.RemoveAll(p); err != nil {
@@ -1120,11 +1152,21 @@ func (m *Manager) evictOtherEpisodeHLS(episodeID int64, keepName string) {
 	}
 }
 
+// hlsNameStem strips the ".hls" suffix and any "@<bucket>" infix,
+// yielding the episode/audio/source identity shared by all buckets.
+func hlsNameStem(name string) string {
+	stem := strings.TrimSuffix(name, ".hls")
+	if idx := strings.Index(stem, "@"); idx >= 0 {
+		stem = stem[:idx]
+	}
+	return stem
+}
+
 // segmentLocked runs ffmpeg HLS segmenting (event playlist, fMP4
 // segments, video copy + AAC) into dir. The event playlist is flushed
 // incrementally by ffmpeg and served live by the API layer while this
 // runs; on success the finalized playlist is enforced against the cap.
-func (m *Manager) segmentLocked(ctx context.Context, episodeID int64, audioIndex *int64, sourcePath, ffmpeg, name, dir string, onProgress func(float64)) error {
+func (m *Manager) segmentLocked(ctx context.Context, episodeID int64, audioIndex *int64, sourcePath, ffmpeg, name, dir string, bucket int64, onProgress func(float64)) error {
 	m.evictOtherEpisodeHLS(episodeID, name)
 	// Free-space preflight (507): output is roughly the source size.
 	if info, err := os.Stat(sourcePath); err == nil {
@@ -1139,7 +1181,16 @@ func (m *Manager) segmentLocked(ctx context.Context, episodeID int64, audioIndex
 	}
 	m.MarkActive(name)
 	defer m.UnmarkActive(name)
-	cmd := []string{ffmpeg, "-y", "-i", sourcePath, "-map", "0:v:0"}
+	bucket = QuantizeBucket(bucket)
+	cmd := []string{ffmpeg, "-y"}
+	if bucket > 0 {
+		// Input-seek to the bucket start (fast start); the output
+		// timestamp offset below keeps segment tfdt near absolute
+		// media time while hls.js still sees a window-relative
+		// playlist (frontend owns absolute-time mapping).
+		cmd = append(cmd, "-ss", strconv.FormatInt(bucket, 10))
+	}
+	cmd = append(cmd, "-i", sourcePath, "-map", "0:v:0")
 	if audioIndex != nil {
 		// -ac 2: Chromium MSE rejects 6-channel 5.1(side) AAC in fMP4
 		// HLS (append fails); stereo downmix plays in Chromium/Firefox.
@@ -1150,7 +1201,11 @@ func (m *Manager) segmentLocked(ctx context.Context, episodeID int64, audioIndex
 	if onProgress != nil {
 		cmd = append(cmd, "-progress", "pipe:2")
 	}
-	cmd = append(cmd, "-c:v", "copy",
+	cmd = append(cmd, "-c:v", "copy")
+	if bucket > 0 {
+		cmd = append(cmd, "-output_ts_offset", strconv.FormatInt(bucket, 10))
+	}
+	cmd = append(cmd,
 		"-f", "hls", "-hls_time", "4", "-hls_playlist_type", "event",
 		"-hls_segment_type", "fmp4",
 		"-hls_segment_filename", filepath.Join(dir, "seg-%04d.m4s"),
@@ -1312,4 +1367,129 @@ func (m *Manager) ExtractSubtitles(ctx context.Context, ffmpeg, sourcePath strin
 		return nil, httpError(422, "Could not convert subtitle track to WebVTT")
 	}
 	return body, nil
+}
+
+var vttTimingRe = regexp.MustCompile(`^(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})[ \t]*-->[ \t]*(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})(.*)$`)
+
+func vttTimestampMs(hours, minutes, seconds, ms string) int64 {
+	parse := func(s string) int64 {
+		if s == "" {
+			return 0
+		}
+		n, _ := strconv.ParseInt(s, 10, 64)
+		return n
+	}
+	return ((parse(hours)*60+parse(minutes))*60+parse(seconds))*1000 + parse(ms)
+}
+
+func formatVTTTimestamp(ms int64) string {
+	if ms < 0 {
+		ms = 0
+	}
+	return fmt.Sprintf("%02d:%02d:%02d.%03d", ms/3600000, (ms/60000)%60, (ms/1000)%60, ms%1000)
+}
+
+// RewriteHLSPlaylist appends ?start=<bucket> to the init MAP URI
+// and every segment URI in a playlist, so relative segment requests
+// resolve back to the same start bucket (hls.js drops the playlist
+// URL's query when resolving segment URIs). Everything else is
+// byte-identical, including trailing-newline structure. Bucket
+// <= 0 is the identity.
+func RewriteHLSPlaylist(data []byte, bucket int64) []byte {
+	if bucket <= 0 || len(data) == 0 {
+		return data
+	}
+	suffix := "?start=" + strconv.FormatInt(bucket, 10)
+	lines := strings.Split(string(data), "\n")
+	for i, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "#EXT-X-MAP:"):
+			if idx := strings.Index(line, `URI="`); idx >= 0 {
+				rest := line[idx+len(`URI="`):]
+				if end := strings.Index(rest, `"`); end >= 0 {
+					lines[i] = line[:idx+len(`URI="`)] + rest[:end] + suffix + rest[end:]
+				}
+			}
+		case line != "" && !strings.HasPrefix(line, "#"):
+			lines[i] = line + suffix
+		}
+	}
+	return []byte(strings.Join(lines, "\n"))
+}
+
+// ShiftWebVTT subtracts offsetSeconds from every cue timestamp so
+// cues align with a seek-window HLS stream that starts at that
+// offset. Cues ending at or before the offset are dropped whole;
+// a straddling cue clamps its start to 00:00:00.000. Headers, NOTE
+// blocks, identifiers and payload text are otherwise preserved;
+// the output ends with a newline. Offset <= 0 is the identity.
+func ShiftWebVTT(body []byte, offsetSeconds int64) []byte {
+	if offsetSeconds <= 0 || len(body) == 0 {
+		return body
+	}
+	offsetMs := offsetSeconds * 1000
+	lines := strings.Split(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n")
+	var out []string
+	var pending []string
+	dropping := false
+	inPayload := false
+	flushPending := func() {
+		out = append(out, pending...)
+		pending = nil
+	}
+	for _, line := range lines {
+		if dropping {
+			if line == "" {
+				dropping = false
+				// The blank terminating a dropped cue is part of
+				// that cue block; only keep a separator if the
+				// previous kept block did not already end with one.
+				if len(out) > 0 && out[len(out)-1] != "" {
+					out = append(out, "")
+				}
+			}
+			continue
+		}
+		if inPayload {
+			out = append(out, line)
+			if line == "" {
+				inPayload = false
+			}
+			continue
+		}
+		if line == "" {
+			flushPending()
+			out = append(out, "")
+			continue
+		}
+		m := vttTimingRe.FindStringSubmatch(line)
+		if m == nil {
+			pending = append(pending, line)
+			continue
+		}
+		startMs := vttTimestampMs(m[1], m[2], m[3], m[4])
+		endMs := vttTimestampMs(m[5], m[6], m[7], m[8])
+		if endMs <= offsetMs {
+			dropping = true
+			pending = nil
+			continue
+		}
+		newStart := startMs - offsetMs
+		if newStart < 0 {
+			newStart = 0
+		}
+		flushPending()
+		out = append(out, formatVTTTimestamp(newStart)+" --> "+formatVTTTimestamp(endMs-offsetMs)+m[9])
+		inPayload = true
+	}
+	if !dropping {
+		flushPending()
+	}
+	for len(out) > 0 && out[len(out)-1] == "" {
+		out = out[:len(out)-1]
+	}
+	if len(out) == 0 {
+		return []byte{}
+	}
+	return []byte(strings.Join(out, "\n") + "\n")
 }
