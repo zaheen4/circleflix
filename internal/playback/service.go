@@ -131,6 +131,7 @@ type execProcess struct {
 	waitOnce sync.Once
 	done     chan struct{}
 	waitErr  error
+	stdinW   *os.File
 }
 
 func newExecProcess(cmd *exec.Cmd) *execProcess {
@@ -155,6 +156,9 @@ func (p *execProcess) Wait() error {
 	p.waitOnce.Do(func() {
 		p.waitErr = p.cmd.Wait()
 		close(p.done)
+		if p.stdinW != nil {
+			_ = p.stdinW.Close()
+		}
 	})
 	<-p.done
 	return p.waitErr
@@ -171,10 +175,31 @@ func (p *execProcess) Exited() bool {
 
 func defaultSpawn(argv []string) (Process, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
+	// Hold the child's stdin open on a pipe instead of inheriting
+	// Go's nil (/dev/null): mpv stalls at startup reading /dev/null
+	// stdin (IPC never answers), while an inherited terminal/pipe
+	// stdin works. The write end is closed once the process is reaped.
+	stdinR, stdinW, err := os.Pipe()
+	if err == nil {
+		cmd.Stdin = stdinR
+	} else {
+		stdinW = nil
+	}
 	if err := cmd.Start(); err != nil {
+		if stdinR != nil {
+			_ = stdinR.Close()
+		}
+		if stdinW != nil {
+			_ = stdinW.Close()
+		}
 		return nil, err
 	}
-	return newExecProcess(cmd), nil
+	if stdinR != nil {
+		_ = stdinR.Close()
+	}
+	proc := newExecProcess(cmd)
+	proc.stdinW = stdinW
+	return proc, nil
 }
 
 func freeLoopbackPort() (int, error) {

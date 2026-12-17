@@ -52,6 +52,8 @@ export interface paths {
   "/api/episodes/{episode_id}": {
     /** Get Episode */
     get: operations["get_episode_api_episodes__episode_id__get"];
+    /** Patch Episode */
+    patch: operations["patch_episode_api_episodes__episode_id__patch"];
   };
   "/api/episodes/{episode_id}/open": {
     /** Open Episode */
@@ -72,6 +74,22 @@ export interface paths {
   "/api/health": {
     /** Health */
     get: operations["health_api_health_get"];
+  };
+  "/api/home": {
+    /** Get Home */
+    get: operations["get_home_api_home_get"];
+  };
+  "/api/import/commit": {
+    /** Commit Import */
+    post: operations["commit_import_api_import_commit_post"];
+  };
+  "/api/import/scan": {
+    /** Scan Import */
+    post: operations["scan_import_api_import_scan_post"];
+  };
+  "/api/library/delete-files": {
+    /** Delete Files */
+    post: operations["delete_files_api_library_delete_files_post"];
   };
   "/api/library/stats": {
     /** Get Library Stats */
@@ -101,9 +119,17 @@ export interface paths {
     /** Patch Library Settings */
     patch: operations["patch_library_settings_api_settings_library_patch"];
   };
+  "/api/settings/library/pick": {
+    /** Pick Library Folder */
+    post: operations["pick_library_folder_api_settings_library_pick_post"];
+  };
   "/api/settings/player": {
     /** Patch Player Settings */
     patch: operations["patch_player_settings_api_settings_player_patch"];
+  };
+  "/api/settings/player/test": {
+    /** Test Player */
+    post: operations["test_player_api_settings_player_test_post"];
   };
   "/api/settings/tmdb": {
     /** Patch TMDB Settings */
@@ -114,6 +140,10 @@ export interface paths {
     get: operations["get_update_check_api_settings_update_check_get"];
     /** Patch Update Check Settings */
     patch: operations["patch_update_check_api_settings_update_check_patch"];
+  };
+  "/api/settings/update-check/now": {
+    /** Check Update Now */
+    post: operations["check_update_now_api_settings_update_check_now_post"];
   };
   "/api/sources/list": {
     /** List Folder */
@@ -134,16 +164,32 @@ export interface paths {
   "/api/titles": {
     /** List Titles */
     get: operations["list_titles_api_titles_get"];
+    /** Add Title */
+    post: operations["add_title_api_titles_post"];
   };
   "/api/titles/{title_id}": {
     /** Get Title */
     get: operations["get_title_api_titles__title_id__get"];
+    /** Delete Title */
+    delete: operations["delete_title_api_titles__title_id__delete"];
     /** Patch Title */
     patch: operations["patch_title_api_titles__title_id__patch"];
   };
   "/api/titles/{title_id}/candidates": {
     /** Get Title Metadata Candidates */
     get: operations["get_candidates_api_titles__title_id__candidates_get"];
+  };
+  "/api/titles/{title_id}/enrich": {
+    /** Enrich Title */
+    post: operations["enrich_title_api_titles__title_id__enrich_post"];
+  };
+  "/api/titles/{title_id}/match": {
+    /** Match Title */
+    post: operations["match_title_api_titles__title_id__match_post"];
+  };
+  "/api/titles/{title_id}/poster-fallback": {
+    /** Poster Fallback */
+    post: operations["poster_fallback_api_titles__title_id__poster_fallback_post"];
   };
   "/api/titles/{title_id}/seasons/{season}/watched": {
     /** Set Season Watched */
@@ -161,6 +207,12 @@ export interface components {
   schemas: {
     ActiveOut: {
       session: components["schemas"]["SessionSnapshot"];
+    };
+    AddTitleInputBody: {
+      metadata_candidate?: components["schemas"]["MetadataCandidate"];
+      quality?: string | null;
+      /** @description CircleFTP source URL */
+      source_url: string;
     };
     Candidate: {
       backdrop_url: string | null;
@@ -183,9 +235,46 @@ export interface components {
       /** Format: int64 */
       deleted: number;
     };
+    CommitInputBody: {
+      /** @description Items to import */
+      items: components["schemas"]["ImportCommitItem"][];
+    };
+    ContinueWatchingOut: {
+      episode: components["schemas"]["EpisodeOut"];
+      /** Format: double */
+      progress_fraction: number | null;
+      /** Format: int64 */
+      runtime_seconds: number | null;
+      title: components["schemas"]["TitleOut"];
+    };
     CreateDownloadsInputBody: {
       /** @description Episode ids to download */
       episode_ids: number[];
+    };
+    DeleteFilesInputBody: {
+      /**
+       * @description watched or unwatched partition
+       * @enum {string}
+       */
+      scope: "watched" | "unwatched";
+      /** Format: int64 */
+      season?: number | null;
+      /** Format: int64 */
+      title_id?: number | null;
+    };
+    DeleteFilesOut: {
+      /** Format: int64 */
+      deleted_files: number;
+      episode_ids: number[];
+      /** Format: int64 */
+      freed_bytes: number;
+      /** Format: int64 */
+      skipped: number;
+    };
+    DeleteTitleOut: {
+      deleted: boolean;
+      /** Format: int64 */
+      files_deleted: number;
     };
     DetailError: {
       detail: string;
@@ -242,6 +331,9 @@ export interface components {
       max_overall_download_limit_kbps: number;
       queue_paused: boolean;
     };
+    EnrichOut: {
+      status: string;
+    };
     EpisodeOut: {
       airdate: string | null;
       file_url: string | null;
@@ -267,6 +359,12 @@ export interface components {
       title_id: number;
       watched_at: string | null;
     };
+    EpisodePatchInputBody: {
+      /** Format: int64 */
+      number?: number | null;
+      /** Format: int64 */
+      season_number?: number | null;
+    };
     FolderEntryOut: {
       /** Format: int64 */
       child_count: number | null;
@@ -284,6 +382,52 @@ export interface components {
       /** Format: int64 */
       port: number;
       status: string;
+    };
+    HomeOut: {
+      continue_watching: components["schemas"]["ContinueWatchingOut"][];
+      recently_added: components["schemas"]["TitleOut"][];
+    };
+    ImportCommitItem: {
+      /** Format: int64 */
+      episode_id?: number | null;
+      new_movie?: components["schemas"]["NewMovieIn"];
+      /** @description Scanned source file path */
+      src_path: string;
+    };
+    ImportCommitOut: {
+      results: components["schemas"]["ImportCommitResultOut"][];
+    };
+    ImportCommitResultOut: {
+      dest_path: string | null;
+      error: string | null;
+      ok: boolean;
+      src_path: string;
+    };
+    ImportScanItemOut: {
+      parent_name: string;
+      parsed_episode: components["schemas"]["ParsedEpisodeOut"];
+      path: string;
+      /** Format: int64 */
+      size_bytes: number;
+      suggestions: components["schemas"]["ImportSuggestionOut"][];
+    };
+    ImportScanOut: {
+      items: components["schemas"]["ImportScanItemOut"][];
+      path: string;
+    };
+    ImportSuggestionOut: {
+      /** Format: int64 */
+      episode_id: number;
+      file_url_filename: string;
+      /** Format: int64 */
+      number: number | null;
+      /** Format: int64 */
+      score: number;
+      /** Format: int64 */
+      season_number: number | null;
+      /** Format: int64 */
+      title_id: number;
+      title_name: string;
     };
     IndexRootOut: {
       group: string;
@@ -340,14 +484,49 @@ export interface components {
       /** Format: int64 */
       max_overall_download_limit_kbps?: number | null;
     };
+    MatchInputBody: {
+      /** @description Chosen metadata candidate */
+      candidate: components["schemas"]["MetadataCandidate"];
+    };
+    MetadataCandidate: {
+      backdrop_url?: string | null;
+      /** Format: int64 */
+      external_id: number;
+      /** @enum {string} */
+      external_source: "tvmaze" | "tmdb";
+      genres?: string[];
+      name: string;
+      overview?: string | null;
+      poster_url?: string | null;
+      /** Format: double */
+      rating?: number | null;
+      /** Format: int64 */
+      year?: number | null;
+    };
+    NewMovieIn: {
+      /** @description Movie title name */
+      name: string;
+      /** Format: int64 */
+      year?: number | null;
+    };
     OpenOut: {
       opened: boolean;
       path: string;
+    };
+    ParsedEpisodeOut: {
+      /** Format: int64 */
+      episode: number;
+      /** Format: int64 */
+      season: number;
     };
     PauseAllOut: {
       /** Format: int64 */
       paused: number;
       queue_paused: boolean;
+    };
+    PickFolderOut: {
+      cancelled: boolean;
+      path: string | null;
     };
     PlayOut: {
       /** Format: int64 */
@@ -365,6 +544,17 @@ export interface components {
       player_mode: string | null;
       player_path: string | null;
       restart_required: boolean;
+    };
+    PlayerTestInputBody: {
+      mode?: string | null;
+      player_path?: string | null;
+    };
+    PlayerTestOut: {
+      binary: string | null;
+      detail: string | null;
+      error: string | null;
+      ok: boolean;
+      version_first_line: string | null;
     };
     PlaylistPlayInputBody: {
       /**
@@ -406,6 +596,11 @@ export interface components {
       quality: string | null;
       type: string;
       year: string | null;
+    };
+    PosterFallbackOut: {
+      poster_relpath: string | null;
+      /** Format: int64 */
+      source_post_id: number | null;
     };
     PreviewEpisodeOut: {
       file_url: string;
@@ -472,6 +667,10 @@ export interface components {
       queue_paused: boolean;
       /** Format: int64 */
       resumed: number;
+    };
+    ScanInputBody: {
+      /** @description Folder to scan (home-relative) */
+      path?: string | null;
     };
     SeasonOut: {
       /** Format: int64 */
@@ -946,6 +1145,33 @@ export interface operations {
       };
     };
   };
+  /** Patch Episode */
+  patch_episode_api_episodes__episode_id__patch: {
+    parameters: {
+      path: {
+        episode_id: number;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["EpisodePatchInputBody"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["EpisodeOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
   /** Open Episode */
   open_episode_api_episodes__episode_id__open_post: {
     parameters: {
@@ -1051,6 +1277,89 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["HealthResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** Get Home */
+  get_home_api_home_get: {
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["HomeOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** Commit Import */
+  commit_import_api_import_commit_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CommitInputBody"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ImportCommitOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** Scan Import */
+  scan_import_api_import_scan_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ScanInputBody"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ImportScanOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** Delete Files */
+  delete_files_api_library_delete_files_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DeleteFilesInputBody"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["DeleteFilesOut"];
         };
       };
       /** @description Error */
@@ -1201,6 +1510,23 @@ export interface operations {
       };
     };
   };
+  /** Pick Library Folder */
+  pick_library_folder_api_settings_library_pick_post: {
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PickFolderOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
   /** Patch Player Settings */
   patch_player_settings_api_settings_player_patch: {
     requestBody: {
@@ -1213,6 +1539,28 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["PlayerPatchOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** Test Player */
+  test_player_api_settings_player_test_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PlayerTestInputBody"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PlayerTestOut"];
         };
       };
       /** @description Error */
@@ -1274,6 +1622,23 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["UpdateCheckPatchOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** Check Update Now */
+  check_update_now_api_settings_update_check_now_post: {
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["UpdateCheckOut"];
         };
       };
       /** @description Error */
@@ -1398,6 +1763,28 @@ export interface operations {
       };
     };
   };
+  /** Add Title */
+  add_title_api_titles_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AddTitleInputBody"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["TitleDetailOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
   /** Get Title */
   get_title_api_titles__title_id__get: {
     parameters: {
@@ -1410,6 +1797,32 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["TitleDetailOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** Delete Title */
+  delete_title_api_titles__title_id__delete: {
+    parameters: {
+      query?: {
+        /** @description Also delete library files of complete jobs */
+        delete_files?: boolean;
+      };
+      path: {
+        title_id: number;
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["DeleteTitleOut"];
         };
       };
       /** @description Error */
@@ -1459,6 +1872,77 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["Candidate"][];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** Enrich Title */
+  enrich_title_api_titles__title_id__enrich_post: {
+    parameters: {
+      path: {
+        title_id: number;
+      };
+    };
+    responses: {
+      /** @description Accepted */
+      202: {
+        content: {
+          "application/json": components["schemas"]["EnrichOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** Match Title */
+  match_title_api_titles__title_id__match_post: {
+    parameters: {
+      path: {
+        title_id: number;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MatchInputBody"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["TitleDetailOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** Poster Fallback */
+  poster_fallback_api_titles__title_id__poster_fallback_post: {
+    parameters: {
+      path: {
+        title_id: number;
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PosterFallbackOut"];
         };
       };
       /** @description Error */

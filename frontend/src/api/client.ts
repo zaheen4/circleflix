@@ -349,21 +349,11 @@ export type LibrarySettingsPatchOut = Schemas["LibraryPatchOut"];
 
 export type TmdbSettingsPatchOut = Schemas["TMDBPatchOut"];
 
-/** `error` rides along on failed checks from the Python server. */
-export type UpdateCheckOut = Schemas["UpdateCheckOut"] & {
-  error?: string;
-};
+export type UpdateCheckOut = Schemas["UpdateCheckOut"];
 
 export type UpdateCheckPatchOut = Schemas["UpdateCheckPatchOut"];
 
-// Transitional: no Go schema/operation yet (Phase 5/6); shapes mirror
-// the Python server and stay hand-written until the Go spec covers them.
-
-/** POST /api/titles/{id}/poster-fallback outcome. */
-export interface PosterFallbackResult {
-  poster_relpath: string | null;
-  source_post_id: number | null;
-}
+export type PosterFallbackResult = Schemas["PosterFallbackOut"];
 
 /** POST /api/titles/{id}/enrich outcome. */
 export type EnrichStatus =
@@ -373,21 +363,24 @@ export type EnrichStatus =
   | "skipped_busy"
   | "skipped_battery";
 
-export interface EnrichResult {
+export type EnrichResult = Omit<Schemas["EnrichOut"], "status"> & {
   status: EnrichStatus;
-}
+};
 
-export interface AddTitleRequest {
-  source_url: string;
-  quality?: string | null;
+export type AddTitleRequest = Omit<
+  Schemas["AddTitleInputBody"],
+  "metadata_candidate"
+> & {
   metadata_candidate?: MetadataCandidateOut | null;
-}
+};
 
-export interface MatchRequest {
+export type MatchRequest = Omit<Schemas["MatchInputBody"], "candidate"> & {
   candidate: MetadataCandidateOut;
-}
+};
 
-/** Background remux preparation outcome for browser playback. */
+/** Background remux preparation outcome for browser playback.
+ * Transitional: the prepare/stream endpoints are Python-only and
+ * absent from the Go spec. */
 export interface PrepareStatusOut {
   state: string;
   percent: number | null;
@@ -396,122 +389,82 @@ export interface PrepareStatusOut {
   native?: boolean;
 }
 
-export interface EpisodePatchRequest {
-  season_number?: number | null;
-  number?: number | null;
-}
+export type EpisodePatchRequest = Schemas["EpisodePatchInputBody"];
 
-export interface ContinueWatchingOut {
+export type ContinueWatchingOut = Omit<
+  Schemas["ContinueWatchingOut"],
+  "title" | "episode" | "runtime_seconds" | "progress_fraction"
+> & {
   title: TitleOut;
   episode: EpisodeOut;
+  // Additive fields; optional so the UI tolerates older servers.
   runtime_seconds?: number | null;
   progress_fraction?: number | null;
-}
+};
 
-export interface HomeOut {
+export type HomeOut = Omit<
+  Schemas["HomeOut"],
+  "continue_watching" | "recently_added"
+> & {
   continue_watching: ContinueWatchingOut[];
   recently_added: TitleOut[];
-}
+};
 
 /** POST /api/library/delete-files scope: watched or unwatched files. */
-export type DeleteFilesScope = "watched" | "unwatched";
+export type DeleteFilesScope = Schemas["DeleteFilesInputBody"]["scope"];
 
 /** POST /api/library/delete-files body. */
-export interface DeleteFilesRequest {
-  scope: DeleteFilesScope;
-  title_id?: number | null;
-  season?: number | null;
-}
+export type DeleteFilesRequest = Schemas["DeleteFilesInputBody"];
 
 /** POST /api/library/delete-files outcome. */
-export interface DeleteFilesOut {
-  deleted_files: number;
-  freed_bytes: number;
-  skipped: number;
-  episode_ids: number[];
-}
+export type DeleteFilesOut = Schemas["DeleteFilesOut"];
 
-export interface DeleteTitleOut {
-  deleted: boolean;
-  files_deleted: number;
-}
+export type DeleteTitleOut = Schemas["DeleteTitleOut"];
 
-export interface ImportScanRequest {
-  path?: string | null;
-}
+export type ImportScanRequest = Schemas["ScanInputBody"];
 
-export interface ParsedEpisodeOut {
-  season: number;
-  episode: number;
-}
+export type ParsedEpisodeOut = Schemas["ParsedEpisodeOut"];
 
-export interface ImportSuggestionOut {
-  episode_id: number;
-  title_id: number;
-  title_name: string;
-  season_number: number | null;
-  number: number | null;
-  file_url_filename: string;
-  score: number;
-}
+export type ImportSuggestionOut = Schemas["ImportSuggestionOut"];
 
-export interface ImportScanItemOut {
-  path: string;
-  size_bytes: number;
+export type ImportScanItemOut = Omit<
+  Schemas["ImportScanItemOut"],
+  "parsed_episode"
+> & {
+  // Python returns null for unparseable files; the Go spec marks it
+  // required non-null.
   parsed_episode: ParsedEpisodeOut | null;
-  parent_name: string;
-  suggestions: ImportSuggestionOut[];
-}
+};
 
-export interface ImportScanOut {
-  path: string;
+export type ImportScanOut = Omit<Schemas["ImportScanOut"], "items"> & {
   items: ImportScanItemOut[];
-}
+};
 
-export interface NewMovieIn {
-  name: string;
-  year: number | null;
-}
+export type NewMovieIn = Schemas["NewMovieIn"];
 
-export interface ImportCommitItem {
-  src_path: string;
-  episode_id?: number | null;
+export type ImportCommitItem = Omit<Schemas["ImportCommitItem"], "new_movie"> & {
   new_movie?: NewMovieIn | null;
-}
+};
 
-export interface ImportCommitRequest {
+export type ImportCommitRequest = Omit<Schemas["CommitInputBody"], "items"> & {
   items: ImportCommitItem[];
-}
+};
 
-export interface ImportCommitResultOut {
-  src_path: string;
-  ok: boolean;
-  dest_path: string | null;
-  error: string | null;
-}
+export type ImportCommitResultOut = Schemas["ImportCommitResultOut"];
 
-export interface ImportCommitOut {
+export type ImportCommitOut = Omit<Schemas["ImportCommitOut"], "results"> & {
   results: ImportCommitResultOut[];
-}
+};
 
+/** Settings player-mode union; the Go spec types mode fields as plain
+ * strings, so the narrow union stays hand-written. */
 export type PlayerMode = "auto" | "vlc" | "mpv" | "mpc" | "none";
 
-export interface LibraryPickOut {
-  path: string | null;
-  cancelled: boolean;
-}
+export type LibraryPickOut = Schemas["PickFolderOut"];
 
-export interface PlayerTestRequest {
-  mode?: string | null;
-  player_path?: string | null;
-}
+export type PlayerTestRequest = Schemas["PlayerTestInputBody"];
 
-export interface PlayerTestOut {
-  ok: boolean;
-  binary: string | null;
-  version_first_line: string | null;
-  error: string | null;
-}
+export type PlayerTestOut = Omit<Schemas["PlayerTestOut"], "detail">;
 
 // Short aliases matching the brief's naming.
 export type Title = TitleOut;
