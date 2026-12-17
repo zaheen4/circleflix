@@ -88,14 +88,18 @@ func TestParseChapters(t *testing.T) {
 func TestTracksChaptersJSON(t *testing.T) {
 	t.Parallel()
 
-	// No chapters: marshals as [] (never null).
+	// No chapters: key omitted entirely (Python parity — the field
+	// is absent, not "chapters":[]); audio/subtitles stay [].
 	empty := (&ProbeData{}).Tracks()
 	data, err := json.Marshal(empty)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `"chapters":[]`) {
-		t.Errorf("empty tracks JSON = %s, want \"chapters\":[]", data)
+	if strings.Contains(string(data), `"chapters"`) {
+		t.Errorf("empty tracks JSON = %s, want no chapters key (omit-when-empty)", data)
+	}
+	if !strings.Contains(string(data), `"audio":[]`) || !strings.Contains(string(data), `"subtitles":[]`) {
+		t.Errorf("empty tracks JSON = %s, want audio/subtitles as []", data)
 	}
 
 	// Populated chapters carry through with exact fields.

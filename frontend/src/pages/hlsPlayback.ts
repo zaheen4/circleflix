@@ -38,7 +38,14 @@ export function attachHlsSource(
   callbacks: { onFatalError?: () => void },
 ): HlsAttachResult {
   if (Hls.isSupported()) {
-    const hls = new Hls();
+    // Pin the start fragment to the element's current position
+    // (callers pre-seek to a pending restore target before attach):
+    // for live/growing playlists the default startPosition=-1
+    // makes hls.js seek to its live-sync position mid-load, which
+    // wedges the element in `seeking` in Chromium.
+    const hls = new Hls({
+      startPosition: video.currentTime > 0 ? video.currentTime : 0,
+    });
     let destroyed = false;
     let fatalFired = false;
     const destroy = () => {

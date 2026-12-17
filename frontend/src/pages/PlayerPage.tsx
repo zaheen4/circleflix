@@ -293,6 +293,16 @@ export function shouldOfferResume(savedSeconds: number): boolean {
   return Number.isFinite(savedSeconds) && savedSeconds >= 10;
 }
 
+/**
+ * Whether a pending restore seek must wait: on live-edge HLS the
+ * known duration can lag the target (fresh bucket segmenting), and
+ * seeking now would clamp to the edge. NaN duration is not a
+ * deferral — attempt the seek as usual.
+ */
+export function shouldDeferPendingSeek(target: number, duration: number): boolean {
+  return Number.isFinite(target) && Number.isFinite(duration) && target > duration;
+}
+
 export const SUBTITLE_SIZES = [
   { value: "small", label: "Small", cue: "0.85em" },
   { value: "default", label: "Default", cue: "1em" },
@@ -851,6 +861,9 @@ export function PlayerPage() {
       // Non-HLS activation landed: drop stale bucket tracking now
       // (a failed switch keeps the old bucket until this point).
       if (format === undefined) hlsOffsetRef.current = 0;
+      // Fresh mount: drop any stale fatal error from a superseded
+      // activation so it cannot block this stream from mounting.
+      setVideoError(null);
       setPrepareStatus(null);
       setPrepareRequest(null);
       setIsPreparing(true);
@@ -945,6 +958,9 @@ export function PlayerPage() {
           return;
         }
         hlsFallbackRef.current = null;
+        // Fresh mount: drop any stale fatal error from a superseded
+        // activation so it cannot block this stream from mounting.
+        setVideoError(null);
         hlsOffsetRef.current = start ?? 0;
         hlsActivationRef.current = {
           episodeId: prepareEpisodeId,
@@ -1022,11 +1038,28 @@ export function PlayerPage() {
     const video = videoRef.current;
     if (!video) return;
     hlsPlayingRef.current = false;
+    // Pre-seek to the pending restore target before attach so
+    // hls.js loads that fragment natively (see startPosition in
+    // attachHlsSource) instead of seeking mid-load afterwards.
+    const pendingTarget = pendingRestoreRef.current?.target;
+    if (pendingTarget != null && pendingTarget > 0) {
+      try {
+        video.currentTime = pendingTarget;
+      } catch {
+        // Seeking before attach is best-effort.
+      }
+    }
+    const resultHolder: { current: HlsAttachResult | null } = { current: null };
     const result = attachHlsSource(
       video,
       hlsPlaylistUrl(activation.episodeId, activation.audio, activation.start),
       {
         onFatalError: () => {
+          // Stale attach from a superseded activation (e.g. its
+          // fatal lands during a restart gap): ignore entirely —
+          // acting on current global state would destroy the new
+          // attach and poison the player with a sticky error.
+          if (hlsAttachRef.current !== resultHolder.current) return;
           if (!hlsPlayingRef.current) {
             fallbackHlsToMp4(activation);
           } else {
@@ -1043,6 +1076,7 @@ export function PlayerPage() {
       fallbackHlsToMp4(activation);
       return;
     }
+    resultHolder.current = result;
     hlsAttachRef.current = result;
     return () => {
       result.destroy();
@@ -1217,6 +1251,12 @@ export function PlayerPage() {
       resumeOverrideWasPlayingRef.current =
         !!video && !video.paused && !video.ended;
       resumeChoiceMadeRef.current = episodeId;
+      // Tear the old attach down synchronously: its hls.js instance
+      // must not outlive the restart gap and report a stale fatal
+      // against the new activation's state.
+      hlsAttachRef.current?.destroy();
+      hlsAttachRef.current = null;
+      hlsPlayingRef.current = false;
       hlsOffsetRef.current = 0;
       streamInitForRef.current = null;
       setVideoError(null);
@@ -1518,7 +1558,7 @@ export function PlayerPage() {
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    const sync = () => {
+    const sync = (event?: Event) => {
       const duration =
         Number.isFinite(video.duration) && video.duration > 0
           ? video.duration
@@ -1549,6 +1589,51 @@ export function PlayerPage() {
         playbackRate: video.playbackRate,
         bufferedEnd,
       });
+      // Deferred pending seek retry: once the (live-edge) duration
+      // reaches the target, perform the seek handleLoadedMetadata
+      // deferred. A finite duration is required so the mount-time
+      // sync (duration still NaN) cannot seek blindly; a pending
+      // whose seek is already in flight is left to seeked/canplay.
+      const pending = pendingRestoreRef.current;
+      // The resume-choice gate (React's loadedmetadata handler) owns
+      // initial pendings it would claim; native listeners here can
+      // run first, so stand down rather than consume the pending.
+      const gateWouldClaim =
+        pending?.initial &&
+        resumeChoiceMadeRef.current !== episodeId &&
+        shouldOfferResume(
+          toAbsoluteTime(pending.target, hlsOffsetRef.current),
+        );
+      if (
+        pending &&
+        !gateWouldClaim &&
+        !resumeAppliedRef.current &&
+        !video.seeking &&
+        // The loadedmetadata sync must not consume the pending:
+        // React's handler owns that event (resume-choice gate,
+        // seek, or defer) and native listeners run before it.
+        event?.type !== "loadedmetadata" &&
+        Number.isFinite(video.duration) &&
+        !shouldDeferPendingSeek(pending.target, video.duration)
+      ) {
+        try {
+          video.currentTime = pending.target;
+        } catch {
+          // Seeking to the restore point is best-effort.
+        }
+        // One-shot: clear the pending now instead of waiting for
+        // seeked/canplay to mark it applied. Chromium can dispatch
+        // those with `seeking` still true (blocking the marker),
+        // which would make this retry re-seek every sync cycle and
+        // loop playback at the target forever (seeked/canplay/
+        // playing/seeking @target). Clearing here breaks the loop;
+        // the seek itself lands via the normal seeking machinery.
+        pendingRestoreRef.current = null;
+        resumeAppliedRef.current = true;
+        if (pending.wasPlaying) {
+          void video.play().catch(() => {});
+        }
+      }
     };
     sync();
     setPipAvailable(
@@ -1632,7 +1717,11 @@ export function PlayerPage() {
   // cannot overwrite the saved position.
   const markRestoreAppliedIfLanded = useCallback(() => {
     const video = videoRef.current;
-    if (!pendingRestoreRef.current || !video || video.seeking) return;
+    const pending = pendingRestoreRef.current;
+    if (!pending || !video || video.seeking) return;
+    // A deferred seek (target beyond the live-edge duration) must
+    // not be marked applied by a stray canplay/seeked.
+    if (shouldDeferPendingSeek(pending.target, video.duration)) return;
     pendingRestoreRef.current = null;
     resumeAppliedRef.current = true;
   }, []);
@@ -1668,6 +1757,14 @@ export function PlayerPage() {
       setResumeChoice({ target: absolutePendingTarget });
       pendingRestoreRef.current = null;
       setIsPreparing(false);
+      return;
+    }
+    // Live-edge deferral: seeking beyond the currently-known
+    // duration would clamp to the edge and mark the restore
+    // applied at the wrong position. Keep the pending (saves
+    // stay suppressed) until durationchange reaches the target;
+    // the transport sync performs the deferred seek.
+    if (shouldDeferPendingSeek(pending.target, video.duration)) {
       return;
     }
     if (Math.abs(video.currentTime - pending.target) > 0.05) {
@@ -1751,6 +1848,22 @@ export function PlayerPage() {
   }, [isEnded]);
 
   const handleEnded = () => {
+    // Stream ended while a pending seek was deferred beyond the
+    // live edge: land near the end and clear the pending restore
+    // instead of leaving it stranded past the duration.
+    const video = videoRef.current;
+    const pending = pendingRestoreRef.current;
+    if (video && pending && shouldDeferPendingSeek(pending.target, video.duration)) {
+      try {
+        video.currentTime = Math.max(0, video.duration - 1);
+      } catch {
+        // Seeking near the end is best-effort.
+      }
+      // Clear with mark-applied semantics directly: the machinery
+      // itself would defer again (target still beyond duration).
+      pendingRestoreRef.current = null;
+      resumeAppliedRef.current = true;
+    }
     setIsEnded(true);
     setIsPaused(true);
     endedRef.current = true;

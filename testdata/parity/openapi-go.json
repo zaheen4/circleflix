@@ -2462,7 +2462,6 @@
         "required": [
           "audio",
           "subtitles",
-          "chapters",
           "video_codec",
           "container"
         ],

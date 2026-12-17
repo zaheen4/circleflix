@@ -17,6 +17,7 @@ import {
   isBrowserNativeTracks,
   nextEpisodeLabel,
   seekNeedsRestart,
+  shouldDeferPendingSeek,
   shouldOfferResume,
   startOverNeedsBucketRestart,
   subtitleSizeCue,
@@ -302,6 +303,22 @@ describe("toAbsoluteTime / toWindowTime", () => {
   it("returns the offset for non-finite window times", () => {
     expect(toAbsoluteTime(Number.NaN, 1500)).toBe(1500);
     expect(toAbsoluteTime(Number.POSITIVE_INFINITY, 1500)).toBe(1500);
+  });
+});
+
+describe("shouldDeferPendingSeek", () => {
+  it("defers when the target is beyond the known duration", () => {
+    expect(shouldDeferPendingSeek(215, 80)).toBe(true);
+  });
+
+  it("does not defer at or below the duration", () => {
+    expect(shouldDeferPendingSeek(80, 215)).toBe(false);
+    expect(shouldDeferPendingSeek(215, 215)).toBe(false);
+  });
+
+  it("does not defer for NaN duration or NaN target", () => {
+    expect(shouldDeferPendingSeek(215, Number.NaN)).toBe(false);
+    expect(shouldDeferPendingSeek(Number.NaN, 215)).toBe(false);
   });
 });
 

@@ -5,6 +5,7 @@ import Hls from "hls.js";
 import { attachHlsSource, hlsPlaybackSupported } from "./hlsPlayback";
 
 interface MockHlsInstance {
+  config: { startPosition?: number } | undefined;
   loadSource: ReturnType<typeof vi.fn>;
   attachMedia: ReturnType<typeof vi.fn>;
   destroy: ReturnType<typeof vi.fn>;
@@ -37,7 +38,10 @@ vi.mock("hls.js", () => {
       this.errorHandler?.(null, { fatal });
     }
 
-    constructor() {
+    config: { startPosition?: number } | undefined;
+
+    constructor(config?: { startPosition?: number }) {
+      this.config = config;
       MockHls.instances.push(this);
     }
   }
@@ -107,6 +111,17 @@ describe("attachHlsSource", () => {
     expect(MockHls.instances).toHaveLength(1);
     expect(MockHls.instances[0].loadSource).toHaveBeenCalledWith(PLAYLIST_URL);
     expect(MockHls.instances[0].attachMedia).toHaveBeenCalledWith(video);
+  });
+
+  it("pins startPosition to the element position at attach time", () => {
+    const video = makeVideo();
+    video.currentTime = 215;
+    attachHlsSource(video, PLAYLIST_URL, {});
+    expect(MockHls.instances[0].config?.startPosition).toBe(215);
+
+    MockHls.instances.length = 0;
+    attachHlsSource(makeVideo(), PLAYLIST_URL, {});
+    expect(MockHls.instances[0].config?.startPosition).toBe(0);
   });
 
   it("fires onFatalError exactly once on a fatal error and destroys the instance", () => {

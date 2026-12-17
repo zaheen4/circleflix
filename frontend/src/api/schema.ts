@@ -832,7 +832,7 @@ export interface components {
     };
     TracksResult: {
       audio: components["schemas"]["Track"][];
-      chapters: components["schemas"]["Chapter"][];
+      chapters?: components["schemas"]["Chapter"][];
       container: string | null;
       subtitles: components["schemas"]["Track"][];
       video_codec: string | null;

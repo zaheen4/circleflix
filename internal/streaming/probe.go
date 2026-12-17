@@ -56,7 +56,7 @@ type Track struct {
 type TracksResult struct {
 	Audio      []Track   `json:"audio"`
 	Subtitles  []Track   `json:"subtitles"`
-	Chapters   []Chapter `json:"chapters"`
+	Chapters   []Chapter `json:"chapters,omitempty"`
 	VideoCodec *string   `json:"video_codec"`
 	Container  *string   `json:"container"`
 }
@@ -242,9 +242,11 @@ func (p *ProbeData) track(st Stream, subtitle bool) Track {
 
 // Tracks builds the endpoint payload (audio/subtitle lists + codecs).
 func (p *ProbeData) Tracks() TracksResult {
-	out := TracksResult{Audio: []Track{}, Subtitles: []Track{}, Chapters: []Chapter{}}
-	if p.Chapters != nil {
-		out.Chapters = append(out.Chapters, p.Chapters...)
+	out := TracksResult{Audio: []Track{}, Subtitles: []Track{}}
+	// Chapters are omit-when-empty on the wire (Python parity:
+	// chapter-less files omit the key entirely).
+	if len(p.Chapters) > 0 {
+		out.Chapters = append([]Chapter{}, p.Chapters...)
 	}
 	for _, st := range p.Streams {
 		switch st.CodecType {

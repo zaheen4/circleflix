@@ -381,5 +381,11 @@
       "verdict": "skipped",
       "reason": "would call real GitHub API from both binaries non-deterministically; Python golden captured via app.state fetcher seam"
     }
-  ]
+  ],
+  "reverification": {
+    "note": "Case re-run after HEAD 45fec17 (omit empty chapters parity fix) with the same harness; only the listed case entries were replaced in this report.",
+    "rerun_cases": [
+      "tracks_ep1"
+    ]
+  }
 }
