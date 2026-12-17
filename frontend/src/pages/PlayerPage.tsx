@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type CSSProperties,
 } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
@@ -44,6 +45,17 @@ import {
   episodeDisplayName,
   formatResumeAt,
 } from "../lib/format";
+import {
+  attachHlsSource,
+  hlsPlaybackSupported,
+  type HlsAttachResult,
+} from "./hlsPlayback";
+import {
+  SHORTCUT_HELP,
+  nextPlaybackRate,
+  playerKeyAction,
+  type PlayerKeyEventLike,
+} from "./playerKeyboard";
 import { useUpNextCountdown } from "./useUpNextCountdown";
 
 const AUTO_SAVE_MS = 10_000;
@@ -56,6 +68,10 @@ const KEEP_NEXT_REMAINING_SEC = 300;
 interface PendingRestore {
   target: number;
   wasPlaying: boolean;
+  // True only for the mount's initial resume restore (set by the
+  // stream-init effect); audio-switch/retry restores never set it,
+  // so they can never trigger the resume/start-over choice.
+  initial?: boolean;
 }
 
 interface ResolvedEpisode {
@@ -67,7 +83,18 @@ interface PrepareRequest {
   episodeId: number;
   audio: number | null;
   initial: boolean;
+  // "hls" requests background HLS segmenting for this activation
+  // (instant start); absent means the existing remux-then-play flow.
+  format?: "hls";
 }
+
+interface HlsActivation {
+  episodeId: number;
+  audio: number | null;
+  initial: boolean;
+}
+
+type ActiveHlsAttach = Exclude<HlsAttachResult, { kind: "unsupported" }>;
 
 const MAX_PREPARE_POLLS = 1800;
 const PREPARE_TIMEOUT_ERROR =
@@ -110,6 +137,32 @@ export function findNextDownloadedEpisode<
 }
 
 /**
+ * Last downloaded episode before `currentId` in (season, number)
+ * order, or null when there is none (series premiere, movie).
+ * Mirrors {@link findNextDownloadedEpisode} ordering exactly.
+ */
+export function findPrevDownloadedEpisode<
+  T extends Pick<EpisodeOut, "id" | "season_number" | "number" | "status">,
+>(episodes: T[], currentId: number | null): T | null {
+  if (currentId == null) return null;
+  const ordered = [...episodes].sort((a, b) => {
+    const season = (a.season_number ?? 1) - (b.season_number ?? 1);
+    if (season !== 0) return season;
+    const number = (a.number ?? Infinity) - (b.number ?? Infinity);
+    if (number !== 0) return number;
+    return a.id - b.id;
+  });
+  const index = ordered.findIndex((entry) => entry.id === currentId);
+  if (index < 0) return null;
+  return (
+    ordered
+      .slice(0, index)
+      .reverse()
+      .find((entry) => entry.status === "downloaded") ?? null
+  );
+}
+
+/**
  * Label for the ended-state next-episode button: the next episode's
  * code and display name when known, else the generic text.
  */
@@ -128,6 +181,40 @@ export function formatPrepareEta(etaSeconds: number | null): string | null {
   const seconds = Math.max(0, Math.round(etaSeconds));
   if (seconds < 60) return `about ${seconds}s left`;
   return `about ${Math.round(seconds / 60)}m left`;
+}
+
+/**
+ * Whether a saved position is far enough in to be worth an explicit
+ * resume/start-over choice instead of a silent seek.
+ */
+export function shouldOfferResume(savedSeconds: number): boolean {
+  return Number.isFinite(savedSeconds) && savedSeconds >= 10;
+}
+
+export const SUBTITLE_SIZES = [
+  { value: "small", label: "Small", cue: "0.85em" },
+  { value: "default", label: "Default", cue: "1em" },
+  { value: "large", label: "Large", cue: "1.3em" },
+] as const;
+
+/** Cue font size for a subtitle-size value; unknown/null use Default. */
+export function subtitleSizeCue(value: string | null): string {
+  return (
+    SUBTITLE_SIZES.find((size) => size.value === value)?.cue ??
+    SUBTITLE_SIZES.find((size) => size.value === "default")!.cue
+  );
+}
+
+const SUBTITLE_SIZE_STORAGE_KEY = "circleflix-player-subtitle-size";
+
+function initialSubtitleSize(): string {
+  try {
+    const stored = localStorage.getItem(SUBTITLE_SIZE_STORAGE_KEY);
+    const match = SUBTITLE_SIZES.find((size) => size.value === stored);
+    return match ? match.value : "default";
+  } catch {
+    return "default";
+  }
 }
 
 export function PrepareProgress({
@@ -166,6 +253,19 @@ function streamUrl(
   return audio != null && audio !== defaultAudio
     ? `${base}?audio=${audio}`
     : base;
+}
+
+/** `?audio=…&format=hls` query for prepare/prepare-status/cancel calls. */
+function playbackQuery(audio: number | null, format?: string): string {
+  const params = new URLSearchParams();
+  if (audio != null) params.set("audio", String(audio));
+  if (format) params.set("format", format);
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+
+function hlsPlaylistUrl(episodeId: number, audio: number | null): string {
+  return `/api/playback/${episodeId}/hls/index.m3u8${playbackQuery(audio)}`;
 }
 
 function mimeSupported(mime: string): boolean {
@@ -383,6 +483,10 @@ export function PlayerPage() {
     () => (title ? findNextDownloadedEpisode(title.episodes, episodeId) : null),
     [title, episodeId],
   );
+  const prevEpisode = useMemo(
+    () => (title ? findPrevDownloadedEpisode(title.episodes, episodeId) : null),
+    [title, episodeId],
+  );
 
   const tracks = tracksQuery.data;
   const defaultAudioIndex =
@@ -410,11 +514,23 @@ export function PlayerPage() {
   const endedRef = useRef(false);
   const watchedSentRef = useRef(false);
   const streamInitForRef = useRef<number | null>(null);
+  // Episode for which the resume/start-over choice was already made,
+  // so the initial restore is offered at most once per mount.
+  const resumeChoiceMadeRef = useRef<number | null>(null);
+  // Current HLS attachment + the activation that started it; the
+  // fallback guard keys the at-most-once mp4 fallback per episode/audio.
+  const hlsAttachRef = useRef<ActiveHlsAttach | null>(null);
+  const hlsActivationRef = useRef<HlsActivation | null>(null);
+  const hlsFallbackRef = useRef<string | null>(null);
+  const hlsPlayingRef = useRef(false);
   const selectedSubRef = useRef<string>("off");
+  const savedCaptionsRef = useRef<string | null>(null);
+  const keyHintTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [streamState, setStreamState] = useState<{
     audio: number | null;
     key: number;
+    format?: "hls";
   }>({ audio: null, key: 0 });
   const [streamInitialized, setStreamInitialized] = useState(false);
   const [isPreparing, setIsPreparing] = useState(true);
@@ -431,6 +547,32 @@ export function PlayerPage() {
   );
   const [actionError, setActionError] = useState<string | null>(null);
   const [selectedSub, setSelectedSub] = useState<string>("off");
+  const [subtitleSize, setSubtitleSize] = useState<string>(initialSubtitleSize);
+  const [resumeChoice, setResumeChoice] = useState<{ target: number } | null>(
+    null,
+  );
+  const [keyHint, setKeyHint] = useState<string | null>(null);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+
+  const showHint = useCallback((text: string) => {
+    setKeyHint(text);
+    if (keyHintTimeoutRef.current != null) {
+      clearTimeout(keyHintTimeoutRef.current);
+    }
+    keyHintTimeoutRef.current = setTimeout(() => {
+      setKeyHint(null);
+      keyHintTimeoutRef.current = null;
+    }, 1200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (keyHintTimeoutRef.current != null) {
+        clearTimeout(keyHintTimeoutRef.current);
+        keyHintTimeoutRef.current = null;
+      }
+    };
+  }, []);
 
   // Auto-advance to the next episode when the title opted in via
   // auto_download_next; replay (handlePlay) clears isEnded below,
@@ -482,7 +624,11 @@ export function PlayerPage() {
     selectedSubRef.current = subValue;
     setSelectedSub(subValue);
     if (resume > 0) {
-      pendingRestoreRef.current = { target: resume, wasPlaying: false };
+      pendingRestoreRef.current = {
+        target: resume,
+        wasPlaying: false,
+        initial: true,
+      };
       resumeAppliedRef.current = false;
     } else {
       resumeAppliedRef.current = true;
@@ -492,15 +638,21 @@ export function PlayerPage() {
       setIsPreparing(true);
       setStreamInitialized(true);
     } else {
-      // Non-native files are remuxed in the background first; the
-      // polling effect mounts the player once preparation is done.
+      // Non-native files: request HLS segmenting for instant start
+      // when this browser can play HLS (kind decided at attach
+      // time); otherwise the existing remux-then-play flow. The
+      // polling effect mounts the player once preparation is done
+      // (mp4) or once segmenting has started (hls).
       setPrepareError(null);
       setPrepareStatus(null);
       setIsPreparing(true);
+      const hlsProbe =
+        videoRef.current ?? document.createElement("video");
       setPrepareRequest({
         episodeId,
         audio: defaultAudioIndex,
         initial: true,
+        format: hlsPlaybackSupported(hlsProbe) ? "hls" : undefined,
       });
     }
   }, [
@@ -511,14 +663,18 @@ export function PlayerPage() {
     tracks,
   ]);
 
-  // Background remux preparation: POST starts (or reuses) the server
-  // remux, then status is polled on a setTimeout chain. Done mounts
-  // (first play) or remounts the stream (audio switch) so the usual
-  // loadedmetadata restore applies; errors surface through
-  // prepareError. Transient poll failures keep polling.
+  // Background preparation: POST starts (or reuses) the server
+  // remux (mp4) or HLS segmenting (format=hls). Mp4 polls status on
+  // a setTimeout chain; done mounts (first play) or remounts the
+  // stream (audio switch) so the usual loadedmetadata restore
+  // applies. HLS instead mounts in hls mode as soon as segmenting
+  // starts (the attach effect owns the playlist). Errors surface
+  // through prepareError. Transient poll failures keep polling.
   useEffect(() => {
     if (!prepareRequest) return;
-    const { episodeId: prepareEpisodeId, audio, initial } = prepareRequest;
+    const { episodeId: prepareEpisodeId, audio, initial, format } =
+      prepareRequest;
+    const isHlsRequest = format === "hls";
     let cancelled = false;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let polls = 0;
@@ -573,9 +729,7 @@ export function PlayerPage() {
       }
       try {
         const status = await api<PrepareStatusOut>(
-          `/api/playback/${prepareEpisodeId}/prepare-status${
-            audio != null ? `?audio=${audio}` : ""
-          }`,
+          `/api/playback/${prepareEpisodeId}/prepare-status${playbackQuery(audio, format)}`,
         );
         if (cancelled) return;
         if (!handleStatus(status)) return;
@@ -592,9 +746,7 @@ export function PlayerPage() {
       let started: PrepareStatusOut;
       try {
         started = await api<PrepareStatusOut>(
-          `/api/playback/${prepareEpisodeId}/prepare${
-            audio != null ? `?audio=${audio}` : ""
-          }`,
+          `/api/playback/${prepareEpisodeId}/prepare${playbackQuery(audio, format)}`,
           { method: "POST" },
         );
       } catch (error) {
@@ -608,6 +760,35 @@ export function PlayerPage() {
         return;
       }
       if (cancelled) return;
+      if (isHlsRequest) {
+        // HLS: do not wait for preparation to finish. Mount the
+        // player in hls mode now; the attach effect attaches the
+        // live playlist (503 until the first segment, retried by
+        // hls.js/native playback) while segmenting continues.
+        if (started.state === "error") {
+          fail(started.error ?? PREPARE_GENERIC_ERROR);
+          return;
+        }
+        if (started.state === "cancelled") {
+          fail(started.error ?? "Preparing this file was cancelled.");
+          return;
+        }
+        hlsFallbackRef.current = null;
+        hlsActivationRef.current = {
+          episodeId: prepareEpisodeId,
+          audio,
+          initial,
+        };
+        setPrepareStatus(null);
+        setPrepareRequest(null);
+        setStreamState((prev) => ({
+          audio,
+          key: prev.key + 1,
+          format: "hls",
+        }));
+        if (initial) setStreamInitialized(true);
+        return;
+      }
       if (!handleStatus(started)) return;
       timeout = setTimeout(() => void tick(), 1000);
     })();
@@ -617,6 +798,77 @@ export function PlayerPage() {
       if (timeout !== undefined) clearTimeout(timeout);
     };
   }, [prepareRequest]);
+
+  // HLS attach failed (unsupported at attach time, or a fatal error
+  // before playback started): tear down and run the existing mp4
+  // prepare flow for this activation, at most once per episode/audio.
+  const fallbackHlsToMp4 = useCallback((activation: HlsActivation) => {
+    const key = `${activation.episodeId}:${activation.audio}`;
+    if (hlsFallbackRef.current === key) return;
+    hlsFallbackRef.current = key;
+    hlsAttachRef.current?.destroy();
+    hlsAttachRef.current = null;
+    hlsPlayingRef.current = false;
+    setPrepareRequest({
+      episodeId: activation.episodeId,
+      audio: activation.audio,
+      initial: activation.initial,
+    });
+  }, []);
+
+  // Attach/detach the HLS source for hls-mode streams. Keyed by
+  // streamState.key (the <video> remounts per key), so cleanup
+  // destroys the previous attachment on audio switch, episode
+  // change, fallback remount, and unmount. The pending-restore
+  // seek in handleLoadedMetadata operates on this same element.
+  useEffect(() => {
+    if (streamState.format !== "hls" || episodeId == null) return;
+    const activation = hlsActivationRef.current;
+    // Stale activation from a previous episode/audio: the new
+    // activation's start will bump the key and re-run this effect.
+    if (
+      !activation ||
+      activation.episodeId !== episodeId ||
+      activation.audio !== streamState.audio
+    ) {
+      return;
+    }
+    const video = videoRef.current;
+    if (!video) return;
+    hlsPlayingRef.current = false;
+    const result = attachHlsSource(
+      video,
+      hlsPlaylistUrl(activation.episodeId, activation.audio),
+      {
+        onFatalError: () => {
+          if (!hlsPlayingRef.current) {
+            fallbackHlsToMp4(activation);
+          } else {
+            // Already playing: surface the failure instead of
+            // yanking the current stream into a remux restart.
+            hlsAttachRef.current?.destroy();
+            hlsAttachRef.current = null;
+            setVideoError("Playback stopped unexpectedly. Please try again.");
+          }
+        },
+      },
+    );
+    if (result.kind === "unsupported") {
+      fallbackHlsToMp4(activation);
+      return;
+    }
+    hlsAttachRef.current = result;
+    return () => {
+      result.destroy();
+      if (hlsAttachRef.current === result) hlsAttachRef.current = null;
+    };
+  }, [
+    episodeId,
+    fallbackHlsToMp4,
+    streamState.audio,
+    streamState.format,
+    streamState.key,
+  ]);
 
   const currentPosition = useCallback((): number => {
     return videoRef.current?.currentTime ?? 0;
@@ -713,45 +965,211 @@ export function PlayerPage() {
     applySubtitleSelection();
   }, [applySubtitleSelection, selectedSub]);
 
-  // Space/K toggles playback outside interactive controls. A focused
-  // <video> keeps its native space handling, so we never double-toggle.
+  // A pending resume choice belongs to the episode it was offered
+  // for; navigating elsewhere discards it (the next episode's
+  // initial restore decides afresh via resumeChoiceMadeRef).
+  useEffect(() => {
+    return () => {
+      setResumeChoice(null);
+    };
+  }, [episodeId]);
+
+  const handleResumeChoice = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || !resumeChoice) return;
+    const target = resumeChoice.target;
+    resumeChoiceMadeRef.current = episodeId;
+    setResumeChoice(null);
+    pendingRestoreRef.current = { target, wasPlaying: true, initial: true };
+    try {
+      video.currentTime = target;
+    } catch {
+      // Seeking to the restore point is best-effort.
+    }
+    void video.play().catch(() => {});
+  }, [episodeId, resumeChoice]);
+
+  const handleStartOverChoice = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || !resumeChoice) return;
+    resumeChoiceMadeRef.current = episodeId;
+    setResumeChoice(null);
+    pendingRestoreRef.current = { target: 0, wasPlaying: true, initial: true };
+    try {
+      video.currentTime = 0;
+    } catch {
+      // Seeking to the start is best-effort.
+    }
+    saveProgress(0);
+    void video.play().catch(() => {});
+  }, [episodeId, resumeChoice, saveProgress]);
+
+  // Keyboard shortcuts (see playerKeyboard.ts for the keymap). The
+  // pure mapper guards modified combos, editable/select targets, and
+  // Space/K on focused interactive elements (which keep native
+  // handling, so playback never double-toggles).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== " " && event.key !== "k" && event.key !== "K") return;
-      // Never hijack modified shortcuts (Ctrl/Cmd/Alt+K) or key-repeat.
-      if (
-        event.repeat ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey
-      ) {
-        return;
-      }
       const target = event.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "SELECT" ||
+      let targetKind: PlayerKeyEventLike["targetKind"] = "other";
+      if (target) {
+        if (
+          target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
-          target.tagName === "BUTTON" ||
-          target.tagName === "A" ||
-          target.isContentEditable ||
-          target === videoRef.current)
-      ) {
+          target.isContentEditable
+        ) {
+          targetKind = "editable";
+        } else if (target.tagName === "SELECT") {
+          targetKind = "select";
+        } else if (target.tagName === "BUTTON") {
+          targetKind = "button";
+        } else if (target.tagName === "A") {
+          targetKind = "link";
+        } else if (target === videoRef.current) {
+          targetKind = "video";
+        }
+      }
+      const action = playerKeyAction({
+        key: event.key,
+        repeat: event.repeat,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        altKey: event.altKey,
+        targetKind,
+      });
+      if (!action) return;
+      event.preventDefault();
+
+      if (action.type === "toggle-help") {
+        setShowShortcuts((value) => !value);
         return;
       }
+      if (action.type === "next-episode") {
+        if (nextEpisode && title) {
+          navigate(`/play/${nextEpisode.id}?title=${title.id}`);
+        }
+        return;
+      }
+      if (action.type === "prev-episode") {
+        if (prevEpisode && title) {
+          navigate(`/play/${prevEpisode.id}?title=${title.id}`);
+        }
+        return;
+      }
+
       const video = videoRef.current;
       if (!video) return;
-      event.preventDefault();
-      if (video.paused || video.ended) {
-        void video.play().catch(() => {});
-      } else {
-        video.pause();
+
+      switch (action.type) {
+        case "toggle-play": {
+          if (resumeChoice) {
+            // Space/K while the resume choice is pending resumes,
+            // via the same path as the Resume button.
+            handleResumeChoice();
+          } else if (video.paused || video.ended) {
+            void video.play().catch(() => {});
+          } else {
+            video.pause();
+          }
+          break;
+        }
+        case "seek-by": {
+          const targetTime = video.currentTime + action.seconds;
+          let nextTime = Math.max(0, targetTime);
+          if (Number.isFinite(video.duration)) {
+            nextTime = Math.min(nextTime, Math.max(0, video.duration));
+          }
+          video.currentTime = nextTime;
+          showHint(
+            `${action.seconds > 0 ? "+" : "-"}${Math.abs(action.seconds)}s`,
+          );
+          break;
+        }
+        case "seek-percent": {
+          if (Number.isFinite(video.duration) && video.duration > 0) {
+            video.currentTime = video.duration * (action.percent / 100);
+            showHint(`${action.percent}%`);
+          }
+          break;
+        }
+        case "volume-step": {
+          const nextVolume = Math.min(
+            1,
+            Math.max(0, Math.round((video.volume + action.delta) * 100) / 100),
+          );
+          video.volume = nextVolume;
+          if (action.delta > 0 && video.muted) {
+            video.muted = false;
+          }
+          showHint(`Volume ${Math.round(video.volume * 100)}%`);
+          break;
+        }
+        case "toggle-mute": {
+          video.muted = !video.muted;
+          showHint(video.muted ? "Muted" : "Unmuted");
+          break;
+        }
+        case "toggle-fullscreen": {
+          if (document.fullscreenElement) {
+            void Promise.resolve(document.exitFullscreen()).catch(() => {});
+          } else if (video.requestFullscreen) {
+            void Promise.resolve(video.requestFullscreen()).catch(() => {});
+          }
+          break;
+        }
+        case "toggle-captions": {
+          if (selectedSub !== "off") {
+            savedCaptionsRef.current = selectedSub;
+            setSelectedSub("off");
+            showHint("Subtitles off");
+          } else {
+            const defaultSub = selectableSubtitles.find(
+              (track) => track.default,
+            );
+            const restored =
+              savedCaptionsRef.current ??
+              (defaultSub ? String(defaultSub.index) : "off");
+            setSelectedSub(restored);
+            showHint(restored === "off" ? "Subtitles off" : "Subtitles on");
+          }
+          break;
+        }
+        case "toggle-pip": {
+          if (document.pictureInPictureElement) {
+            void document.exitPictureInPicture().catch(() => {});
+          } else if (video.requestPictureInPicture) {
+            void video
+              .requestPictureInPicture()
+              .then(() => {
+                showHint("Picture in picture");
+              })
+              .catch(() => {});
+          }
+          break;
+        }
+        case "speed-step": {
+          video.playbackRate = nextPlaybackRate(
+            video.playbackRate,
+            action.direction,
+          );
+          showHint(`${video.playbackRate}x`);
+          break;
+        }
       }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [
+    handleResumeChoice,
+    navigate,
+    nextEpisode,
+    prevEpisode,
+    resumeChoice,
+    selectableSubtitles,
+    selectedSub,
+    showHint,
+    title,
+  ]);
 
   const handleExternalPlay = () => {
     if (!episodeIdValid) return;
@@ -797,6 +1215,23 @@ export function PlayerPage() {
     const pending = pendingRestoreRef.current;
     if (!pending) {
       resumeAppliedRef.current = true;
+      return;
+    }
+    // Initial resume worth offering: hold playback (no seek, no
+    // play) behind the resume/start-over choice. The pending restore
+    // is cleared so markRestoreAppliedIfLanded cannot fire from a
+    // stray canplay, and resumeAppliedRef stays false so progress
+    // saves remain suppressed while the choice is pending; the
+    // choice actions re-arm the pending restore. Audio-switch
+    // restores never carry `initial`, so they never land here.
+    if (
+      pending.initial &&
+      shouldOfferResume(pending.target) &&
+      resumeChoiceMadeRef.current !== episodeId
+    ) {
+      setResumeChoice({ target: pending.target });
+      pendingRestoreRef.current = null;
+      setIsPreparing(false);
       return;
     }
     if (Math.abs(video.currentTime - pending.target) > 0.05) {
@@ -867,6 +1302,9 @@ export function PlayerPage() {
     setIsEnded(false);
     setIsPreparing(false);
     endedRef.current = false;
+    // Playback has started: a later HLS fatal error surfaces
+    // instead of triggering the pre-playback mp4 fallback.
+    hlsPlayingRef.current = true;
   };
 
   // On-ended backstop for the near-end trigger in handleTimeUpdate:
@@ -906,6 +1344,18 @@ export function PlayerPage() {
     // A stream that reached its end can still surface a late load
     // error; the ended/replay state is the correct surface then.
     if (endedRef.current) return;
+    // Native-HLS load errors (e.g. playlist not ready) surface here
+    // rather than via hls.js fatal events; before playback starts
+    // they take the same one-shot mp4 fallback. The fallback guard
+    // makes an MSE fatal + element error pair harmless.
+    if (
+      streamState.format === "hls" &&
+      !hlsPlayingRef.current &&
+      hlsActivationRef.current
+    ) {
+      fallbackHlsToMp4(hlsActivationRef.current);
+      return;
+    }
     setIsPreparing(false);
     setVideoError(videoErrorDetail(mediaError.code, mediaError.message));
   };
@@ -933,11 +1383,30 @@ export function PlayerPage() {
     setPrepareError(null);
     setPrepareStatus(null);
     setIsPreparing(true);
-    setPrepareRequest({ episodeId, audio: index, initial: false });
+    // Same prepare cycle as initial playback, with HLS segmenting
+    // when available; the attach effect destroys the previous
+    // stream's attachment when the key bumps on start success.
+    const hlsProbe = video ?? document.createElement("video");
+    setPrepareRequest({
+      episodeId,
+      audio: index,
+      initial: false,
+      format: hlsPlaybackSupported(hlsProbe) ? "hls" : undefined,
+    });
   };
 
   const handleSubtitleChange = (event: ChangeEvent<HTMLSelectElement>) => {
     setSelectedSub(event.target.value);
+  };
+
+  const handleSubtitleSizeChange = (event: ChangeEvent<HTMLSelectElement>) => {
+    const value = event.target.value;
+    setSubtitleSize(value);
+    try {
+      localStorage.setItem(SUBTITLE_SIZE_STORAGE_KEY, value);
+    } catch {
+      // Storage unavailable: the size still applies for this session.
+    }
   };
 
   const handleRetry = () => {
@@ -1022,19 +1491,34 @@ export function PlayerPage() {
   };
 
   const handleCancelPrepare = () => {
+    // An active request's audio/format win (its format may be
+    // undefined for mp4, e.g. mid-fallback); once an HLS stream has
+    // mounted (request cleared) streamState still carries them, so
+    // the DELETE targets the right server-side preparation.
+    const targetAudio = prepareRequest
+      ? prepareRequest.audio
+      : streamState.audio;
+    const targetFormat = prepareRequest
+      ? prepareRequest.format
+      : streamState.format;
+    // Cancelling an already-mounted HLS stream (preparing overlay
+    // still up) tears it down and leaves, like an initial cancel.
+    const cancellingActiveHls =
+      !prepareRequest && streamState.format === "hls";
     if (episodeIdValid && episodeId != null) {
-      const targetAudio = prepareRequest?.audio;
       void api<PrepareStatusOut>(
-        `/api/playback/${episodeId}/prepare${
-          targetAudio != null ? `?audio=${targetAudio}` : ""
-        }`,
+        `/api/playback/${episodeId}/prepare${playbackQuery(targetAudio, targetFormat)}`,
         { method: "DELETE" },
       ).catch(() => {});
+    }
+    if (cancellingActiveHls) {
+      hlsAttachRef.current?.destroy();
+      hlsAttachRef.current = null;
     }
     const wasInitialized = streamInitialized;
     setPrepareRequest(null);
     setPrepareStatus(null);
-    if (wasInitialized) {
+    if (wasInitialized && !cancellingActiveHls) {
       // Audio switch while already playing: keep the current stream
       // and position untouched, just drop the pending switch.
       pendingRestoreRef.current = null;
@@ -1166,13 +1650,22 @@ export function PlayerPage() {
           )}
         </div>
       ) : showPlayer ? (
-        <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black lg:mx-auto lg:max-w-5xl">
+        <div
+          className="relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black lg:mx-auto lg:max-w-5xl"
+          style={
+            { "--subtitle-size": subtitleSizeCue(subtitleSize) } as CSSProperties
+          }
+        >
           <video
             key={`${episodeId}:${streamState.key}`}
             ref={videoRef}
             aria-label={episodeLabel}
             className="h-full w-full bg-black"
-            src={streamUrl(episodeId, streamState.audio, defaultAudioIndex)}
+            src={
+              streamState.format === "hls"
+                ? undefined
+                : streamUrl(episodeId, streamState.audio, defaultAudioIndex)
+            }
             controls
             playsInline
             preload="metadata"
@@ -1196,6 +1689,14 @@ export function PlayerPage() {
               />
             ))}
           </video>
+          {keyHint ? (
+            <div
+              aria-live="polite"
+              className="pointer-events-none absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-border bg-surface px-3 py-1 text-sm text-text"
+            >
+              {keyHint}
+            </div>
+          ) : null}
           {isPreparing ? (
             <div
               role="status"
@@ -1212,7 +1713,7 @@ export function PlayerPage() {
                 Long episodes can take a moment.
               </p>
               <PrepareProgress percent={preparePercent} eta={prepareEta} />
-              {prepareRequest ? (
+              {prepareRequest || streamState.format === "hls" ? (
                 <Button
                   variant="secondary"
                   size="sm"
@@ -1238,6 +1739,37 @@ export function PlayerPage() {
                 <Play aria-hidden="true" className="size-8 fill-current" />
               )}
             </button>
+          ) : null}
+          {resumeChoice ? (
+            <div
+              role="dialog"
+              aria-label="Resume playback"
+              className="absolute inset-0 flex items-center justify-center bg-black/60 px-4"
+            >
+              <div className="w-full max-w-sm space-y-3 rounded-xl border border-border bg-surface px-5 py-4 text-center">
+                <p className="text-sm font-medium text-text">
+                  Resume from {formatResumeAt(resumeChoice.target)}?
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    className="min-h-11"
+                    onClick={handleResumeChoice}
+                  >
+                    Resume
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="min-h-11"
+                    onClick={handleStartOverChoice}
+                  >
+                    Start over
+                  </Button>
+                </div>
+              </div>
+            </div>
           ) : null}
         </div>
       ) : prepareRequest ? (
@@ -1275,6 +1807,7 @@ export function PlayerPage() {
       )}
 
       {tracks && streamInitialized && !fatalDetail ? (
+        <>
         <div className="flex flex-wrap items-end gap-3">
           {tracks.audio.length > 1 ? (
             <label className="min-w-44 flex-1 text-xs text-muted sm:flex-none">
@@ -1311,6 +1844,22 @@ export function PlayerPage() {
               </select>
             </label>
           ) : null}
+          {selectableSubtitles.length > 0 ? (
+            <label className="min-w-44 flex-1 text-xs text-muted sm:flex-none">
+              Subtitle size
+              <select
+                value={subtitleSize}
+                onChange={handleSubtitleSizeChange}
+                className={selectClassName}
+              >
+                {SUBTITLE_SIZES.map((size) => (
+                  <option key={size.value} value={size.value}>
+                    {size.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <div className="flex w-full flex-wrap items-center gap-3 sm:ml-auto sm:w-auto">
             {statusParts.length > 0 ? (
               <p className="text-xs text-muted">{statusParts.join(" · ")}</p>
@@ -1331,6 +1880,26 @@ export function PlayerPage() {
                 </Button>
               </div>
             ) : null}
+            {prevEpisode && title ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="min-h-11"
+                onClick={() => navigate(`/play/${prevEpisode.id}?title=${title.id}`)}
+              >
+                Previous episode
+              </Button>
+            ) : null}
+            {nextEpisode && !isEnded && title ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="min-h-11"
+                onClick={() => navigate(`/play/${nextEpisode.id}?title=${title.id}`)}
+              >
+                Next episode
+              </Button>
+            ) : null}
             {isEnded && nextEpisode && title ? (
               <Button
                 size="sm"
@@ -1340,6 +1909,15 @@ export function PlayerPage() {
                 {nextEpisodeLabel(nextEpisode)}
               </Button>
             ) : null}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowShortcuts((value) => !value)}
+              aria-expanded={showShortcuts}
+              className="w-full shrink-0 sm:w-auto"
+            >
+              Shortcuts
+            </Button>
             <Button
               variant="secondary"
               size="sm"
@@ -1353,6 +1931,38 @@ export function PlayerPage() {
             </Button>
           </div>
         </div>
+        {showShortcuts ? (
+          <div
+            role="dialog"
+            aria-label="Keyboard shortcuts"
+            className="space-y-3 rounded-xl border border-border bg-surface p-4"
+          >
+            <ul className="space-y-2">
+              {SHORTCUT_HELP.map((row) => (
+                <li
+                  key={row.keys}
+                  className="flex flex-wrap items-center gap-2 text-sm text-text"
+                >
+                  <kbd className="rounded border border-border bg-surface2 px-1.5 py-0.5 font-mono text-xs text-text">
+                    {row.keys}
+                  </kbd>
+                  <span>{row.action}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="flex justify-end">
+              <Button
+                variant="secondary"
+                size="sm"
+                className="min-h-11"
+                onClick={() => setShowShortcuts(false)}
+              >
+                Close
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        </>
       ) : null}
 
       {actionError && !fatalDetail && !missingTool ? (

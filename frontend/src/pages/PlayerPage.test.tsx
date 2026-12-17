@@ -9,9 +9,12 @@ import type {
 import {
   PrepareProgress,
   findNextDownloadedEpisode,
+  findPrevDownloadedEpisode,
   formatPrepareEta,
   isBrowserNativeTracks,
   nextEpisodeLabel,
+  shouldOfferResume,
+  subtitleSizeCue,
 } from "./PlayerPage";
 
 function track(partial: Partial<PlaybackTrackOut>): PlaybackTrackOut {
@@ -134,6 +137,37 @@ describe("findNextDownloadedEpisode", () => {
   });
 });
 
+describe("findPrevDownloadedEpisode", () => {
+  const ep = (id: number, season: number | null, number: number | null, status: EpisodeStatus) => ({
+    id,
+    season_number: season,
+    number,
+    status,
+  });
+
+  it("returns the previous downloaded episode in season order", () => {
+    const eps = [ep(3, 1, 3, "downloaded"), ep(2, 1, 2, "downloaded"), ep(1, 1, 1, "watched")];
+    expect(findPrevDownloadedEpisode(eps, 3)?.id).toBe(2);
+  });
+
+  it("skips episodes that are not downloaded backwards", () => {
+    const eps = [ep(1, 1, 1, "downloaded"), ep(2, 1, 2, "available"), ep(3, 1, 3, "watched")];
+    expect(findPrevDownloadedEpisode(eps, 3)?.id).toBe(1);
+  });
+
+  it("crosses back into the previous season", () => {
+    const eps = [ep(1, 1, 1, "downloaded"), ep(4, 2, 1, "watched"), ep(2, 1, 10, "downloaded")];
+    expect(findPrevDownloadedEpisode(eps, 4)?.id).toBe(2);
+  });
+
+  it("returns null at the start and for unknown current", () => {
+    const eps = [ep(1, 1, 1, "downloaded"), ep(2, 1, 2, "watched")];
+    expect(findPrevDownloadedEpisode(eps, 1)).toBeNull();
+    expect(findPrevDownloadedEpisode(eps, 999)).toBeNull();
+    expect(findPrevDownloadedEpisode(eps, null)).toBeNull();
+  });
+});
+
 describe("nextEpisodeLabel", () => {
   const episode = (partial: {
     season_number?: number | null;
@@ -172,5 +206,35 @@ describe("nextEpisodeLabel", () => {
     expect(nextEpisodeLabel(episode({ filename: "My.Show.Pilot.mkv" }))).toBe(
       "Play next: My Show Pilot",
     );
+  });
+});
+
+describe("shouldOfferResume", () => {
+  it("offers resume at 10 seconds and above", () => {
+    expect(shouldOfferResume(10)).toBe(true);
+    expect(shouldOfferResume(600)).toBe(true);
+  });
+
+  it("does not offer resume below 10 seconds", () => {
+    expect(shouldOfferResume(0)).toBe(false);
+    expect(shouldOfferResume(9.9)).toBe(false);
+  });
+
+  it("does not offer resume for NaN or negative positions", () => {
+    expect(shouldOfferResume(Number.NaN)).toBe(false);
+    expect(shouldOfferResume(-5)).toBe(false);
+  });
+});
+
+describe("subtitleSizeCue", () => {
+  it("returns the cue for each known size", () => {
+    expect(subtitleSizeCue("small")).toBe("0.85em");
+    expect(subtitleSizeCue("default")).toBe("1em");
+    expect(subtitleSizeCue("large")).toBe("1.3em");
+  });
+
+  it("falls back to the default cue for unknown or null values", () => {
+    expect(subtitleSizeCue("huge")).toBe("1em");
+    expect(subtitleSizeCue(null)).toBe("1em");
   });
 });

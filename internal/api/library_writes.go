@@ -11,11 +11,13 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/zaheen4/circleflix/internal/db/sqlc"
 	"github.com/zaheen4/circleflix/internal/downloads"
+	"github.com/zaheen4/circleflix/internal/metadata"
 	"github.com/zaheen4/circleflix/internal/scraper"
 )
 
@@ -482,7 +484,10 @@ func (s *Server) withTxQueries(ctx context.Context, fn func(q *sqlc.Queries) err
 }
 
 // applyCandidate writes the candidate's scalar metadata onto the title
-// (artwork download is not ported; poster_relpath stays unset).
+// and downloads its poster/backdrop artwork (when URLs are present)
+// into the posters dir. The two downloads run concurrently and fail
+// independently: a failure is logged and swallowed, preserving any
+// existing relpath while the scalar write still commits.
 func (s *Server) applyCandidate(ctx context.Context, titleID int64, candidate *metadataCandidate) error {
 	genres := candidate.Genres
 	if genres == nil {
@@ -499,13 +504,62 @@ func (s *Server) applyCandidate(ctx context.Context, titleID int64, candidate *m
 	case "tmdb":
 		tmdbID = sql.NullInt64{Int64: candidate.ExternalID, Valid: true}
 	}
+
+	// Existing artwork survives a failed/absent download (Python
+	// apply_metadata semantics); only a successful download replaces it.
+	existing, err := s.deps.Queries.GetTitle(ctx, titleID)
+	if err != nil {
+		return err
+	}
+	posterRelpath := existing.PosterRelpath
+	backdropRelpath := existing.BackdropRelpath
+	if s.deps.Config != nil {
+		source := strings.ToLower(strings.TrimSpace(candidate.ExternalSource))
+		postersDir := s.deps.Config.PostersDir()
+		var wg sync.WaitGroup
+		var posterOK, backdropOK bool
+		if candidate.PosterURL != nil && *candidate.PosterURL != "" {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				dest := filepath.Join(postersDir, fmt.Sprintf("%s-%d.jpg", source, candidate.ExternalID))
+				if metadata.DownloadImage(ctx, *candidate.PosterURL, dest) {
+					posterOK = true
+				} else {
+					s.deps.Logger.Warn("candidate poster download failed", "title_id", titleID, "external_source", source, "external_id", candidate.ExternalID)
+				}
+			}()
+		}
+		if candidate.BackdropURL != nil && *candidate.BackdropURL != "" {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				dest := filepath.Join(postersDir, fmt.Sprintf("%s-%d-backdrop.jpg", source, candidate.ExternalID))
+				if metadata.DownloadImage(ctx, *candidate.BackdropURL, dest) {
+					backdropOK = true
+				} else {
+					s.deps.Logger.Warn("candidate backdrop download failed", "title_id", titleID, "external_source", source, "external_id", candidate.ExternalID)
+				}
+			}()
+		}
+		wg.Wait()
+		if posterOK {
+			posterRelpath = sql.NullString{String: fmt.Sprintf("posters/%s-%d.jpg", source, candidate.ExternalID), Valid: true}
+		}
+		if backdropOK {
+			backdropRelpath = sql.NullString{String: fmt.Sprintf("posters/%s-%d-backdrop.jpg", source, candidate.ExternalID), Valid: true}
+		}
+	}
+
 	return s.deps.Queries.UpdateTitleMetadata(ctx, sqlc.UpdateTitleMetadataParams{
-		Synopsis: sqlNullString(candidate.Overview),
-		Genres:   string(genreJSON),
-		Rating:   sqlNullFloat64(candidate.Rating),
-		TvmazeID: tvmazeID,
-		TmdbID:   tmdbID,
-		ID:       titleID,
+		Synopsis:        sqlNullString(candidate.Overview),
+		Genres:          string(genreJSON),
+		Rating:          sqlNullFloat64(candidate.Rating),
+		TvmazeID:        tvmazeID,
+		TmdbID:          tmdbID,
+		PosterRelpath:   posterRelpath,
+		BackdropRelpath: backdropRelpath,
+		ID:              titleID,
 	})
 }
 

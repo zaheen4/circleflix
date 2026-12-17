@@ -1,0 +1,192 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  PLAYBACK_RATES,
+  nextPlaybackRate,
+  playerKeyAction,
+  type PlayerKeyEventLike,
+} from "./playerKeyboard";
+
+function ev(partial: Partial<PlayerKeyEventLike> & { key: string }): PlayerKeyEventLike {
+  return { targetKind: "other", ...partial };
+}
+
+describe("playerKeyAction play/pause guard", () => {
+  it("maps Space and K to toggle-play for other targets", () => {
+    expect(playerKeyAction(ev({ key: " " }))).toEqual({ type: "toggle-play" });
+    expect(playerKeyAction(ev({ key: "k" }))).toEqual({ type: "toggle-play" });
+    expect(playerKeyAction(ev({ key: "K" }))).toEqual({ type: "toggle-play" });
+  });
+
+  it("returns null for Space/K on button, link, and video targets", () => {
+    for (const targetKind of ["button", "link", "video"] as const) {
+      expect(playerKeyAction(ev({ key: " ", targetKind }))).toBeNull();
+      expect(playerKeyAction(ev({ key: "k", targetKind }))).toBeNull();
+      expect(playerKeyAction(ev({ key: "K", targetKind }))).toBeNull();
+    }
+  });
+});
+
+describe("playerKeyAction guards", () => {
+  it("returns null for modified combos", () => {
+    expect(playerKeyAction(ev({ key: " ", ctrlKey: true }))).toBeNull();
+    expect(playerKeyAction(ev({ key: "m", metaKey: true }))).toBeNull();
+    expect(playerKeyAction(ev({ key: "ArrowLeft", altKey: true }))).toBeNull();
+    expect(playerKeyAction(ev({ key: "?", ctrlKey: true }))).toBeNull();
+  });
+
+  it("returns null for every key in editable and select targets", () => {
+    const keys = [" ", "k", "ArrowLeft", "ArrowUp", "m", "5", "<", "n", "?"];
+    for (const targetKind of ["editable", "select"] as const) {
+      for (const key of keys) {
+        expect(playerKeyAction(ev({ key, targetKind }))).toBeNull();
+      }
+    }
+  });
+
+  it("returns null for toggle-play on repeat but allows seek on repeat", () => {
+    expect(playerKeyAction(ev({ key: " ", repeat: true }))).toBeNull();
+    expect(playerKeyAction(ev({ key: "k", repeat: true }))).toBeNull();
+    expect(playerKeyAction(ev({ key: "ArrowLeft", repeat: true }))).toEqual({
+      type: "seek-by",
+      seconds: -10,
+    });
+    expect(playerKeyAction(ev({ key: "ArrowUp", repeat: true }))).toEqual({
+      type: "volume-step",
+      delta: 0.1,
+    });
+    expect(playerKeyAction(ev({ key: ">", repeat: true }))).toEqual({
+      type: "speed-step",
+      direction: 1,
+    });
+    expect(playerKeyAction(ev({ key: "m", repeat: true }))).toBeNull();
+  });
+
+  it("returns null for unknown keys", () => {
+    expect(playerKeyAction(ev({ key: "x" }))).toBeNull();
+    expect(playerKeyAction(ev({ key: "Enter" }))).toBeNull();
+    expect(playerKeyAction(ev({ key: "Escape" }))).toBeNull();
+  });
+});
+
+describe("playerKeyAction seek and volume", () => {
+  it("maps arrows and J/L to 10s seeks", () => {
+    expect(playerKeyAction(ev({ key: "ArrowLeft" }))).toEqual({
+      type: "seek-by",
+      seconds: -10,
+    });
+    expect(playerKeyAction(ev({ key: "j" }))).toEqual({
+      type: "seek-by",
+      seconds: -10,
+    });
+    expect(playerKeyAction(ev({ key: "J" }))).toEqual({
+      type: "seek-by",
+      seconds: -10,
+    });
+    expect(playerKeyAction(ev({ key: "ArrowRight" }))).toEqual({
+      type: "seek-by",
+      seconds: 10,
+    });
+    expect(playerKeyAction(ev({ key: "l" }))).toEqual({
+      type: "seek-by",
+      seconds: 10,
+    });
+    expect(playerKeyAction(ev({ key: "L" }))).toEqual({
+      type: "seek-by",
+      seconds: 10,
+    });
+  });
+
+  it("maps ArrowUp/ArrowDown to volume steps", () => {
+    expect(playerKeyAction(ev({ key: "ArrowUp" }))).toEqual({
+      type: "volume-step",
+      delta: 0.1,
+    });
+    expect(playerKeyAction(ev({ key: "ArrowDown" }))).toEqual({
+      type: "volume-step",
+      delta: -0.1,
+    });
+  });
+
+  it("maps digits 0-9 to seek-percent values", () => {
+    expect(playerKeyAction(ev({ key: "0" }))).toEqual({
+      type: "seek-percent",
+      percent: 0,
+    });
+    expect(playerKeyAction(ev({ key: "5" }))).toEqual({
+      type: "seek-percent",
+      percent: 50,
+    });
+    expect(playerKeyAction(ev({ key: "9" }))).toEqual({
+      type: "seek-percent",
+      percent: 90,
+    });
+  });
+});
+
+describe("playerKeyAction toggles, speed, episodes, help", () => {
+  it("maps M/F/C/I (both cases) to toggles", () => {
+    expect(playerKeyAction(ev({ key: "m" }))).toEqual({ type: "toggle-mute" });
+    expect(playerKeyAction(ev({ key: "M" }))).toEqual({ type: "toggle-mute" });
+    expect(playerKeyAction(ev({ key: "f" }))).toEqual({
+      type: "toggle-fullscreen",
+    });
+    expect(playerKeyAction(ev({ key: "F" }))).toEqual({
+      type: "toggle-fullscreen",
+    });
+    expect(playerKeyAction(ev({ key: "c" }))).toEqual({
+      type: "toggle-captions",
+    });
+    expect(playerKeyAction(ev({ key: "C" }))).toEqual({
+      type: "toggle-captions",
+    });
+    expect(playerKeyAction(ev({ key: "i" }))).toEqual({ type: "toggle-pip" });
+    expect(playerKeyAction(ev({ key: "I" }))).toEqual({ type: "toggle-pip" });
+  });
+
+  it("maps < and > to speed steps in the right direction", () => {
+    expect(playerKeyAction(ev({ key: "<" }))).toEqual({
+      type: "speed-step",
+      direction: -1,
+    });
+    expect(playerKeyAction(ev({ key: ">" }))).toEqual({
+      type: "speed-step",
+      direction: 1,
+    });
+  });
+
+  it("maps n to next episode and capital N to previous episode", () => {
+    expect(playerKeyAction(ev({ key: "n" }))).toEqual({ type: "next-episode" });
+    expect(playerKeyAction(ev({ key: "N" }))).toEqual({
+      type: "prev-episode",
+    });
+  });
+
+  it("maps ? to toggle-help", () => {
+    expect(playerKeyAction(ev({ key: "?" }))).toEqual({ type: "toggle-help" });
+  });
+});
+
+describe("nextPlaybackRate", () => {
+  it("steps within the rate list", () => {
+    expect(PLAYBACK_RATES).toEqual([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
+    expect(nextPlaybackRate(1, 1)).toBe(1.25);
+    expect(nextPlaybackRate(1, -1)).toBe(0.75);
+    expect(nextPlaybackRate(1.5, 1)).toBe(1.75);
+    expect(nextPlaybackRate(1.5, -1)).toBe(1.25);
+  });
+
+  it("clamps at 0.5 and 2", () => {
+    expect(nextPlaybackRate(0.5, -1)).toBe(0.5);
+    expect(nextPlaybackRate(2, 1)).toBe(2);
+  });
+
+  it("snaps from off-list rates", () => {
+    expect(nextPlaybackRate(1.1, 1)).toBe(1.25);
+    expect(nextPlaybackRate(1.1, -1)).toBe(1);
+    expect(nextPlaybackRate(0.25, 1)).toBe(0.5);
+    expect(nextPlaybackRate(0.25, -1)).toBe(0.5);
+    expect(nextPlaybackRate(2.5, 1)).toBe(2);
+    expect(nextPlaybackRate(2.5, -1)).toBe(2);
+  });
+});

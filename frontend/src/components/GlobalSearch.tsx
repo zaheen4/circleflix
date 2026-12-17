@@ -1,6 +1,11 @@
 import { Film, Image as ImageIcon, Loader2, Search, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import type { PostSummaryOut, TitleOut } from "../api/client";
 import { useGlobalSearch } from "../api/hooks";
@@ -28,6 +33,42 @@ function remoteMeta(post: PostSummaryOut): string {
   return [post.year, post.quality, typeLabel(post.type)]
     .filter(Boolean)
     .join(" · ");
+}
+
+export function moveActiveIndex(
+  current: number,
+  delta: number,
+  count: number,
+): number {
+  if (count <= 0) return -1;
+  if (current < 0) {
+    if (delta > 0) return 0;
+    if (delta < 0) return count - 1;
+    return current;
+  }
+  return ((current + delta) % count + count) % count;
+}
+
+export type SearchNavTarget = {
+  to: string;
+  state?: { post: PostSummaryOut };
+};
+
+export function navTargetAt(
+  index: number,
+  library: TitleOut[],
+  remote: PostSummaryOut[],
+): SearchNavTarget | null {
+  if (index < 0) return null;
+  if (index < library.length) {
+    return { to: `/title/${library[index].id}` };
+  }
+  const remoteIndex = index - library.length;
+  if (remoteIndex < remote.length) {
+    const post = remote[remoteIndex];
+    return { to: `/add?post=${post.post_id}`, state: { post } };
+  }
+  return null;
 }
 
 function LibraryThumb({ title }: { title: TitleOut }) {
@@ -75,6 +116,7 @@ function RemoteThumb({ post }: { post: PostSummaryOut }) {
 
 export function GlobalSearch({ className = "" }: { className?: string }) {
   const location = useLocation();
+  const navigate = useNavigate();
   // On /add the page has its own search: keep the global dropdown closed
   // there so the two never open in the same frame (input stays usable).
   const suppressDropdown = location.pathname.startsWith("/add");
@@ -82,6 +124,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const desktopInputRef = useRef<HTMLInputElement | null>(null);
   const mobileInputRef = useRef<HTMLInputElement | null>(null);
@@ -156,6 +199,54 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
   const library = search.data?.library ?? [];
   const remote = search.data?.remote ?? [];
   const remoteError = search.data?.remote_error ?? null;
+  const totalResults = library.length + remote.length;
+
+  useEffect(() => {
+    setActiveIndex(-1);
+  }, [debouncedQuery]);
+
+  useEffect(() => {
+    if (activeIndex >= totalResults) setActiveIndex(-1);
+  }, [activeIndex, totalResults]);
+
+  useEffect(() => {
+    if (activeIndex >= 0) {
+      document
+        .getElementById(`global-search-option-${activeIndex}`)
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeIndex]);
+
+  const onInputKeyDown =
+    (closePanel: () => void) =>
+    (event: ReactKeyboardEvent<HTMLInputElement>) => {
+      if (event.key === "Escape") {
+        // Prevent the native type=search clear so Esc only closes.
+        event.preventDefault();
+        closePanel();
+        return;
+      }
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setActiveIndex(moveActiveIndex(activeIndex, 1, totalResults));
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setActiveIndex(moveActiveIndex(activeIndex, -1, totalResults));
+        return;
+      }
+      if (event.key === "Enter") {
+        const target = navTargetAt(activeIndex, library, remote);
+        if (target) {
+          closeAll();
+          navigate(
+            target.to,
+            target.state ? { state: target.state } : undefined,
+          );
+        }
+      }
+    };
 
   const results = (
     <>
@@ -187,12 +278,14 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
               <p className="px-1 py-1 text-xs text-muted">No library titles match</p>
             ) : (
               <ul className="space-y-0.5">
-                {library.map((title) => (
+                {library.map((title, index) => (
                   <li key={title.id}>
                     <Link
+                      id={`global-search-option-${index}`}
                       to={`/title/${title.id}`}
                       onClick={closeAll}
-                      className="flex items-center gap-3 rounded-md px-2 py-1.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
+                      onMouseEnter={() => setActiveIndex(index)}
+                      className={`flex items-center gap-3 rounded-md px-2 py-1.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent ${index === activeIndex ? "bg-surface2" : ""}`}
                     >
                       <LibraryThumb title={title} />
                       <span className="min-w-0 flex-1">
@@ -222,26 +315,31 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
               )
             ) : (
               <ul className="space-y-0.5">
-                {remote.map((post) => (
-                  <li key={post.post_id}>
-                    <Link
-                      to={`/add?post=${post.post_id}`}
-                      state={{ post }}
-                      onClick={closeAll}
-                      className="flex items-center gap-3 rounded-md px-2 py-1.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
-                    >
-                      <RemoteThumb post={post} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-text">
-                          {post.name || `Post ${post.post_id}`}
+                {remote.map((post, index) => {
+                  const flatIndex = library.length + index;
+                  return (
+                    <li key={post.post_id}>
+                      <Link
+                        id={`global-search-option-${flatIndex}`}
+                        to={`/add?post=${post.post_id}`}
+                        state={{ post }}
+                        onClick={closeAll}
+                        onMouseEnter={() => setActiveIndex(flatIndex)}
+                        className={`flex items-center gap-3 rounded-md px-2 py-1.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent ${flatIndex === activeIndex ? "bg-surface2" : ""}`}
+                      >
+                        <RemoteThumb post={post} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-text">
+                            {post.name || `Post ${post.post_id}`}
+                          </span>
+                          <span className="block text-xs text-muted">
+                            {remoteMeta(post)}
+                          </span>
                         </span>
-                        <span className="block text-xs text-muted">
-                          {remoteMeta(post)}
-                        </span>
-                      </span>
-                    </Link>
-                  </li>
-                ))}
+                      </Link>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -271,16 +369,15 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
           onFocus={() => {
             if (!suppressDropdown) setDesktopOpen(true);
           }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              // Prevent the native type=search clear so Esc only closes.
-              event.preventDefault();
-              setDesktopOpen(false);
-            }
-          }}
+          onKeyDown={onInputKeyDown(() => setDesktopOpen(false))}
           placeholder="Search titles…  ( / )"
           aria-label="Search your library and CircleFTP"
           aria-expanded={desktopOpen}
+          aria-activedescendant={
+            activeIndex >= 0
+              ? `global-search-option-${activeIndex}`
+              : undefined
+          }
           className="min-h-11 w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
         />
         {desktopOpen ? (
@@ -318,14 +415,14 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
                   setQuery(event.target.value);
                   if (!suppressDropdown) setMobileOpen(true);
                 }}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    event.preventDefault();
-                    setMobileOpen(false);
-                  }
-                }}
+                onKeyDown={onInputKeyDown(() => setMobileOpen(false))}
                 placeholder="Search titles and CircleFTP…"
                 aria-label="Search your library and CircleFTP"
+                aria-activedescendant={
+                  activeIndex >= 0
+                    ? `global-search-option-${activeIndex}`
+                    : undefined
+                }
                 className="min-h-11 w-full rounded-md border border-border bg-surface2 py-2.5 pr-12 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
               />
               <Button

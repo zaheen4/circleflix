@@ -27,6 +27,10 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  video::cue {
+    font-size: var(--subtitle-size, 1em);
+  }
+
   @keyframes cf-page-in {
     from {
       opacity: 0;
