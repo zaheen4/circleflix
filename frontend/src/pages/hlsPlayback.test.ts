@@ -53,6 +53,18 @@ const MockHls = Hls as unknown as {
   instances: MockHlsInstance[];
 };
 
+function stubMediaSource(present: boolean) {
+  const win = window as unknown as Record<string, unknown>;
+  if (present) {
+    Object.defineProperty(window, "MediaSource", {
+      value: class {},
+      configurable: true,
+    });
+  } else {
+    delete win.MediaSource;
+  }
+}
+
 function stubManagedMediaSource(present: boolean) {
   const win = window as unknown as Record<string, unknown>;
   if (present) {
@@ -95,17 +107,19 @@ describe("attachHlsSource", () => {
     MockHls.instances.length = 0;
     MockHls.isSupported.mockReturnValue(true);
     stubManagedMediaSource(false);
+    stubMediaSource(true);
   });
 
   afterEach(() => {
     stubManagedMediaSource(false);
+    stubMediaSource(false);
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
-  it("attaches via hls.js when MSE is supported", () => {
+  it("attaches via hls.js when MSE is supported", async () => {
     const video = makeVideo();
-    const result = attachHlsSource(video, PLAYLIST_URL, {});
+    const result = await attachHlsSource(video, PLAYLIST_URL, {});
 
     expect(result.kind).toBe("hls");
     expect(MockHls.instances).toHaveLength(1);
@@ -113,20 +127,20 @@ describe("attachHlsSource", () => {
     expect(MockHls.instances[0].attachMedia).toHaveBeenCalledWith(video);
   });
 
-  it("pins startPosition to the element position at attach time", () => {
+  it("pins startPosition to the element position at attach time", async () => {
     const video = makeVideo();
     video.currentTime = 215;
-    attachHlsSource(video, PLAYLIST_URL, {});
+    await attachHlsSource(video, PLAYLIST_URL, {});
     expect(MockHls.instances[0].config?.startPosition).toBe(215);
 
     MockHls.instances.length = 0;
-    attachHlsSource(makeVideo(), PLAYLIST_URL, {});
+    await attachHlsSource(makeVideo(), PLAYLIST_URL, {});
     expect(MockHls.instances[0].config?.startPosition).toBe(0);
   });
 
-  it("fires onFatalError exactly once on a fatal error and destroys the instance", () => {
+  it("fires onFatalError exactly once on a fatal error and destroys the instance", async () => {
     const onFatalError = vi.fn();
-    const result = attachHlsSource(makeVideo(), PLAYLIST_URL, {
+    const result = await attachHlsSource(makeVideo(), PLAYLIST_URL, {
       onFatalError,
     });
     const instance = MockHls.instances[0];
@@ -142,9 +156,9 @@ describe("attachHlsSource", () => {
     expect(instance.destroy).toHaveBeenCalledTimes(1);
   });
 
-  it("ignores non-fatal errors", () => {
+  it("ignores non-fatal errors", async () => {
     const onFatalError = vi.fn();
-    attachHlsSource(makeVideo(), PLAYLIST_URL, { onFatalError });
+    await attachHlsSource(makeVideo(), PLAYLIST_URL, { onFatalError });
     const instance = MockHls.instances[0];
 
     instance.emitError(false);
@@ -153,8 +167,8 @@ describe("attachHlsSource", () => {
     expect(instance.destroy).not.toHaveBeenCalled();
   });
 
-  it("destroy is idempotent", () => {
-    const result = attachHlsSource(makeVideo(), PLAYLIST_URL, {});
+  it("destroy is idempotent", async () => {
+    const result = await attachHlsSource(makeVideo(), PLAYLIST_URL, {});
     const instance = MockHls.instances[0];
 
     if (result.kind === "unsupported") throw new Error("expected hls attach");
@@ -164,24 +178,24 @@ describe("attachHlsSource", () => {
     expect(instance.destroy).toHaveBeenCalledTimes(1);
   });
 
-  it("returns unsupported without touching the video when neither MSE nor native HLS is available", () => {
+  it("returns unsupported without touching the video when neither MSE nor native HLS is available", async () => {
     MockHls.isSupported.mockReturnValue(false);
     stubManagedMediaSource(true);
     const video = makeVideo("");
 
-    const result = attachHlsSource(video, PLAYLIST_URL, {});
+    const result = await attachHlsSource(video, PLAYLIST_URL, {});
 
     expect(result).toEqual({ kind: "unsupported" });
     expect(video.getAttribute("src")).toBeNull();
     expect(MockHls.instances).toHaveLength(0);
   });
 
-  it("attaches natively by setting src when ManagedMediaSource is present", () => {
+  it("attaches natively by setting src when ManagedMediaSource is present", async () => {
     MockHls.isSupported.mockReturnValue(false);
     stubManagedMediaSource(true);
     const video = makeVideo("probably");
 
-    const result = attachHlsSource(video, PLAYLIST_URL, {});
+    const result = await attachHlsSource(video, PLAYLIST_URL, {});
 
     expect(result.kind).toBe("native");
     expect(video.getAttribute("src")).toBe(PLAYLIST_URL);
@@ -196,14 +210,14 @@ describe("attachHlsSource", () => {
     expect(video.getAttribute("src")).toBeNull();
   });
 
-  it("retries native src up to 3 times on pre-canplay errors, then fires onFatalError once", () => {
+  it("retries native src up to 3 times on pre-canplay errors, then fires onFatalError once", async () => {
     MockHls.isSupported.mockReturnValue(false);
     stubManagedMediaSource(true);
     vi.useFakeTimers();
     const onFatalError = vi.fn();
     const { video, srcSets } = makeNativeVideo();
 
-    const result = attachHlsSource(video, PLAYLIST_URL, { onFatalError });
+    const result = await attachHlsSource(video, PLAYLIST_URL, { onFatalError });
     expect(result.kind).toBe("native");
     expect(srcSets()).toBe(1);
 
@@ -224,14 +238,14 @@ describe("attachHlsSource", () => {
     expect(onFatalError).toHaveBeenCalledTimes(1);
   });
 
-  it("does not retry or fire onFatalError on errors after canplay", () => {
+  it("does not retry or fire onFatalError on errors after canplay", async () => {
     MockHls.isSupported.mockReturnValue(false);
     stubManagedMediaSource(true);
     vi.useFakeTimers();
     const onFatalError = vi.fn();
     const { video, srcSets } = makeNativeVideo();
 
-    attachHlsSource(video, PLAYLIST_URL, { onFatalError });
+    await attachHlsSource(video, PLAYLIST_URL, { onFatalError });
     video.dispatchEvent(new Event("canplay"));
     video.dispatchEvent(new Event("error"));
     vi.advanceTimersByTime(5_000);
@@ -240,14 +254,14 @@ describe("attachHlsSource", () => {
     expect(onFatalError).not.toHaveBeenCalled();
   });
 
-  it("cancels a pending native retry when canplay arrives first", () => {
+  it("cancels a pending native retry when canplay arrives first", async () => {
     MockHls.isSupported.mockReturnValue(false);
     stubManagedMediaSource(true);
     vi.useFakeTimers();
     const onFatalError = vi.fn();
     const { video, srcSets } = makeNativeVideo();
 
-    attachHlsSource(video, PLAYLIST_URL, { onFatalError });
+    await attachHlsSource(video, PLAYLIST_URL, { onFatalError });
     video.dispatchEvent(new Event("error"));
     video.dispatchEvent(new Event("canplay"));
     vi.advanceTimersByTime(5_000);
@@ -256,14 +270,29 @@ describe("attachHlsSource", () => {
     expect(onFatalError).not.toHaveBeenCalled();
   });
 
-  it("destroy during a pending native retry cancels the timer and clears src", () => {
+  it("attaches natively without loading hls.js when MediaSource is absent", async () => {
+    // Even with the (mocked) library reporting support, no MSE
+    // capability means the import is never attempted: no instance
+    // is created and the native path serves the attach.
+    stubMediaSource(false);
+    stubManagedMediaSource(true);
+    const video = makeVideo("probably");
+
+    const result = await attachHlsSource(video, PLAYLIST_URL, {});
+
+    expect(result.kind).toBe("native");
+    expect(MockHls.instances).toHaveLength(0);
+    expect(video.getAttribute("src")).toBe(PLAYLIST_URL);
+  });
+
+  it("destroy during a pending native retry cancels the timer and clears src", async () => {
     MockHls.isSupported.mockReturnValue(false);
     stubManagedMediaSource(true);
     vi.useFakeTimers();
     const onFatalError = vi.fn();
     const { video, srcSets } = makeNativeVideo();
 
-    const result = attachHlsSource(video, PLAYLIST_URL, { onFatalError });
+    const result = await attachHlsSource(video, PLAYLIST_URL, { onFatalError });
     if (result.kind === "unsupported") throw new Error("expected native attach");
     video.dispatchEvent(new Event("error"));
     result.destroy();
@@ -285,32 +314,32 @@ describe("hlsPlaybackSupported", () => {
   beforeEach(() => {
     MockHls.isSupported.mockReturnValue(true);
     stubManagedMediaSource(false);
+    stubMediaSource(false);
   });
 
   afterEach(() => {
     stubManagedMediaSource(false);
+    stubMediaSource(false);
     vi.restoreAllMocks();
   });
 
-  it("is true when MSE is supported", () => {
+  it("is true when MediaSource exists (MSE might exist), without consulting hls.js", () => {
+    MockHls.isSupported.mockReturnValue(false);
+    stubMediaSource(true);
     expect(hlsPlaybackSupported(makeVideo(""))).toBe(true);
   });
 
   it("is true on the native path (canPlayType + ManagedMediaSource)", () => {
-    MockHls.isSupported.mockReturnValue(false);
     stubManagedMediaSource(true);
     expect(hlsPlaybackSupported(makeVideo("maybe"))).toBe(true);
   });
 
-  it("is false when MSE is unsupported and canPlayType is empty", () => {
-    MockHls.isSupported.mockReturnValue(false);
+  it("is false when canPlayType is empty and MediaSource is absent", () => {
     stubManagedMediaSource(true);
     expect(hlsPlaybackSupported(makeVideo(""))).toBe(false);
   });
 
   it("is false when native playback is possible but ManagedMediaSource is absent", () => {
-    MockHls.isSupported.mockReturnValue(false);
-    stubManagedMediaSource(false);
     expect(hlsPlaybackSupported(makeVideo("probably"))).toBe(false);
   });
 });

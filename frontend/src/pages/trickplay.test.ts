@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   cueAtTime,
+  frameSlot,
+  frameUrl,
   parseStoryboard,
   previewStyle,
   type StoryboardCue,
@@ -116,6 +118,29 @@ describe("cueAtTime", () => {
 
   it("returns null for an empty cue list", () => {
     expect(cueAtTime([], 10)).toBeNull();
+  });
+});
+
+describe("frameSlot", () => {
+  it("floors to 10s slots", () => {
+    expect(frameSlot(0)).toBe(0);
+    expect(frameSlot(9.9)).toBe(0);
+    expect(frameSlot(10)).toBe(10);
+    expect(frameSlot(2915.5)).toBe(2910);
+  });
+
+  it("returns 0 for negative and non-finite inputs", () => {
+    expect(frameSlot(-5)).toBe(0);
+    expect(frameSlot(Number.NaN)).toBe(0);
+    expect(frameSlot(Number.POSITIVE_INFINITY)).toBe(0);
+  });
+});
+
+describe("frameUrl", () => {
+  it("builds the frame URL at the floored slot", () => {
+    expect(frameUrl(10, 2915.5)).toBe("/api/playback/10/frame?at=2910");
+    expect(frameUrl(990, 0)).toBe("/api/playback/990/frame?at=0");
+    expect(frameUrl(990, 9.9)).toBe("/api/playback/990/frame?at=0");
   });
 });
 

@@ -390,6 +390,9 @@ export interface PrepareStatusOut {
   eta_seconds: number | null;
   error: string | null;
   native?: boolean;
+  // Actual first-segment start PTS for HLS activations (the
+  // mapping offset); present when seg-0000 probed successfully.
+  start_pts?: number | null;
 }
 
 export type EpisodePatchRequest = Schemas["EpisodePatchInputBody"];

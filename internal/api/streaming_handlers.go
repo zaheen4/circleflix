@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -79,6 +80,7 @@ func registerStreamingRoutes(mux *http.ServeMux, s *Server) {
 	mux.HandleFunc("/api/playback/{episode_id}/hls/{file}", s.hlsSegmentHandler)
 	mux.HandleFunc("/api/playback/{episode_id}/storyboard.vtt", s.storyboardHandler)
 	mux.HandleFunc("/api/playback/{episode_id}/trickplay/{file}", s.trickplayFileHandler)
+	mux.HandleFunc("/api/playback/{episode_id}/frame", s.frameHandler)
 	mux.HandleFunc("/api/playback/{episode_id}/subtitles/{track_index}", s.subtitleHandler)
 }
 
@@ -129,6 +131,21 @@ func parseStartQuery(r *http.Request) (int64, error) {
 		return 0, httpErr(http.StatusUnprocessableEntity, "Invalid start offset")
 	}
 	return streaming.QuantizeBucket(n), nil
+}
+
+// parseFrameAtQuery extracts the required ?at= frame timestamp in
+// seconds (float). Absent, present-but-empty, unparseable, NaN/Inf,
+// or negative is a 422, mirroring parseStartQuery conventions.
+func parseFrameAtQuery(r *http.Request) (float64, error) {
+	raw := r.URL.Query().Get("at")
+	if raw == "" {
+		return 0, httpErr(http.StatusUnprocessableEntity, "Invalid frame timestamp")
+	}
+	n, err := strconv.ParseFloat(raw, 64)
+	if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
+		return 0, httpErr(http.StatusUnprocessableEntity, "Invalid frame timestamp")
+	}
+	return n, nil
 }
 
 func (s *Server) streamFileHandler(w http.ResponseWriter, r *http.Request) {
@@ -342,7 +359,7 @@ func (s *Server) preparePostHandler(w http.ResponseWriter, r *http.Request) {
 
 func prepareStatusJSON(st streaming.PrepareState, native bool) map[string]any {
 	out := map[string]any{
-		"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error,
+		"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error, "start_pts": st.StartPTS,
 		"native": native,
 	}
 	return out
@@ -415,7 +432,7 @@ func (s *Server) prepareStatusHandler(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("format") == "hls" {
 		st := s.deps.StreamCache.StatusForName(streaming.HLSName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size(), startBucket))
 		writeJSON(w, http.StatusOK, map[string]any{
-			"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error,
+			"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error, "start_pts": st.StartPTS,
 		})
 		return
 	}
@@ -428,7 +445,7 @@ func (s *Server) prepareStatusHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error,
+		"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error, "start_pts": st.StartPTS,
 	})
 }
 
@@ -488,13 +505,13 @@ func (s *Server) prepareDeleteHandler(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("format") == "hls" {
 		st := s.deps.StreamCache.CancelPrepareName(r.Context(), streaming.HLSName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size(), startBucket))
 		writeJSON(w, http.StatusOK, map[string]any{
-			"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error,
+			"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error, "start_pts": st.StartPTS,
 		})
 		return
 	}
 	st := s.deps.StreamCache.CancelPrepareName(r.Context(), name)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error,
+		"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error, "start_pts": st.StartPTS,
 	})
 }
 
@@ -830,6 +847,72 @@ func (s *Server) trickplayFileHandler(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, file, info.ModTime(), f)
 }
 
+// frameHandler serves an on-demand still for ?at=<seconds>,
+// quantised to a 10s slot and cached immutably per source+slot.
+// Extraction failures surface as 502; out-of-range slots as 404.
+func (s *Server) frameHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		notFoundStdlib(w, r)
+		return
+	}
+	if err := s.openGuards(r.RemoteAddr); err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	epID, err := strconv.ParseInt(r.PathValue("episode_id"), 10, 64)
+	if err != nil {
+		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
+		return
+	}
+	at, err := parseFrameAtQuery(r)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	ep, path, _, probe, err := s.resolveHLSSource(r, epID)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	slot := streaming.FrameSlot(at)
+	if duration := probe.DurationSeconds(); duration > 0 && float64(slot) > duration {
+		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "Frame timestamp out of range"})
+		return
+	}
+	ffmpeg := s.deps.StreamCache.FFmpeg()
+	if ffmpeg == nil {
+		s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
+		return
+	}
+	dest, err := s.deps.StreamCache.EnsureFrame(r.Context(), ep.ID, path, *ffmpeg, slot)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	name, _, err := s.deps.StreamCache.FrameLayout(ep.ID, path)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	f, err := os.Open(dest)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "Frame not found"})
+		return
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, notFoundBody{Detail: "Internal Server Error"})
+		return
+	}
+	s.deps.StreamCache.MarkActive(name)
+	defer s.deps.StreamCache.UnmarkActive(name)
+	streaming.TouchFile(dest)
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	http.ServeContent(w, r, filepath.Base(dest), info.ModTime(), f)
+}
+
 func (s *Server) subtitleHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		notFoundStdlib(w, r)
@@ -895,7 +978,18 @@ func (s *Server) subtitleHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if bucket > 0 {
-		body = streaming.ShiftWebVTT(body, bucket)
+		// Shift by the actual first-segment start (keyframe
+		// undershoot can be up to one GOP below the bucket);
+		// fall back to the bucket when it cannot be probed yet.
+		offsetMs := bucket * 1000
+		var defAudio *int64
+		if def, _ := probe.PickAudio(nil); def != nil {
+			defAudio = &def.Index
+		}
+		if pts, ok := s.deps.StreamCache.StartPTSFor(ep.ID, defAudio, path, bucket); ok {
+			offsetMs = int64(math.Round(pts * 1000))
+		}
+		body = streaming.ShiftWebVTT(body, offsetMs)
 	}
 	w.Header().Set("Content-Type", "text/vtt")
 	w.WriteHeader(http.StatusOK)

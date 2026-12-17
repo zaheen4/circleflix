@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type {
   EpisodeStatus,
@@ -8,6 +8,7 @@ import type {
 } from "../api/client";
 import {
   PrepareProgress,
+  activationOffset,
   bucketForResume,
   chapterMarkerPercent,
   findNextDownloadedEpisode,
@@ -20,6 +21,8 @@ import {
   shouldDeferPendingSeek,
   shouldOfferResume,
   startOverNeedsBucketRestart,
+  storedPlaybackRate,
+  storedVolume,
   subtitleSizeCue,
   toAbsoluteTime,
   toWindowTime,
@@ -272,6 +275,23 @@ describe("bucketForResume", () => {
   });
 });
 
+describe("activationOffset", () => {
+  it("uses the reported start_pts when present (including 0)", () => {
+    expect(activationOffset({ start_pts: 2702.4 }, 2700)).toBe(2702.4);
+    expect(activationOffset({ start_pts: 0 }, 2700)).toBe(0);
+  });
+
+  it("falls back to the requested bucket when start_pts is null or absent", () => {
+    expect(activationOffset({ start_pts: null }, 2700)).toBe(2700);
+    expect(activationOffset({}, 2700)).toBe(2700);
+  });
+
+  it("falls back to the requested bucket for negative or NaN start_pts", () => {
+    expect(activationOffset({ start_pts: -1 }, 2700)).toBe(2700);
+    expect(activationOffset({ start_pts: Number.NaN }, 2700)).toBe(2700);
+  });
+});
+
 describe("startOverNeedsBucketRestart", () => {
   it("is false when no bucket offset is active", () => {
     expect(startOverNeedsBucketRestart(0)).toBe(false);
@@ -366,6 +386,54 @@ describe("chapterMarkerPercent", () => {
     expect(chapterMarkerPercent(1800, 1500, 0)).toBeNull();
     expect(chapterMarkerPercent(1800, 1500, Number.NaN)).toBeNull();
     expect(chapterMarkerPercent(Number.NaN, 1500, 600)).toBeNull();
+  });
+});
+
+describe("storedPlaybackRate / storedVolume", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("defaults to 1 when nothing is stored", () => {
+    expect(storedPlaybackRate()).toBe(1);
+    expect(storedVolume()).toBe(1);
+  });
+
+  it("returns valid stored values", () => {
+    localStorage.setItem("circleflix-player-speed", "1.5");
+    localStorage.setItem("circleflix-player-volume", "0.4");
+    expect(storedPlaybackRate()).toBe(1.5);
+    expect(storedVolume()).toBe(0.4);
+  });
+
+  it("rejects out-of-range stored values", () => {
+    localStorage.setItem("circleflix-player-speed", "3");
+    localStorage.setItem("circleflix-player-volume", "1.5");
+    expect(storedPlaybackRate()).toBe(1);
+    expect(storedVolume()).toBe(1);
+
+    localStorage.setItem("circleflix-player-speed", "0.3");
+    localStorage.setItem("circleflix-player-volume", "-0.2");
+    expect(storedPlaybackRate()).toBe(1);
+    expect(storedVolume()).toBe(1);
+  });
+
+  it("rejects garbage stored values", () => {
+    localStorage.setItem("circleflix-player-speed", "fast");
+    localStorage.setItem("circleflix-player-volume", "loud");
+    expect(storedPlaybackRate()).toBe(1);
+    expect(storedVolume()).toBe(1);
+  });
+
+  it("accepts boundary values 2x speed and volume 0", () => {
+    localStorage.setItem("circleflix-player-speed", "2");
+    localStorage.setItem("circleflix-player-volume", "0");
+    expect(storedPlaybackRate()).toBe(2);
+    expect(storedVolume()).toBe(0);
   });
 });
 

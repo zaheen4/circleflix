@@ -96,3 +96,15 @@ export function previewStyle(
     backgroundPosition: `-${cue.x * scale}px -${cue.y * scale}px`,
   };
 }
+
+/** 10s slot a frame request quantises to (invalid/negative -> 0). */
+export function frameSlot(seconds: number): number {
+  return Number.isFinite(seconds) && seconds > 0
+    ? Math.floor(seconds / 10) * 10
+    : 0;
+}
+
+/** On-demand single-frame URL for the slot containing `seconds`. */
+export function frameUrl(episodeId: number, seconds: number): string {
+  return `/api/playback/${episodeId}/frame?at=${frameSlot(seconds)}`;
+}

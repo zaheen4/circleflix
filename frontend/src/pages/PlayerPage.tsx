@@ -64,7 +64,14 @@ import {
   type HlsAttachResult,
 } from "./hlsPlayback";
 import {
+  doubleTapSeekDelta,
+  tapRegion,
+  type TapRegion,
+} from "./playerGestures";
+import {
   cueAtTime,
+  frameSlot,
+  frameUrl,
   parseStoryboard,
   previewStyle,
   type StoryboardCue,
@@ -255,6 +262,21 @@ export function bucketForResume(savedSeconds: number): number {
 }
 
 /**
+ * Mapping offset for a started HLS activation: the actual
+ * first-segment PTS when the server reported one (exact, correcting
+ * keyframe undershoot), else the requested quantised bucket.
+ */
+export function activationOffset(
+  started: { start_pts?: number | null },
+  requestedBucket: number,
+): number {
+  const pts = started.start_pts;
+  return pts != null && Number.isFinite(pts) && pts >= 0
+    ? pts
+    : requestedBucket;
+}
+
+/**
  * Whether "Start over" must restart the activation at bucket 0:
  * in a bucketed window, element 0 is the bucket start, not the
  * episode beginning, so only a fresh bucket-0 activation can
@@ -325,6 +347,50 @@ export function subtitleSizeCue(value: string | null): string {
 }
 
 const SUBTITLE_SIZE_STORAGE_KEY = "circleflix-player-subtitle-size";
+const SPEED_STORAGE_KEY = "circleflix-player-speed";
+const VOLUME_STORAGE_KEY = "circleflix-player-volume";
+
+/** Persisted playback rate (localStorage), validated against PLAYBACK_RATES. */
+export function storedPlaybackRate(): number {
+  try {
+    const raw = localStorage.getItem(SPEED_STORAGE_KEY);
+    if (raw == null) return 1;
+    const value = Number(raw);
+    return Number.isFinite(value) && PLAYBACK_RATES.includes(value)
+      ? value
+      : 1;
+  } catch {
+    return 1;
+  }
+}
+
+/** Persisted volume 0..1 (localStorage), validated to range. */
+export function storedVolume(): number {
+  try {
+    const raw = localStorage.getItem(VOLUME_STORAGE_KEY);
+    if (raw == null) return 1;
+    const value = Number(raw);
+    return Number.isFinite(value) && value >= 0 && value <= 1 ? value : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function persistPlaybackRate(rate: number) {
+  try {
+    localStorage.setItem(SPEED_STORAGE_KEY, String(rate));
+  } catch {
+    // Storage unavailable: rate still applies for this session.
+  }
+}
+
+function persistVolume(volume: number) {
+  try {
+    localStorage.setItem(VOLUME_STORAGE_KEY, String(volume));
+  } catch {
+    // Storage unavailable: volume still applies for this session.
+  }
+}
 
 function initialSubtitleSize(): string {
   try {
@@ -669,9 +735,27 @@ export function PlayerPage() {
   // episode change. All app-facing times are absolute; the element
   // time is window-relative while this is > 0.
   const hlsOffsetRef = useRef(0);
+  // Element key (episode+stream key) whose transport defaults
+  // (persisted volume/rate) were already applied to the element.
+  const transportDefaultsAppliedRef = useRef<string | null>(null);
   // Episode whose storyboard fetch was already attempted (once per
   // episode; reset on episode change via the cleanup effect below).
   const storyboardTriedRef = useRef<number | null>(null);
+  // On-demand frame fallback (used only while storyboardCues is
+  // null): per-episode slot->URL cache, in-flight dedupe set, the
+  // debounce timer, and the latest hover position.
+  const frameCacheRef = useRef<Map<number, string>>(new Map());
+  const frameInflightRef = useRef<Set<number>>(new Set());
+  const frameDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const frameHoverRef = useRef<{ abs: number; pct: number } | null>(null);
+  const frameEpisodeRef = useRef<number | null>(null);
+  // Double-tap seek gesture tracking on the video wrapper.
+  const tapDownRef = useRef<{ x: number; y: number; timeMs: number } | null>(
+    null,
+  );
+  const lastTapRef = useRef<{ region: TapRegion; timeMs: number } | null>(
+    null,
+  );
   const selectedSubRef = useRef<string>("off");
   const savedCaptionsRef = useRef<string | null>(null);
   const keyHintTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -711,19 +795,26 @@ export function PlayerPage() {
     pct: number;
     abs: number;
   } | null>(null);
+  // Parallel to storyboardPreview: shown only while cues are null
+  // (sprite previews take precedence once cues load).
+  const [framePreview, setFramePreview] = useState<{
+    url: string;
+    pct: number;
+    abs: number;
+  } | null>(null);
   // Incrementing this re-runs the stream-init effect for a fresh
   // initial activation (start-over bucket restart).
   const [streamRestartNonce, setStreamRestartNonce] = useState(0);
   // Custom transport state, synced from the <video> element by the
   // stream-key effect below (the element remounts per stream key).
-  const [transport, setTransport] = useState({
+  const [transport, setTransport] = useState(() => ({
     currentTime: 0,
     duration: 0,
-    volume: 1,
+    volume: storedVolume(),
     muted: false,
-    playbackRate: 1,
+    playbackRate: storedPlaybackRate(),
     bufferedEnd: 0,
-  });
+  }));
   const [pipAvailable, setPipAvailable] = useState(false);
 
   const showHint = useCallback((text: string) => {
@@ -979,7 +1070,7 @@ export function PlayerPage() {
         // Fresh mount: drop any stale fatal error from a superseded
         // activation so it cannot block this stream from mounting.
         setVideoError(null);
-        hlsOffsetRef.current = start ?? 0;
+        hlsOffsetRef.current = activationOffset(started, start ?? 0);
         hlsActivationRef.current = {
           episodeId: prepareEpisodeId,
           audio,
@@ -1068,7 +1159,9 @@ export function PlayerPage() {
       }
     }
     const resultHolder: { current: HlsAttachResult | null } = { current: null };
-    const result = attachHlsSource(
+    let cancelled = false;
+    let activeResult: ActiveHlsAttach | null = null;
+    void attachHlsSource(
       video,
       hlsPlaylistUrl(activation.episodeId, activation.audio, activation.start),
       {
@@ -1089,16 +1182,31 @@ export function PlayerPage() {
           }
         },
       },
-    );
-    if (result.kind === "unsupported") {
-      fallbackHlsToMp4(activation);
-      return;
-    }
-    resultHolder.current = result;
-    hlsAttachRef.current = result;
+    )
+      .then((result) => {
+        if (result.kind === "unsupported") {
+          if (!cancelled) fallbackHlsToMp4(activation);
+          return;
+        }
+        if (cancelled) {
+          // Cleanup won the race while the library was loading:
+          // tear the late attach down immediately.
+          result.destroy();
+          return;
+        }
+        resultHolder.current = result;
+        activeResult = result;
+        hlsAttachRef.current = result;
+      })
+      .catch(() => {
+        if (!cancelled) fallbackHlsToMp4(activation);
+      });
     return () => {
-      result.destroy();
-      if (hlsAttachRef.current === result) hlsAttachRef.current = null;
+      cancelled = true;
+      activeResult?.destroy();
+      if (activeResult && hlsAttachRef.current === activeResult) {
+        hlsAttachRef.current = null;
+      }
     };
   }, [
     episodeId,
@@ -1230,8 +1338,19 @@ export function PlayerPage() {
       resumeOverrideRef.current = null;
       resumeOverrideWasPlayingRef.current = false;
       storyboardTriedRef.current = null;
+      tapDownRef.current = null;
+      lastTapRef.current = null;
       setStoryboardCues(null);
       setStoryboardPreview(null);
+      frameCacheRef.current.clear();
+      frameInflightRef.current.clear();
+      frameHoverRef.current = null;
+      frameEpisodeRef.current = null;
+      if (frameDebounceRef.current != null) {
+        clearTimeout(frameDebounceRef.current);
+        frameDebounceRef.current = null;
+      }
+      setFramePreview(null);
     };
   }, [episodeId]);
 
@@ -1482,11 +1601,13 @@ export function PlayerPage() {
           if (action.delta > 0 && video.muted) {
             video.muted = false;
           }
+          persistVolume(video.volume);
           showHint(`Volume ${Math.round(video.volume * 100)}%`);
           break;
         }
         case "toggle-mute": {
           video.muted = !video.muted;
+          persistVolume(video.volume);
           showHint(video.muted ? "Muted" : "Unmuted");
           break;
         }
@@ -1516,6 +1637,7 @@ export function PlayerPage() {
             video.playbackRate,
             action.direction,
           );
+          persistPlaybackRate(video.playbackRate);
           showHint(`${video.playbackRate}x`);
           break;
         }
@@ -1580,6 +1702,14 @@ export function PlayerPage() {
     const video = videoRef.current;
     if (!video) return;
     const sync = (event?: Event) => {
+      // First sync for this element: apply persisted volume/rate
+      // from transport state before reading element values back.
+      const elementKey = `${episodeId}:${streamState.key}`;
+      if (transportDefaultsAppliedRef.current !== elementKey) {
+        transportDefaultsAppliedRef.current = elementKey;
+        video.playbackRate = transport.playbackRate;
+        video.volume = transport.volume;
+      }
       const duration =
         Number.isFinite(video.duration) && video.duration > 0
           ? video.duration
@@ -1700,6 +1830,52 @@ export function PlayerPage() {
     );
   };
 
+  // Double-tap edge thirds of the video seek ∓10s (Video.js pattern).
+  // Taps starting on controls/dialogs inside the wrapper are ignored;
+  // single taps do nothing (no added delay).
+  const handleVideoPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (
+      (event.target as HTMLElement).closest(
+        'button, select, input, [role="dialog"]',
+      )
+    ) {
+      tapDownRef.current = null;
+      return;
+    }
+    tapDownRef.current = {
+      x: event.clientX,
+      y: event.clientY,
+      timeMs: performance.now(),
+    };
+  };
+
+  const handleVideoPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    const down = tapDownRef.current;
+    tapDownRef.current = null;
+    if (!down) return;
+    if (
+      (event.target as HTMLElement).closest(
+        'button, select, input, [role="dialog"]',
+      )
+    ) {
+      return;
+    }
+    const now = performance.now();
+    const displacement = Math.hypot(
+      event.clientX - down.x,
+      event.clientY - down.y,
+    );
+    if (now - down.timeMs >= 300 || displacement >= 12) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const region = tapRegion(event.clientX, rect.left, rect.width);
+    const delta = doubleTapSeekDelta(lastTapRef.current, region, now);
+    lastTapRef.current = { region, timeMs: now };
+    if (delta !== 0) {
+      seekBySeconds(delta);
+      showHint(delta > 0 ? "+10s" : "-10s");
+    }
+  };
+
   // Lazy storyboard fetch: at most once per episode, triggered by
   // the first timeline hover. Failures (not generated yet, offline)
   // simply leave previews unavailable for this episode.
@@ -1725,6 +1901,7 @@ export function PlayerPage() {
         }));
         if (cues.length > 0 && storyboardTriedRef.current === targetEpisodeId) {
           setStoryboardCues(cues);
+          setFramePreview(null);
         }
       } catch {
         // No storyboard available; previews stay off for this episode.
@@ -1732,14 +1909,58 @@ export function PlayerPage() {
     })();
   }, [episodeId]);
 
+  // On-demand frame fallback: while no storyboard cues are loaded,
+  // a settled hover fetches the single frame for that 10s slot
+  // (debounced trailing, deduped in-flight, cached per episode).
+  // Failures stay silent and uncached — the next hover may succeed.
+  const fetchFramePreview = (slot: number, targetEpisodeId: number) => {
+    if (frameInflightRef.current.has(slot)) return;
+    frameInflightRef.current.add(slot);
+    frameEpisodeRef.current = targetEpisodeId;
+    void (async () => {
+      try {
+        const response = await fetch(frameUrl(targetEpisodeId, slot));
+        if (!response.ok) return;
+        const url = frameUrl(targetEpisodeId, slot);
+        frameCacheRef.current.set(slot, url);
+        const hover = frameHoverRef.current;
+        if (
+          frameEpisodeRef.current === targetEpisodeId &&
+          hover &&
+          frameSlot(hover.abs) === slot
+        ) {
+          setFramePreview({ url, pct: hover.pct, abs: hover.abs });
+        }
+      } catch {
+        // No frame available; preview stays off for this hover.
+      } finally {
+        frameInflightRef.current.delete(slot);
+      }
+    })();
+  };
+
+  const scheduleFramePreview = (abs: number, pct: number) => {
+    if (episodeId == null) return;
+    const slot = frameSlot(abs);
+    const cached = frameCacheRef.current.get(slot);
+    if (cached) {
+      setFramePreview({ url: cached, pct, abs });
+      return;
+    }
+    if (frameDebounceRef.current != null) {
+      clearTimeout(frameDebounceRef.current);
+    }
+    const targetEpisodeId = episodeId;
+    frameDebounceRef.current = setTimeout(() => {
+      frameDebounceRef.current = null;
+      fetchFramePreview(slot, targetEpisodeId);
+    }, 250);
+  };
+
   const handleTimelinePointerMove = (
     event: PointerEvent<HTMLDivElement>,
   ) => {
     ensureStoryboard();
-    if (!storyboardCues || transport.duration <= 0) {
-      if (storyboardPreview) setStoryboardPreview(null);
-      return;
-    }
     const rect = event.currentTarget.getBoundingClientRect();
     if (rect.width <= 0) return;
     const fraction = Math.min(
@@ -1747,8 +1968,29 @@ export function PlayerPage() {
       Math.max(0, (event.clientX - rect.left) / rect.width),
     );
     const abs = hlsOffset + fraction * (displayedDuration - hlsOffset);
-    const cue = cueAtTime(storyboardCues, abs);
-    setStoryboardPreview(cue ? { cue, pct: fraction * 100, abs } : null);
+    if (transport.duration <= 0) {
+      setStoryboardPreview(null);
+      setFramePreview(null);
+      frameHoverRef.current = null;
+      return;
+    }
+    if (storyboardCues) {
+      const cue = cueAtTime(storyboardCues, abs);
+      setStoryboardPreview(cue ? { cue, pct: fraction * 100, abs } : null);
+      return;
+    }
+    frameHoverRef.current = { abs, pct: fraction * 100 };
+    scheduleFramePreview(abs, fraction * 100);
+  };
+
+  const handleTimelinePointerLeave = () => {
+    setStoryboardPreview(null);
+    setFramePreview(null);
+    frameHoverRef.current = null;
+    if (frameDebounceRef.current != null) {
+      clearTimeout(frameDebounceRef.current);
+      frameDebounceRef.current = null;
+    }
   };
 
   const handleVolumeInput = (event: ChangeEvent<HTMLInputElement>) => {
@@ -1757,18 +1999,21 @@ export function PlayerPage() {
     const value = Number(event.target.value);
     video.volume = value;
     if (value > 0) video.muted = false;
+    persistVolume(value);
   };
 
   const handleToggleMute = () => {
     const video = videoRef.current;
     if (!video) return;
     video.muted = !video.muted;
+    persistVolume(video.volume);
   };
 
   const handleSpeedChange = (event: ChangeEvent<HTMLSelectElement>) => {
     const video = videoRef.current;
     if (!video) return;
     video.playbackRate = Number(event.target.value);
+    persistPlaybackRate(video.playbackRate);
   };
 
   const handleTogglePip = () => {
@@ -2316,6 +2561,8 @@ export function PlayerPage() {
           style={
             { "--subtitle-size": subtitleSizeCue(subtitleSize) } as CSSProperties
           }
+          onPointerDown={handleVideoPointerDown}
+          onPointerUp={handleVideoPointerUp}
         >
           <video
             key={`${episodeId}:${streamState.key}`}
@@ -2476,7 +2723,7 @@ export function PlayerPage() {
             <div
               className="relative flex h-11 flex-1 items-center"
               onPointerMove={handleTimelinePointerMove}
-              onPointerLeave={() => setStoryboardPreview(null)}
+              onPointerLeave={handleTimelinePointerLeave}
             >
               <div className="absolute left-0 h-1.5 w-full overflow-hidden rounded-full bg-surface2">
                 <div
@@ -2539,6 +2786,29 @@ export function PlayerPage() {
                   </div>
                   <p className="mt-1 text-center text-xs text-muted tabular-nums">
                     {formatPlayerTime(storyboardPreview.abs)}
+                  </p>
+                </div>
+              ) : null}
+              {!storyboardCues && framePreview ? (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-24 z-10 -translate-x-1/2"
+                  style={{
+                    left: `clamp(80px, ${framePreview.pct}%, calc(100% - 80px))`,
+                  }}
+                >
+                  <div
+                    className="overflow-hidden rounded-md border border-border bg-surface"
+                    style={{ width: 160, height: 90 }}
+                  >
+                    <img
+                      src={framePreview.url}
+                      alt=""
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <p className="mt-1 text-center text-xs text-muted tabular-nums">
+                    {formatPlayerTime(framePreview.abs)}
                   </p>
                 </div>
               ) : null}

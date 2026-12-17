@@ -131,3 +131,98 @@ func TestTrickplayEndpoints(t *testing.T) {
 		t.Errorf("missing sprite = %d (%s), want 404", rec.Code, rec.Body.String())
 	}
 }
+
+func TestFrameEndpoint(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not available")
+	}
+	t.Parallel()
+
+	var fakePath string
+	env := newPlaybackEnv(t, playback.Options{}, streaming.Options{
+		MaxBytes: 1 << 30,
+		ToolOptions: streaming.ToolOptions{
+			EnvLookup: func(k string) (string, bool) {
+				if k == "CIRCLEFLIX_FFMPEG" && fakePath != "" {
+					return fakePath, true
+				}
+				return "", false
+			},
+		},
+	})
+	invLog := filepath.Join(env.root, "frame-invocations.log")
+	fakePath = filepath.Join(env.root, "ffmpeg-frame-fake")
+	script := "#!/bin/sh\n" +
+		"printf 'invoke\\n' >> '" + invLog + "'\n" +
+		"for last; do :; done\n" +
+		"printf 'frame-bytes' > \"$last\"\n"
+	if err := os.WriteFile(fakePath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clip := makeMediaClip(t, env.root) // 1s clip
+	_, ep, _ := env.seedEpisodeFile(t, "downloaded")
+	ctx := context.Background()
+	if _, err := env.db.ExecContext(ctx, `UPDATE download_jobs SET dest_path=? WHERE episode_id=? AND status='complete'`, clip, ep.ID); err != nil {
+		t.Fatal(err)
+	}
+	framePath := func(q string) string {
+		return fmt.Sprintf("/api/playback/%d/frame?%s", ep.ID, q)
+	}
+	countInvocations := func() int {
+		data, err := os.ReadFile(invLog)
+		if err != nil {
+			return 0
+		}
+		return strings.Count(strings.TrimSpace(string(data)), "invoke")
+	}
+
+	// Invalid at values -> 422.
+	for _, q := range []string{"at=abc", "at=-1", "at=", ""} {
+		path := fmt.Sprintf("/api/playback/%d/frame", ep.ID)
+		if q != "" {
+			path += "?" + q
+		}
+		rec := doPlayback(env.handler, http.MethodGet, path, "", loopbackAddr)
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Invalid frame timestamp") {
+			t.Errorf("frame?%s = %d (%s), want 422 Invalid frame timestamp", q, rec.Code, rec.Body.String())
+		}
+	}
+	// Beyond duration (1s clip, slot 20) -> 404.
+	rec := doPlayback(env.handler, http.MethodGet, framePath("at=25"), "", loopbackAddr)
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "out of range") {
+		t.Errorf("frame at=25 = %d (%s), want 404 out of range", rec.Code, rec.Body.String())
+	}
+	if got := countInvocations(); got != 0 {
+		t.Errorf("invocations = %d, want 0 (rejections must not extract)", got)
+	}
+
+	// First valid request generates (slot 0).
+	rec = doPlayback(env.handler, http.MethodGet, framePath("at=0"), "", loopbackAddr)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("frame at=0 = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/jpeg" {
+		t.Errorf("frame Content-Type = %q, want image/jpeg", ct)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+		t.Errorf("frame Cache-Control = %q, want immutable", cc)
+	}
+	if rec.Body.String() != "frame-bytes" {
+		t.Errorf("frame body = %q, want frame-bytes", rec.Body.String())
+	}
+	if got := countInvocations(); got != 1 {
+		t.Errorf("invocations after first frame = %d, want 1", got)
+	}
+
+	// Same slot (at=9 quantises to 0) serves cache: still 1 invocation.
+	rec = doPlayback(env.handler, http.MethodGet, framePath("at=9"), "", loopbackAddr)
+	if rec.Code != http.StatusOK || rec.Body.String() != "frame-bytes" {
+		t.Errorf("cached frame = %d (%q), want 200 frame-bytes", rec.Code, rec.Body.String())
+	}
+	if got := countInvocations(); got != 1 {
+		t.Errorf("invocations after cache hit = %d, want 1", got)
+	}
+}

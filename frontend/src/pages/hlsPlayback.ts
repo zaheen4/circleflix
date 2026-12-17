@@ -1,5 +1,3 @@
-import Hls from "hls.js";
-
 export type HlsAttachResult =
   | { kind: "hls"; destroy: () => void }
   | { kind: "native"; destroy: () => void }
@@ -15,12 +13,25 @@ function nativeHlsSupported(video: HTMLVideoElement): boolean {
 }
 
 /**
- * Whether this browser can play HLS sources at all (MSE via hls.js,
- * or native HLS). Decided at stream-init time, before any decision
- * to start the server-side HLS segmenting.
+ * Whether this browser might play HLS sources (native HLS, or MSE
+ * might exist for hls.js). Synchronous pre-check used at stream-init
+ * time, before any decision to start server-side segmenting; it
+ * deliberately does not load hls.js. Attach-time `Hls.isSupported()`
+ * remains authoritative — a false positive here just means attach
+ * tries the library and falls back as it always has.
  */
 export function hlsPlaybackSupported(video: HTMLVideoElement): boolean {
-  return Hls.isSupported() || nativeHlsSupported(video);
+  return nativeHlsSupported(video) || "MediaSource" in window;
+}
+
+type HlsCtor = typeof import("hls.js").default;
+
+let hlsModulePromise: Promise<HlsCtor> | null = null;
+
+/** Lazily import hls.js (its own chunk, off the initial bundle). */
+function loadHls(): Promise<HlsCtor> {
+  hlsModulePromise ??= import("hls.js").then((mod) => mod.default);
+  return hlsModulePromise;
 }
 
 /**
@@ -30,40 +41,49 @@ export function hlsPlaybackSupported(video: HTMLVideoElement): boolean {
  * error destroys the instance and fires `onFatalError` exactly
  * once; the native path retries pre-canplay load errors a few
  * times before firing `onFatalError` once. The returned `destroy`
- * tears the attachment down and is idempotent.
+ * tears the attachment down and is idempotent. Async because the
+ * MSE library is dynamic-imported (only attempted when MSE might
+ * exist); the native path never loads it.
  */
-export function attachHlsSource(
+export async function attachHlsSource(
   video: HTMLVideoElement,
   url: string,
   callbacks: { onFatalError?: () => void },
-): HlsAttachResult {
-  if (Hls.isSupported()) {
-    // Pin the start fragment to the element's current position
-    // (callers pre-seek to a pending restore target before attach):
-    // for live/growing playlists the default startPosition=-1
-    // makes hls.js seek to its live-sync position mid-load, which
-    // wedges the element in `seeking` in Chromium.
-    const hls = new Hls({
-      startPosition: video.currentTime > 0 ? video.currentTime : 0,
-    });
-    let destroyed = false;
-    let fatalFired = false;
-    const destroy = () => {
-      if (destroyed) return;
-      destroyed = true;
-      hls.destroy();
-    };
-    hls.on(Hls.Events.ERROR, (_event, data) => {
-      if (destroyed || fatalFired) return;
-      if (data?.fatal) {
-        fatalFired = true;
-        destroy();
-        callbacks.onFatalError?.();
+): Promise<HlsAttachResult> {
+  if ("MediaSource" in window) {
+    try {
+      const Hls = await loadHls();
+      if (Hls.isSupported()) {
+        // Pin the start fragment to the element's current position
+        // (callers pre-seek to a pending restore target before attach):
+        // for live/growing playlists the default startPosition=-1
+        // makes hls.js seek to its live-sync position mid-load, which
+        // wedges the element in `seeking` in Chromium.
+        const hls = new Hls({
+          startPosition: video.currentTime > 0 ? video.currentTime : 0,
+        });
+        let destroyed = false;
+        let fatalFired = false;
+        const destroy = () => {
+          if (destroyed) return;
+          destroyed = true;
+          hls.destroy();
+        };
+        hls.on(Hls.Events.ERROR, (_event, data) => {
+          if (destroyed || fatalFired) return;
+          if (data?.fatal) {
+            fatalFired = true;
+            destroy();
+            callbacks.onFatalError?.();
+          }
+        });
+        hls.loadSource(url);
+        hls.attachMedia(video);
+        return { kind: "hls", destroy };
       }
-    });
-    hls.loadSource(url);
-    hls.attachMedia(video);
-    return { kind: "hls", destroy };
+    } catch {
+      // Library load failed: fall through to native handling.
+    }
   }
   if (nativeHlsSupported(video)) {
     // Native playback has no built-in playlist retry: the server

@@ -3,6 +3,7 @@ package streaming
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -89,6 +90,10 @@ type PrepareState struct {
 	ETASeconds *int64   `json:"eta_seconds"`
 	Error      *string  `json:"error"`
 	Native     *bool    `json:"native,omitempty"`
+	// StartPTS is the actual media start (seconds) of the first HLS
+	// segment (keyframe undershoot makes this < the seek bucket);
+	// the frontend maps element time from it. Nil until probed.
+	StartPTS *float64 `json:"start_pts,omitempty"`
 }
 
 type prepareTask struct {
@@ -153,6 +158,15 @@ type Manager struct {
 	trickSem      chan struct{}
 	trickMu       sync.Mutex
 	trickInflight map[string]struct{}
+
+	// frameMu/frameInflight single-flight on-demand frame
+	// extraction per destination file (see EnsureFrame).
+	frameMu       sync.Mutex
+	frameInflight map[string]chan struct{}
+
+	// startPTS caches probed actual first-segment start times by
+	// HLS name (guarded by mu).
+	startPTS map[string]float64
 }
 
 // maxConcurrentPrepares bounds simultaneous background remuxes.
@@ -222,6 +236,8 @@ func NewManager(opts Options) *Manager {
 		activeKeys: map[string]int{}, keyLocks: map[string]*keyLock{},
 		prepareSem: make(chan struct{}, maxConcurrentPrepares),
 		trickSem:   make(chan struct{}, 1), trickInflight: map[string]struct{}{},
+		frameInflight: map[string]chan struct{}{},
+		startPTS:      map[string]float64{},
 	}
 	m.sweepPartials()
 	m.SweepExpired("")
@@ -325,6 +341,7 @@ func (m *Manager) cacheEntries() []cacheEntry {
 	}
 	entries = append(entries, m.hlsEntries()...)
 	entries = append(entries, m.trickplayEntries()...)
+	entries = append(entries, m.framesEntries()...)
 	return entries
 }
 
@@ -362,11 +379,12 @@ func (m *Manager) hlsEntries() []cacheEntry {
 	return entries
 }
 
-// trickplayEntries lists trickplay dirs under <CacheDir>/trickplay/
-// (size/recency like hlsEntries: summed files, latest mtime).
-func (m *Manager) trickplayEntries() []cacheEntry {
+// dirEntries lists entry dirs under <CacheDir>/<subdir>/ matching
+// pattern (size = summed files, recency = latest file mtime, whole
+// dir eviction) — shared by trickplay and frames caches.
+func (m *Manager) dirEntries(subdir, pattern string) []cacheEntry {
 	entries := []cacheEntry{}
-	found, _ := filepath.Glob(filepath.Join(m.CacheDir, "trickplay", "ep*"))
+	found, _ := filepath.Glob(filepath.Join(m.CacheDir, subdir, pattern))
 	for _, p := range found {
 		dirInfo, err := os.Stat(p)
 		if err != nil || !dirInfo.IsDir() {
@@ -393,6 +411,14 @@ func (m *Manager) trickplayEntries() []cacheEntry {
 		entries = append(entries, cacheEntry{mtimeNs: latestNs, name: filepath.Base(p), path: p, size: totalSize, isDir: true})
 	}
 	return entries
+}
+
+func (m *Manager) trickplayEntries() []cacheEntry {
+	return m.dirEntries("trickplay", "ep*")
+}
+
+func (m *Manager) framesEntries() []cacheEntry {
+	return m.dirEntries("frames", "ep*")
 }
 
 // removeCacheEntry deletes a cache entry: whole dirs for HLS, files otherwise.
@@ -426,6 +452,7 @@ func (m *Manager) SweepExpired(keepName string) int {
 	cutoff := m.now().UnixNano() - m.MaxAgeSeconds*1_000_000_000
 	removed := 0
 	sweepEntries := append(append(m.mp4Entries(), m.hlsEntries()...), m.trickplayEntries()...)
+	sweepEntries = append(sweepEntries, m.framesEntries()...)
 	for _, e := range sweepEntries {
 		if e.mtimeNs >= cutoff || e.name == keepName || m.isActive(e.name) {
 			continue
@@ -528,6 +555,19 @@ func (m *Manager) PurgeEpisode(episodeID int64) int {
 			m.log().Warn("could not purge trickplay dir", "name", base, "error", err)
 		}
 	}
+	frameFound, _ := filepath.Glob(filepath.Join(m.CacheDir, "frames", fmt.Sprintf("ep%d-*", episodeID)))
+	for _, p := range frameFound {
+		base := filepath.Base(p)
+		if m.isActive(base) {
+			continue
+		}
+		if err := os.RemoveAll(p); err == nil {
+			removed++
+			m.forgetPrepare(base)
+		} else {
+			m.log().Warn("could not purge frames dir", "name", base, "error", err)
+		}
+	}
 	return removed
 }
 
@@ -540,7 +580,7 @@ func (m *Manager) PurgeAll(episodeIDs []int64) int {
 		}
 		removed := 0
 		for _, e := range entries {
-			if (e.Name() == "hls" || e.Name() == "trickplay") && e.IsDir() {
+			if (e.Name() == "hls" || e.Name() == "trickplay" || e.Name() == "frames") && e.IsDir() {
 				// HLS/trickplay dirs live one level down; purge each
 				// non-active entry dir, then the (now empty) root.
 				root := filepath.Join(m.CacheDir, e.Name())
@@ -891,6 +931,13 @@ func ProgressSecondsFromLine(line string) (float64, bool) {
 func (m *Manager) setState(name string, st *PrepareState) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// StartPTS is sticky: progress/terminal overwrites must not drop
+	// an already-probed actual start.
+	if st.StartPTS == nil {
+		if cur, ok := m.state[name]; ok && cur != nil {
+			st.StartPTS = cur.StartPTS
+		}
+	}
 	m.state[name] = st
 }
 
@@ -1107,6 +1154,113 @@ func playlistComplete(playlistPath string) bool {
 	return strings.Contains(string(data), "#EXT-X-ENDLIST")
 }
 
+func (m *Manager) ffprobePath() string {
+	if fp := m.FFprobe(); fp != nil {
+		return *fp
+	}
+	return ""
+}
+
+// actualStartPTS returns the probed actual media start (seconds) of
+// the first segment for an HLS name, caching per name. The playlist
+// is probed (a standalone .m4s is invalid without its init segment);
+// format=start_time there is the first segment's tfdt start, which
+// undershoots the seek bucket by up to one GOP under input seeking.
+// Returns false when nothing exists to probe yet or probing fails.
+func (m *Manager) actualStartPTS(name, dir, ffprobe string) (float64, bool) {
+	m.mu.Lock()
+	if v, ok := m.startPTS[name]; ok {
+		m.mu.Unlock()
+		return v, true
+	}
+	m.mu.Unlock()
+	if ffprobe == "" {
+		return 0, false
+	}
+	target := filepath.Join(dir, "index.m3u8")
+	if _, err := os.Stat(target); err != nil {
+		target = filepath.Join(dir, "seg-0000.m4s")
+		if _, err := os.Stat(target); err != nil {
+			return 0, false
+		}
+	}
+	probeCtx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(probeCtx, ffprobe, "-v", "error", "-show_entries", "format=start_time", "-of", "json", target).Output()
+	if err != nil {
+		return 0, false
+	}
+	var parsed struct {
+		Format struct {
+			StartTime string `json:"start_time"`
+		} `json:"format"`
+	}
+	if err := json.Unmarshal(out, &parsed); err != nil || parsed.Format.StartTime == "" {
+		return 0, false
+	}
+	pts, err := strconv.ParseFloat(parsed.Format.StartTime, 64)
+	if err != nil {
+		return 0, false
+	}
+	m.mu.Lock()
+	if m.startPTS == nil {
+		m.startPTS = map[string]float64{}
+	}
+	m.startPTS[name] = pts
+	m.mu.Unlock()
+	return pts, true
+}
+
+// StartPTSFor resolves the actual first-segment start for an
+// episode/audio/bucket (probing lazily, cached per HLS name).
+func (m *Manager) StartPTSFor(episodeID int64, audioIndex *int64, sourcePath string, bucket int64) (float64, bool) {
+	name, dir, err := m.HLSLayout(episodeID, audioIndex, sourcePath, bucket)
+	if err != nil {
+		return 0, false
+	}
+	return m.actualStartPTS(name, dir, m.ffprobePath())
+}
+
+func (m *Manager) setStartPTS(name string, pts float64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v := pts
+	if cur, ok := m.state[name]; ok && cur != nil {
+		cur.StartPTS = &v
+	} else {
+		m.state[name] = &PrepareState{State: "running", StartPTS: &v}
+	}
+}
+
+// waitForStartPTS polls briefly for the first segment after spawn,
+// then probes + stamps StartPTS so the initiating response can
+// carry it. Bounded (~2s); on timeout StartPTS stays nil and lazy
+// probing in StatusForName fills it later.
+func (m *Manager) waitForStartPTS(ctx context.Context, name, dir string) {
+	ffprobe := m.ffprobePath()
+	if ffprobe == "" {
+		return
+	}
+	seg := filepath.Join(dir, "seg-0000.m4s")
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, err := os.Stat(seg); err == nil {
+			if pts, ok := m.actualStartPTS(name, dir, ffprobe); ok {
+				m.setStartPTS(name, pts)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
 // StartHLSPrepare starts (or reuses) background HLS segmenting for a
 // start bucket (already quantised by the caller; floored defensively)
 // and returns the HLS prepare name. Lifecycle mirrors StartPrepare: a
@@ -1144,6 +1298,9 @@ func (m *Manager) StartHLSPrepare(episodeID int64, audioIndex *int64, sourcePath
 		return "", httpError(503, "Could not prepare this file for browser playback")
 	}
 	go m.runHLSPrepare(taskCtx, task, name, episodeID, audioIndex, sourcePath, ffmpeg, durationSeconds, bucket)
+	// Populate start_pts before returning so the initiating
+	// response carries the actual first-segment start when healthy.
+	m.waitForStartPTS(taskCtx, name, dir)
 	return name, nil
 }
 
@@ -1319,14 +1476,35 @@ func idleState() *PrepareState { return &PrepareState{State: "idle"} }
 // against their segment dir: a finalized playlist (ENDLIST) is done.
 func (m *Manager) StatusForName(name string) PrepareState {
 	if strings.HasSuffix(name, ".hls") {
-		if playlistComplete(filepath.Join(m.hlsDir(name), "index.m3u8")) {
-			return PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)}
+		dir := m.hlsDir(name)
+		if playlistComplete(filepath.Join(dir, "index.m3u8")) {
+			st := PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)}
+			if pts, ok := m.actualStartPTS(name, dir, m.ffprobePath()); ok {
+				st.StartPTS = &pts
+			}
+			return st
 		}
-	} else {
-		final := filepath.Join(m.CacheDir, name)
-		if st, err := os.Stat(final); err == nil && st.Size() > 0 {
-			return PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)}
+		m.mu.Lock()
+		var out PrepareState
+		if st, ok := m.state[name]; ok && st != nil {
+			out = *st
+		} else {
+			out = *idleState()
 		}
+		m.mu.Unlock()
+		// Lazily probe+cache the actual start once segments exist
+		// (e.g. after a server restart), stamping the live state too.
+		if out.StartPTS == nil {
+			if pts, ok := m.actualStartPTS(name, dir, m.ffprobePath()); ok {
+				out.StartPTS = &pts
+				m.setStartPTS(name, pts)
+			}
+		}
+		return out
+	}
+	final := filepath.Join(m.CacheDir, name)
+	if st, err := os.Stat(final); err == nil && st.Size() > 0 {
+		return PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1484,17 +1662,18 @@ func RewriteHLSPlaylist(data []byte, bucket int64) []byte {
 	return []byte(strings.Join(lines, "\n"))
 }
 
-// ShiftWebVTT subtracts offsetSeconds from every cue timestamp so
-// cues align with a seek-window HLS stream that starts at that
-// offset. Cues ending at or before the offset are dropped whole;
-// a straddling cue clamps its start to 00:00:00.000. Headers, NOTE
-// blocks, identifiers and payload text are otherwise preserved;
-// the output ends with a newline. Offset <= 0 is the identity.
-func ShiftWebVTT(body []byte, offsetSeconds int64) []byte {
-	if offsetSeconds <= 0 || len(body) == 0 {
+// ShiftWebVTT subtracts offsetMs from every cue timestamp so cues
+// align with a seek-window HLS stream that starts at that offset
+// (the actual first-segment start, which may undershoot the seek
+// bucket by up to one GOP). Cues ending at or before the offset
+// are dropped whole; a straddling cue clamps its start to
+// 00:00:00.000. Headers, NOTE blocks, identifiers and payload text
+// are otherwise preserved; the output ends with a newline.
+// Offset <= 0 is the identity.
+func ShiftWebVTT(body []byte, offsetMs int64) []byte {
+	if offsetMs <= 0 || len(body) == 0 {
 		return body
 	}
-	offsetMs := offsetSeconds * 1000
 	lines := strings.Split(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n")
 	var out []string
 	var pending []string

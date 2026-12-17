@@ -15,12 +15,7 @@ import (
 // file. The name is audio-independent (CacheName with nil audio,
 // .mp4 trimmed) so all audio selections share one sprite set.
 func (m *Manager) TrickplayLayout(episodeID int64, sourcePath string) (string, string, error) {
-	info, err := os.Stat(sourcePath)
-	if err != nil {
-		return "", "", httpError(404, "Downloaded file not found on disk")
-	}
-	name := strings.TrimSuffix(CacheName(episodeID, nil, info.ModTime().UnixNano(), info.Size()), ".mp4")
-	return name, filepath.Join(m.CacheDir, "trickplay", name), nil
+	return m.stemLayout(episodeID, sourcePath, "trickplay")
 }
 
 func (m *Manager) acquireTrickSlot(ctx context.Context) bool {

@@ -24,7 +24,7 @@ import (
 const fakeHLSAPIFFmpeg = `#!/bin/sh
 for last; do :; done
 dir=$(dirname "$last")
-sleep 0.6
+sleep 2.5
 printf 'init-bytes' > "$dir/init.mp4"
 printf 'seg0-bytes' > "$dir/seg-0000.m4s"
 printf '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:1.000000,\nseg-0000.m4s\n' > "$dir/index.m3u8"
@@ -379,5 +379,116 @@ func TestHLSPlaylistFFmpegMissing503HasNoNotReadyHeader(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "ffmpeg is not available") {
 		t.Errorf("body = %s, want ffmpeg-unavailable detail", rec.Body.String())
+	}
+}
+
+// TestSubtitleShiftUsesActualStartPTS: bucketed subtitle requests
+// shift by the probed actual first-segment start (297.6), not the
+// bucket (300) — a cue at 298-299s survives shifted to 0.4-1.4s
+// (it would be dropped under bucket shifting), and the prepare
+// response carries start_pts.
+func TestSubtitleShiftUsesActualStartPTS(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg/ffprobe are POSIX shell scripts")
+	}
+	ffmpegReal, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not available")
+	}
+	ffprobeReal, err := exec.LookPath("ffprobe")
+	if err != nil {
+		t.Skip("ffprobe not available")
+	}
+	t.Parallel()
+
+	var fakeFFmpeg, fakeFFprobe string
+	env := newPlaybackEnv(t, playback.Options{}, streaming.Options{
+		MaxBytes: 1 << 30,
+		ToolOptions: streaming.ToolOptions{
+			EnvLookup: func(k string) (string, bool) {
+				switch k {
+				case "CIRCLEFLIX_FFMPEG":
+					if fakeFFmpeg != "" {
+						return fakeFFmpeg, true
+					}
+				case "CIRCLEFLIX_FFPROBE":
+					if fakeFFprobe != "" {
+						return fakeFFprobe, true
+					}
+				}
+				return "", false
+			},
+		},
+	})
+	// Fake ffmpeg: real binary for subtitle extraction (webvtt
+	// args), segmenting stub otherwise.
+	fakeFFmpeg = filepath.Join(env.root, "ffmpeg-fake")
+	ffmpegScript := "#!/bin/sh\n" +
+		"case \"$*\" in\n" +
+		"  *webvtt*) exec '" + ffmpegReal + "' \"$@\" ;;\n" +
+		"esac\n" +
+		"for last; do :; done\n" +
+		"hlsdir=$(dirname \"$last\")\n" +
+		"printf 'init' > \"$hlsdir/init.mp4\"\n" +
+		"printf 'seg' > \"$hlsdir/seg-0000.m4s\"\n" +
+		"printf '#EXTM3U\\n#EXT-X-MAP:URI=\"init.mp4\"\\n#EXTINF:1.000000,\\nseg-0000.m4s\\n#EXT-X-ENDLIST\\n' > \"$hlsdir/index.m3u8\"\n"
+	if err := os.WriteFile(fakeFFmpeg, []byte(ffmpegScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Fake ffprobe: canned start_time for PTS probes, real otherwise.
+	fakeFFprobe = filepath.Join(env.root, "ffprobe-fake")
+	ffprobeScript := "#!/bin/sh\n" +
+		"case \"$*\" in\n" +
+		"  *start_time*) printf '%s\\n' '{\"format\":{\"start_time\":\"297.600000\"}}'; exit 0 ;;\n" +
+		"esac\n" +
+		"exec '" + ffprobeReal + "' \"$@\"\n"
+	if err := os.WriteFile(fakeFFprobe, []byte(ffprobeScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 310s clip with cues straddling the actual-start boundary.
+	srtPath := filepath.Join(env.root, "subs.srt")
+	if err := os.WriteFile(srtPath, []byte("1\n00:04:50,000 --> 00:04:55,000\nbefore cue\n\n2\n00:04:58,000 --> 00:04:59,000\nwindow cue\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	clip := filepath.Join(env.root, "long.mkv")
+	gen := exec.Command(ffmpegReal, "-y",
+		"-f", "lavfi", "-i", "testsrc2=duration=310:size=128x96:rate=10",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=310",
+		"-f", "srt", "-i", srtPath,
+		"-map", "0:v", "-map", "1:a", "-map", "2:s",
+		"-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-c:s", "srt",
+		clip)
+	if out, err := gen.CombinedOutput(); err != nil {
+		t.Skipf("long clip generation failed: %v\n%s", err, out)
+	}
+	_, ep, _ := env.seedEpisodeFile(t, "downloaded")
+	ctx := context.Background()
+	if _, err := env.db.ExecContext(ctx, `UPDATE download_jobs SET dest_path=? WHERE episode_id=? AND status='complete'`, clip, ep.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start bucketed segmenting; prepare response carries start_pts.
+	// (POST blocks briefly in StartHLSPrepare's probe wait.)
+	rec := doPlayback(env.handler, http.MethodPost, fmt.Sprintf("/api/playback/%d/prepare?format=hls&start=300", ep.ID), "", loopbackAddr)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bucketed prepare = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"start_pts":297.6`) {
+		t.Errorf("prepare response = %s, want start_pts 297.6", rec.Body.String())
+	}
+
+	// Subtitles shifted by actual 297.6s: window cue survives at
+	// 0.400-1.400; before cue (ends 295s) dropped.
+	rec = doPlayback(env.handler, http.MethodGet, fmt.Sprintf("/api/playback/%d/subtitles/2.vtt?start=300", ep.ID), "", loopbackAddr)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("subtitles = %d (%s)", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "00:00:00.400 --> 00:00:01.400") || !strings.Contains(body, "window cue") {
+		t.Errorf("shifted subtitles = %q, want window cue at 0.400-1.400 (actual-start shift, not bucket)", body)
+	}
+	if strings.Contains(body, "before cue") {
+		t.Errorf("shifted subtitles = %q, want before cue dropped", body)
 	}
 }

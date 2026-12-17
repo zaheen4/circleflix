@@ -176,12 +176,13 @@ func TestStartHLSPrepareBoundsConcurrency(t *testing.T) {
 	script := "#!/bin/sh\n" +
 		"for last; do :; done\n" +
 		"hlsdir=$(dirname \"$last\")\n" +
+		"printf 'init' > \"$hlsdir/init.mp4\"\n" +
+		"printf 'seg' > \"$hlsdir/seg-0000.m4s\"\n" +
+		"printf '#EXTM3U\\n#EXT-X-VERSION:7\\n#EXT-X-MAP:URI=\"init.mp4\"\\n#EXTINF:1.000000,\\nseg-0000.m4s\\n' > \"$hlsdir/index.m3u8\"\n" +
 		"touch \"" + work + "/active/$$\"\n" +
 		"ls \"" + work + "/active\" | wc -l >> \"" + work + "/log\"\n" +
 		"sleep 0.3\n" +
-		"printf 'init' > \"$hlsdir/init.mp4\"\n" +
-		"printf 'seg' > \"$hlsdir/seg-0000.m4s\"\n" +
-		"printf '#EXTM3U\\n#EXT-X-VERSION:7\\n#EXT-X-MAP:URI=\"init.mp4\"\\n#EXTINF:1.000000,\\nseg-0000.m4s\\n#EXT-X-ENDLIST\\n' > \"$hlsdir/index.m3u8\"\n" +
+		"printf '#EXT-X-ENDLIST\\n' >> \"$hlsdir/index.m3u8\"\n" +
 		"rm -f \"" + work + "/active/$$\"\n"
 	fake := writeFakeHLS(t, dir, "ffmpeg-fake", script)
 
@@ -447,7 +448,7 @@ func TestShiftWebVTT(t *testing.T) {
 		},
 		{
 			name:   "drop before, clamp straddle, shift after",
-			offset: 1800,
+			offset: 1800000,
 			in: "WEBVTT\n\n" +
 				"00:00:01.000 --> 00:00:03.000\nearly cue\n\n" +
 				"00:29:30.000 --> 00:31:00.000\nstraddle cue\n\n" +
@@ -458,27 +459,38 @@ func TestShiftWebVTT(t *testing.T) {
 		},
 		{
 			name:   "settings suffix preserved",
-			offset: 1800,
+			offset: 1800000,
 			in:     "WEBVTT\n\n00:31:05.500 --> 00:31:07.250 align:start position:0%\nstyled\n",
 			want:   "WEBVTT\n\n00:01:05.500 --> 00:01:07.250 align:start position:0%\nstyled\n",
 		},
 		{
 			name:   "cue ending exactly at offset dropped",
-			offset: 1800,
+			offset: 1800000,
 			in:     "WEBVTT\n\n00:29:58.000 --> 00:30:00.000\ngone\n\n00:30:00.000 --> 00:30:02.000\nkept at zero\n",
 			want:   "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nkept at zero\n",
 		},
 		{
 			name:   "header and NOTE preserved",
-			offset: 60,
+			offset: 60000,
 			in:     "WEBVTT - Title\n\nNOTE\nmulti line note\n\n00:01:05.500 --> 00:01:07.250\nafter\n",
 			want:   "WEBVTT - Title\n\nNOTE\nmulti line note\n\n00:00:05.500 --> 00:00:07.250\nafter\n",
 		},
 		{
 			name:   "multi-line payload preserved",
-			offset: 1800,
+			offset: 1800000,
 			in:     "WEBVTT\n\n00:31:05.500 --> 00:31:07.250\nline one\nline two\n",
 			want:   "WEBVTT\n\n00:01:05.500 --> 00:01:07.250\nline one\nline two\n",
+		},
+		{
+			name:   "fractional actual-start offset",
+			offset: 1797600,
+			in: "WEBVTT\n\n" +
+				"00:00:01.000 --> 00:00:03.000\nearly cue\n\n" +
+				"00:29:55.000 --> 00:30:05.000\nstraddle cue\n\n" +
+				"00:30:05.000 --> 00:30:07.400\nafter cue\n",
+			want: "WEBVTT\n\n" +
+				"00:00:00.000 --> 00:00:07.400\nstraddle cue\n\n" +
+				"00:00:07.400 --> 00:00:09.800\nafter cue\n",
 		},
 	}
 	for _, tc := range cases {
@@ -710,5 +722,65 @@ func TestStartPrepareConcurrentClaimIsAtomic(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(mgr.CacheDir, names[0])); err != nil {
 		t.Errorf("remux output missing: %v", err)
+	}
+}
+
+// TestStartHLSPrepareCachesActualStartPTS: with a stub ffprobe
+// returning start_time 1797.6, StartHLSPrepare's post-spawn probe
+// stamps StartPTS and later status reads hit the cache (one probe
+// invocation total).
+func TestStartHLSPrepareCachesActualStartPTS(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg/ffprobe are POSIX shell scripts")
+	}
+	t.Parallel()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mkv")
+	if err := os.WriteFile(src, []byte("fake-media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeFFmpeg := writeFakeHLS(t, dir, "ffmpeg-fake", "#!/bin/sh\n"+
+		"for last; do :; done\n"+
+		"hlsdir=$(dirname \"$last\")\n"+
+		"printf 'init' > \"$hlsdir/init.mp4\"\n"+
+		"printf 'seg' > \"$hlsdir/seg-0000.m4s\"\n"+
+		"printf '#EXTM3U\\n#EXT-X-MAP:URI=\"init.mp4\"\\n#EXTINF:1.000000,\\nseg-0000.m4s\\n#EXT-X-ENDLIST\\n' > \"$hlsdir/index.m3u8\"\n")
+	probeLog := filepath.Join(dir, "ffprobe.log")
+	fakeFFprobe := writeFakeHLS(t, dir, "ffprobe-fake", "#!/bin/sh\n"+
+		"printf 'probe\\n' >> '"+probeLog+"'\n"+
+		"printf '%s\\n' '{\"format\":{\"start_time\":\"1797.600000\"}}'\n")
+
+	mgr := NewManager(Options{
+		CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30,
+		ToolOptions: ToolOptions{
+			EnvLookup: func(k string) (string, bool) {
+				if k == "CIRCLEFLIX_FFPROBE" {
+					return fakeFFprobe, true
+				}
+				return "", false
+			},
+		},
+	})
+	defer mgr.Shutdown(context.Background())
+
+	name, err := mgr.StartHLSPrepare(81, int64Ptr(1), src, fakeFFmpeg, 2000, 1800)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.StatusForName(name)
+	if st.StartPTS == nil || *st.StartPTS != 1797.6 {
+		t.Fatalf("state StartPTS = %v, want 1797.6 (state %+v)", st.StartPTS, st)
+	}
+	// Cached: a second lookup (via StartPTSFor) must not re-probe.
+	pts, ok := mgr.StartPTSFor(81, int64Ptr(1), src, 1800)
+	if !ok || pts != 1797.6 {
+		t.Fatalf("StartPTSFor = %v,%v, want 1797.6,true", pts, ok)
+	}
+	logData, err := os.ReadFile(probeLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(strings.TrimSpace(string(logData)), "probe"); got != 1 {
+		t.Errorf("ffprobe invocations = %d, want exactly 1 (cached)", got)
 	}
 }
