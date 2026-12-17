@@ -254,10 +254,12 @@ func requestLog(logger *slog.Logger, next http.Handler) http.Handler {
 		}
 		switch {
 		case status >= 400:
-			// Playlist-not-ready 503s are the expected live-edge
-			// transient while segmenting starts; keep them at DEBUG
-			// so hls.js polling does not flood the log at WARN.
-			if status == http.StatusServiceUnavailable && strings.Contains(r.URL.Path, "/hls/index.m3u8") {
+			// Only the explicit HLS-not-ready transient (503 +
+			// X-CircleFlix-HLS-Not-Ready marker set by the playlist
+			// handler when no segment exists yet) demotes to DEBUG;
+			// genuine 503s (ffmpeg unavailable, setup failures)
+			// stay at WARN.
+			if status == http.StatusServiceUnavailable && rec.Header().Get("X-CircleFlix-HLS-Not-Ready") == "1" {
 				logger.Debug("request", args...)
 			} else {
 				logger.Warn("request", args...)

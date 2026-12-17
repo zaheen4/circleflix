@@ -228,6 +228,15 @@ export interface components {
       /** Format: int64 */
       year: number | null;
     };
+    Chapter: {
+      /** Format: double */
+      end_seconds: number;
+      /** Format: int64 */
+      index: number;
+      /** Format: double */
+      start_seconds: number;
+      title: string | null;
+    };
     ClearFinishedInputBody: {
       statuses?: string[] | null;
     };
@@ -823,6 +832,7 @@ export interface components {
     };
     TracksResult: {
       audio: components["schemas"]["Track"][];
+      chapters: components["schemas"]["Chapter"][];
       container: string | null;
       subtitles: components["schemas"]["Track"][];
       video_codec: string | null;

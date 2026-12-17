@@ -269,6 +269,9 @@ export type PlaybackTracksOut = Omit<
 > & {
   audio: PlaybackTrackOut[];
   subtitles: PlaybackTrackOut[];
+  // chapters comes from the schema (Chapter[]); kept explicit so
+  // the field is non-optional for callers.
+  chapters: Schemas["Chapter"][];
 };
 
 export type IndexRootOut = Schemas["IndexRootOut"];

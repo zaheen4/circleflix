@@ -60,21 +60,31 @@ func TestRequestLog(t *testing.T) {
 	})
 
 	t.Run("playlist not-ready 503 is debug only", func(t *testing.T) {
-		var buf bytes.Buffer
-		h := requestLog(newLogger(&buf, slog.LevelInfo), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		notReady := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-CircleFlix-HLS-Not-Ready", "1")
 			w.WriteHeader(http.StatusServiceUnavailable)
-		}))
+		})
+		var buf bytes.Buffer
+		h := requestLog(newLogger(&buf, slog.LevelInfo), notReady)
 		serve(h, "/api/playback/7/hls/index.m3u8")
 		if buf.String() != "" {
-			t.Errorf("INFO log = %q, want empty (playlist 503 demoted to DEBUG)", buf.String())
+			t.Errorf("INFO log = %q, want empty (marked not-ready 503 demoted to DEBUG)", buf.String())
 		}
 		var bufDebug bytes.Buffer
-		hDebug := requestLog(newLogger(&bufDebug, slog.LevelDebug), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}))
+		hDebug := requestLog(newLogger(&bufDebug, slog.LevelDebug), notReady)
 		serve(hDebug, "/api/playback/7/hls/index.m3u8")
 		if out := bufDebug.String(); !strings.Contains(out, "level=DEBUG") || !strings.Contains(out, "status=503") {
 			t.Errorf("DEBUG log = %q, want DEBUG 503 line", out)
+		}
+		// Unmarked 503 on the playlist path stays at WARN (genuine
+		// failures such as ffmpeg-unavailable must not be masked).
+		var bufUnmarked bytes.Buffer
+		hUnmarked := requestLog(newLogger(&bufUnmarked, slog.LevelInfo), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		serve(hUnmarked, "/api/playback/7/hls/index.m3u8")
+		if out := bufUnmarked.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "status=503") {
+			t.Errorf("unmarked playlist 503 log = %q, want WARN line", out)
 		}
 		// Other 503s stay at WARN.
 		var bufWarn bytes.Buffer
@@ -83,7 +93,7 @@ func TestRequestLog(t *testing.T) {
 		}))
 		serve(hWarn, "/api/playback/7/hls/seg-0000.m4s")
 		if out := bufWarn.String(); !strings.Contains(out, "level=WARN") {
-			t.Errorf("segment 503 log = %q, want WARN (only playlist demoted)", out)
+			t.Errorf("segment 503 log = %q, want WARN (only marked not-ready demoted)", out)
 		}
 	})
 

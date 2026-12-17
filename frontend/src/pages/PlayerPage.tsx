@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   Captions,
+  List,
   Loader2,
   Maximize,
   MonitorPlay,
@@ -212,6 +213,30 @@ export function formatPlayerTime(totalSeconds: number): string {
 }
 
 /**
+ * Timeline position (percent) of a chapter starting at absolute
+ * `startAbs`, for a bucket window starting at `offset` with the
+ * given element duration. Null when outside the window (or when
+ * the duration/inputs are unusable).
+ */
+export function chapterMarkerPercent(
+  startAbs: number,
+  offset: number,
+  windowDuration: number,
+): number | null {
+  if (
+    !Number.isFinite(startAbs) ||
+    !Number.isFinite(offset) ||
+    !Number.isFinite(windowDuration) ||
+    windowDuration <= 0
+  ) {
+    return null;
+  }
+  const pct = ((startAbs - offset) / windowDuration) * 100;
+  if (pct < 0 || pct > 100) return null;
+  return Math.min(100, Math.max(0, pct));
+}
+
+/**
  * HLS seek bucket for a resume position: the 300s floor the server
  * quantises `start` to, so segmenting can begin near the resume
  * point. Positions under 300s (and invalid ones) use bucket 0.
@@ -230,6 +255,24 @@ export function bucketForResume(savedSeconds: number): number {
  */
 export function startOverNeedsBucketRestart(offset: number): boolean {
   return offset > 0;
+}
+
+/**
+ * Whether an absolute seek target lies outside what the current
+ * HLS window can serve directly (before the bucket, or beyond
+ * the buffered edge + 60s grace), requiring a fresh activation
+ * at that target's bucket instead of an element seek.
+ */
+export function seekNeedsRestart(
+  absTarget: number,
+  offset: number,
+  bufferedEnd: number,
+  windowDuration: number,
+): boolean {
+  if (!Number.isFinite(absTarget) || !Number.isFinite(offset)) return false;
+  const edge = bufferedEnd > 0 ? bufferedEnd : windowDuration;
+  if (!Number.isFinite(edge)) return false;
+  return absTarget < offset || absTarget > offset + edge + 60;
 }
 
 /** Element (window-relative) time -> absolute source time. */
@@ -561,6 +604,7 @@ export function PlayerPage() {
   );
 
   const tracks = tracksQuery.data;
+  const chapters = tracks?.chapters ?? [];
   const defaultAudioIndex =
     tracks?.audio.find((track) => track.default)?.index ??
     tracks?.audio[0]?.index ??
@@ -593,6 +637,9 @@ export function PlayerPage() {
   // bucket restart): when set, it replaces the captured resume
   // position for bucket + initial pending computation, then clears.
   const resumeOverrideRef = useRef<number | null>(null);
+  // Play state captured when a restart is triggered, carried into
+  // the re-armed initial pending restore of the new activation.
+  const resumeOverrideWasPlayingRef = useRef(false);
   // Current HLS attachment + the activation that started it; the
   // fallback guard keys the at-most-once mp4 fallback per episode/audio.
   const hlsAttachRef = useRef<ActiveHlsAttach | null>(null);
@@ -635,6 +682,7 @@ export function PlayerPage() {
   );
   const [keyHint, setKeyHint] = useState<string | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showChapters, setShowChapters] = useState(false);
   // Incrementing this re-runs the stream-init effect for a fresh
   // initial activation (start-over bucket restart).
   const [streamRestartNonce, setStreamRestartNonce] = useState(0);
@@ -712,10 +760,13 @@ export function PlayerPage() {
       );
       return;
     }
-    // A start-over restart sets a one-shot override (0) that
-    // replaces the captured resume position for this activation.
+    // A restart (start-over / replay / far seek) sets a one-shot
+    // override that replaces the captured resume position for
+    // this activation, carrying its pre-restart play state.
     const resumeOverride = resumeOverrideRef.current;
     resumeOverrideRef.current = null;
+    const overrideWasPlaying = resumeOverrideWasPlayingRef.current;
+    resumeOverrideWasPlayingRef.current = false;
     const resume = resumeOverride ?? resumeRef.current ?? 0;
     const defaultSub = tracks.subtitles.find(
       (track) => track.default && track.convertible !== false,
@@ -734,16 +785,16 @@ export function PlayerPage() {
     if (resume > 0) {
       pendingRestoreRef.current = {
         target: toWindowTime(resume, resumeBucket),
-        wasPlaying: false,
+        wasPlaying: resumeOverride != null ? overrideWasPlaying : false,
         initial: true,
       };
       resumeAppliedRef.current = false;
     } else if (resumeOverride != null) {
-      // Start-over restart at absolute 0: pending at element 0 with
-      // saves suppressed until the seek lands (existing machinery).
+      // Restart at absolute 0: pending at element 0 with saves
+      // suppressed until the seek lands (existing machinery).
       pendingRestoreRef.current = {
         target: 0,
-        wasPlaying: false,
+        wasPlaying: overrideWasPlaying,
         initial: true,
       };
       resumeAppliedRef.current = false;
@@ -797,6 +848,9 @@ export function PlayerPage() {
     let polls = 0;
 
     const complete = () => {
+      // Non-HLS activation landed: drop stale bucket tracking now
+      // (a failed switch keeps the old bucket until this point).
+      if (format === undefined) hlsOffsetRef.current = 0;
       setPrepareStatus(null);
       setPrepareRequest(null);
       setIsPreparing(true);
@@ -1122,6 +1176,7 @@ export function PlayerPage() {
       setResumeChoice(null);
       hlsOffsetRef.current = 0;
       resumeOverrideRef.current = null;
+      resumeOverrideWasPlayingRef.current = false;
     };
   }, [episodeId]);
 
@@ -1149,19 +1204,58 @@ export function PlayerPage() {
     void video.play().catch(() => {});
   }, [episodeId, resumeChoice]);
 
-  // Restart the activation at bucket 0 through the stream-init
-  // effect with a resume override of 0 (bucket 0, no start param;
-  // mp4 initial flow when HLS is unavailable). Shared by Start-over
-  // and replay-after-ended while a seek bucket is active.
-  const restartAtBucketZero = useCallback(() => {
-    resumeOverrideRef.current = 0;
-    hlsOffsetRef.current = 0;
-    streamInitForRef.current = null;
-    setVideoError(null);
-    setStreamInitialized(false);
-    setIsPreparing(true);
-    setStreamRestartNonce((nonce) => nonce + 1);
-  }, []);
+  // Restart the activation at an absolute target through the
+  // stream-init effect with a resume override (bucket derived
+  // from the target; mp4 initial flow when HLS is unavailable).
+  // Shared by Start-over, replay-after-ended, and far seeks.
+  // The initial-choice gate stays closed for the new activation:
+  // every restart marks the choice made for this episode.
+  const restartAtResume = useCallback(
+    (absoluteTarget: number) => {
+      const video = videoRef.current;
+      resumeOverrideRef.current = absoluteTarget;
+      resumeOverrideWasPlayingRef.current =
+        !!video && !video.paused && !video.ended;
+      resumeChoiceMadeRef.current = episodeId;
+      hlsOffsetRef.current = 0;
+      streamInitForRef.current = null;
+      setVideoError(null);
+      setStreamInitialized(false);
+      setIsPreparing(true);
+      setStreamRestartNonce((nonce) => nonce + 1);
+    },
+    [episodeId],
+  );
+
+  // Seek to an absolute source position: in-window targets seek
+  // the element directly (play state preserved); targets outside
+  // the served window restart the activation at their bucket.
+  // While the resume choice is pending the overlay owns seeks.
+  const seekToAbsolute = useCallback(
+    (absTarget: number) => {
+      if (resumeChoice) return;
+      const video = videoRef.current;
+      if (!video) return;
+      if (
+        seekNeedsRestart(
+          absTarget,
+          hlsOffsetRef.current,
+          transport.bufferedEnd,
+          transport.duration,
+        )
+      ) {
+        restartAtResume(absTarget);
+        return;
+      }
+      video.currentTime = toWindowTime(absTarget, hlsOffsetRef.current);
+    },
+    [
+      restartAtResume,
+      resumeChoice,
+      transport.bufferedEnd,
+      transport.duration,
+    ],
+  );
 
   const handleStartOverChoice = useCallback(() => {
     const video = videoRef.current;
@@ -1171,7 +1265,7 @@ export function PlayerPage() {
     if (startOverNeedsBucketRestart(hlsOffsetRef.current)) {
       // Element 0 in a bucketed window is the bucket start, not the
       // episode beginning: restart the activation at bucket 0.
-      restartAtBucketZero();
+      restartAtResume(0);
       return;
     }
     pendingRestoreRef.current = { target: 0, wasPlaying: true, initial: true };
@@ -1182,7 +1276,7 @@ export function PlayerPage() {
     }
     saveProgress(0);
     void video.play().catch(() => {});
-  }, [episodeId, restartAtBucketZero, resumeChoice, saveProgress]);
+  }, [episodeId, restartAtResume, resumeChoice, saveProgress]);
 
   // Shared by the keyboard handler and the transport bar buttons.
   const handleToggleCaptions = useCallback(() => {
@@ -1275,7 +1369,7 @@ export function PlayerPage() {
           } else if (video.ended && startOverNeedsBucketRestart(hlsOffsetRef.current)) {
             // Replay in bucket mode restarts at the episode
             // beginning via a fresh bucket-0 activation.
-            restartAtBucketZero();
+            restartAtResume(0);
           } else if (video.paused || video.ended) {
             void video.play().catch(() => {});
           } else {
@@ -1284,27 +1378,36 @@ export function PlayerPage() {
           break;
         }
         case "seek-by": {
-          const targetTime = video.currentTime + action.seconds;
-          let nextTime = Math.max(0, targetTime);
-          if (Number.isFinite(video.duration)) {
-            nextTime = Math.min(nextTime, Math.max(0, video.duration));
-          }
-          video.currentTime = nextTime;
-          showHint(
-            `${action.seconds > 0 ? "+" : "-"}${Math.abs(action.seconds)}s`,
+          const absTarget =
+            hlsOffsetRef.current + video.currentTime + action.seconds;
+          const willRestart = seekNeedsRestart(
+            absTarget,
+            hlsOffsetRef.current,
+            transport.bufferedEnd,
+            transport.duration,
           );
+          seekToAbsolute(absTarget);
+          if (!willRestart && !resumeChoice) {
+            showHint(
+              `${action.seconds > 0 ? "+" : "-"}${Math.abs(action.seconds)}s`,
+            );
+          }
           break;
         }
         case "seek-percent": {
           if (Number.isFinite(video.duration) && video.duration > 0) {
-            // Percent is of the full absolute media; convert the
-            // absolute target into the bucket window for the element.
+            // Percent is of the full absolute media (probe runtime
+            // when a bucket is active, else offset + window length).
             const offset = hlsOffsetRef.current;
-            const absoluteDuration = offset + video.duration;
-            video.currentTime = toWindowTime(
-              (action.percent / 100) * absoluteDuration,
-              offset,
-            );
+            const runtime = episode?.runtime_seconds;
+            const fullDuration =
+              offset > 0 &&
+              runtime != null &&
+              Number.isFinite(runtime) &&
+              runtime > 0
+                ? runtime
+                : offset + video.duration;
+            seekToAbsolute((action.percent / 100) * fullDuration);
             showHint(`${action.percent}%`);
           }
           break;
@@ -1360,16 +1463,20 @@ export function PlayerPage() {
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [
+    episode,
     handleResumeChoice,
     handleToggleCaptions,
     handleToggleFullscreen,
     navigate,
     nextEpisode,
     prevEpisode,
-    restartAtBucketZero,
+    restartAtResume,
     resumeChoice,
+    seekToAbsolute,
     showHint,
     title,
+    transport.bufferedEnd,
+    transport.duration,
   ]);
 
   const handleExternalPlay = () => {
@@ -1394,7 +1501,7 @@ export function PlayerPage() {
     if (video.ended && startOverNeedsBucketRestart(hlsOffsetRef.current)) {
       // Replay in bucket mode restarts at the episode beginning
       // via a fresh bucket-0 activation (as Start-over does).
-      restartAtBucketZero();
+      restartAtResume(0);
       return;
     }
     if (video.paused || video.ended) {
@@ -1708,11 +1815,10 @@ export function PlayerPage() {
     }
     const hlsProbe = video ?? document.createElement("video");
     const useHls = hlsPlaybackSupported(hlsProbe);
-    // Non-HLS switch while bucketed: absolutize pending target + drop offset (mirrors reloadStream).
+    // Non-HLS switch while bucketed: absolutize pending target now; offset resets on activation (complete()).
     let pendingTarget = targetPosition;
     if (!useHls && hlsOffsetRef.current > 0) {
       pendingTarget = toAbsoluteTime(targetPosition, hlsOffsetRef.current);
-      hlsOffsetRef.current = 0;
     }
     pendingRestoreRef.current = { target: pendingTarget, wasPlaying };
     resumeAppliedRef.current = false;
@@ -2186,6 +2292,21 @@ export function PlayerPage() {
                   style={{ width: `${bufferedPercent}%` }}
                 />
               </div>
+              {chapters.map((chapter) => {
+                const pct = chapterMarkerPercent(
+                  chapter.start_seconds,
+                  hlsOffset,
+                  transport.duration,
+                );
+                return pct == null ? null : (
+                  <div
+                    key={chapter.index}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 h-3 w-px -translate-y-1/2 bg-text/60"
+                    style={{ left: `${pct}%` }}
+                  />
+                );
+              })}
               <input
                 type="range"
                 min={hlsOffset}
@@ -2351,8 +2472,60 @@ export function PlayerPage() {
             >
               <span className="sr-only">Fullscreen (F)</span>
             </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="min-h-11 min-w-11"
+              onClick={() => setShowChapters((value) => !value)}
+              icon={<List aria-hidden="true" className="size-4 shrink-0" />}
+              aria-label="Chapters"
+              title="Chapters"
+              aria-expanded={showChapters}
+              disabled={chapters.length === 0}
+            >
+              <span className="sr-only">Chapters</span>
+            </Button>
           </div>
         </div>
+        {showChapters && chapters.length > 0 ? (
+          <div
+            role="dialog"
+            aria-label="Chapters"
+            className="space-y-3 rounded-xl border border-border bg-surface p-4"
+          >
+            <ul className="space-y-2">
+              {chapters.map((chapter) => {
+                return (
+                  <li key={chapter.index}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="min-h-11 w-full justify-start"
+                      onClick={() => seekToAbsolute(chapter.start_seconds)}
+                    >
+                      <span className="tabular-nums">
+                        {formatPlayerTime(chapter.start_seconds)}
+                      </span>
+                      <span>
+                        {chapter.title ?? `Chapter ${chapter.index + 1}`}
+                      </span>
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="flex justify-end">
+              <Button
+                variant="secondary"
+                size="sm"
+                className="min-h-11"
+                onClick={() => setShowChapters(false)}
+              >
+                Close
+              </Button>
+            </div>
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-end gap-3">
           {tracks.audio.length > 1 ? (
             <label className="min-w-44 flex-1 text-xs text-muted sm:flex-none">

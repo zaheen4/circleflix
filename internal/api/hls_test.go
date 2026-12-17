@@ -97,6 +97,9 @@ func TestHLSPlaybackEndpoints(t *testing.T) {
 	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
 		t.Errorf("503 Cache-Control = %q, want no-store", cc)
 	}
+	if h := rec.Header().Get("X-CircleFlix-HLS-Not-Ready"); h != "1" {
+		t.Errorf("not-ready 503 X-CircleFlix-HLS-Not-Ready = %q, want 1", h)
+	}
 	if !strings.Contains(rec.Body.String(), "detail") {
 		t.Errorf("503 body = %s, want JSON detail", rec.Body.String())
 	}
@@ -338,5 +341,43 @@ func TestHLSPlaybackStartOffsetBucket(t *testing.T) {
 	rec = doPlayback(env.handler, http.MethodGet, fmt.Sprintf("/api/playback/%d/prepare-status?format=hls&start=1800", ep.ID), "", loopbackAddr)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"state":"idle"`) {
 		t.Errorf("bucketed prepare-status = %d (%s), want 200 non-idle", rec.Code, rec.Body.String())
+	}
+}
+
+// TestHLSPlaylistFFmpegMissing503HasNoNotReadyHeader pins the N1 fix
+// boundary: a genuine 503 (ffmpeg unavailable) on the playlist route
+// must NOT carry the not-ready marker, so requestLog keeps it at WARN.
+func TestHLSPlaylistFFmpegMissing503HasNoNotReadyHeader(t *testing.T) {
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not available")
+	}
+	t.Parallel()
+	env := newPlaybackEnv(t, playback.Options{}, streaming.Options{
+		MaxBytes: 1 << 30,
+		ToolOptions: streaming.ToolOptions{
+			EnvLookup: func(string) (string, bool) { return "", false },
+			LookPath: func(name string) (string, error) {
+				if name == "ffmpeg" {
+					return "", fmt.Errorf("ffmpeg hidden by test")
+				}
+				return exec.LookPath(name)
+			},
+		},
+	})
+	clip := makeMediaClip(t, env.root)
+	_, ep, _ := env.seedEpisodeFile(t, "downloaded")
+	ctx := context.Background()
+	if _, err := env.db.ExecContext(ctx, `UPDATE download_jobs SET dest_path=? WHERE episode_id=? AND status='complete'`, clip, ep.ID); err != nil {
+		t.Fatal(err)
+	}
+	rec := doPlayback(env.handler, http.MethodGet, fmt.Sprintf("/api/playback/%d/hls/index.m3u8", ep.ID), "", loopbackAddr)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("playlist without ffmpeg = %d (%s), want 503", rec.Code, rec.Body.String())
+	}
+	if h := rec.Header().Get("X-CircleFlix-HLS-Not-Ready"); h != "" {
+		t.Errorf("ffmpeg-missing 503 X-CircleFlix-HLS-Not-Ready = %q, want absent (must stay WARN)", h)
+	}
+	if !strings.Contains(rec.Body.String(), "ffmpeg is not available") {
+		t.Errorf("body = %s, want ffmpeg-unavailable detail", rec.Body.String())
 	}
 }

@@ -101,6 +101,36 @@
         ],
         "type": "object"
       },
+      "Chapter": {
+        "additionalProperties": false,
+        "properties": {
+          "end_seconds": {
+            "format": "double",
+            "type": "number"
+          },
+          "index": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "start_seconds": {
+            "format": "double",
+            "type": "number"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "index",
+          "start_seconds",
+          "end_seconds",
+          "title"
+        ],
+        "type": "object"
+      },
       "ClearFinishedInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -2404,6 +2434,12 @@
             },
             "type": "array"
           },
+          "chapters": {
+            "items": {
+              "$ref": "#/components/schemas/Chapter"
+            },
+            "type": "array"
+          },
           "container": {
             "type": [
               "string",
@@ -2426,6 +2462,7 @@
         "required": [
           "audio",
           "subtitles",
+          "chapters",
           "video_codec",
           "container"
         ],

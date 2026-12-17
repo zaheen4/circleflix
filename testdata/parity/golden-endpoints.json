@@ -381,7 +381,8 @@
           }
         ],
         "video_codec": "h264",
-        "container": "mkv"
+        "container": "mkv",
+        "chapters": []
       }
     }
   ]

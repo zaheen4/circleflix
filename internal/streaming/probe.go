@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,9 +28,18 @@ type Stream struct {
 
 // ProbeData mirrors the ffprobe JSON subset used by the API.
 type ProbeData struct {
-	Streams []Stream       `json:"streams"`
-	Format  map[string]any `json:"format"`
-	raw     map[string]any
+	Streams  []Stream       `json:"streams"`
+	Format   map[string]any `json:"format"`
+	Chapters []Chapter      `json:"chapters"`
+	raw      map[string]any
+}
+
+// Chapter mirrors one ffprobe chapter entry.
+type Chapter struct {
+	Index        int64   `json:"index"`
+	StartSeconds float64 `json:"start_seconds"`
+	EndSeconds   float64 `json:"end_seconds"`
+	Title        *string `json:"title"`
 }
 
 // Track mirrors _track's output dict.
@@ -44,10 +54,11 @@ type Track struct {
 
 // TracksResult mirrors the tracks endpoint payload.
 type TracksResult struct {
-	Audio      []Track `json:"audio"`
-	Subtitles  []Track `json:"subtitles"`
-	VideoCodec *string `json:"video_codec"`
-	Container  *string `json:"container"`
+	Audio      []Track   `json:"audio"`
+	Subtitles  []Track   `json:"subtitles"`
+	Chapters   []Chapter `json:"chapters"`
+	VideoCodec *string   `json:"video_codec"`
+	Container  *string   `json:"container"`
 }
 
 // ProbeCache bounds ffprobe results by (path, mtime_ns, size).
@@ -100,7 +111,7 @@ func Probe(ctx context.Context, ffprobe *string, path string, cache *ProbeCache)
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(probeCtx, *ffprobe, "-v", "error", "-show_streams", "-show_format", "-of", "json", path)
+	cmd := exec.CommandContext(probeCtx, *ffprobe, "-v", "error", "-show_streams", "-show_format", "-show_chapters", "-of", "json", path)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, httpError(503, "Could not probe media file")
@@ -133,6 +144,7 @@ func Probe(ctx context.Context, ffprobe *string, path string, cache *ProbeCache)
 	if fmtRaw, ok := raw["format"].(map[string]any); ok {
 		data.Format = fmtRaw
 	}
+	data.Chapters = parseChapters(raw)
 	if cache != nil {
 		cache.put(key, &data)
 	}
@@ -149,6 +161,54 @@ func stringVal(v any) string {
 		return s
 	}
 	return ""
+}
+
+// parseChapters extracts ffprobe chapters from the raw probe object.
+// Index comes from the chapter "id" when present, else the array
+// position. Malformed entries (unparseable times) are skipped. The
+// result is always non-nil (empty when absent or not an array).
+func parseChapters(raw map[string]any) []Chapter {
+	chapters := []Chapter{}
+	items, ok := raw["chapters"].([]any)
+	if !ok {
+		return chapters
+	}
+	for i, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		start, err1 := chapterTime(m["start_time"])
+		end, err2 := chapterTime(m["end_time"])
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		idx := int64(i)
+		if f, ok := m["id"].(float64); ok {
+			idx = int64(f)
+		}
+		var title *string
+		if tags, ok := m["tags"].(map[string]any); ok {
+			if v := stringVal(tags["title"]); v != "" {
+				title = &v
+			}
+		}
+		chapters = append(chapters, Chapter{
+			Index: idx, StartSeconds: start, EndSeconds: end, Title: title,
+		})
+	}
+	return chapters
+}
+
+func chapterTime(v any) (float64, error) {
+	switch t := v.(type) {
+	case string:
+		return strconv.ParseFloat(strings.TrimSpace(t), 64)
+	case float64:
+		return t, nil
+	default:
+		return 0, fmt.Errorf("chapter time %T is not numeric", v)
+	}
 }
 
 func (p *ProbeData) track(st Stream, subtitle bool) Track {
@@ -182,7 +242,10 @@ func (p *ProbeData) track(st Stream, subtitle bool) Track {
 
 // Tracks builds the endpoint payload (audio/subtitle lists + codecs).
 func (p *ProbeData) Tracks() TracksResult {
-	out := TracksResult{Audio: []Track{}, Subtitles: []Track{}}
+	out := TracksResult{Audio: []Track{}, Subtitles: []Track{}, Chapters: []Chapter{}}
+	if p.Chapters != nil {
+		out.Chapters = append(out.Chapters, p.Chapters...)
+	}
 	for _, st := range p.Streams {
 		switch st.CodecType {
 		case "audio":

@@ -9,12 +9,14 @@ import type {
 import {
   PrepareProgress,
   bucketForResume,
+  chapterMarkerPercent,
   findNextDownloadedEpisode,
   findPrevDownloadedEpisode,
   formatPlayerTime,
   formatPrepareEta,
   isBrowserNativeTracks,
   nextEpisodeLabel,
+  seekNeedsRestart,
   shouldOfferResume,
   startOverNeedsBucketRestart,
   subtitleSizeCue,
@@ -37,6 +39,7 @@ function tracks(partial: Partial<PlaybackTracksOut>): PlaybackTracksOut {
   return {
     audio: [track({})],
     subtitles: [],
+    chapters: [],
     video_codec: "h264",
     container: "mp4",
     ...partial,
@@ -299,6 +302,53 @@ describe("toAbsoluteTime / toWindowTime", () => {
   it("returns the offset for non-finite window times", () => {
     expect(toAbsoluteTime(Number.NaN, 1500)).toBe(1500);
     expect(toAbsoluteTime(Number.POSITIVE_INFINITY, 1500)).toBe(1500);
+  });
+});
+
+describe("seekNeedsRestart", () => {
+  it("is false inside the served window", () => {
+    expect(seekNeedsRestart(1800, 1500, 600, 600)).toBe(false);
+  });
+
+  it("is true before the window", () => {
+    expect(seekNeedsRestart(1000, 1500, 600, 600)).toBe(true);
+  });
+
+  it("is true beyond buffered edge + 60, false exactly at it", () => {
+    // offset 1500 + bufferedEnd 300 + 60 = 1860 threshold.
+    expect(seekNeedsRestart(1861, 1500, 300, 600)).toBe(true);
+    expect(seekNeedsRestart(1860, 1500, 300, 600)).toBe(false);
+  });
+
+  it("falls back to windowDuration when bufferedEnd is 0", () => {
+    // offset 1500 + duration 600 + 60 = 2160 threshold.
+    expect(seekNeedsRestart(2000, 1500, 0, 600)).toBe(false);
+    expect(seekNeedsRestart(2200, 1500, 0, 600)).toBe(true);
+  });
+
+  it("is false for non-finite inputs", () => {
+    expect(seekNeedsRestart(Number.NaN, 1500, 300, 600)).toBe(false);
+    expect(seekNeedsRestart(1800, Number.NaN, 300, 600)).toBe(false);
+    expect(seekNeedsRestart(1800, 1500, 0, Number.NaN)).toBe(false);
+  });
+});
+
+describe("chapterMarkerPercent", () => {
+  it("returns null before the window and beyond its end", () => {
+    expect(chapterMarkerPercent(1000, 1500, 600)).toBeNull();
+    expect(chapterMarkerPercent(2200, 1500, 600)).toBeNull();
+  });
+
+  it("maps window start, middle, and end to 0, 50, and 100", () => {
+    expect(chapterMarkerPercent(1500, 1500, 600)).toBe(0);
+    expect(chapterMarkerPercent(1800, 1500, 600)).toBe(50);
+    expect(chapterMarkerPercent(2100, 1500, 600)).toBe(100);
+  });
+
+  it("returns null for zero or non-finite durations/inputs", () => {
+    expect(chapterMarkerPercent(1800, 1500, 0)).toBeNull();
+    expect(chapterMarkerPercent(1800, 1500, Number.NaN)).toBeNull();
+    expect(chapterMarkerPercent(Number.NaN, 1500, 600)).toBeNull();
   });
 });
 

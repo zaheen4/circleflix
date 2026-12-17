@@ -582,6 +582,7 @@ func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 	data, err := os.ReadFile(filepath.Join(dir, "index.m3u8"))
 	if err != nil {
 		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-CircleFlix-HLS-Not-Ready", "1")
 		writeJSON(w, http.StatusServiceUnavailable, notFoundBody{Detail: "HLS playlist not ready yet"})
 		return
 	}
