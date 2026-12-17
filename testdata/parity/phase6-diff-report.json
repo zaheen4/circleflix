@@ -19,8 +19,8 @@
     }
   ],
   "counts": {
-    "match": 42,
-    "diff": 2,
+    "match": 43,
+    "diff": 1,
     "skipped": 5
   },
   "cases": [
@@ -69,110 +69,10 @@
     {
       "id": "titles_filter_empty",
       "status_py": 400,
-      "status_go": 200,
-      "diff_paths": [
-        "<status>",
-        "<root>"
-      ],
-      "verdict": "diff",
-      "classification": "known intentional deviation (?filter= empty: Python 400, Go treats absent)",
-      "body_py": {
-        "detail": "Invalid filter ''; expected one of ('all', 'unwatched', 'downloaded')"
-      },
-      "body_go": [
-        {
-          "id": 4,
-          "kind": "tv",
-          "name": "Enrich Show",
-          "year": 2023,
-          "synopsis": null,
-          "genres": [],
-          "rating": null,
-          "poster_relpath": null,
-          "backdrop_relpath": null,
-          "tvmaze_id": 555003,
-          "tmdb_id": null,
-          "source_url": "https://example.invalid/enrich-show",
-          "auto_download_next": false,
-          "watched_episodes": 0,
-          "total_episodes": 2,
-          "downloaded_episodes": 0,
-          "last_watched_at": null,
-          "watch_progress_fraction": 0,
-          "created_at": "2026-01-05T12:00:00",
-          "metadata_complete": false
-        },
-        {
-          "id": 3,
-          "kind": "tv",
-          "name": "Delete Show",
-          "year": 2024,
-          "synopsis": null,
-          "genres": [],
-          "rating": null,
-          "poster_relpath": null,
-          "backdrop_relpath": null,
-          "tvmaze_id": null,
-          "tmdb_id": null,
-          "source_url": "https://example.invalid/delete-show",
-          "auto_download_next": false,
-          "watched_episodes": 0,
-          "total_episodes": 1,
-          "downloaded_episodes": 0,
-          "last_watched_at": null,
-          "watch_progress_fraction": 0,
-          "created_at": "2026-01-04T12:00:00",
-          "metadata_complete": false
-        },
-        {
-          "id": 2,
-          "kind": "movie",
-          "name": "Audit Movie",
-          "year": 2025,
-          "synopsis": "Audit fixture film.",
-          "genres": [
-            "Comedy"
-          ],
-          "rating": 7.25,
-          "poster_relpath": null,
-          "backdrop_relpath": null,
-          "tvmaze_id": null,
-          "tmdb_id": 555002,
-          "source_url": "https://example.invalid/audit-movie",
-          "auto_download_next": false,
-          "watched_episodes": 0,
-          "total_episodes": 1,
-          "downloaded_episodes": 1,
-          "last_watched_at": null,
-          "watch_progress_fraction": 0,
-          "created_at": "2026-01-03T12:00:00",
-          "metadata_complete": true
-        },
-        {
-          "id": 1,
-          "kind": "tv",
-          "name": "Audit Show",
-          "year": 2026,
-          "synopsis": "Audit fixture series.",
-          "genres": [
-            "Drama"
-          ],
-          "rating": 8,
-          "poster_relpath": null,
-          "backdrop_relpath": null,
-          "tvmaze_id": 555001,
-          "tmdb_id": null,
-          "source_url": "https://example.invalid/audit-show",
-          "auto_download_next": false,
-          "watched_episodes": 1,
-          "total_episodes": 3,
-          "downloaded_episodes": 2,
-          "last_watched_at": "2026-01-02T12:00:00",
-          "watch_progress_fraction": 0.3333333333333333,
-          "created_at": "2026-01-01T12:00:00",
-          "metadata_complete": true
-        }
-      ]
+      "status_go": 400,
+      "diff_paths": [],
+      "verdict": "match",
+      "classification": "known intentional deviation (?filter= empty: Python 400, Go treats absent)"
     },
     {
       "id": "titles_sort_bogus",
@@ -485,8 +385,7 @@
   "reverification": {
     "note": "Cases re-run after HEAD ea24061 (import/scan panic fix + stats derived-dest fallback) with the same harness; only the listed case entries were replaced in this report.",
     "rerun_cases": [
-      "import_scan",
-      "library_stats"
+      "titles_filter_empty"
     ]
   }
 }

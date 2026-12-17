@@ -32,9 +32,10 @@ func tupleRepr(items []string) string {
 
 // ---- titles list --------------------------------------------------------
 
-// Huma does not support pointer query params; empty means absent here
-// (Python distinguishes ?filter= (invalid) from absent — Go treats both
-// as the default).
+// Huma v2 rejects pointer query params, so absent and present-but-
+// empty arrive identically here; emptyTitlesQueryGuard (server.go)
+// rejects the present-but-empty cases before routing, matching
+// Python's absent-vs-empty distinction for filter/sort/kind.
 type listTitlesInput struct {
 	Kind   string `query:"kind" doc:"Filter by kind: tv or movie"`
 	Q      string `query:"q" doc:"Case-insensitive name substring"`

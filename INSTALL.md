@@ -176,46 +176,50 @@ undone)**. Check it only if you want everything permanently deleted.
 ## Linux
 
 Requires a systemd user session (the normal graphical login). The
-installer at `packaging/linux/install.sh` installs the `circleflix`
-command with `uv tool`, creates a systemd **user** service plus a
-desktop entry (the applications-menu entry opens the app URL on the
-configured port, default `18765`), and health-checks `/api/health`
-before finishing.
+installer at `packaging/linux/install.sh` installs the single-file
+`circleflix` binary to `~/.local/bin`, creates a systemd **user**
+service plus a desktop entry (the applications-menu entry opens the
+app URL on the configured port, default `18765`), seeds the library
+path through the binary's own `configure` command, and health-checks
+`/api/health` before finishing.
 
 ```sh
-# from a repository checkout, installing a release wheel you downloaded:
-bash packaging/linux/install.sh --wheel /path/to/circleflix-<version>-py3-none-any.whl
+# from a repository checkout, installing a release binary you downloaded:
+bash packaging/linux/install.sh --binary /path/to/CircleFlix-linux-amd64
 ```
 
-Omit `--wheel` to install the latest GitHub release wheel.
+Omit `--binary` to download the latest GitHub release binary
+(`CircleFlix-linux-amd64`).
 
 Preview everything first with `--dry-run` (prints every action and
 file contents, changes nothing):
 
 ```sh
-bash packaging/linux/install.sh --wheel /path/to/<wheel> --dry-run
+bash packaging/linux/install.sh --binary /path/to/CircleFlix-linux-amd64 --dry-run
 ```
 
 Options (`bash packaging/linux/install.sh --help`):
 
 | Flag | Effect |
 | --- | --- |
-| `--wheel <path>` | Local wheel file to install (default: latest GitHub release wheel URL) |
+| `--binary <path>` | Local binary to install (default: latest GitHub release binary URL) |
 | `--library <path>` | Media library folder (default: prompt on a terminal, else `~/Videos/CircleLibrary`) |
-| `--port <n>` | Loopback port in the generated config (default `18765`) |
+| `--port <n>` | Loopback port for the service (default `18765`) |
 | `--no-autostart` | Do not enable the service at boot (it is still started once for the health smoke; stop it with `systemctl --user stop circleflix`) |
-| `--yes` | Bootstrap `uv` without prompting when `uv` is missing (downloads and runs the official uv installer from astral.sh) |
 | `--dry-run` | Print every action and file contents without changes |
 
-If `uv` is missing, the script shows the exact bootstrap command and
-asks for confirmation (or uses `--yes`); it never bootstraps silently.
-`python3` and `curl` must be present. If `aria2c` is missing, the
-script prints a distribution install hint (it does not install aria2
-for you); the app still runs, and downloads return `503` until aria2
-is installed.
+`curl` is required only when downloading the release binary (pass
+`--binary` to skip it); `python3` is used solely for the port
+pre-check. If `aria2c` is missing, the script prints a distribution
+install hint (it does not install aria2 for you); the app still runs,
+and downloads return `503` until aria2 is installed. The built-in
+browser player additionally needs `ffmpeg`/`ffprobe` from your
+distribution (`sudo apt install ffmpeg`, `sudo pacman -S ffmpeg`, or
+`sudo dnf install ffmpeg`); external players work without them.
 
-Re-running the installer is safe (it upgrades): it keeps an existing
-`~/.config/circleflix/.env` and leaves an unchanged unit alone.
+Re-running the installer is safe (it upgrades the binary): existing
+config and library choices are preserved, and an unchanged unit is
+left alone.
 
 ### Boot autostart and linger
 
@@ -244,9 +248,10 @@ where available (disable with `CIRCLEFLIX_NOTIFICATIONS=0`).
 
 ### Update
 
-Download the new wheel and re-run the installer with `--wheel`;
-config and library are preserved. The weekly in-app update check
-(Settings → Updates) also tells you when a new release exists.
+Download the new binary and re-run the installer (with `--binary`,
+or omit it to fetch the latest release); config and library are
+preserved. The weekly in-app update check (Settings → Updates) also
+tells you when a new release exists.
 
 ### Uninstall
 

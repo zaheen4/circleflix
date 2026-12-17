@@ -184,6 +184,7 @@ func (s *Server) Handler(webFS fs.FS) http.Handler {
 		registerSettings(humaAPI, s)
 		registerSettingsExtra(humaAPI, s)
 		mux.HandleFunc("/api/sources/thumb", s.thumbHandler)
+		registerPosters(mux, s)
 	}
 	if s.deps.Worker != nil {
 		registerDownloadsWrite(humaAPI, s)
@@ -203,7 +204,36 @@ func (s *Server) Handler(webFS fs.FS) http.Handler {
 	mux.HandleFunc("/", spaHandler(webFS))
 
 	lan := s.deps.Config != nil && s.deps.Config.LAN
-	return originGuard(lan, mux)
+	return originGuard(lan, emptyTitlesQueryGuard(mux))
+}
+
+// emptyTitlesQueryGuard rejects present-but-empty filter/sort/kind
+// values on GET /api/titles. Huma v2 cannot distinguish an absent
+// query param from an empty one (pointer params panic at
+// registration), while Python treats "" as an invalid value: kind
+// fails framework validation (422) before the handler, filter/sort
+// fail handler validation (400) in that order.
+func emptyTitlesQueryGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/titles" {
+			present := func(name string) bool {
+				values, ok := r.URL.Query()[name]
+				return ok && len(values) > 0 && values[0] == ""
+			}
+			switch {
+			case present("kind"):
+				writeJSON(w, http.StatusUnprocessableEntity, notFoundBody{Detail: "Invalid kind ''; expected one of ('tv', 'movie')"})
+				return
+			case present("filter"):
+				writeJSON(w, http.StatusBadRequest, notFoundBody{Detail: fmt.Sprintf("Invalid filter ''; expected one of %s", tupleRepr(titleFilters))})
+				return
+			case present("sort"):
+				writeJSON(w, http.StatusBadRequest, notFoundBody{Detail: fmt.Sprintf("Invalid sort ''; expected one of %s", tupleRepr(titleSorts))})
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // GenerateOpenAPI builds the handler and returns the OpenAPI 3.1 JSON
@@ -239,6 +269,39 @@ func notFoundStdlib(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "Not Found"})
 }
 
+// registerPosters mounts <state>/posters at /posters/, mirroring the
+// Python StaticFiles mount: the frontend loads every artwork image
+// from /posters/<basename> using the basename of a stored relpath
+// such as "data/posters/tvmaze-1871.jpg".
+func registerPosters(mux *http.ServeMux, s *Server) {
+	root := s.deps.Config.PostersDir()
+	if root == "" {
+		return
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		s.deps.Logger.Warn("cannot create posters dir", "error", err)
+		return
+	}
+	mux.HandleFunc("/posters/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			notFoundStdlib(w, r)
+			return
+		}
+		name := strings.TrimPrefix(r.URL.Path, "/posters/")
+		if name == "" || name == "." || name == ".." || name != path.Base(name) {
+			notFoundStdlib(w, r)
+			return
+		}
+		full := filepath.Join(root, name)
+		info, err := os.Stat(full)
+		if err != nil || info.IsDir() {
+			notFoundStdlib(w, r)
+			return
+		}
+		http.ServeFile(w, r, full)
+	})
+}
+
 func spaHandler(webFS fs.FS) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -246,7 +309,13 @@ func spaHandler(webFS fs.FS) http.HandlerFunc {
 			return
 		}
 		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-		if name == "" || !isFile(webFS, name) {
+		if !isFile(webFS, name) {
+			// Python's catch-all 404s asset misses instead of serving
+			// the SPA shell for a missing static file.
+			if strings.HasPrefix(name, "assets/") {
+				notFoundStdlib(w, r)
+				return
+			}
 			name = "index.html"
 		}
 		http.ServeFileFS(w, r, webFS, name)

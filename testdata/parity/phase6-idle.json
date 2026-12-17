@@ -4,15 +4,18 @@
     "cpu_seconds_30s": 0.0,
     "children": [],
     "connections": [
-      "ESTAB 0      0          127.0.0.1:42276      127.0.0.1:18794 users:((\"circleflix\",pid=1877651,fd=11))",
-      "ESTAB 0      0          127.0.0.1:18794      127.0.0.1:42276 users:((\"circleflix\",pid=1877651,fd=12))"
+      "ESTAB 0      0          127.0.0.1:18794       127.0.0.1:47798 users:((\"circleflix\",pid=3485625,fd=12))",
+      "ESTAB 0      0          127.0.0.1:47798       127.0.0.1:18794 users:((\"circleflix\",pid=3485625,fd=11))",
+      "ESTAB 0      0          127.0.0.1:18794       127.0.0.1:47806 users:((\"circleflix\",pid=3485625,fd=13))"
     ]
   },
   "py": {
-    "cpu_ticks_28s_window": 4,
-    "cpu_seconds": 0.04,
+    "cpu_ticks_28s_window": 6,
+    "cpu_seconds": 0.06,
     "children": [],
-    "connections": []
+    "connections": [
+      "ESTAB 0      0          127.0.0.1:18793       127.0.0.1:37114 users:((\"python\",pid=3485626,fd=10))"
+    ]
   },
   "clk_tck": 100,
   "note": "Go sampled over 30s window after 2s settle; Python same window (started together). Tick=1/100s typical."

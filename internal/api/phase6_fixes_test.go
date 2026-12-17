@@ -162,3 +162,38 @@ func TestStatsDerivedDestFallback(t *testing.T) {
 		t.Errorf("watched count/bytes = %d/%d, want 1/700", count, bytes)
 	}
 }
+
+// TestTitlesEmptyQueryParamsInvalid pins Python's absent-vs-empty
+// distinction for /api/titles: ?filter= and ?sort= are 400 with the
+// Invalid detail naming the empty value, ?kind= is 422, while absent
+// params keep their defaults (200).
+func TestTitlesEmptyQueryParamsInvalid(t *testing.T) {
+	handler, _, _, _ := goldenServer(t)
+	tests := []struct {
+		name       string
+		path       string
+		wantCode   int
+		wantDetail string
+	}{
+		{name: "absent defaults", path: "/api/titles", wantCode: http.StatusOK},
+		{name: "empty filter", path: "/api/titles?filter=", wantCode: http.StatusBadRequest, wantDetail: "Invalid filter ''; expected one of ('all', 'unwatched', 'downloaded')"},
+		{name: "empty sort", path: "/api/titles?sort=", wantCode: http.StatusBadRequest, wantDetail: "Invalid sort ''; expected one of ('recent', 'az', 'year_desc', 'year_asc', 'rating_desc')"},
+		{name: "empty kind", path: "/api/titles?kind=", wantCode: http.StatusUnprocessableEntity, wantDetail: "Invalid kind ''; expected one of ('tv', 'movie')"},
+		{name: "bogus filter", path: "/api/titles?filter=bogus", wantCode: http.StatusBadRequest, wantDetail: "Invalid filter 'bogus'; expected one of ('all', 'unwatched', 'downloaded')"},
+		{name: "valid filter", path: "/api/titles?filter=all", wantCode: http.StatusOK},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := requestJSON(handler, http.MethodGet, tc.path, "")
+			if rec.Code != tc.wantCode {
+				t.Fatalf("GET %s = %d (%s), want %d", tc.path, rec.Code, rec.Body.String(), tc.wantCode)
+			}
+			if tc.wantDetail != "" {
+				body := decodeBody[map[string]string](t, rec)
+				if body["detail"] != tc.wantDetail {
+					t.Errorf("detail = %q, want %q", body["detail"], tc.wantDetail)
+				}
+			}
+		})
+	}
+}
