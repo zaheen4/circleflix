@@ -21,16 +21,26 @@ import (
 // start: sleep, then init + first segment + playlist, a live pause,
 // then the final segment + ENDLIST. The sleeps let handler tests
 // observe the 503-before-first-segment and 200-mid-encode windows.
+// Every .m3u8 argv entry is treated as an output playlist (legacy
+// single-output and rendition multi-output passes share this fake).
 const fakeHLSAPIFFmpeg = `#!/bin/sh
-for last; do :; done
-dir=$(dirname "$last")
+dirs=""
+for a in "$@"; do
+  case "$a" in
+    *.m3u8) dirs="$dirs $(dirname "$a")" ;;
+  esac
+done
 sleep 2.5
-printf 'init-bytes' > "$dir/init.mp4"
-printf 'seg0-bytes' > "$dir/seg-0000.m4s"
-printf '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:1.000000,\nseg-0000.m4s\n' > "$dir/index.m3u8"
+for dir in $dirs; do
+  printf 'init-bytes' > "$dir/init.mp4"
+  printf 'seg0-bytes' > "$dir/seg-0000.m4s"
+  printf '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:1.000000,\nseg-0000.m4s\n' > "$dir/index.m3u8"
+done
 sleep 1.5
-printf 'seg1-bytes' > "$dir/seg-0001.m4s"
-printf '#EXTINF:1.000000,\nseg-0001.m4s\n#EXT-X-ENDLIST\n' >> "$dir/index.m3u8"
+for dir in $dirs; do
+  printf 'seg1-bytes' > "$dir/seg-0001.m4s"
+  printf '#EXTINF:1.000000,\nseg-0001.m4s\n#EXT-X-ENDLIST\n' >> "$dir/index.m3u8"
+done
 exit 0
 `
 
@@ -559,24 +569,53 @@ func TestHLSPlaylistCarriesAudioAndBucket(t *testing.T) {
 		}
 	}
 
-	// Non-default audio + bucket: URIs carry audio then start, in order.
+	// Multi-audio sources serve the rendition MASTER playlist: two
+	// EXT-X-MEDIA lines (default on the first audio), rendition URIs
+	// carrying ?start= when bucketed.
 	body := pollPlaylist(fmt.Sprintf("/api/playback/%d/hls/index.m3u8?audio=2&start=1800", ep.ID))
-	if !strings.Contains(body, `URI="init.mp4?audio=2&start=1800"`) {
-		t.Errorf("MAP URI not rewritten with audio+start:\n%s", body)
+	if !strings.Contains(body, `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio"`) ||
+		!strings.Contains(body, `URI="r/a1/index.m3u8?start=1800"`) ||
+		!strings.Contains(body, `URI="r/a2/index.m3u8?start=1800"`) ||
+		!strings.Contains(body, "\nr/v/index.m3u8?start=1800") {
+		t.Errorf("master playlist URIs not rewritten with start:\n%s", body)
 	}
-	if !strings.Contains(body, "seg-0000.m4s?audio=2&start=1800") {
-		t.Errorf("segment URI not rewritten with audio+start:\n%s", body)
+	if !strings.Contains(body, "DEFAULT=YES") {
+		t.Errorf("master playlist missing DEFAULT=YES:\n%s", body)
 	}
 
-	// Non-default audio at bucket 0: ?audio= present, no ?start=.
+	// Bucket 0 master: no ?start= anywhere.
 	body = pollPlaylist(fmt.Sprintf("/api/playback/%d/hls/index.m3u8?audio=2", ep.ID))
-	if !strings.Contains(body, "seg-0000.m4s?audio=2") || strings.Contains(body, "?start=") {
-		t.Errorf("bucket-0 audio=2 playlist URIs wrong:\n%s", body)
+	if !strings.Contains(body, `URI="r/a2/index.m3u8"`) || strings.Contains(body, "?start=") {
+		t.Errorf("bucket-0 master playlist URIs wrong:\n%s", body)
 	}
 
-	// Segment route with the rewritten query resolves the same dir.
-	rec := doPlayback(env.handler, http.MethodGet, fmt.Sprintf("/api/playback/%d/hls/seg-0000.m4s?audio=2&start=1800", ep.ID), "", loopbackAddr)
+	// Rendition playlist: segment URIs carry ?start=, resolve inside
+	// the rendition subdir relative to the rendition URL.
+	rbody := pollPlaylist(fmt.Sprintf("/api/playback/%d/hls/r/a2/index.m3u8?start=1800", ep.ID))
+	if !strings.Contains(rbody, `URI="init.mp4?start=1800"`) ||
+		!strings.Contains(rbody, "seg-0000.m4s?start=1800") {
+		t.Errorf("rendition playlist URIs not rewritten with start:\n%s", rbody)
+	}
+
+	// Rendition segment route resolves the rendition subdir.
+	rec := doPlayback(env.handler, http.MethodGet, fmt.Sprintf("/api/playback/%d/hls/r/a2/seg-0000.m4s?start=1800", ep.ID), "", loopbackAddr)
 	if rec.Code != http.StatusOK || rec.Body.String() != "seg0-bytes" {
-		t.Errorf("bucketed audio segment = %d (%q), want 200 seg0-bytes", rec.Code, rec.Body.String())
+		t.Errorf("bucketed rendition segment = %d (%q), want 200 seg0-bytes", rec.Code, rec.Body.String())
+	}
+
+	// Video rendition segment + invalid rendition/file shapes 404.
+	rec = doPlayback(env.handler, http.MethodGet, fmt.Sprintf("/api/playback/%d/hls/r/v/seg-0000.m4s?start=1800", ep.ID), "", loopbackAddr)
+	if rec.Code != http.StatusOK || rec.Body.String() != "seg0-bytes" {
+		t.Errorf("video rendition segment = %d (%q), want 200 seg0-bytes", rec.Code, rec.Body.String())
+	}
+	for _, p := range []string{
+		fmt.Sprintf("/api/playback/%d/hls/r/a9/seg-0000.m4s", ep.ID),
+		fmt.Sprintf("/api/playback/%d/hls/r/x/seg-0000.m4s", ep.ID),
+		fmt.Sprintf("/api/playback/%d/hls/r/a2/evil.m4s", ep.ID),
+	} {
+		rec = doPlayback(env.handler, http.MethodGet, p, "", loopbackAddr)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", p, rec.Code)
+		}
 	}
 }

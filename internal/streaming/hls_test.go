@@ -968,3 +968,149 @@ func TestHLSBranchEvictionPreservesOtherAudiosOfSameSource(t *testing.T) {
 		t.Error("new audio2 dir missing after completion")
 	}
 }
+
+// fakeHLSRenditionScript mimics one multi-output ffmpeg pass: logs
+// one invocation line beside the binary, then writes init+segment+
+// finalized playlist into every .m3u8 output dir in argv.
+const fakeHLSRenditionScript = `#!/bin/sh
+echo call >> "$(dirname "$0")/rendition-calls"
+for a in "$@"; do
+  case "$a" in
+    *.m3u8)
+      dir=$(dirname "$a")
+      printf 'init-bytes' > "$dir/init.mp4"
+      printf 'seg0-bytes' > "$dir/seg-0000.m4s"
+      printf '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:1.000000,\nseg-0000.m4s\n#EXT-X-ENDLIST\n' > "$dir/index.m3u8"
+      ;;
+  esac
+done
+exit 0
+`
+
+func TestBuildMasterAndRewrite(t *testing.T) {
+	t.Parallel()
+	audios := []RenditionAudio{
+		{StreamIndex: 1, Name: "Hindi", Language: "hi", Default: true},
+		{StreamIndex: 2, Name: "English", Language: "en"},
+	}
+	master := string(BuildMasterPlaylist(audios))
+	for _, want := range []string{
+		"#EXTM3U\n#EXT-X-VERSION:7\n",
+		`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Hindi",LANGUAGE="hi",DEFAULT=YES,AUTOSELECT=YES,URI="r/a1/index.m3u8"`,
+		`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",LANGUAGE="en",AUTOSELECT=YES,URI="r/a2/index.m3u8"`,
+		"#EXT-X-STREAM-INF:BANDWIDTH=0,AUDIO=\"audio\"\nr/v/index.m3u8\n",
+	} {
+		if !strings.Contains(master, want) {
+			t.Errorf("master missing %q:\n%s", want, master)
+		}
+	}
+	if strings.Contains(master, "CODECS") {
+		t.Errorf("master must omit CODECS:\n%s", master)
+	}
+	// No marked default -> first rendition is DEFAULT; quotes/newlines
+	// in names are sanitized; empty name+lang falls back to Track <n>.
+	master = string(BuildMasterPlaylist([]RenditionAudio{
+		{StreamIndex: 5, Name: `Bad "Name"` + "\n"},
+		{StreamIndex: 7},
+	}))
+	if !strings.Contains(master, `NAME="Bad Name",DEFAULT=YES`) {
+		t.Errorf("sanitized/first-default master wrong:\n%s", master)
+	}
+	if !strings.Contains(master, `NAME="Track 7"`) {
+		t.Errorf("fallback name missing:\n%s", master)
+	}
+	// Rewrite: bucket 0 identity; bucket > 0 suffixes MEDIA URIs and
+	// the stream-variant line only.
+	base := BuildMasterPlaylist(audios)
+	if got := string(RewriteHLSMaster(base, 0)); got != string(base) {
+		t.Errorf("bucket-0 rewrite not identity:\n%s", got)
+	}
+	got := string(RewriteHLSMaster(base, 1800))
+	for _, want := range []string{`URI="r/a1/index.m3u8?start=1800"`, `URI="r/a2/index.m3u8?start=1800"`, "\nr/v/index.m3u8?start=1800\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("bucketed master missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestStartHLSRenditionsLifecycle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
+	t.Parallel()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mkv")
+	if err := os.WriteFile(src, []byte("fake-media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake := writeFakeHLS(t, dir, "ffmpeg-rendition-fake", fakeHLSRenditionScript)
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+
+	// Three audios: rendition count must not be assumed to be two.
+	audios := []RenditionAudio{
+		{StreamIndex: 1, Name: "Hindi", Language: "hi", Default: true},
+		{StreamIndex: 2, Name: "English", Language: "en"},
+		{StreamIndex: 4, Name: "Commentary", Language: "en"},
+	}
+	name, err := mgr.StartHLSRenditions(71, audios, src, fake, 100, 1800)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modNs, size := mustModSize(t, src)
+	if want := RenditionName(71, modNs, size, 1800); name != want {
+		t.Errorf("rendition name = %q, want %q", name, want)
+	}
+	_, root, err := mgr.RenditionLayout(71, src, 1800)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Master exists synchronously (written by the claimer).
+	master, err := os.ReadFile(filepath.Join(root, "index.m3u8"))
+	if err != nil {
+		t.Fatalf("master not written at start: %v", err)
+	}
+	if !strings.Contains(string(master), `URI="r/a2/index.m3u8"`) {
+		t.Errorf("master missing a2 rendition:\n%s", master)
+	}
+	// Concurrent ensure reuses the single claim (one ffmpeg pass).
+	again, err := mgr.StartHLSRenditions(71, audios, src, fake, 100, 1800)
+	if err != nil || again != name {
+		t.Fatalf("concurrent ensure = %q, %v; want %q", again, err, name)
+	}
+	waitForHLSState(t, mgr, name, "done", 10*time.Second)
+	for _, sub := range []string{"v", "a1", "a2", "a4"} {
+		pl := filepath.Join(root, sub, "index.m3u8")
+		if !playlistComplete(pl) {
+			t.Errorf("rendition %s playlist not finalized: %s", sub, pl)
+		}
+		if _, err := os.Stat(filepath.Join(root, sub, "init.mp4")); err != nil {
+			t.Errorf("rendition %s init missing: %v", sub, err)
+		}
+	}
+	calls, err := os.ReadFile(filepath.Join(dir, "rendition-calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(calls), "call"); n != 1 {
+		t.Errorf("ffmpeg invocations = %d, want 1", n)
+	}
+	// hlsEntries sees rendition files recursively (size > master only).
+	found := false
+	for _, e := range mgr.hlsEntries() {
+		if e.name == name {
+			found = true
+			if e.size <= int64(len(master)) {
+				t.Errorf("rendition entry size = %d, want > master %d (recursive walk)", e.size, len(master))
+			}
+		}
+	}
+	if !found {
+		t.Error("rendition dir missing from hlsEntries")
+	}
+	// Fast path: completed renditions are a done no-op.
+	third, err := mgr.StartHLSRenditions(71, audios, src, fake, 100, 1800)
+	if err != nil || third != name || mgr.StatusForName(name).State != "done" {
+		t.Errorf("fast-path restart = %q, %v, state %+v; want done no-op", third, err, mgr.StatusForName(name))
+	}
+}

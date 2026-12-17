@@ -77,6 +77,7 @@ func registerStreamingRoutes(mux *http.ServeMux, s *Server) {
 	mux.HandleFunc("/api/playback/{episode_id}/prepare", s.prepareHandler)
 	mux.HandleFunc("/api/playback/{episode_id}/prepare-status", s.prepareStatusHandler)
 	mux.HandleFunc("/api/playback/{episode_id}/hls/index.m3u8", s.hlsPlaylistHandler)
+	mux.HandleFunc("/api/playback/{episode_id}/hls/r/{rendition}/{file}", s.hlsRenditionHandler)
 	mux.HandleFunc("/api/playback/{episode_id}/hls/{file}", s.hlsSegmentHandler)
 	mux.HandleFunc("/api/playback/{episode_id}/storyboard.vtt", s.storyboardHandler)
 	mux.HandleFunc("/api/playback/{episode_id}/trickplay/{file}", s.trickplayFileHandler)
@@ -131,6 +132,55 @@ func parseStartQuery(r *http.Request) (int64, error) {
 		return 0, httpErr(http.StatusUnprocessableEntity, "Invalid start offset")
 	}
 	return streaming.QuantizeBucket(n), nil
+}
+
+// renditionAudios lists the probe's audio streams in probe order as
+// rendition descriptors (title tag falls back to language, then the
+// stream index; default from disposition). More than one audio
+// stream activates rendition mode for HLS; zero/one keeps the legacy
+// flat per-audio layout.
+func renditionAudios(probe *streaming.ProbeData) []streaming.RenditionAudio {
+	tr := probe.Tracks()
+	out := make([]streaming.RenditionAudio, 0, len(tr.Audio))
+	for _, track := range tr.Audio {
+		ra := streaming.RenditionAudio{StreamIndex: track.Index, Default: track.Default}
+		if track.Title != nil {
+			ra.Name = *track.Title
+		}
+		if track.Language != nil {
+			ra.Language = *track.Language
+			if ra.Name == "" {
+				ra.Name = *track.Language
+			}
+		}
+		out = append(out, ra)
+	}
+	return out
+}
+
+// startHLSFor starts HLS segmenting in whichever mode the probe
+// selects: renditions for multi-audio sources, the legacy per-audio
+// prepare otherwise. Returns the prepare name (StatusForName/resolve
+// keys differ per mode, so callers needing a status name for a
+// not-yet-started prepare must branch the same way).
+func (s *Server) startHLSFor(epID int64, probe *streaming.ProbeData, audioIndex *int64, path, ffmpeg string, bucket int64) (string, error) {
+	if audios := renditionAudios(probe); len(audios) > 1 {
+		return s.deps.StreamCache.StartHLSRenditions(epID, audios, path, ffmpeg, probe.DurationSeconds(), bucket)
+	}
+	return s.deps.StreamCache.StartHLSPrepare(epID, audioIndex, path, ffmpeg, probe.DurationSeconds(), bucket)
+}
+
+// hlsStatusName returns the prepare-status cache key for the mode
+// the probe selects (rendition name is audio-independent).
+func hlsStatusName(epID int64, probe *streaming.ProbeData, audioIndex *int64, path string, bucket int64) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", httpErr(http.StatusNotFound, "Downloaded file not found on disk")
+	}
+	if len(renditionAudios(probe)) > 1 {
+		return streaming.RenditionName(epID, info.ModTime().UnixNano(), info.Size(), bucket), nil
+	}
+	return streaming.HLSName(epID, audioIndex, info.ModTime().UnixNano(), info.Size(), bucket), nil
 }
 
 // parseFrameAtQuery extracts the required ?at= frame timestamp in
@@ -215,6 +265,9 @@ func (s *Server) streamFileHandler(w http.ResponseWriter, r *http.Request) {
 	// Hold the serve reference until the send completes (finally-equivalent).
 	s.deps.StreamCache.MarkActive(baseName(final))
 	defer s.deps.StreamCache.UnmarkActive(baseName(final))
+	// Renew the post-serve lease so cap/expiry sweeps treat the
+	// played file as recently used between range requests.
+	streaming.TouchFile(final)
 	serveFileRange(w, r, final, "video/mp4")
 }
 
@@ -313,7 +366,7 @@ func (s *Server) preparePostHandler(w http.ResponseWriter, r *http.Request) {
 			s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
 			return
 		}
-		name, err := s.deps.StreamCache.StartHLSPrepare(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds(), startBucket)
+		name, err := s.startHLSFor(ep.ID, probe, audioIndex, path, *ffmpeg, startBucket)
 		if err != nil {
 			s.writeStreamingError(w, err)
 			return
@@ -430,7 +483,12 @@ func (s *Server) prepareStatusHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	name := streaming.CacheName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size())
 	if r.URL.Query().Get("format") == "hls" {
-		st := s.deps.StreamCache.StatusForName(streaming.HLSName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size(), startBucket))
+		hlsName, herr := hlsStatusName(ep.ID, probe, audioIndex, path, startBucket)
+		if herr != nil {
+			s.writeStreamingError(w, herr)
+			return
+		}
+		st := s.deps.StreamCache.StatusForName(hlsName)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error, "start_pts": st.StartPTS,
 		})
@@ -503,7 +561,12 @@ func (s *Server) prepareDeleteHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	name := streaming.CacheName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size())
 	if r.URL.Query().Get("format") == "hls" {
-		st := s.deps.StreamCache.CancelPrepareName(r.Context(), streaming.HLSName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size(), startBucket))
+		hlsName, herr := hlsStatusName(ep.ID, probe, audioIndex, path, startBucket)
+		if herr != nil {
+			s.writeStreamingError(w, herr)
+			return
+		}
+		st := s.deps.StreamCache.CancelPrepareName(r.Context(), hlsName)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error, "start_pts": st.StartPTS,
 		})
@@ -577,6 +640,12 @@ func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 	ffmpeg := s.deps.StreamCache.FFmpeg()
 	if ffmpeg == nil {
 		s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
+		return
+	}
+	// Multi-audio sources serve the rendition MASTER playlist; the
+	// frontend switches audio as an hls.js track change.
+	if audios := renditionAudios(probe); len(audios) > 1 {
+		s.serveHLSMaster(w, r, ep.ID, audios, path, *ffmpeg, probe.DurationSeconds(), bucket)
 		return
 	}
 	name, err := s.deps.StreamCache.StartHLSPrepare(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds(), bucket)
@@ -688,6 +757,162 @@ func (s *Server) hlsSegmentHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f, err := os.Open(filepath.Join(dir, file))
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "HLS segment not found"})
+		return
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, notFoundBody{Detail: "Internal Server Error"})
+		return
+	}
+	s.deps.StreamCache.MarkActive(name)
+	defer s.deps.StreamCache.UnmarkActive(name)
+	streaming.TouchFile(filepath.Join(dir, "index.m3u8"))
+	w.Header().Set("Content-Type", "video/mp4")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	http.ServeContent(w, r, file, info.ModTime(), f)
+}
+
+// serveHLSMaster ensures rendition segmenting is started and serves
+// the server-generated master playlist (written synchronously by the
+// claimer, so it exists before ffmpeg creates any rendition). Bucket
+// > 0 appends ?start= to rendition URIs so hls.js rendition fetches
+// resolve back to the same seek window.
+func (s *Server) serveHLSMaster(w http.ResponseWriter, r *http.Request, epID int64, audios []streaming.RenditionAudio, path, ffmpeg string, durationSeconds float64, bucket int64) {
+	name, err := s.deps.StreamCache.StartHLSRenditions(epID, audios, path, ffmpeg, durationSeconds, bucket)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	if st := s.deps.StreamCache.StatusForName(name); st.State == "error" {
+		detail := "HLS preparation failed"
+		if st.Error != nil && *st.Error != "" {
+			detail = *st.Error
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusBadGateway, notFoundBody{Detail: detail})
+		return
+	}
+	_, dir, err := s.deps.StreamCache.RenditionLayout(epID, path, bucket)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "index.m3u8"))
+	if err != nil {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-CircleFlix-HLS-Not-Ready", "1")
+		writeJSON(w, http.StatusServiceUnavailable, notFoundBody{Detail: "HLS playlist not ready yet"})
+		return
+	}
+	data = streaming.RewriteHLSMaster(data, bucket)
+	streaming.TouchFile(filepath.Join(dir, "index.m3u8"))
+	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = w.Write(data)
+	}
+}
+
+// hlsRenditionHandler serves one rendition playlist
+// (/hls/r/{v|a<idx>}/index.m3u8, segment URIs rewritten with the
+// bucket when applicable) or one immutable init/media segment from
+// that rendition's subdir. Rendition names are validated against the
+// probe: "v" always, "a<idx>" only for probed audio streams.
+func (s *Server) hlsRenditionHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		notFoundStdlib(w, r)
+		return
+	}
+	if err := s.openGuards(r.RemoteAddr); err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	epID, err := strconv.ParseInt(r.PathValue("episode_id"), 10, 64)
+	if err != nil {
+		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
+		return
+	}
+	bucket, err := parseStartQuery(r)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	rendition := r.PathValue("rendition")
+	file := r.PathValue("file")
+	isIndex := file == "index.m3u8"
+	if !isIndex && !validHLSSegmentFile(file) {
+		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "HLS segment not found"})
+		return
+	}
+	ep, path, _, probe, err := s.resolveHLSSource(r, epID)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	audios := renditionAudios(probe)
+	validRendition := rendition == "v"
+	if strings.HasPrefix(rendition, "a") {
+		if idx, perr := strconv.ParseInt(rendition[1:], 10, 64); perr == nil {
+			for _, a := range audios {
+				if a.StreamIndex == idx {
+					validRendition = true
+				}
+			}
+		}
+	}
+	if !validRendition {
+		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "HLS segment not found"})
+		return
+	}
+	name, dir, err := s.deps.StreamCache.RenditionLayout(ep.ID, path, bucket)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	filePath := filepath.Join(dir, rendition, file)
+	if isIndex {
+		ffmpeg := s.deps.StreamCache.FFmpeg()
+		if ffmpeg == nil {
+			s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
+			return
+		}
+		if _, serr := s.deps.StreamCache.StartHLSRenditions(ep.ID, audios, path, *ffmpeg, probe.DurationSeconds(), bucket); serr != nil {
+			s.writeStreamingError(w, serr)
+			return
+		}
+		if st := s.deps.StreamCache.StatusForName(name); st.State == "error" {
+			detail := "HLS preparation failed"
+			if st.Error != nil && *st.Error != "" {
+				detail = *st.Error
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusBadGateway, notFoundBody{Detail: detail})
+			return
+		}
+		data, rerr := os.ReadFile(filePath)
+		if rerr != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-CircleFlix-HLS-Not-Ready", "1")
+			writeJSON(w, http.StatusServiceUnavailable, notFoundBody{Detail: "HLS playlist not ready yet"})
+			return
+		}
+		// Same-dir init/segments resolve relatively; only the bucket
+		// query must be carried (hls.js drops the playlist query).
+		data = streaming.RewriteHLSPlaylist(data, nil, bucket)
+		streaming.TouchFile(filepath.Join(dir, "index.m3u8"))
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		if r.Method == http.MethodGet {
+			_, _ = w.Write(data)
+		}
+		return
+	}
+	f, err := os.Open(filePath)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "HLS segment not found"})
 		return

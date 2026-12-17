@@ -26,6 +26,7 @@ import {
   storedVolume,
   subtitleSizeCue,
   subtitleStartParam,
+  audioRenditionOrdinal,
   toAbsoluteTime,
   toWindowTime,
 } from "./PlayerPage";
@@ -291,6 +292,17 @@ describe("activationOffset", () => {
   it("falls back to the requested bucket for negative or NaN start_pts", () => {
     expect(activationOffset({ start_pts: -1 }, 2700)).toBe(2700);
     expect(activationOffset({ start_pts: Number.NaN }, 2700)).toBe(2700);
+  });
+});
+
+describe("audioRenditionOrdinal", () => {
+  it("maps stream indexes to probe-order ordinals (any audio count)", () => {
+    expect(audioRenditionOrdinal(1, [1, 2])).toBe(0);
+    expect(audioRenditionOrdinal(2, [1, 2])).toBe(1);
+    expect(audioRenditionOrdinal(4, [1, 2, 4])).toBe(2);
+    expect(audioRenditionOrdinal(3, [1, 2, 4])).toBe(-1);
+    expect(audioRenditionOrdinal(1, [])).toBe(-1);
+    expect(audioRenditionOrdinal(1, [1])).toBe(0);
   });
 });
 

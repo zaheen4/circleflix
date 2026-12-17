@@ -1,5 +1,12 @@
 export type HlsAttachResult =
-  | { kind: "hls"; destroy: () => void }
+  | {
+      kind: "hls";
+      destroy: () => void;
+      /** Switch audio rendition by manifest ordinal; false when out of range/destroyed. */
+      setAudioTrack?: (ordinal: number) => boolean;
+      /** Latest manifest audio renditions (empty until parsed). */
+      audioRenditions?: () => { name: string; lang?: string }[];
+    }
   | { kind: "native"; destroy: () => void }
   | { kind: "unsupported" };
 
@@ -64,10 +71,36 @@ export async function attachHlsSource(
         });
         let destroyed = false;
         let fatalFired = false;
+        let renditions: { name: string; lang?: string }[] = [];
+        const toRenditions = (
+          tracks: { name?: string; lang?: string }[],
+        ): { name: string; lang?: string }[] =>
+          tracks.map((track) => ({
+            name: track.name ?? "",
+            ...(track.lang ? { lang: track.lang } : {}),
+          }));
         const destroy = () => {
           if (destroyed) return;
           destroyed = true;
+          renditions = [];
           hls.destroy();
+        };
+        hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_event, data) => {
+          if (destroyed) return;
+          renditions = toRenditions(data.audioTracks ?? []);
+        });
+        hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
+          if (destroyed) return;
+          const tracks = data.audioTracks;
+          if (tracks) renditions = toRenditions(tracks);
+        });
+        const setAudioTrack = (ordinal: number): boolean => {
+          if (destroyed) return false;
+          if (!Number.isInteger(ordinal) || ordinal < 0) return false;
+          if (ordinal >= renditions.length) return false;
+          if (ordinal >= (hls.audioTracks?.length ?? 0)) return false;
+          hls.audioTrack = ordinal;
+          return true;
         };
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (destroyed || fatalFired) return;
@@ -79,7 +112,12 @@ export async function attachHlsSource(
         });
         hls.loadSource(url);
         hls.attachMedia(video);
-        return { kind: "hls", destroy };
+        return {
+          kind: "hls",
+          destroy,
+          setAudioTrack,
+          audioRenditions: () => renditions.map((r) => ({ ...r })),
+        };
       }
     } catch {
       // Library load failed: fall through to native handling.

@@ -477,3 +477,51 @@ func TestStartPrepareBoundsConcurrency(t *testing.T) {
 		t.Errorf("max concurrent remuxes = %d, want >= 2 (pool should overlap)", maxSeen)
 	}
 }
+
+// TestManagerServedGraceLease pins the post-serve lease: an HLS dir
+// touched within the grace window (actively being played between
+// segment requests) survives cap enforcement AND expiry sweep even
+// though it is the oldest/LRU candidate and past MaxAge, while an
+// unserved older entry is evicted/swept as before.
+func TestManagerServedGraceLease(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cacheDir := filepath.Join(dir, "cache")
+	hlsDir := filepath.Join(cacheDir, "hls", "ep9-anone-111-60.hls")
+	if err := os.MkdirAll(hlsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeAged := func(p string, size int, age time.Duration) {
+		if err := os.WriteFile(p, make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mtime := time.Now().Add(-age)
+		_ = os.Chtimes(p, mtime, mtime)
+	}
+	// Played 5 minutes ago (inside the 10-minute grace), but the
+	// OLDEST entry overall and past a 60s MaxAge.
+	writeAged(filepath.Join(hlsDir, "seg-0000.m4s"), 60, 5*time.Minute)
+	writeAged(filepath.Join(cacheDir, "ep8-a1-111-60.mp4"), 60, time.Hour)
+	writeAged(filepath.Join(cacheDir, "ep7-a1-111-60.mp4"), 60, 3*time.Minute)
+	mgr := NewManager(Options{CacheDir: cacheDir, MaxBytes: 100, MaxAgeSeconds: 60})
+	defer mgr.Shutdown(context.Background())
+
+	// Cap: total 180 > 100. Without the lease the HLS dir (oldest)
+	// would be evicted first; with it, ep8 (1h, unleased) goes and
+	// the loop stops (total 120... still >100, then ep7 at 3min is
+	// ALSO inside grace, so nothing more can go this round).
+	mgr.EnforceCap("ep7-a1-111-60.mp4", nil)
+	if _, err := os.Stat(hlsDir); err != nil {
+		t.Error("recently-served HLS dir must survive cap enforcement (lease)")
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, "ep8-a1-111-60.mp4")); !os.IsNotExist(err) {
+		t.Error("unleased expired ep8 should be evicted/swept")
+	}
+
+	// Sweep with a tiny MaxAge must also lease-protect the HLS dir
+	// (5min old > 60s age limit, but inside the serve grace).
+	mgr.SweepExpired("")
+	if _, err := os.Stat(hlsDir); err != nil {
+		t.Error("recently-served HLS dir must survive expiry sweep (lease)")
+	}
+}

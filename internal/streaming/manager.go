@@ -349,7 +349,9 @@ func (m *Manager) cacheEntries() []cacheEntry {
 
 // hlsEntries lists HLS segment dirs under <CacheDir>/hls/. A dir's
 // size is the sum of its files; recency is the latest file mtime in
-// the dir (falling back to the dir mtime for an empty dir).
+// the dir (falling back to the dir mtime for an empty dir). The walk
+// is recursive: rendition dirs nest per-audio subdirectories (v/,
+// a<idx>/) whose files count exactly like flat segment files.
 func (m *Manager) hlsEntries() []cacheEntry {
 	entries := []cacheEntry{}
 	found, _ := filepath.Glob(filepath.Join(m.CacheDir, "hls", "*.hls"))
@@ -359,20 +361,20 @@ func (m *Manager) hlsEntries() []cacheEntry {
 			continue
 		}
 		var totalSize, latestNs int64
-		files, _ := os.ReadDir(p)
-		for _, f := range files {
-			if f.IsDir() {
-				continue
+		_ = filepath.WalkDir(p, func(_ string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
 			}
-			info, err := f.Info()
+			info, err := d.Info()
 			if err != nil {
-				continue
+				return nil
 			}
 			totalSize += info.Size()
 			if ns := info.ModTime().UnixNano(); ns > latestNs {
 				latestNs = ns
 			}
-		}
+			return nil
+		})
 		if latestNs == 0 {
 			latestNs = dirInfo.ModTime().UnixNano()
 		}
@@ -456,7 +458,7 @@ func (m *Manager) SweepExpired(keepName string) int {
 	sweepEntries := append(append(m.mp4Entries(), m.hlsEntries()...), m.trickplayEntries()...)
 	sweepEntries = append(sweepEntries, m.framesEntries()...)
 	for _, e := range sweepEntries {
-		if e.mtimeNs >= cutoff || e.name == keepName || m.isActive(e.name) {
+		if e.mtimeNs >= cutoff || e.name == keepName || m.isActive(e.name) || m.recentlyServed(e.mtimeNs) {
 			continue
 		}
 		if err := removeCacheEntry(e); err != nil {
@@ -467,6 +469,21 @@ func (m *Manager) SweepExpired(keepName string) int {
 		m.forgetPrepare(e.name)
 	}
 	return removed
+}
+
+// servedGraceNs is the post-serve lease window: an entry served
+// (playlist/segment/file handlers touch it) within this window is
+// treated as in-use playback and is exempt from cap eviction and
+// expiry sweeps, even between individual HTTP requests when the
+// per-request MarkActive refcount has dropped to zero. Handlers
+// touch the entry on every serve, so an actively watched dir keeps
+// renewing its lease; a paused player resumes within the window in
+// normal use. Entries older than the grace by mtime are evictable
+// as before (LRU order unchanged).
+const servedGraceNs = int64(10 * time.Minute)
+
+func (m *Manager) recentlyServed(mtimeNs int64) bool {
+	return m.now().UnixNano()-mtimeNs < servedGraceNs
 }
 
 // EnforceCap sweeps expired then evicts watched-first, then LRU.
@@ -497,7 +514,7 @@ func (m *Manager) EnforceCap(keepName string, watchedIDs []int64) {
 		if total <= m.MaxBytes {
 			break
 		}
-		if e.name == keepName || m.isActive(e.name) {
+		if e.name == keepName || m.isActive(e.name) || m.recentlyServed(e.mtimeNs) {
 			continue
 		}
 		if err := removeCacheEntry(e); err != nil {
@@ -1497,6 +1514,287 @@ func (m *Manager) segmentLocked(ctx context.Context, episodeID int64, audioIndex
 	return nil
 }
 
+// ---- Alternate-audio HLS renditions -------------------------------------------
+//
+// For multi-audio sources segmenting produces ONE layout whose root
+// index.m3u8 is a server-generated MASTER playlist: a shared video
+// rendition (v/) plus one audio rendition per audio stream
+// (a<streamIdx>/), all from a single ffmpeg pass. Switching audio is
+// then an hls.js track change (no re-encode, no remount). Single-
+// audio sources keep the legacy flat layout byte-identically.
+
+// RenditionAudio describes one audio rendition of a multi-audio
+// source, in probe order (the order EXT-X-MEDIA lines are written).
+type RenditionAudio struct {
+	StreamIndex int64
+	Name        string
+	Language    string
+	Default     bool
+}
+
+// RenditionName derives the audio-independent rendition cache key:
+// ep<id>-anone-<mtime>-<size>, with the "@<bucket>" infix for seek
+// windows (same convention as HLSName). Its sourceStem coincides
+// with per-audio legacy names, so same-source eviction logic treats
+// a rendition dir and legacy per-audio dirs as one source family.
+func RenditionName(episodeID int64, modTimeNs int64, size int64, bucket int64) string {
+	base := strings.TrimSuffix(CacheName(episodeID, nil, modTimeNs, size), ".mp4")
+	if b := QuantizeBucket(bucket); b > 0 {
+		return fmt.Sprintf("%s@%d.hls", base, b)
+	}
+	return base + ".hls"
+}
+
+// RenditionLayout resolves the rendition name + root dir for a source
+// file and start bucket (404 when the source is missing).
+func (m *Manager) RenditionLayout(episodeID int64, sourcePath string, bucket int64) (string, string, error) {
+	info, err := os.Stat(sourcePath)
+	if err != nil {
+		return "", "", httpError(404, "Downloaded file not found on disk")
+	}
+	name := RenditionName(episodeID, info.ModTime().UnixNano(), info.Size(), bucket)
+	return name, m.hlsDir(name), nil
+}
+
+func sanitizePlaylistAttr(v string) string {
+	v = strings.ReplaceAll(v, `"`, "")
+	v = strings.ReplaceAll(v, "\n", " ")
+	v = strings.ReplaceAll(v, "\r", " ")
+	return strings.TrimSpace(v)
+}
+
+// BuildMasterPlaylist renders the rendition master playlist: one
+// EXT-X-MEDIA AUDIO line per rendition (probe order, DEFAULT=YES on
+// the marked default — or the first rendition when none is marked)
+// plus a single video stream. CODECS is omitted (hls.js reads the
+// init segments); rendition URIs are relative so bucket query
+// rewriting appends ?start=<bucket> at serve time.
+func BuildMasterPlaylist(audios []RenditionAudio) []byte {
+	var b strings.Builder
+	b.WriteString("#EXTM3U\n#EXT-X-VERSION:7\n")
+	hasDefault := false
+	for _, a := range audios {
+		if a.Default {
+			hasDefault = true
+		}
+	}
+	for i, a := range audios {
+		name := sanitizePlaylistAttr(a.Name)
+		lang := sanitizePlaylistAttr(a.Language)
+		if name == "" {
+			if lang != "" {
+				name = lang
+			} else {
+				name = fmt.Sprintf("Track %d", a.StreamIndex)
+			}
+		}
+		b.WriteString("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"" + name + "\"")
+		if lang != "" {
+			b.WriteString(",LANGUAGE=\"" + lang + "\"")
+		}
+		if a.Default || (!hasDefault && i == 0) {
+			b.WriteString(",DEFAULT=YES")
+		}
+		// URIs carry the r/ prefix: relative to the master URL
+		// (/hls/index.m3u8) they must resolve onto the rendition
+		// route (/hls/r/<rendition>/index.m3u8).
+		b.WriteString(fmt.Sprintf(",AUTOSELECT=YES,URI=\"r/a%d/index.m3u8\"\n", a.StreamIndex))
+	}
+	b.WriteString("#EXT-X-STREAM-INF:BANDWIDTH=0,AUDIO=\"audio\"\nr/v/index.m3u8\n")
+	return []byte(b.String())
+}
+
+// RewriteHLSMaster appends ?start=<bucket> to every rendition/stream
+// URI line (and any URI="..." attribute) of a master playlist so
+// hls.js rendition fetches carry the bucket back to the rendition
+// playlist handler. Bucket 0 is the identity.
+func RewriteHLSMaster(data []byte, bucket int64) []byte {
+	if bucket <= 0 || len(data) == 0 {
+		return data
+	}
+	suffix := "?start=" + strconv.FormatInt(bucket, 10)
+	lines := strings.Split(string(data), "\n")
+	for i, line := range lines {
+		cr := ""
+		if strings.HasSuffix(line, "\r") {
+			cr = "\r"
+			line = strings.TrimSuffix(line, "\r")
+		}
+		switch {
+		case strings.HasPrefix(line, "#EXT-X-MEDIA:"):
+			if idx := strings.Index(line, `URI="`); idx >= 0 {
+				rest := line[idx+len(`URI="`):]
+				if end := strings.Index(rest, `"`); end >= 0 {
+					lines[i] = line[:idx+len(`URI="`)] + rest[:end] + suffix + rest[end:] + cr
+				}
+			}
+		case line != "" && !strings.HasPrefix(line, "#"):
+			lines[i] = line + suffix + cr
+		}
+	}
+	return []byte(strings.Join(lines, "\n"))
+}
+
+// StartHLSRenditions starts (or reuses) multi-output rendition
+// segmenting for a start bucket and returns the rendition prepare
+// name. Lifecycle mirrors StartHLSPrepare (finalized video playlist
+// is a fast-path done; claimPrepare owns dir cleaning), except the
+// claimer also writes the master playlist synchronously so the
+// playlist route can serve it before ffmpeg creates renditions.
+func (m *Manager) StartHLSRenditions(episodeID int64, audios []RenditionAudio, sourcePath, ffmpeg string, durationSeconds float64, bucket int64) (string, error) {
+	bucket = QuantizeBucket(bucket)
+	name, dir, err := m.RenditionLayout(episodeID, sourcePath, bucket)
+	if err != nil {
+		return "", err
+	}
+	if playlistComplete(filepath.Join(dir, "v", "index.m3u8")) {
+		TouchFile(filepath.Join(dir, "index.m3u8"))
+		m.setState(name, &PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)})
+		m.noteStartPTSSource(name, sourcePath)
+		if pts, ok := m.actualStartPTS(name, sourcePath, bucket, m.ffprobePath()); ok {
+			m.setStartPTS(name, pts)
+		}
+		return name, nil
+	}
+	task, taskCtx, claimed := m.claimPrepare(name)
+	if !claimed {
+		return name, nil
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		m.failClaimedPrepare(task, name)
+		return "", httpError(503, "Could not prepare this file for browser playback")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		m.failClaimedPrepare(task, name)
+		return "", httpError(503, "Could not prepare this file for browser playback")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.m3u8"), BuildMasterPlaylist(audios), 0o644); err != nil {
+		m.failClaimedPrepare(task, name)
+		return "", httpError(503, "Could not prepare this file for browser playback")
+	}
+	audiosCopy := append([]RenditionAudio(nil), audios...)
+	go m.runHLSRenditions(taskCtx, task, name, episodeID, audiosCopy, sourcePath, ffmpeg, durationSeconds, bucket)
+	m.noteStartPTSSource(name, sourcePath)
+	if pts, ok := m.actualStartPTS(name, sourcePath, bucket, m.ffprobePath()); ok {
+		m.setStartPTS(name, pts)
+	}
+	return name, nil
+}
+
+func (m *Manager) runHLSRenditions(ctx context.Context, task *prepareTask, name string, episodeID int64, audios []RenditionAudio, sourcePath, ffmpeg string, durationSeconds float64, bucket int64) {
+	if !m.acquirePrepareSlot(ctx) {
+		m.setState(name, &PrepareState{State: "cancelled"})
+		m.mu.Lock()
+		if cur, ok := m.prepares[name]; ok && cur == task {
+			delete(m.prepares, name)
+		}
+		m.mu.Unlock()
+		close(task.done)
+		return
+	}
+	defer m.releasePrepareSlot()
+	defer func() {
+		m.mu.Lock()
+		if cur, ok := m.prepares[name]; ok && cur == task {
+			delete(m.prepares, name)
+		}
+		m.mu.Unlock()
+		close(task.done)
+	}()
+	remaining := durationSeconds
+	if bucket > 0 {
+		remaining = durationSeconds - float64(bucket)
+		if remaining < 0 {
+			remaining = 0
+		}
+	}
+	onProgress := m.progressReporter(name, remaining)
+	_, dir, err := m.RenditionLayout(episodeID, sourcePath, bucket)
+	if err == nil {
+		err = m.segmentRenditionsLocked(ctx, episodeID, audios, sourcePath, ffmpeg, name, dir, bucket, onProgress)
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			m.setState(name, &PrepareState{State: "cancelled"})
+			return
+		}
+		var herr *Error
+		if errorsAsStreaming(err, &herr) {
+			m.setState(name, &PrepareState{State: "error", Error: &herr.Detail})
+			return
+		}
+		m.log().Warn("background HLS rendition prepare failed", "name", name, "error", err)
+		msg := "Could not prepare this file for browser playback"
+		m.setState(name, &PrepareState{State: "error", Error: &msg})
+		return
+	}
+	m.setState(name, &PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)})
+}
+
+// segmentRenditionsLocked runs ONE ffmpeg pass with a video-copy
+// output plus one AAC-stereo output per audio rendition into
+// per-rendition subdirectories (each needs its own init.mp4 name —
+// a shared init filename across outputs corrupts the MSE append).
+func (m *Manager) segmentRenditionsLocked(ctx context.Context, episodeID int64, audios []RenditionAudio, sourcePath, ffmpeg, name, dir string, bucket int64, onProgress func(float64)) error {
+	m.evictOtherEpisodeHLS(episodeID, name)
+	if info, err := os.Stat(sourcePath); err == nil {
+		if free, ferr := downloads.FreeBytesForPath(downloads.ExistingAncestorPath(m.CacheDir)); ferr == nil {
+			if free < info.Size()+256*1024*1024 {
+				return httpError(507, "Not enough free disk space to prepare this file for browser playback")
+			}
+		}
+	}
+	m.MarkActive(name)
+	defer m.UnmarkActive(name)
+	bucket = QuantizeBucket(bucket)
+	cmd := []string{ffmpeg, "-y"}
+	if bucket > 0 {
+		cmd = append(cmd, "-ss", strconv.FormatInt(bucket, 10))
+	}
+	cmd = append(cmd, "-i", sourcePath)
+	hlsOut := func(sub string) []string {
+		subDir := filepath.Join(dir, sub)
+		_ = os.MkdirAll(subDir, 0o755)
+		return []string{
+			"-f", "hls", "-hls_time", "4", "-hls_playlist_type", "event",
+			"-hls_segment_type", "fmp4",
+			"-hls_segment_filename", filepath.Join(subDir, "seg-%04d.m4s"),
+			filepath.Join(subDir, "index.m3u8"),
+		}
+	}
+	cmd = append(cmd, "-map", "0:v:0", "-c:v", "copy")
+	if onProgress != nil {
+		cmd = append(cmd, "-progress", "pipe:2")
+	}
+	cmd = append(cmd, hlsOut("v")...)
+	for _, a := range audios {
+		// -ac 2: Chromium MSE rejects multichannel AAC (see legacy path).
+		cmd = append(cmd, "-map", fmt.Sprintf("0:%d", a.StreamIndex), "-c:a", "aac", "-b:a", "160k", "-ac", "2")
+		cmd = append(cmd, hlsOut(fmt.Sprintf("a%d", a.StreamIndex))...)
+	}
+	rc, err := m.execFFmpeg(ctx, cmd, "hls:"+name, onProgress)
+	if err != nil {
+		return httpError(503, "Could not segment media file")
+	}
+	videoPlaylist := filepath.Join(dir, "v", "index.m3u8")
+	st, statErr := os.Stat(videoPlaylist)
+	if rc != 0 || statErr != nil || st.Size() == 0 {
+		return httpError(503, "Could not segment media file")
+	}
+	for _, a := range audios {
+		pl := filepath.Join(dir, fmt.Sprintf("a%d", a.StreamIndex), "index.m3u8")
+		if ast, aerr := os.Stat(pl); aerr != nil || ast.Size() == 0 {
+			return httpError(503, "Could not segment media file")
+		}
+	}
+	var watched []int64
+	if m.WatchedIDs != nil {
+		watched = m.WatchedIDs()
+	}
+	m.EnforceCap(name, watched)
+	return nil
+}
+
 func errorsAsStreaming(err error, target **Error) bool {
 	for err != nil {
 		if v, ok := err.(*Error); ok {
@@ -1537,7 +1835,16 @@ func (m *Manager) StatusForName(name string) PrepareState {
 			}
 			return m.actualStartPTS(name, src, bucketFromHLSName(name), m.ffprobePath())
 		}
-		if playlistComplete(filepath.Join(dir, "index.m3u8")) {
+		// Rendition dirs finalize via their video sub-playlist (the
+		// root index.m3u8 is a master playlist and never carries
+		// ENDLIST); legacy dirs finalize via the root playlist.
+		rootPlaylist := filepath.Join(dir, "index.m3u8")
+		videoPlaylist := filepath.Join(dir, "v", "index.m3u8")
+		done := playlistComplete(rootPlaylist)
+		if _, err := os.Stat(filepath.Join(dir, "v")); err == nil {
+			done = playlistComplete(videoPlaylist)
+		}
+		if done {
 			st := PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)}
 			if pts, ok := lazyPTS(); ok {
 				st.StartPTS = &pts

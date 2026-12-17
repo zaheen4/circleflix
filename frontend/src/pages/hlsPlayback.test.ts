@@ -10,32 +10,59 @@ interface MockHlsInstance {
   attachMedia: ReturnType<typeof vi.fn>;
   destroy: ReturnType<typeof vi.fn>;
   emitError: (fatal: boolean) => void;
+  audioTracks: { name: string; lang?: string }[];
+  audioTrack: number;
+  emitAudioTracks: (tracks: { name: string; lang?: string }[]) => void;
+  emitManifest: (tracks: { name: string; lang?: string }[]) => void;
 }
 
 vi.mock("hls.js", () => {
   class MockHls {
-    static Events = { ERROR: "hlsError" };
+    static Events = {
+      ERROR: "hlsError",
+      AUDIO_TRACKS_UPDATED: "hlsAudioTracksUpdated",
+      MANIFEST_PARSED: "hlsManifestParsed",
+    };
     static isSupported = vi.fn(() => true);
     static instances: MockHls[] = [];
 
     loadSource = vi.fn();
     attachMedia = vi.fn();
     destroy = vi.fn();
-    private errorHandler:
-      | ((event: unknown, data: { fatal?: boolean }) => void)
-      | null = null;
+    audioTracks: { name: string; lang?: string }[] = [];
+    audioTrack = -1;
+    private handlers = new Map<
+      string,
+      (e: unknown, d: never) => void
+    >();
 
     on = vi.fn(
       (
         event: string,
-        handler: (e: unknown, d: { fatal?: boolean }) => void,
+        handler: (e: unknown, d: never) => void,
       ) => {
-        if (event === MockHls.Events.ERROR) this.errorHandler = handler;
+        this.handlers.set(event, handler);
       },
     );
 
     emitError(fatal: boolean) {
-      this.errorHandler?.(null, { fatal });
+      this.handlers.get(MockHls.Events.ERROR)?.(null, { fatal } as never);
+    }
+
+    emitAudioTracks(tracks: { name: string; lang?: string }[]) {
+      this.audioTracks = tracks;
+      this.handlers.get(MockHls.Events.AUDIO_TRACKS_UPDATED)?.(
+        null,
+        { audioTracks: tracks } as never,
+      );
+    }
+
+    emitManifest(tracks: { name: string; lang?: string }[]) {
+      this.audioTracks = tracks;
+      this.handlers.get(MockHls.Events.MANIFEST_PARSED)?.(
+        null,
+        { audioTracks: tracks, levels: [{ audioTracks: tracks }] } as never,
+      );
     }
 
     config: { startPosition?: number } | undefined;
@@ -176,6 +203,53 @@ describe("attachHlsSource", () => {
     result.destroy();
 
     expect(instance.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("tracks audio renditions from AUDIO_TRACKS_UPDATED and MANIFEST_PARSED", async () => {
+    const result = await attachHlsSource(makeVideo(), PLAYLIST_URL, {});
+    if (result.kind !== "hls") throw new Error("expected hls attach");
+    const instance = MockHls.instances[0];
+
+    expect(result.audioRenditions?.()).toEqual([]);
+    instance.emitManifest([{ name: "Hindi", lang: "hi" }]);
+    expect(result.audioRenditions?.()).toEqual([{ name: "Hindi", lang: "hi" }]);
+    instance.emitAudioTracks([
+      { name: "Hindi", lang: "hi" },
+      { name: "English", lang: "en" },
+      { name: "Commentary" },
+    ]);
+    expect(result.audioRenditions?.()).toEqual([
+      { name: "Hindi", lang: "hi" },
+      { name: "English", lang: "en" },
+      { name: "Commentary" },
+    ]);
+    // Returned lists are copies: mutating one must not corrupt state.
+    result.audioRenditions?.().pop();
+    expect(result.audioRenditions?.()).toHaveLength(3);
+  });
+
+  it("setAudioTrack switches by ordinal and refuses out-of-range/destroyed", async () => {
+    const result = await attachHlsSource(makeVideo(), PLAYLIST_URL, {});
+    if (result.kind !== "hls") throw new Error("expected hls attach");
+    const instance = MockHls.instances[0];
+
+    // Nothing parsed yet: refuse without touching the instance.
+    expect(result.setAudioTrack?.(0)).toBe(false);
+    expect(instance.audioTrack).toBe(-1);
+
+    instance.emitAudioTracks([
+      { name: "Hindi", lang: "hi" },
+      { name: "English", lang: "en" },
+    ]);
+    expect(result.setAudioTrack?.(1)).toBe(true);
+    expect(instance.audioTrack).toBe(1);
+    expect(result.setAudioTrack?.(2)).toBe(false);
+    expect(result.setAudioTrack?.(-1)).toBe(false);
+    expect(instance.audioTrack).toBe(1);
+
+    result.destroy();
+    expect(result.audioRenditions?.()).toEqual([]);
+    expect(result.setAudioTrack?.(0)).toBe(false);
   });
 
   it("returns unsupported without touching the video when neither MSE nor native HLS is available", async () => {
