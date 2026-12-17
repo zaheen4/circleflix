@@ -711,7 +711,9 @@ function UpNextCard({
 export function TitlePage() {
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const titleId = id ? Number(id) : null;
+  // Slugged segments ("1-mr-robot-2015") prefix-parse to the id;
+  // plain numeric segments parse identically.
+  const titleId = id ? parseInt(id, 10) : null;
   const { data, isPending, isError, error, refetch } = useTitle(titleId);
   const allTitles = useTitles();
   const setSeasonWatched = useSetSeasonWatched();
@@ -1819,6 +1821,7 @@ export function TitlePage() {
               key={episode.id}
               episode={episode}
               kind={data.kind}
+              title={data}
               highlighted={
                 episode.id === highlightedEpisodeId ||
                 episode.id === viewedEpisodeId

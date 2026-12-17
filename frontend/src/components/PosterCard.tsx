@@ -4,7 +4,7 @@ import { useMemo, type ReactNode } from "react";
 
 import type { TitleOut } from "../api/client";
 import { useLiveJobs } from "../api/liveJobs";
-import { posterUrl } from "../lib/format";
+import { posterUrl, titlePath } from "../lib/format";
 
 interface PosterArtworkProps {
   title: TitleOut;
@@ -45,7 +45,7 @@ interface PosterCardProps {
 }
 
 export function PosterCard({ title, to, children, className = "" }: PosterCardProps) {
-  const href = to ?? `/title/${title.id}`;
+  const href = to ?? titlePath(title);
   const kindLabel = title.kind === "tv" ? "TV" : "Movie";
   const { jobsByTitle } = useLiveJobs();
 

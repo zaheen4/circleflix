@@ -27,6 +27,7 @@ import {
   type JobPriorityDirection,
   type LibraryStatsOut,
   type TitleDetailOut,
+  type TitleOut,
 } from "../api/client";
 import {
   resumeSuccessMessage,
@@ -60,6 +61,7 @@ import {
   formatDuration,
   formatSpeed,
   posterUrl,
+  titlePath,
 } from "../lib/format";
 
 const STATUS_LABEL: Record<DownloadJobOut["status"], string> = {
@@ -207,6 +209,7 @@ type PendingAction = "pause" | "resume" | "cancel" | "retry" | "play" | null;
 
 interface JobCardProps {
   job: DownloadJobOut;
+  title: TitleOut | null;
   thumbSrc: string | null;
   heading: string;
   hasLabels: boolean;
@@ -226,6 +229,7 @@ interface JobCardProps {
 
 function JobCard({
   job,
+  title,
   thumbSrc,
   heading,
   hasLabels,
@@ -333,7 +337,7 @@ function JobCard({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <Link
-              to={`/title/${job.title_id}`}
+              to={title ? titlePath(title) : `/title/${job.title_id}`}
               className="block truncate text-sm font-medium text-text hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               title={heading}
             >
@@ -1005,6 +1009,14 @@ export function DownloadsPage() {
     return map;
   }, [titlesQuery.data]);
 
+  const titleById = useMemo(() => {
+    const map = new Map<number, TitleOut>();
+    for (const title of titlesQuery.data ?? []) {
+      map.set(title.id, title);
+    }
+    return map;
+  }, [titlesQuery.data]);
+
   const thumbSrcFor = (job: DownloadJobOut): string | null => {
     // Server-resolved thumb (episode thumb ?? title poster ?? null) wins
     // whenever the field is present — including explicit null. The cache
@@ -1133,6 +1145,7 @@ export function DownloadsPage() {
       <JobCard
         key={job.id}
         job={job}
+        title={titleById.get(job.title_id) ?? null}
         thumbSrc={thumbSrcFor(job)}
         heading={heading}
         hasLabels={hasLabels}

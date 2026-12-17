@@ -22,7 +22,12 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 
-import { ApiError, type EpisodeOut, type TitleKind } from "../api/client";
+import {
+  ApiError,
+  type EpisodeOut,
+  type TitleKind,
+  type TitleOut,
+} from "../api/client";
 import {
   playlistPlaySuccessMessage,
   playSuccessMessage,
@@ -46,6 +51,7 @@ import {
   formatResumeAt,
   formatRuntime,
   formatSpeed,
+  playPath,
 } from "../lib/format";
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 import { Button } from "./Button";
@@ -56,6 +62,7 @@ import { useToast } from "./Toast";
 interface EpisodeRowProps {
   episode: EpisodeOut;
   kind: TitleKind;
+  title: Pick<TitleOut, "id" | "name" | "year">;
   highlighted?: boolean;
   onActionError?: (detail: string) => void;
 }
@@ -89,6 +96,7 @@ function parseResumePosition(input: string): number | null {
 export function EpisodeRow({
   episode,
   kind,
+  title,
   highlighted = false,
   onActionError,
 }: EpisodeRowProps) {
@@ -650,7 +658,7 @@ export function EpisodeRow({
                   </button>
                   <Link
                     role="menuitem"
-                    to={`/play/${episode.id}?title=${episode.title_id}`}
+                    to={playPath(episode, title)}
                     aria-label={`Play ${episodeAriaLabel} in the browser`}
                     onClick={() => setRowMenuOpen(false)}
                     className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"

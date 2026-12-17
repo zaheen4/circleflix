@@ -1,0 +1,205 @@
+package api
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zaheen4/circleflix/internal/playback"
+	"github.com/zaheen4/circleflix/internal/streaming"
+)
+
+// fakeHLSAPIFFmpeg mimics ffmpeg event-mode flushing with a slow
+// start: sleep, then init + first segment + playlist, a live pause,
+// then the final segment + ENDLIST. The sleeps let handler tests
+// observe the 503-before-first-segment and 200-mid-encode windows.
+const fakeHLSAPIFFmpeg = `#!/bin/sh
+for last; do :; done
+dir=$(dirname "$last")
+sleep 0.6
+printf 'init-bytes' > "$dir/init.mp4"
+printf 'seg0-bytes' > "$dir/seg-0000.m4s"
+printf '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:1.000000,\nseg-0000.m4s\n' > "$dir/index.m3u8"
+sleep 1.5
+printf 'seg1-bytes' > "$dir/seg-0001.m4s"
+printf '#EXTINF:1.000000,\nseg-0001.m4s\n#EXT-X-ENDLIST\n' >> "$dir/index.m3u8"
+exit 0
+`
+
+func TestHLSPlaybackEndpoints(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not available")
+	}
+	t.Parallel()
+
+	// The manager resolves ffmpeg lazily per request, so the closure
+	// can read fakePath once it is assigned after env construction.
+	var fakePath string
+	env := newPlaybackEnv(t, playback.Options{}, streaming.Options{
+		MaxBytes: 1 << 30,
+		ToolOptions: streaming.ToolOptions{
+			EnvLookup: func(k string) (string, bool) {
+				if k == "CIRCLEFLIX_FFMPEG" && fakePath != "" {
+					return fakePath, true
+				}
+				return "", false
+			},
+		},
+	})
+	fakePath = filepath.Join(env.root, "ffmpeg-fake")
+	if err := os.WriteFile(fakePath, []byte(fakeHLSAPIFFmpeg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	clip := makeMediaClip(t, env.root)
+	_, ep, _ := env.seedEpisodeFile(t, "downloaded")
+	ctx := context.Background()
+	if _, err := env.db.ExecContext(ctx, `UPDATE download_jobs SET dest_path=? WHERE episode_id=? AND status='complete'`, clip, ep.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	playlistPath := fmt.Sprintf("/api/playback/%d/hls/index.m3u8", ep.ID)
+
+	// Prepare with format=hls starts background segmenting.
+	rec := doPlayback(env.handler, http.MethodPost, fmt.Sprintf("/api/playback/%d/prepare?format=hls", ep.ID), "", loopbackAddr)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hls prepare = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"state":"running"`) && !strings.Contains(rec.Body.String(), `"state":"done"`) {
+		t.Errorf("hls prepare body = %s, want running/done state", rec.Body.String())
+	}
+
+	// prepare-status?format=hls reports the HLS prepare (not idle/mp4).
+	rec = doPlayback(env.handler, http.MethodGet, fmt.Sprintf("/api/playback/%d/prepare-status?format=hls", ep.ID), "", loopbackAddr)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hls prepare-status = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"state":"idle"`) {
+		t.Errorf("hls prepare-status = %s, want non-idle HLS state", rec.Body.String())
+	}
+
+	// Playlist before the first segment exists: 503 + no-store.
+	rec = doPlayback(env.handler, http.MethodGet, playlistPath, "", loopbackAddr)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("playlist before first segment = %d (%s), want 503", rec.Code, rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("503 Cache-Control = %q, want no-store", cc)
+	}
+	if !strings.Contains(rec.Body.String(), "detail") {
+		t.Errorf("503 body = %s, want JSON detail", rec.Body.String())
+	}
+
+	// Poll the live edge until the playlist is served mid-encode.
+	var playlistRecBody string
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		rec = doPlayback(env.handler, http.MethodGet, playlistPath, "", loopbackAddr)
+		if rec.Code == http.StatusOK {
+			playlistRecBody = rec.Body.String()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("playlist never became servable; last = %d (%s)", rec.Code, rec.Body.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/vnd.apple.mpegurl" {
+		t.Errorf("playlist Content-Type = %q, want application/vnd.apple.mpegurl", ct)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("playlist Cache-Control = %q, want no-store", cc)
+	}
+	if !strings.Contains(playlistRecBody, `#EXT-X-MAP:URI="init.mp4"`) || !strings.Contains(playlistRecBody, "seg-0000.m4s") {
+		t.Errorf("live playlist = %q, want MAP + first segment", playlistRecBody)
+	}
+	if strings.Contains(playlistRecBody, "#EXT-X-ENDLIST") {
+		t.Errorf("live playlist already finalized (test missed the live window): %q", playlistRecBody)
+	}
+
+	// Segments: immutable video/mp4 with exact bytes.
+	for file, wantBody := range map[string]string{"init.mp4": "init-bytes", "seg-0000.m4s": "seg0-bytes"} {
+		rec = doPlayback(env.handler, http.MethodGet, fmt.Sprintf("/api/playback/%d/hls/%s", ep.ID, file), "", loopbackAddr)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("segment %s = %d (%s), want 200", file, rec.Code, rec.Body.String())
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "video/mp4" {
+			t.Errorf("%s Content-Type = %q, want video/mp4", file, ct)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+			t.Errorf("%s Cache-Control = %q, want immutable", file, cc)
+		}
+		if rec.Body.String() != wantBody {
+			t.Errorf("%s body = %q, want %q", file, rec.Body.String(), wantBody)
+		}
+	}
+
+	// Missing segment (valid shape) and invalid names -> 404 JSON.
+	// (index.m3u8 itself is owned by the playlist route above; the
+	// segment validator rejects it at unit level.)
+	for _, file := range []string{"seg-9999.m4s", "random.txt", "seg-abc.m4s", "seg-.m4s", "seg-0001.txt"} {
+		rec = doPlayback(env.handler, http.MethodGet, fmt.Sprintf("/api/playback/%d/hls/%s", ep.ID, file), "", loopbackAddr)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("segment %q = %d (%s), want 404", file, rec.Code, rec.Body.String())
+		}
+	}
+	for _, file := range []string{"index.m3u8", "../secret", "seg-0001.m4s/extra", "INIT.MP4"} {
+		if validHLSSegmentFile(file) {
+			t.Errorf("validHLSSegmentFile(%q) = true, want false", file)
+		}
+	}
+	if !validHLSSegmentFile("init.mp4") || !validHLSSegmentFile("seg-0000.m4s") || !validHLSSegmentFile("seg-12345.m4s") {
+		t.Error("validHLSSegmentFile rejected a legitimate segment name")
+	}
+	// Traversal attempts never escape the segment dir.
+	for _, p := range []string{
+		fmt.Sprintf("/api/playback/%d/hls/%%2e%%2e%%2fsecret.txt", ep.ID),
+		fmt.Sprintf("/api/playback/%d/hls/..%%2findex.m3u8", ep.ID),
+	} {
+		rec = doPlayback(env.handler, http.MethodGet, p, "", loopbackAddr)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("traversal %q = %d (%s), want 404", p, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Wait for segmenting to finish, then delete cancels/no-ops cleanly.
+	deadline = time.Now().Add(15 * time.Second)
+	for {
+		rec = doPlayback(env.handler, http.MethodGet, fmt.Sprintf("/api/playback/%d/prepare-status?format=hls", ep.ID), "", loopbackAddr)
+		if strings.Contains(rec.Body.String(), `"state":"done"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("hls prepare never done; last = %s", rec.Body.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	rec = doPlayback(env.handler, http.MethodDelete, fmt.Sprintf("/api/playback/%d/prepare?format=hls", ep.ID), "", loopbackAddr)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hls prepare delete = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	// Final playlist carries ENDLIST.
+	rec = doPlayback(env.handler, http.MethodGet, playlistPath, "", loopbackAddr)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "#EXT-X-ENDLIST") {
+		t.Errorf("final playlist = %d (%s), want 200 with ENDLIST", rec.Code, rec.Body.String())
+	}
+	// mp4 prepare status is unaffected by the HLS run (mkv fixture is
+	// not browser-native, so with no mp4 prepare started it is idle).
+	rec = doPlayback(env.handler, http.MethodGet, fmt.Sprintf("/api/playback/%d/prepare-status", ep.ID), "", loopbackAddr)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("mp4 prepare-status = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"state":"idle"`) {
+		t.Errorf("mp4 prepare-status = %s, want idle (HLS state must not leak)", rec.Body.String())
+	}
+}

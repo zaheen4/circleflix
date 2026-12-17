@@ -39,6 +39,7 @@ import {
   formatResumeAt,
   formatSpeed,
   posterUrl,
+  titlePath,
 } from "../lib/format";
 
 type KindFilter = "all" | TitleKind;
@@ -216,7 +217,7 @@ function billboardHref(entry: ContinueWatchingOut): string {
   const params = new URLSearchParams();
   if (ep.season_number != null) params.set("season", String(ep.season_number));
   params.set("episode", String(ep.id));
-  return `/title/${entry.title.id}?${params.toString()}`;
+  return `${titlePath(entry.title)}?${params.toString()}`;
 }
 
 function ContinueWatchingBillboard({
@@ -389,7 +390,7 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
   const params = new URLSearchParams();
   if (ep.season_number != null) params.set("season", String(ep.season_number));
   params.set("episode", String(ep.id));
-  const href = `/title/${entry.title.id}?${params.toString()}`;
+  const href = `${titlePath(entry.title)}?${params.toString()}`;
   const hasProgress = ep.progress_seconds > 0;
   const isDownloaded = ep.status === "downloaded";
   const statusLine = hasProgress

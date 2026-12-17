@@ -32,7 +32,7 @@ import { ErrorState } from "../components/ErrorState";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { useToast } from "../components/Toast";
 import { Skeleton } from "../components/Skeleton";
-import { formatBytes } from "../lib/format";
+import { formatBytes, titlePath } from "../lib/format";
 
 function detailOf(error: unknown, fallback: string): string {
   return error instanceof ApiError
@@ -542,7 +542,7 @@ export function AddPage() {
           toast.success(`Added ${title.name} to your library`);
           handleCloseModal();
           clearSearchSelection();
-          navigate(`/title/${title.id}`);
+          navigate(titlePath(title));
         },
         onError: (error) =>
           setAddError(detailOf(error, "Could not add this title.")),

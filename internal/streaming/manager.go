@@ -286,6 +286,7 @@ type cacheEntry struct {
 	name    string
 	path    string
 	size    int64
+	isDir   bool
 }
 
 func (m *Manager) mp4Entries() []cacheEntry {
@@ -311,7 +312,50 @@ func (m *Manager) cacheEntries() []cacheEntry {
 		}
 		entries = append(entries, cacheEntry{mtimeNs: info.ModTime().UnixNano(), name: filepath.Base(p), path: p, size: info.Size()})
 	}
+	entries = append(entries, m.hlsEntries()...)
 	return entries
+}
+
+// hlsEntries lists HLS segment dirs under <CacheDir>/hls/. A dir's
+// size is the sum of its files; recency is the latest file mtime in
+// the dir (falling back to the dir mtime for an empty dir).
+func (m *Manager) hlsEntries() []cacheEntry {
+	entries := []cacheEntry{}
+	found, _ := filepath.Glob(filepath.Join(m.CacheDir, "hls", "*.hls"))
+	for _, p := range found {
+		dirInfo, err := os.Stat(p)
+		if err != nil || !dirInfo.IsDir() {
+			continue
+		}
+		var totalSize, latestNs int64
+		files, _ := os.ReadDir(p)
+		for _, f := range files {
+			if f.IsDir() {
+				continue
+			}
+			info, err := f.Info()
+			if err != nil {
+				continue
+			}
+			totalSize += info.Size()
+			if ns := info.ModTime().UnixNano(); ns > latestNs {
+				latestNs = ns
+			}
+		}
+		if latestNs == 0 {
+			latestNs = dirInfo.ModTime().UnixNano()
+		}
+		entries = append(entries, cacheEntry{mtimeNs: latestNs, name: filepath.Base(p), path: p, size: totalSize, isDir: true})
+	}
+	return entries
+}
+
+// removeCacheEntry deletes a cache entry: whole dirs for HLS, files otherwise.
+func removeCacheEntry(e cacheEntry) error {
+	if e.isDir {
+		return os.RemoveAll(e.path)
+	}
+	return os.Remove(e.path)
 }
 
 func episodeIDFromName(name string) (int64, bool) {
@@ -336,11 +380,12 @@ func (m *Manager) SweepExpired(keepName string) int {
 	}
 	cutoff := m.now().UnixNano() - m.MaxAgeSeconds*1_000_000_000
 	removed := 0
-	for _, e := range m.mp4Entries() {
+	sweepEntries := append(m.mp4Entries(), m.hlsEntries()...)
+	for _, e := range sweepEntries {
 		if e.mtimeNs >= cutoff || e.name == keepName || m.isActive(e.name) {
 			continue
 		}
-		if err := os.Remove(e.path); err != nil {
+		if err := removeCacheEntry(e); err != nil {
 			m.log().Warn("could not sweep expired cache file", "name", e.name, "error", err)
 			continue
 		}
@@ -381,7 +426,7 @@ func (m *Manager) EnforceCap(keepName string, watchedIDs []int64) {
 		if e.name == keepName || m.isActive(e.name) {
 			continue
 		}
-		if err := os.Remove(e.path); err != nil {
+		if err := removeCacheEntry(e); err != nil {
 			m.log().Warn("could not evict cache file", "name", e.name, "error", err)
 			continue
 		}
@@ -395,7 +440,8 @@ func victimWatched(e cacheEntry, watched map[int64]bool) bool {
 	return ok && watched[id]
 }
 
-// PurgeEpisode deletes cache files for one episode.
+// PurgeEpisode deletes cache files for one episode, including any
+// HLS segment dirs for the episode.
 func (m *Manager) PurgeEpisode(episodeID int64) int {
 	found, _ := filepath.Glob(filepath.Join(m.CacheDir, fmt.Sprintf("ep%d-*", episodeID)))
 	removed := 0
@@ -411,6 +457,19 @@ func (m *Manager) PurgeEpisode(episodeID int64) int {
 			m.log().Warn("could not purge cache file", "name", filepath.Base(p), "error", err)
 		}
 	}
+	hlsFound, _ := filepath.Glob(filepath.Join(m.CacheDir, "hls", fmt.Sprintf("ep%d-*.hls", episodeID)))
+	for _, p := range hlsFound {
+		base := filepath.Base(p)
+		if m.isActive(base) {
+			continue
+		}
+		if err := os.RemoveAll(p); err == nil {
+			removed++
+			m.forgetPrepare(base)
+		} else {
+			m.log().Warn("could not purge HLS dir", "name", base, "error", err)
+		}
+	}
 	return removed
 }
 
@@ -423,6 +482,29 @@ func (m *Manager) PurgeAll(episodeIDs []int64) int {
 		}
 		removed := 0
 		for _, e := range entries {
+			if e.Name() == "hls" && e.IsDir() {
+				// HLS dirs live one level down; purge each non-active
+				// entry dir, then the (now empty) hls root.
+				subs, _ := os.ReadDir(filepath.Join(m.CacheDir, "hls"))
+				for _, sub := range subs {
+					if m.isActive(sub.Name()) {
+						continue
+					}
+					p := filepath.Join(m.CacheDir, "hls", sub.Name())
+					var err error
+					if sub.IsDir() {
+						err = os.RemoveAll(p)
+					} else {
+						err = os.Remove(p)
+					}
+					if err == nil {
+						removed++
+						m.forgetPrepare(sub.Name())
+					}
+				}
+				_ = os.Remove(filepath.Join(m.CacheDir, "hls"))
+				continue
+			}
 			if e.IsDir() || m.isActive(e.Name()) {
 				continue
 			}
@@ -670,6 +752,12 @@ func (m *Manager) remuxLocked(ctx context.Context, episodeID int64, audioIndex *
 // execRemux runs one ffmpeg command; registers the child for termination
 // on replace/shutdown and pumps -progress stderr when requested.
 func (m *Manager) execRemux(ctx context.Context, argv []string, episodeID int64, cacheName string, onProgress func(float64)) (int, error) {
+	return m.execFFmpeg(ctx, argv, "remux:"+cacheName, onProgress)
+}
+
+// execFFmpeg runs one ffmpeg command under token (for termination
+// registry) and pumps -progress stderr when requested.
+func (m *Manager) execFFmpeg(ctx context.Context, argv []string, token string, onProgress func(float64)) (int, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
@@ -680,7 +768,6 @@ func (m *Manager) execRemux(ctx context.Context, argv []string, episodeID int64,
 		return -1, err
 	}
 	proc := &execChild{cmd: cmd, done: make(chan struct{})}
-	token := "remux:" + cacheName
 	m.registerToken(token, proc)
 	defer m.retireToken(token, proc)
 
@@ -800,28 +887,11 @@ func (m *Manager) StartPrepare(episodeID int64, audioIndex *int64, sourcePath, f
 func float64Ptr(f float64) *float64 { return &f }
 func int64Ptr(n int64) *int64       { return &n }
 
-func (m *Manager) runPrepare(ctx context.Context, task *prepareTask, name string, episodeID int64, audioIndex *int64, sourcePath, ffmpeg string, durationSeconds float64) {
-	if !m.acquirePrepareSlot(ctx) {
-		m.setState(name, &PrepareState{State: "cancelled"})
-		m.mu.Lock()
-		if cur, ok := m.prepares[name]; ok && cur == task {
-			delete(m.prepares, name)
-		}
-		m.mu.Unlock()
-		close(task.done)
-		return
-	}
-	defer m.releasePrepareSlot()
-	defer func() {
-		m.mu.Lock()
-		if cur, ok := m.prepares[name]; ok && cur == task {
-			delete(m.prepares, name)
-		}
-		m.mu.Unlock()
-		close(task.done)
-	}()
+// progressReporter builds the -progress callback that mirrors processed
+// seconds into PrepareState (percent/ETA) for the given prepare name.
+func (m *Manager) progressReporter(name string, durationSeconds float64) func(float64) {
 	var startedAt *time.Time
-	onProgress := func(processed float64) {
+	return func(processed float64) {
 		m.mu.Lock()
 		_, known := m.state[name]
 		m.mu.Unlock()
@@ -857,6 +927,29 @@ func (m *Manager) runPrepare(ctx context.Context, task *prepareTask, name string
 		}
 		m.setState(name, &PrepareState{State: "running", Percent: &rounded, ETASeconds: eta})
 	}
+}
+
+func (m *Manager) runPrepare(ctx context.Context, task *prepareTask, name string, episodeID int64, audioIndex *int64, sourcePath, ffmpeg string, durationSeconds float64) {
+	if !m.acquirePrepareSlot(ctx) {
+		m.setState(name, &PrepareState{State: "cancelled"})
+		m.mu.Lock()
+		if cur, ok := m.prepares[name]; ok && cur == task {
+			delete(m.prepares, name)
+		}
+		m.mu.Unlock()
+		close(task.done)
+		return
+	}
+	defer m.releasePrepareSlot()
+	defer func() {
+		m.mu.Lock()
+		if cur, ok := m.prepares[name]; ok && cur == task {
+			delete(m.prepares, name)
+		}
+		m.mu.Unlock()
+		close(task.done)
+	}()
+	onProgress := m.progressReporter(name, durationSeconds)
 	_, err := m.EnsureRemux(ctx, episodeID, audioIndex, sourcePath, ffmpeg, onProgress)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -874,6 +967,209 @@ func (m *Manager) runPrepare(ctx context.Context, task *prepareTask, name string
 		return
 	}
 	m.setState(name, &PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)})
+}
+
+// ---- HLS segmented prepare ---------------------------------------------------
+
+// HLSName derives the HLS prepare/cache key from the remux cache name
+// by swapping the .mp4 suffix for .hls, so one episode/audio/source
+// has one key per format and both share the ep<id>-a<idx>-<mtime>-<size>
+// identity (source changes re-key both).
+func HLSName(episodeID int64, audioIndex *int64, modTimeNs int64, size int64) string {
+	return strings.TrimSuffix(CacheName(episodeID, audioIndex, modTimeNs, size), ".mp4") + ".hls"
+}
+
+func (m *Manager) hlsDir(name string) string {
+	return filepath.Join(m.CacheDir, "hls", name)
+}
+
+// HLSLayout resolves the HLS name + segment dir for a source file
+// (404 when the source is missing, mirroring EnsureRemux).
+func (m *Manager) HLSLayout(episodeID int64, audioIndex *int64, sourcePath string) (string, string, error) {
+	info, err := os.Stat(sourcePath)
+	if err != nil {
+		return "", "", httpError(404, "Downloaded file not found on disk")
+	}
+	name := HLSName(episodeID, audioIndex, info.ModTime().UnixNano(), info.Size())
+	return name, m.hlsDir(name), nil
+}
+
+// playlistComplete reports whether an HLS playlist file is finalized
+// (carries #EXT-X-ENDLIST). Playlists are small; a whole-file scan is fine.
+func playlistComplete(playlistPath string) bool {
+	data, err := os.ReadFile(playlistPath)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(data), "#EXT-X-ENDLIST")
+}
+
+// StartHLSPrepare starts (or reuses) background HLS segmenting and
+// returns the HLS prepare name. Lifecycle mirrors StartPrepare: a
+// finalized playlist (ENDLIST) is a fast-path done, a running task is
+// reused, and a settled non-done task (error/cancelled/incomplete)
+// restarts with the segment dir cleaned first. Tasks are registered
+// in m.prepares keyed by the HLS name and bounded by prepareSem.
+func (m *Manager) StartHLSPrepare(episodeID int64, audioIndex *int64, sourcePath, ffmpeg string, durationSeconds float64) (string, error) {
+	name, dir, err := m.HLSLayout(episodeID, audioIndex, sourcePath)
+	if err != nil {
+		return "", err
+	}
+	playlist := filepath.Join(dir, "index.m3u8")
+	if playlistComplete(playlist) {
+		TouchFile(playlist)
+		m.setState(name, &PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)})
+		return name, nil
+	}
+	m.mu.Lock()
+	existing := m.prepares[name]
+	m.mu.Unlock()
+	if existing != nil {
+		select {
+		case <-existing.done:
+			// Settled (possibly cancelled/errored): fall through to restart.
+			m.mu.Lock()
+			delete(m.prepares, name)
+			m.mu.Unlock()
+		default:
+			if existing.cancelling.Load() {
+				// A cancel is in flight: await settlement, then start
+				// fresh instead of reusing the dying task.
+				<-existing.done
+				m.mu.Lock()
+				delete(m.prepares, name)
+				m.mu.Unlock()
+			} else {
+				return name, nil
+			}
+		}
+	}
+	// Fresh attempt: no live task owns this dir, so clear any partial
+	// output from a previous settled attempt before segmenting again.
+	if err := os.RemoveAll(dir); err != nil {
+		return "", httpError(503, "Could not prepare this file for browser playback")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", httpError(503, "Could not prepare this file for browser playback")
+	}
+	m.setState(name, &PrepareState{State: "running", Percent: float64Ptr(0)})
+	taskCtx, cancel := context.WithCancel(m.ctx)
+	task := &prepareTask{cancel: cancel, done: make(chan struct{})}
+	m.mu.Lock()
+	m.prepares[name] = task
+	m.mu.Unlock()
+	go m.runHLSPrepare(taskCtx, task, name, episodeID, audioIndex, sourcePath, ffmpeg, durationSeconds)
+	return name, nil
+}
+
+func (m *Manager) runHLSPrepare(ctx context.Context, task *prepareTask, name string, episodeID int64, audioIndex *int64, sourcePath, ffmpeg string, durationSeconds float64) {
+	if !m.acquirePrepareSlot(ctx) {
+		m.setState(name, &PrepareState{State: "cancelled"})
+		m.mu.Lock()
+		if cur, ok := m.prepares[name]; ok && cur == task {
+			delete(m.prepares, name)
+		}
+		m.mu.Unlock()
+		close(task.done)
+		return
+	}
+	defer m.releasePrepareSlot()
+	defer func() {
+		m.mu.Lock()
+		if cur, ok := m.prepares[name]; ok && cur == task {
+			delete(m.prepares, name)
+		}
+		m.mu.Unlock()
+		close(task.done)
+	}()
+	onProgress := m.progressReporter(name, durationSeconds)
+	_, dir, err := m.HLSLayout(episodeID, audioIndex, sourcePath)
+	if err == nil {
+		err = m.segmentLocked(ctx, episodeID, audioIndex, sourcePath, ffmpeg, name, dir, onProgress)
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			m.setState(name, &PrepareState{State: "cancelled"})
+			return
+		}
+		var herr *Error
+		if errorsAsStreaming(err, &herr) {
+			m.setState(name, &PrepareState{State: "error", Error: &herr.Detail})
+			return
+		}
+		m.log().Warn("background HLS prepare failed", "name", name, "error", err)
+		msg := "Could not prepare this file for browser playback"
+		m.setState(name, &PrepareState{State: "error", Error: &msg})
+		return
+	}
+	m.setState(name, &PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)})
+}
+
+func (m *Manager) evictOtherEpisodeHLS(episodeID int64, keepName string) {
+	found, _ := filepath.Glob(filepath.Join(m.CacheDir, "hls", fmt.Sprintf("ep%d-*.hls", episodeID)))
+	for _, p := range found {
+		base := filepath.Base(p)
+		if base == keepName || m.isActive(base) {
+			continue
+		}
+		if err := os.RemoveAll(p); err != nil {
+			m.log().Warn("could not evict stale HLS dir", "name", base, "error", err)
+		} else {
+			m.forgetPrepare(base)
+		}
+	}
+}
+
+// segmentLocked runs ffmpeg HLS segmenting (event playlist, fMP4
+// segments, video copy + AAC) into dir. The event playlist is flushed
+// incrementally by ffmpeg and served live by the API layer while this
+// runs; on success the finalized playlist is enforced against the cap.
+func (m *Manager) segmentLocked(ctx context.Context, episodeID int64, audioIndex *int64, sourcePath, ffmpeg, name, dir string, onProgress func(float64)) error {
+	m.evictOtherEpisodeHLS(episodeID, name)
+	// Free-space preflight (507): output is roughly the source size.
+	if info, err := os.Stat(sourcePath); err == nil {
+		if free, ferr := downloads.FreeBytesForPath(downloads.ExistingAncestorPath(m.CacheDir)); ferr == nil {
+			if free < info.Size()+256*1024*1024 {
+				return httpError(507, "Not enough free disk space to prepare this file for browser playback")
+			}
+		}
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return httpError(503, "Could not segment media file")
+	}
+	m.MarkActive(name)
+	defer m.UnmarkActive(name)
+	cmd := []string{ffmpeg, "-y", "-i", sourcePath, "-map", "0:v:0"}
+	if audioIndex != nil {
+		// -ac 2: Chromium MSE rejects 6-channel 5.1(side) AAC in fMP4
+		// HLS (append fails); stereo downmix plays in Chromium/Firefox.
+		cmd = append(cmd, "-map", fmt.Sprintf("0:%d", *audioIndex), "-c:a", "aac", "-b:a", "160k", "-ac", "2")
+	} else {
+		cmd = append(cmd, "-an")
+	}
+	if onProgress != nil {
+		cmd = append(cmd, "-progress", "pipe:2")
+	}
+	cmd = append(cmd, "-c:v", "copy",
+		"-f", "hls", "-hls_time", "4", "-hls_playlist_type", "event",
+		"-hls_segment_type", "fmp4",
+		"-hls_segment_filename", filepath.Join(dir, "seg-%04d.m4s"),
+		filepath.Join(dir, "index.m3u8"))
+	rc, err := m.execFFmpeg(ctx, cmd, "hls:"+name, onProgress)
+	if err != nil {
+		return httpError(503, "Could not segment media file")
+	}
+	playlist := filepath.Join(dir, "index.m3u8")
+	st, statErr := os.Stat(playlist)
+	if rc != 0 || statErr != nil || st.Size() == 0 {
+		return httpError(503, "Could not segment media file")
+	}
+	var watched []int64
+	if m.WatchedIDs != nil {
+		watched = m.WatchedIDs()
+	}
+	m.EnforceCap(name, watched)
+	return nil
 }
 
 func errorsAsStreaming(err error, target **Error) bool {
@@ -902,11 +1198,18 @@ func (m *Manager) NoteNativeDone(episodeID int64, name string) {
 
 func idleState() *PrepareState { return &PrepareState{State: "idle"} }
 
-// StatusForName mirrors status_for_name.
+// StatusForName mirrors status_for_name. HLS names (".hls") resolve
+// against their segment dir: a finalized playlist (ENDLIST) is done.
 func (m *Manager) StatusForName(name string) PrepareState {
-	final := filepath.Join(m.CacheDir, name)
-	if st, err := os.Stat(final); err == nil && st.Size() > 0 {
-		return PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)}
+	if strings.HasSuffix(name, ".hls") {
+		if playlistComplete(filepath.Join(m.hlsDir(name), "index.m3u8")) {
+			return PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)}
+		}
+	} else {
+		final := filepath.Join(m.CacheDir, name)
+		if st, err := os.Stat(final); err == nil && st.Size() > 0 {
+			return PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)}
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

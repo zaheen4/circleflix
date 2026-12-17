@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -74,6 +75,8 @@ func registerStreamingRoutes(mux *http.ServeMux, s *Server) {
 	mux.HandleFunc("/api/playback/{episode_id}/stream.mp4", s.streamFileHandler)
 	mux.HandleFunc("/api/playback/{episode_id}/prepare", s.prepareHandler)
 	mux.HandleFunc("/api/playback/{episode_id}/prepare-status", s.prepareStatusHandler)
+	mux.HandleFunc("/api/playback/{episode_id}/hls/index.m3u8", s.hlsPlaylistHandler)
+	mux.HandleFunc("/api/playback/{episode_id}/hls/{file}", s.hlsSegmentHandler)
 	mux.HandleFunc("/api/playback/{episode_id}/subtitles/{track_index}", s.subtitleHandler)
 }
 
@@ -258,6 +261,21 @@ func (s *Server) preparePostHandler(w http.ResponseWriter, r *http.Request) {
 	if audioStream != nil {
 		audioIndex = &audioStream.Index
 	}
+	if r.URL.Query().Get("format") == "hls" {
+		ffmpeg := s.deps.StreamCache.FFmpeg()
+		if ffmpeg == nil {
+			s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
+			return
+		}
+		name, err := s.deps.StreamCache.StartHLSPrepare(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds())
+		if err != nil {
+			s.writeStreamingError(w, err)
+			return
+		}
+		st := s.deps.StreamCache.StatusForName(name)
+		writeJSON(w, http.StatusOK, prepareStatusJSON(st, false))
+		return
+	}
 	defaultStream, _ := probe.PickAudio(nil)
 	var defaultIndex *int64
 	if defaultStream != nil {
@@ -357,6 +375,13 @@ func (s *Server) prepareStatusHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := streaming.CacheName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size())
+	if r.URL.Query().Get("format") == "hls" {
+		st := s.deps.StreamCache.StatusForName(streaming.HLSName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size()))
+		writeJSON(w, http.StatusOK, map[string]any{
+			"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error,
+		})
+		return
+	}
 	st := s.deps.StreamCache.StatusForName(name)
 	if st.State == "idle" && probe.IsBrowserNative() && isDefaultSelection {
 		s.deps.StreamCache.NoteNativeDone(ep.ID, name)
@@ -415,10 +440,185 @@ func (s *Server) prepareDeleteHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := streaming.CacheName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size())
+	if r.URL.Query().Get("format") == "hls" {
+		st := s.deps.StreamCache.CancelPrepareName(r.Context(), streaming.HLSName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size()))
+		writeJSON(w, http.StatusOK, map[string]any{
+			"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error,
+		})
+		return
+	}
 	st := s.deps.StreamCache.CancelPrepareName(r.Context(), name)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error,
 	})
+}
+
+// resolveHLSSource resolves episode -> downloaded file -> probe ->
+// audio selection for the HLS endpoints (same resolution order as the
+// prepare handlers).
+func (s *Server) resolveHLSSource(r *http.Request, epID int64) (sqlc.Episode, string, *int64, *streaming.ProbeData, error) {
+	ep, err := s.getEpisodeOr404(r.Context(), epID)
+	if err != nil {
+		return sqlc.Episode{}, "", nil, nil, err
+	}
+	audioQuery, err := parseAudioQuery(r)
+	if err != nil {
+		return sqlc.Episode{}, "", nil, nil, err
+	}
+	path, err := s.resolveEpisodeFile(r.Context(), ep)
+	if err != nil {
+		return sqlc.Episode{}, "", nil, nil, err
+	}
+	probe, err := streaming.ProbeDefault(r.Context(), s.deps.StreamCache.FFprobe(), path)
+	if err != nil {
+		return sqlc.Episode{}, "", nil, nil, err
+	}
+	audioStream, err := probe.PickAudio(audioQuery)
+	if err != nil {
+		return sqlc.Episode{}, "", nil, nil, err
+	}
+	var audioIndex *int64
+	if audioStream != nil {
+		audioIndex = &audioStream.Index
+	}
+	return ep, path, audioIndex, probe, nil
+}
+
+// hlsPlaylistHandler serves the live ffmpeg event playlist. It ensures
+// segmenting is started (idempotent), then serves the current
+// playlist file verbatim: 503 while no playlist exists yet, 502 when
+// preparation has errored.
+func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		notFoundStdlib(w, r)
+		return
+	}
+	if err := s.openGuards(r.RemoteAddr); err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	epID, err := strconv.ParseInt(r.PathValue("episode_id"), 10, 64)
+	if err != nil {
+		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
+		return
+	}
+	ep, path, audioIndex, probe, err := s.resolveHLSSource(r, epID)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	ffmpeg := s.deps.StreamCache.FFmpeg()
+	if ffmpeg == nil {
+		s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
+		return
+	}
+	name, err := s.deps.StreamCache.StartHLSPrepare(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds())
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	if st := s.deps.StreamCache.StatusForName(name); st.State == "error" {
+		detail := "HLS preparation failed"
+		if st.Error != nil && *st.Error != "" {
+			detail = *st.Error
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusBadGateway, notFoundBody{Detail: detail})
+		return
+	}
+	_, dir, err := s.deps.StreamCache.HLSLayout(ep.ID, audioIndex, path)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "index.m3u8"))
+	if err != nil {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusServiceUnavailable, notFoundBody{Detail: "HLS playlist not ready yet"})
+		return
+	}
+	// Keep the watched dir recent in the LRU: segment writes stop once
+	// encoding finishes, but playback continues from these files.
+	streaming.TouchFile(filepath.Join(dir, "index.m3u8"))
+	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = w.Write(data)
+	}
+}
+
+// validHLSSegmentFile reports whether file is exactly the fMP4 init
+// segment or a seg-<digits>.m4s media segment (basename only).
+func validHLSSegmentFile(file string) bool {
+	if file == "init.mp4" {
+		return true
+	}
+	if !strings.HasPrefix(file, "seg-") || !strings.HasSuffix(file, ".m4s") {
+		return false
+	}
+	digits := file[len("seg-") : len(file)-len(".m4s")]
+	if digits == "" {
+		return false
+	}
+	for _, c := range digits {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// hlsSegmentHandler serves one immutable init/media segment by name.
+// Missing segments (including names outside the validated shapes)
+// are 404; segment names never change once written, hence the
+// immutable cache header.
+func (s *Server) hlsSegmentHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		notFoundStdlib(w, r)
+		return
+	}
+	if err := s.openGuards(r.RemoteAddr); err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	epID, err := strconv.ParseInt(r.PathValue("episode_id"), 10, 64)
+	if err != nil {
+		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
+		return
+	}
+	file := r.PathValue("file")
+	if !validHLSSegmentFile(file) {
+		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "HLS segment not found"})
+		return
+	}
+	ep, path, audioIndex, _, err := s.resolveHLSSource(r, epID)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	name, dir, err := s.deps.StreamCache.HLSLayout(ep.ID, audioIndex, path)
+	if err != nil {
+		s.writeStreamingError(w, err)
+		return
+	}
+	f, err := os.Open(filepath.Join(dir, file))
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "HLS segment not found"})
+		return
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, notFoundBody{Detail: "Internal Server Error"})
+		return
+	}
+	s.deps.StreamCache.MarkActive(name)
+	defer s.deps.StreamCache.UnmarkActive(name)
+	streaming.TouchFile(filepath.Join(dir, "index.m3u8"))
+	w.Header().Set("Content-Type", "video/mp4")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	http.ServeContent(w, r, file, info.ModTime(), f)
 }
 
 func (s *Server) subtitleHandler(w http.ResponseWriter, r *http.Request) {

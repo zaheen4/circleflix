@@ -125,6 +125,47 @@ export function episodeCode(episode: Pick<EpisodeOut, "season_number" | "number"
   return "";
 }
 
+/**
+ * URL slug: NFKD-normalized (diacritics stripped), lowercased, runs
+ * of non-[a-z0-9] collapsed to single "-", capped at 48 chars.
+ */
+export function slugify(text: string): string {
+  const slug = text
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug.length > 48 ? slug.slice(0, 48).replace(/-+$/, "") : slug;
+}
+
+/**
+ * Title URL segment: the numeric id stays authoritative (prefix),
+ * with a readable slug suffix when the name/year produce one, so
+ * old numeric bookmarks keep working and renames never break links.
+ */
+export function titleSegment(
+  title: Pick<TitleOut, "id" | "name" | "year">,
+): string {
+  const slug = slugify(title.name + (title.year != null ? ` ${title.year}` : ""));
+  return slug ? `${title.id}-${slug}` : `${title.id}`;
+}
+
+export function titlePath(
+  title: Pick<TitleOut, "id" | "name" | "year">,
+): string {
+  return `/title/${titleSegment(title)}`;
+}
+
+export function playPath(
+  episode: Pick<EpisodeOut, "id" | "season_number" | "number">,
+  title: Pick<TitleOut, "id" | "name" | "year">,
+): string {
+  const code = episodeCode(episode);
+  const suffix = code ? `-${code.toLowerCase().replace(/\s+/g, "-")}` : "";
+  return `/play/${episode.id}${suffix}?title=${titleSegment(title)}`;
+}
+
 export function episodeDisplayName(
   episode: Pick<EpisodeOut, "name" | "filename">,
 ): string {

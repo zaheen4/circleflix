@@ -10,6 +10,7 @@ import {
   PrepareProgress,
   findNextDownloadedEpisode,
   findPrevDownloadedEpisode,
+  formatPlayerTime,
   formatPrepareEta,
   isBrowserNativeTracks,
   nextEpisodeLabel,
@@ -223,6 +224,26 @@ describe("shouldOfferResume", () => {
   it("does not offer resume for NaN or negative positions", () => {
     expect(shouldOfferResume(Number.NaN)).toBe(false);
     expect(shouldOfferResume(-5)).toBe(false);
+  });
+});
+
+describe("formatPlayerTime", () => {
+  it("formats sub-hour positions as m:ss", () => {
+    expect(formatPlayerTime(0)).toBe("0:00");
+    expect(formatPlayerTime(9)).toBe("0:09");
+    expect(formatPlayerTime(65)).toBe("1:05");
+    expect(formatPlayerTime(600)).toBe("10:00");
+    expect(formatPlayerTime(3599)).toBe("59:59");
+  });
+
+  it("formats hour-plus positions as h:mm:ss", () => {
+    expect(formatPlayerTime(3600)).toBe("1:00:00");
+    expect(formatPlayerTime(3661)).toBe("1:01:01");
+  });
+
+  it("formats NaN and negative positions as 0:00", () => {
+    expect(formatPlayerTime(Number.NaN)).toBe("0:00");
+    expect(formatPlayerTime(-5)).toBe("0:00");
   });
 });
 

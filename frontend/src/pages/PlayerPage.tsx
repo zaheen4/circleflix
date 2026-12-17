@@ -1,9 +1,18 @@
 import {
   ArrowLeft,
+  Captions,
   Loader2,
+  Maximize,
   MonitorPlay,
+  Pause,
+  PictureInPicture2,
   Play,
   RotateCcw,
+  RotateCw,
+  SkipBack,
+  SkipForward,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -44,6 +53,8 @@ import {
   episodeCode,
   episodeDisplayName,
   formatResumeAt,
+  playPath,
+  titlePath,
 } from "../lib/format";
 import {
   attachHlsSource,
@@ -51,6 +62,7 @@ import {
   type HlsAttachResult,
 } from "./hlsPlayback";
 import {
+  PLAYBACK_RATES,
   SHORTCUT_HELP,
   nextPlaybackRate,
   playerKeyAction,
@@ -181,6 +193,17 @@ export function formatPrepareEta(etaSeconds: number | null): string | null {
   const seconds = Math.max(0, Math.round(etaSeconds));
   if (seconds < 60) return `about ${seconds}s left`;
   return `about ${Math.round(seconds / 60)}m left`;
+}
+
+/** Transport clock: `m:ss` under an hour, `h:mm:ss` above. */
+export function formatPlayerTime(totalSeconds: number): string {
+  if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return "0:00";
+  const seconds = Math.floor(totalSeconds);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const secs = seconds % 60;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}:${pad(secs)}`;
+  const hours = Math.floor(seconds / 3600);
+  return `${hours}:${pad(Math.floor(seconds / 60) % 60)}:${pad(secs)}`;
 }
 
 /**
@@ -422,8 +445,9 @@ const selectClassName =
   "mt-1 block min-h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent sm:w-auto";
 
 /**
- * Built-in browser player: native controls over the seekable
- * file-mode stream (`/stream.mp4`, Range-served), subtitle/audio track
+ * Built-in browser player: custom transport controls over the
+ * seekable stream (file-mode `/stream.mp4` or HLS segments),
+ * subtitle/audio track
  * selectors, and reuse of the existing progress/watched/external-play
  * APIs. The served file's timeline is the content timeline, so the
  * element time is the position everywhere: native seeking needs no
@@ -441,10 +465,13 @@ export function PlayerPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
 
-  const episodeId = episodeIdParam ? Number(episodeIdParam) : null;
+  // Slugged segments ("10-s01e10", "1-mr-robot-2015") prefix-parse
+  // to the numeric id; plain numeric forms parse identically. The
+  // finite guards below reject non-numeric junk (parseInt -> NaN).
+  const episodeId = episodeIdParam ? parseInt(episodeIdParam, 10) : null;
   const episodeIdValid = episodeId != null && Number.isFinite(episodeId);
   const titleParam = searchParams.get("title") ?? searchParams.get("title_id");
-  const titleId = titleParam ? Number(titleParam) : null;
+  const titleId = titleParam ? parseInt(titleParam, 10) : null;
   const titleIdValid = titleId != null && Number.isFinite(titleId);
 
   const episodeQuery = useEpisode(episodeIdValid ? episodeId : null);
@@ -553,6 +580,17 @@ export function PlayerPage() {
   );
   const [keyHint, setKeyHint] = useState<string | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  // Custom transport state, synced from the <video> element by the
+  // stream-key effect below (the element remounts per stream key).
+  const [transport, setTransport] = useState({
+    currentTime: 0,
+    duration: 0,
+    volume: 1,
+    muted: false,
+    playbackRate: 1,
+    bufferedEnd: 0,
+  });
+  const [pipAvailable, setPipAvailable] = useState(false);
 
   const showHint = useCallback((text: string) => {
     setKeyHint(text);
@@ -582,7 +620,7 @@ export function PlayerPage() {
     episodeKey: nextEpisode ? `${episodeId}->${nextEpisode.id}` : null,
     onFire: () => {
       if (nextEpisode && title)
-        navigate(`/play/${nextEpisode.id}?title=${title.id}`);
+        navigate(playPath(nextEpisode, title));
     },
   });
 
@@ -897,8 +935,10 @@ export function PlayerPage() {
     [episodeId, episodeIdValid, setProgress],
   );
 
-  // Leave-time save: pagehide/beforeunload plus unmount (SPA navigation
-  // shows neither event). Same endpoint as useSetProgress, keepalive.
+  // Leave-time save: pagehide/beforeunload, visibilitychange to
+  // hidden (mobile/background-tab discard paths may not fire
+  // pagehide), plus unmount (SPA navigation shows neither event).
+  // Same endpoint as useSetProgress, keepalive.
   useEffect(() => {
     if (!episodeIdValid) return;
     const save = () => {
@@ -911,11 +951,16 @@ export function PlayerPage() {
       saveProgressKeepalive(episodeId, position);
     };
     const onHide = () => save();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") save();
+    };
     window.addEventListener("pagehide", onHide);
     window.addEventListener("beforeunload", onHide);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       window.removeEventListener("pagehide", onHide);
       window.removeEventListener("beforeunload", onHide);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       save();
     };
   }, [episodeId, episodeIdValid]);
@@ -1004,6 +1049,32 @@ export function PlayerPage() {
     void video.play().catch(() => {});
   }, [episodeId, resumeChoice, saveProgress]);
 
+  // Shared by the keyboard handler and the transport bar buttons.
+  const handleToggleCaptions = useCallback(() => {
+    if (selectedSub !== "off") {
+      savedCaptionsRef.current = selectedSub;
+      setSelectedSub("off");
+      showHint("Subtitles off");
+    } else {
+      const defaultSub = selectableSubtitles.find((track) => track.default);
+      const restored =
+        savedCaptionsRef.current ??
+        (defaultSub ? String(defaultSub.index) : "off");
+      setSelectedSub(restored);
+      showHint(restored === "off" ? "Subtitles off" : "Subtitles on");
+    }
+  }, [selectableSubtitles, selectedSub, showHint]);
+
+  const handleToggleFullscreen = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (document.fullscreenElement) {
+      void Promise.resolve(document.exitFullscreen()).catch(() => {});
+    } else if (video.requestFullscreen) {
+      void Promise.resolve(video.requestFullscreen()).catch(() => {});
+    }
+  }, []);
+
   // Keyboard shortcuts (see playerKeyboard.ts for the keymap). The
   // pure mapper guards modified combos, editable/select targets, and
   // Space/K on focused interactive elements (which keep native
@@ -1046,13 +1117,13 @@ export function PlayerPage() {
       }
       if (action.type === "next-episode") {
         if (nextEpisode && title) {
-          navigate(`/play/${nextEpisode.id}?title=${title.id}`);
+          navigate(playPath(nextEpisode, title));
         }
         return;
       }
       if (action.type === "prev-episode") {
         if (prevEpisode && title) {
-          navigate(`/play/${prevEpisode.id}?title=${title.id}`);
+          navigate(playPath(prevEpisode, title));
         }
         return;
       }
@@ -1110,28 +1181,11 @@ export function PlayerPage() {
           break;
         }
         case "toggle-fullscreen": {
-          if (document.fullscreenElement) {
-            void Promise.resolve(document.exitFullscreen()).catch(() => {});
-          } else if (video.requestFullscreen) {
-            void Promise.resolve(video.requestFullscreen()).catch(() => {});
-          }
+          handleToggleFullscreen();
           break;
         }
         case "toggle-captions": {
-          if (selectedSub !== "off") {
-            savedCaptionsRef.current = selectedSub;
-            setSelectedSub("off");
-            showHint("Subtitles off");
-          } else {
-            const defaultSub = selectableSubtitles.find(
-              (track) => track.default,
-            );
-            const restored =
-              savedCaptionsRef.current ??
-              (defaultSub ? String(defaultSub.index) : "off");
-            setSelectedSub(restored);
-            showHint(restored === "off" ? "Subtitles off" : "Subtitles on");
-          }
+          handleToggleCaptions();
           break;
         }
         case "toggle-pip": {
@@ -1161,12 +1215,12 @@ export function PlayerPage() {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [
     handleResumeChoice,
+    handleToggleCaptions,
+    handleToggleFullscreen,
     navigate,
     nextEpisode,
     prevEpisode,
     resumeChoice,
-    selectableSubtitles,
-    selectedSub,
     showHint,
     title,
   ]);
@@ -1194,6 +1248,117 @@ export function PlayerPage() {
       void video.play().catch(() => {});
     } else {
       video.pause();
+    }
+  };
+
+  // Transport state sync: the <video> remounts per stream key, so
+  // listeners are (re)registered per key/episode and cleaned up on
+  // change/unmount. All reads are guarded (duration is NaN before
+  // metadata; the element may be absent during prepare states).
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const sync = () => {
+      const duration =
+        Number.isFinite(video.duration) && video.duration > 0
+          ? video.duration
+          : 0;
+      let bufferedEnd = 0;
+      try {
+        let maxEnd = 0;
+        let containingEnd: number | null = null;
+        for (let i = 0; i < video.buffered.length; i += 1) {
+          const start = video.buffered.start(i);
+          const end = video.buffered.end(i);
+          if (end > maxEnd) maxEnd = end;
+          if (video.currentTime >= start && video.currentTime <= end) {
+            containingEnd = end;
+          }
+        }
+        bufferedEnd = containingEnd ?? maxEnd;
+      } catch {
+        bufferedEnd = 0;
+      }
+      setTransport({
+        currentTime: Number.isFinite(video.currentTime)
+          ? video.currentTime
+          : 0,
+        duration,
+        volume: video.volume,
+        muted: video.muted,
+        playbackRate: video.playbackRate,
+        bufferedEnd,
+      });
+    };
+    sync();
+    setPipAvailable(
+      document.pictureInPictureEnabled !== false &&
+        typeof video.requestPictureInPicture === "function",
+    );
+    const events = [
+      "timeupdate",
+      "loadedmetadata",
+      "durationchange",
+      "volumechange",
+      "ratechange",
+      "play",
+      "pause",
+      "progress",
+    ] as const;
+    events.forEach((event) => video.addEventListener(event, sync));
+    return () => {
+      events.forEach((event) => video.removeEventListener(event, sync));
+    };
+  }, [streamState.key, episodeId]);
+
+  const seekBySeconds = (seconds: number) => {
+    const video = videoRef.current;
+    if (!video) return;
+    let nextTime = Math.max(0, video.currentTime + seconds);
+    if (Number.isFinite(video.duration)) {
+      nextTime = Math.min(nextTime, Math.max(0, video.duration));
+    }
+    video.currentTime = nextTime;
+  };
+
+  const handleSeekInput = (event: ChangeEvent<HTMLInputElement>) => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.currentTime = Number(event.target.value);
+  };
+
+  const handleVolumeInput = (event: ChangeEvent<HTMLInputElement>) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const value = Number(event.target.value);
+    video.volume = value;
+    if (value > 0) video.muted = false;
+  };
+
+  const handleToggleMute = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = !video.muted;
+  };
+
+  const handleSpeedChange = (event: ChangeEvent<HTMLSelectElement>) => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.playbackRate = Number(event.target.value);
+  };
+
+  const handleTogglePip = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (document.pictureInPictureElement) {
+      void document.exitPictureInPicture().catch(() => {});
+    } else if (video.requestPictureInPicture) {
+      void video
+        .requestPictureInPicture()
+        .then(() => {
+          showHint("Picture in picture");
+        })
+        .catch(() => {});
     }
   };
 
@@ -1475,7 +1640,7 @@ export function PlayerPage() {
   const watched = isEnded || episode?.watched_at != null;
   const backTo =
     title != null
-      ? `/title/${title.id}?episode=${episodeId}`
+      ? `${titlePath(title)}?episode=${episodeId}`
       : episode
         ? `/title/${episode.title_id}?episode=${episodeId}`
         : titleIdValid
@@ -1538,6 +1703,20 @@ export function PlayerPage() {
         ? `Resuming at ${formatResumeAt(resume)}`
         : null,
   ].filter((part): part is string => Boolean(part));
+
+  const bufferedPercent =
+    transport.duration > 0
+      ? Math.min(100, (transport.bufferedEnd / transport.duration) * 100)
+      : 0;
+  const transportMuted = transport.muted || transport.volume === 0;
+  const currentRate = PLAYBACK_RATES.reduce(
+    (best, rate) =>
+      Math.abs(rate - transport.playbackRate) <
+      Math.abs(best - transport.playbackRate)
+        ? rate
+        : best,
+    PLAYBACK_RATES[0],
+  );
 
   return (
     <section className="space-y-5">
@@ -1666,7 +1845,6 @@ export function PlayerPage() {
                 ? undefined
                 : streamUrl(episodeId, streamState.audio, defaultAudioIndex)
             }
-            controls
             playsInline
             preload="metadata"
             onLoadedMetadata={handleLoadedMetadata}
@@ -1808,6 +1986,181 @@ export function PlayerPage() {
 
       {tracks && streamInitialized && !fatalDetail ? (
         <>
+        <div className="space-y-2">
+          <div className="flex items-center gap-3">
+            <span className="shrink-0 text-xs text-muted tabular-nums">
+              {formatPlayerTime(transport.currentTime)}
+            </span>
+            <div className="relative flex h-11 flex-1 items-center">
+              <div className="absolute left-0 h-1.5 w-full overflow-hidden rounded-full bg-surface2">
+                <div
+                  className="h-full bg-muted/40"
+                  style={{ width: `${bufferedPercent}%` }}
+                />
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={transport.duration}
+                step={1}
+                value={Math.min(transport.currentTime, transport.duration)}
+                aria-label="Seek"
+                aria-valuetext={formatPlayerTime(transport.currentTime)}
+                onChange={handleSeekInput}
+                className="absolute inset-0 h-full w-full cursor-pointer accent-accent"
+              />
+            </div>
+            <span className="shrink-0 text-xs text-muted tabular-nums">
+              {formatPlayerTime(transport.duration)}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {prevEpisode && title ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="min-h-11 min-w-11"
+                onClick={() => navigate(playPath(prevEpisode, title))}
+                icon={<SkipBack aria-hidden="true" className="size-4 shrink-0" />}
+                aria-label="Previous episode (Shift+N)"
+                title="Previous episode (Shift+N)"
+              >
+                <span className="sr-only">Previous episode (Shift+N)</span>
+              </Button>
+            ) : null}
+            <Button
+              variant="secondary"
+              size="sm"
+              className="min-h-11 min-w-11"
+              onClick={togglePlayback}
+              icon={
+                isPaused ? (
+                  <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
+                ) : (
+                  <Pause aria-hidden="true" className="size-4 shrink-0" />
+                )
+              }
+              aria-label={isPaused ? "Play" : "Pause"}
+              title="Play/Pause (Space)"
+            >
+              <span className="sr-only">{isPaused ? "Play" : "Pause"}</span>
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="min-h-11 min-w-11"
+              onClick={() => seekBySeconds(-10)}
+              icon={<RotateCcw aria-hidden="true" className="size-4 shrink-0" />}
+              aria-label="Back 10 seconds (Left/J)"
+              title="Back 10 seconds (Left/J)"
+            >
+              -10s
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="min-h-11 min-w-11"
+              onClick={() => seekBySeconds(10)}
+              icon={<RotateCw aria-hidden="true" className="size-4 shrink-0" />}
+              aria-label="Forward 10 seconds (Right/L)"
+              title="Forward 10 seconds (Right/L)"
+            >
+              +10s
+            </Button>
+            {nextEpisode && !isEnded && title ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="min-h-11 min-w-11"
+                onClick={() => navigate(playPath(nextEpisode, title))}
+                icon={<SkipForward aria-hidden="true" className="size-4 shrink-0" />}
+                aria-label="Next episode (N)"
+                title="Next episode (N)"
+              >
+                <span className="sr-only">Next episode (N)</span>
+              </Button>
+            ) : null}
+            <Button
+              variant="secondary"
+              size="sm"
+              className="min-h-11 min-w-11"
+              onClick={handleToggleMute}
+              icon={
+                transportMuted ? (
+                  <VolumeX aria-hidden="true" className="size-4 shrink-0" />
+                ) : (
+                  <Volume2 aria-hidden="true" className="size-4 shrink-0" />
+                )
+              }
+              aria-label={transportMuted ? "Unmute (M)" : "Mute (M)"}
+              title={transportMuted ? "Unmute (M)" : "Mute (M)"}
+            >
+              <span className="sr-only">
+                {transportMuted ? "Unmute (M)" : "Mute (M)"}
+              </span>
+            </Button>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={transportMuted ? 0 : transport.volume}
+              onChange={handleVolumeInput}
+              aria-label="Volume"
+              className="h-11 w-24 cursor-pointer accent-accent"
+            />
+            <select
+              value={currentRate}
+              onChange={handleSpeedChange}
+              aria-label="Playback speed"
+              className={selectClassName}
+            >
+              {PLAYBACK_RATES.map((rate) => (
+                <option key={rate} value={rate}>
+                  {`${rate}x`}
+                </option>
+              ))}
+            </select>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="min-h-11 min-w-11"
+              onClick={handleToggleCaptions}
+              icon={<Captions aria-hidden="true" className="size-4 shrink-0" />}
+              aria-pressed={selectedSub !== "off"}
+              aria-label="Subtitles (C)"
+              title="Subtitles (C)"
+            >
+              <span className="sr-only">Subtitles (C)</span>
+            </Button>
+            {pipAvailable ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="min-h-11 min-w-11"
+                onClick={handleTogglePip}
+                icon={
+                  <PictureInPicture2 aria-hidden="true" className="size-4 shrink-0" />
+                }
+                aria-label="Picture in picture (I)"
+                title="Picture in picture (I)"
+              >
+                <span className="sr-only">Picture in picture (I)</span>
+              </Button>
+            ) : null}
+            <Button
+              variant="secondary"
+              size="sm"
+              className="min-h-11 min-w-11"
+              onClick={handleToggleFullscreen}
+              icon={<Maximize aria-hidden="true" className="size-4 shrink-0" />}
+              aria-label="Fullscreen (F)"
+              title="Fullscreen (F)"
+            >
+              <span className="sr-only">Fullscreen (F)</span>
+            </Button>
+          </div>
+        </div>
         <div className="flex flex-wrap items-end gap-3">
           {tracks.audio.length > 1 ? (
             <label className="min-w-44 flex-1 text-xs text-muted sm:flex-none">
@@ -1880,30 +2233,10 @@ export function PlayerPage() {
                 </Button>
               </div>
             ) : null}
-            {prevEpisode && title ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                className="min-h-11"
-                onClick={() => navigate(`/play/${prevEpisode.id}?title=${title.id}`)}
-              >
-                Previous episode
-              </Button>
-            ) : null}
-            {nextEpisode && !isEnded && title ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                className="min-h-11"
-                onClick={() => navigate(`/play/${nextEpisode.id}?title=${title.id}`)}
-              >
-                Next episode
-              </Button>
-            ) : null}
             {isEnded && nextEpisode && title ? (
               <Button
                 size="sm"
-                onClick={() => navigate(`/play/${nextEpisode.id}?title=${title.id}`)}
+                onClick={() => navigate(playPath(nextEpisode, title))}
                 className="w-full shrink-0 sm:w-auto"
               >
                 {nextEpisodeLabel(nextEpisode)}

@@ -10,7 +10,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import type { PostSummaryOut, TitleOut } from "../api/client";
 import { useGlobalSearch } from "../api/hooks";
 import { Button } from "./Button";
-import { errorDetail, posterUrl } from "../lib/format";
+import { errorDetail, posterUrl, titlePath } from "../lib/format";
 
 function kindLabel(kind: TitleOut["kind"]): string {
   return kind === "tv" ? "TV" : "Movie";
@@ -61,7 +61,7 @@ export function navTargetAt(
 ): SearchNavTarget | null {
   if (index < 0) return null;
   if (index < library.length) {
-    return { to: `/title/${library[index].id}` };
+    return { to: titlePath(library[index]) };
   }
   const remoteIndex = index - library.length;
   if (remoteIndex < remote.length) {
@@ -282,7 +282,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
                   <li key={title.id}>
                     <Link
                       id={`global-search-option-${index}`}
-                      to={`/title/${title.id}`}
+                      to={titlePath(title)}
                       onClick={closeAll}
                       onMouseEnter={() => setActiveIndex(index)}
                       className={`flex items-center gap-3 rounded-md px-2 py-1.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent ${index === activeIndex ? "bg-surface2" : ""}`}

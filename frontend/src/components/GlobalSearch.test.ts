@@ -64,8 +64,12 @@ describe("navTargetAt", () => {
   const remote = [post(99), post(100)];
 
   it("returns library results first in render order", () => {
-    expect(navTargetAt(0, library, remote)).toEqual({ to: "/title/10" });
-    expect(navTargetAt(1, library, remote)).toEqual({ to: "/title/20" });
+    expect(navTargetAt(0, library, remote)).toEqual({
+      to: "/title/10-title-10-2020",
+    });
+    expect(navTargetAt(1, library, remote)).toEqual({
+      to: "/title/20-title-20-2020",
+    });
   });
 
   it("returns remote results after the library results", () => {
