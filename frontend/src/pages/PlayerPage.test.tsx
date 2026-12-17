@@ -11,6 +11,7 @@ import {
   findNextDownloadedEpisode,
   formatPrepareEta,
   isBrowserNativeTracks,
+  nextEpisodeLabel,
 } from "./PlayerPage";
 
 function track(partial: Partial<PlaybackTrackOut>): PlaybackTrackOut {
@@ -130,5 +131,46 @@ describe("findNextDownloadedEpisode", () => {
   it("treats a missing season as season 1", () => {
     const eps = [ep(1, null, 1, "watched"), ep(2, 1, 2, "downloaded"), ep(3, 2, 1, "downloaded")];
     expect(findNextDownloadedEpisode(eps, 1)?.id).toBe(2);
+  });
+});
+
+describe("nextEpisodeLabel", () => {
+  const episode = (partial: {
+    season_number?: number | null;
+    number?: number | null;
+    name?: string | null;
+    filename?: string | null;
+  }) => ({
+    season_number: null,
+    number: null,
+    name: null,
+    filename: null,
+    ...partial,
+  });
+
+  it("includes the code and the name", () => {
+    expect(
+      nextEpisodeLabel(episode({ season_number: 1, number: 2, name: "Pilot" })),
+    ).toBe("Play next: S01E02 Pilot");
+  });
+
+  it("includes the code when there is no name", () => {
+    expect(nextEpisodeLabel(episode({ season_number: 1, number: 2 }))).toBe(
+      "Play next: S01E02",
+    );
+  });
+
+  it("includes the name when there is no code", () => {
+    expect(nextEpisodeLabel(episode({ name: "Pilot" }))).toBe("Play next: Pilot");
+  });
+
+  it("falls back to the generic label when there is nothing to add", () => {
+    expect(nextEpisodeLabel(episode({}))).toBe("Play next episode");
+  });
+
+  it("uses the cleaned filename when the name is missing", () => {
+    expect(nextEpisodeLabel(episode({ filename: "My.Show.Pilot.mkv" }))).toBe(
+      "Play next: My Show Pilot",
+    );
   });
 });

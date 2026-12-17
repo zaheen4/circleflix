@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -511,7 +512,58 @@ type listOutput struct {
 	Body FolderListOut
 }
 
-const maxCountedDirs = 25
+const (
+	maxCountedDirs    = 25
+	childCountWorkers = 4
+)
+
+// countFolderChildren fetches each directory entry's listing on a bounded
+// worker pool and returns child counts keyed by entry URL. A failed fetch
+// omits that entry's count without failing the caller. Results are indexed
+// by entry position (each worker writes its own slot), so the output keeps
+// the listing order and needs no shared map during the fetches.
+func countFolderChildren(ctx context.Context, client *scraper.Client, dirs []scraper.DirEntry) map[string]*int64 {
+	counts := make([]*int64, len(dirs))
+	if len(dirs) > 0 {
+		workers := childCountWorkers
+		if workers > len(dirs) {
+			workers = len(dirs)
+		}
+		// Buffer every job: the producer never blocks, so workers can
+		// abandon the remaining queue on cancellation without a leak.
+		jobs := make(chan int, len(dirs))
+		for i := range dirs {
+			jobs <- i
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
+					sub, err := client.FetchFolderListing(ctx, dirs[idx].URL)
+					if err != nil {
+						continue
+					}
+					n := int64(len(sub))
+					counts[idx] = &n
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	out := make(map[string]*int64, len(dirs))
+	for i, e := range dirs {
+		if counts[i] != nil {
+			out[e.URL] = counts[i]
+		}
+	}
+	return out
+}
 
 func registerSources(api huma.API, s *Server) {
 	huma.Register(api, huma.Operation{
@@ -604,14 +656,7 @@ func registerSources(api huma.API, s *Server) {
 			}
 		}
 		if len(dirEntries) <= maxCountedDirs {
-			for _, e := range dirEntries {
-				sub, err := s.deps.Scraper.FetchFolderListing(ctx, e.URL)
-				if err != nil {
-					continue
-				}
-				n := int64(len(sub))
-				childCounts[e.URL] = &n
-			}
+			childCounts = countFolderChildren(ctx, s.deps.Scraper, dirEntries)
 		}
 		out := FolderListOut{URL: folderURL, Entries: []FolderEntryOut{}}
 		for _, e := range entries {

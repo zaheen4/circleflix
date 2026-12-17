@@ -137,10 +137,10 @@ These rules are binding for this project.
    with a 3-day cooldown; never auto-merge without green CI. See
    `SECURITY.md`.
 6. **Performance charter.** Idle cost is near-zero (no polling loops;
-   SSE/event-driven only) and CircleFTP politeness (sequential
-   fetches, descriptive User-Agent, caches, backoff, guarded
-   redirects) are review invariants for scheduler, scraper, and
-   downloader changes.
+   SSE/event-driven only) and CircleFTP politeness (bounded-
+   concurrency fetches capped at 4 in flight, descriptive
+   User-Agent, caches, backoff, guarded redirects) are review
+   invariants for scheduler, scraper, and downloader changes.
 7. **Design and UI.** One token system; no gradients or emoji icons;
    44px touch targets; shared `Button` primitives only. UI work is
    verified at 1440 and 390 widths with screenshots.

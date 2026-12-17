@@ -20,7 +20,7 @@ const APIPostBase = "http://new.circleftp.net:5000/api"
 const IndexLinksURL = APIPostBase + "/index-links"
 
 // UserAgentHeader is sent on every CircleFTP fetch (politeness pack).
-const UserAgentHeader = "CircleFlix/0.2 (personal local media organizer - sequential listing fetches)"
+const UserAgentHeader = "CircleFlix/0.2 (personal local media organizer - bounded listing fetches)"
 
 const folderGuidance = "Please paste a direct CircleFTP folder URL instead " +
 	"(an ftp*/index* folder link, e.g. " +
@@ -79,8 +79,10 @@ func ValidateURL(rawurl string) error {
 
 // Client is the CircleFTP resolver client. HTTP must not follow redirects
 // itself when constructed via NewClient; injected clients in tests use a
-// canned RoundTripper. Fetches are sequential by construction (callers
-// issue one request at a time).
+// canned RoundTripper. Callers may fetch concurrently through a
+// small bounded pool (folder child counts cap in-flight requests
+// at 4); per-request state is local and cache access is
+// mutex-guarded.
 type Client struct {
 	HTTP       *http.Client
 	RetryDelay time.Duration

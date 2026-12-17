@@ -44,6 +44,7 @@ import {
   episodeDisplayName,
   formatResumeAt,
 } from "../lib/format";
+import { useUpNextCountdown } from "./useUpNextCountdown";
 
 const AUTO_SAVE_MS = 10_000;
 
@@ -106,6 +107,20 @@ export function findNextDownloadedEpisode<
   const index = ordered.findIndex((entry) => entry.id === currentId);
   if (index < 0) return null;
   return ordered.slice(index + 1).find((entry) => entry.status === "downloaded") ?? null;
+}
+
+/**
+ * Label for the ended-state next-episode button: the next episode's
+ * code and display name when known, else the generic text.
+ */
+export function nextEpisodeLabel(
+  episode: Pick<EpisodeOut, "season_number" | "number" | "name" | "filename">,
+): string {
+  const displayName = episodeDisplayName(episode);
+  const parts = [episodeCode(episode), displayName].filter(
+    (part) => part && part !== "Untitled episode",
+  );
+  return parts.length > 0 ? `Play next: ${parts.join(" ")}` : "Play next episode";
 }
 
 export function formatPrepareEta(etaSeconds: number | null): string | null {
@@ -416,6 +431,18 @@ export function PlayerPage() {
   );
   const [actionError, setActionError] = useState<string | null>(null);
   const [selectedSub, setSelectedSub] = useState<string>("off");
+
+  // Auto-advance to the next episode when the title opted in via
+  // auto_download_next; replay (handlePlay) clears isEnded below,
+  // which disables the countdown through `enabled`.
+  const upNext = useUpNextCountdown({
+    enabled: isEnded && !!nextEpisode && !!title?.auto_download_next,
+    episodeKey: nextEpisode ? `${episodeId}->${nextEpisode.id}` : null,
+    onFire: () => {
+      if (nextEpisode && title)
+        navigate(`/play/${nextEpisode.id}?title=${title.id}`);
+    },
+  });
 
   // Stream init (and therefore any progress save) waits until the
   // episode — and with it the saved resume position — is resolved.
@@ -1288,13 +1315,29 @@ export function PlayerPage() {
             {statusParts.length > 0 ? (
               <p className="text-xs text-muted">{statusParts.join(" · ")}</p>
             ) : null}
+            {upNext.remaining != null && nextEpisode ? (
+              <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
+                <p className="text-sm text-text">
+                  {nextEpisodeLabel(nextEpisode)} · playing in{" "}
+                  {upNext.remaining}s
+                </p>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="min-h-11"
+                  onClick={upNext.cancel}
+                >
+                  Cancel
+                </Button>
+              </div>
+            ) : null}
             {isEnded && nextEpisode && title ? (
               <Button
                 size="sm"
                 onClick={() => navigate(`/play/${nextEpisode.id}?title=${title.id}`)}
                 className="w-full shrink-0 sm:w-auto"
               >
-                Play next episode
+                {nextEpisodeLabel(nextEpisode)}
               </Button>
             ) : null}
             <Button

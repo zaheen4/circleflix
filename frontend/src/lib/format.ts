@@ -125,7 +125,9 @@ export function episodeCode(episode: Pick<EpisodeOut, "season_number" | "number"
   return "";
 }
 
-export function episodeDisplayName(episode: EpisodeOut): string {
+export function episodeDisplayName(
+  episode: Pick<EpisodeOut, "name" | "filename">,
+): string {
   if (episode.name) return episode.name;
   const filename = episode.filename;
   if (!filename) return "Untitled episode";

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -218,47 +219,70 @@ func resolveScanRoot(raw *string) (string, error) {
 
 // walkVideoFiles mirrors imports._walk_video_files: depth-bounded,
 // hidden-pruned, symlink-following-off, resolved containment.
+//
+// Directories are traversed concurrently on a bounded pool. A worker
+// holds a pool slot only for the local section of a directory (its
+// ReadDir, Lstat and resolvePath calls) and releases it before spawning
+// children, so no worker ever waits on a child while owning a slot and
+// the pool cannot deadlock. files is shared between workers and guarded
+// by mu; the final sort makes the output independent of scheduling.
 func walkVideoFiles(root string) []string {
+	const maxWorkers = 8
 	rootResolved := resolvePath(root)
+	sem := make(chan struct{}, maxWorkers)
+	var mu sync.Mutex
 	files := []string{}
+	var wg sync.WaitGroup
+
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
+		defer wg.Done()
 		if depth > MaxScanDepth {
 			return
 		}
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return
-		}
-		names := make([]string, 0, len(entries))
-		for _, e := range entries {
-			names = append(names, e.Name())
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			path := filepath.Join(dir, name)
-			info, err := os.Lstat(path)
-			if err != nil {
-				continue
+		sem <- struct{}{}
+		var subdirs, found []string
+		if entries, err := os.ReadDir(dir); err == nil {
+			names := make([]string, 0, len(entries))
+			for _, e := range entries {
+				names = append(names, e.Name())
 			}
-			if info.IsDir() {
-				if strings.HasPrefix(name, ".") || depth+1 > MaxScanDepth {
+			sort.Strings(names)
+			for _, name := range names {
+				path := filepath.Join(dir, name)
+				info, err := os.Lstat(path)
+				if err != nil {
 					continue
 				}
-				walk(path, depth+1)
-				continue
+				if info.IsDir() {
+					if strings.HasPrefix(name, ".") || depth+1 > MaxScanDepth {
+						continue
+					}
+					subdirs = append(subdirs, path)
+					continue
+				}
+				if !scraper.IsVideoFile(name) {
+					continue
+				}
+				resolved := resolvePath(path)
+				if !pathWithin(resolved, rootResolved) {
+					continue
+				}
+				found = append(found, path)
 			}
-			if !scraper.IsVideoFile(name) {
-				continue
-			}
-			resolved := resolvePath(path)
-			if !pathWithin(resolved, rootResolved) {
-				continue
-			}
-			files = append(files, path)
+		}
+		<-sem
+		mu.Lock()
+		files = append(files, found...)
+		mu.Unlock()
+		for _, sub := range subdirs {
+			wg.Add(1)
+			go walk(sub, depth+1)
 		}
 	}
+	wg.Add(1)
 	walk(root, 0)
+	wg.Wait()
 	sort.Strings(files)
 	return files
 }
