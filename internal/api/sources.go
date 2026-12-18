@@ -442,10 +442,19 @@ func deriveIdentity(folders []scraper.SourceFolder, preview ResolveOut) (string,
 	return "Unknown title", nil
 }
 
+func absDiff(a, b int64) int64 {
+	if a < b {
+		return b - a
+	}
+	return a - b
+}
+
 // findDuplicateTitle returns the first title (id order) whose
 // normalized name matches, whose kind equals kind (tv/movie only;
-// unknown kind never matches), and whose year matches — a nil year on
-// either side acts as a wildcard.
+// unknown kind never matches), and whose year matches within one
+// year — a nil year on either side acts as a wildcard. The ±1
+// tolerance covers folder-derived years drifting from a previously
+// auto-applied candidate year (festival vs release year).
 func (s *Server) findDuplicateTitle(ctx context.Context, normalized string, year *int64, kind string) (*sqlc.Title, error) {
 	if s.deps.Queries == nil || normalized == "" {
 		return nil, nil
@@ -465,7 +474,7 @@ func (s *Server) findDuplicateTitle(ctx context.Context, normalized string, year
 		if t.Kind != kind || metadata.NormalizeName(t.Name) != normalized {
 			continue
 		}
-		if year == nil || !t.Year.Valid || t.Year.Int64 == *year {
+		if year == nil || !t.Year.Valid || absDiff(t.Year.Int64, *year) <= 1 {
 			return t, nil
 		}
 	}

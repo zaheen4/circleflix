@@ -25,6 +25,7 @@ type fakeProc struct {
 }
 
 func newFakeProc(argv []string) *fakeProc { return &fakeProc{release: make(chan struct{}), argv: argv} }
+func (p *fakeProc) Pid() int              { return 0 }
 func (p *fakeProc) Terminate() error      { p.finish(); return nil }
 func (p *fakeProc) Kill() error           { p.finish(); return nil }
 func (p *fakeProc) Wait() error           { <-p.release; return nil }

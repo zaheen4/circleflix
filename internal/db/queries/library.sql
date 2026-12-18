@@ -121,7 +121,7 @@ WHERE id = ?;
 
 -- name: UpdateTitleMetadata :exec
 UPDATE titles
-SET synopsis = ?, genres = ?, rating = ?, tvmaze_id = ?, tmdb_id = ?,
+SET name = ?, year = ?, synopsis = ?, genres = ?, rating = ?, tvmaze_id = ?, tmdb_id = ?,
     poster_relpath = ?, backdrop_relpath = ?
 WHERE id = ?;
 

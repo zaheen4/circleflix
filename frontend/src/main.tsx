@@ -7,7 +7,17 @@ import { router } from "./router";
 import "@fontsource-variable/inter/wght.css";
 import "./theme.css";
 
-const queryClient = new QueryClient();
+// Defaults pinned explicitly: freshness relies on mount/focus refetch
+// (staleTime 0) plus mutation invalidation and the downloads SSE —
+// do not let a future library default change silently remove the
+// cross-tab safety net.
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      refetchOnWindowFocus: true,
+    },
+  },
+});
 
 const rootElement = document.getElementById("root");
 if (!rootElement) {

@@ -11,6 +11,32 @@ import (
 	"testing"
 )
 
+func TestVLCArgvStartMinimizedOff(t *testing.T) {
+	t.Parallel()
+	argv := VLCArgv("/usr/bin/vlc", 4321, "secret", 0, "/media/a.mkv")
+	found := false
+	for _, a := range argv {
+		if a == "--qt-start-minimized=0" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("argv %v missing --qt-start-minimized=0", argv)
+	}
+}
+
+func TestParseHyprClientsByPid(t *testing.T) {
+	t.Parallel()
+	data := []byte(`[{"pid":111,"address":"0xaaa"},{"pid":222,"address":"0xbbb"}]`)
+	addr, ok := parseHyprClients(data, 222)
+	if !ok || addr != "0xbbb" {
+		t.Errorf("parseHyprClients(222) = %q,%v, want 0xbbb,true", addr, ok)
+	}
+	if _, ok := parseHyprClients(data, 999); ok {
+		t.Error("parseHyprClients(999) ok = true, want false")
+	}
+}
+
 func TestVLCStatusParsing(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

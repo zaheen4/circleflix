@@ -44,6 +44,7 @@ import {
   usePlaybackActive,
   usePlayEpisode,
   usePlayPlaylist,
+  homeQueryKey,
   usePosterFallback,
   useResumeJob,
   useSetAutoDownloadNext,
@@ -262,6 +263,7 @@ function MatchMetadataSection({
       queryClient.setQueryData(titleQueryKey(title.id), detail);
       void queryClient.invalidateQueries({ queryKey: ["home"] });
       void queryClient.invalidateQueries({ queryKey: ["titles"] });
+      void queryClient.invalidateQueries({ queryKey: ["global-search"] });
       if (isRematch) onClose?.();
     },
     onError: (err) =>
@@ -963,6 +965,8 @@ export function TitlePage() {
           void queryClient.invalidateQueries({
             queryKey: titleQueryKey(titleIdForEnrich),
           });
+          void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+          void queryClient.invalidateQueries({ queryKey: ["titles"] });
         }, 15_000);
       },
       onError: () => {

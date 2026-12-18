@@ -86,7 +86,10 @@ func TestFindDuplicateTitle(t *testing.T) {
 	}{
 		{name: "nil year wildcard", year: nil, kind: "tv", wantHit: true},
 		{name: "exact year", year: ptrInt64(2015), kind: "tv", wantHit: true},
+		{name: "year minus one tolerance", year: ptrInt64(2014), kind: "tv", wantHit: true},
+		{name: "year plus one tolerance", year: ptrInt64(2016), kind: "tv", wantHit: true},
 		{name: "year mismatch", year: ptrInt64(2020), kind: "tv", wantHit: false},
+		{name: "year two off mismatch", year: ptrInt64(2017), kind: "tv", wantHit: false},
 		{name: "kind mismatch", year: ptrInt64(2015), kind: "movie", wantHit: false},
 		{name: "unknown kind", year: ptrInt64(2015), kind: "", wantHit: false},
 	}

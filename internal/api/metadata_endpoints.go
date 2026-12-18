@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -63,17 +64,28 @@ func registerMetadataEndpoints(api huma.API, s *Server) {
 			return nil, err
 		}
 		candidate := in.Body.Candidate
+		// Serialize guard+apply with add-time auto-match: external
+		// IDs have no unique index, so the check-then-apply sequence
+		// needs the lock to mean anything.
+		s.metadataApplyMu.Lock()
+		defer s.metadataApplyMu.Unlock()
 		// Collision guard: an external id may belong to only one title
 		// (re-matching this title to its own id is fine).
 		var holder *sqlc.Title
 		switch candidate.ExternalSource {
 		case "tvmaze":
-			if found, err := s.deps.Queries.GetTitleByExternalID(ctx, sql.NullInt64{Int64: candidate.ExternalID, Valid: true}); err == nil && found.ID != title.ID {
+			found, ferr := s.deps.Queries.GetTitleByExternalID(ctx, sql.NullInt64{Int64: candidate.ExternalID, Valid: true})
+			if ferr == nil && found.ID != title.ID {
 				holder = &found
+			} else if ferr != nil && !errors.Is(ferr, sql.ErrNoRows) {
+				return nil, internalErr(s, "match collision check", ferr)
 			}
 		case "tmdb":
-			if found, err := s.deps.Queries.GetTitleByTMDBID(ctx, sql.NullInt64{Int64: candidate.ExternalID, Valid: true}); err == nil && found.ID != title.ID {
+			found, ferr := s.deps.Queries.GetTitleByTMDBID(ctx, sql.NullInt64{Int64: candidate.ExternalID, Valid: true})
+			if ferr == nil && found.ID != title.ID {
 				holder = &found
+			} else if ferr != nil && !errors.Is(ferr, sql.ErrNoRows) {
+				return nil, internalErr(s, "match collision check", ferr)
 			}
 		}
 		if holder != nil {
@@ -97,18 +109,14 @@ func registerMetadataEndpoints(api huma.API, s *Server) {
 				return nil, httpErr(http.StatusConflict, "Enrichment is running for this title — try matching again in a moment")
 			}
 		}
-		if err := s.applyCandidateMode(ctx, title.ID, &candidate, isRematch); err != nil {
+		if err := s.applyCandidateMode(ctx, title.ID, &candidate, isRematch,
+			&candidateIdentity{name: candidate.Name, year: candidate.Year}); err != nil {
 			return nil, internalErr(s, "apply candidate", err)
 		}
 		if isRematch {
 			if err := s.deps.Queries.ClearEpisodeEnrichmentByTitle(ctx, title.ID); err != nil {
 				return nil, internalErr(s, "clear episode enrichment", err)
 			}
-		}
-		if err := s.deps.Queries.UpdateTitleNameYear(ctx, sqlc.UpdateTitleNameYearParams{
-			Name: candidate.Name, Year: sqlNullInt64(candidate.Year), ID: title.ID,
-		}); err != nil {
-			return nil, internalErr(s, "update title identity", err)
 		}
 		detail, err := s.getTitleDetail(ctx, title.ID)
 		if err != nil {

@@ -386,6 +386,8 @@ func (s *Server) autoMatchFreshTitle(ctx context.Context, titleID int64, name st
 	if pick == nil {
 		return
 	}
+	s.metadataApplyMu.Lock()
+	defer s.metadataApplyMu.Unlock()
 	var holder *sqlc.Title
 	switch pick.ExternalSource {
 	case "tvmaze":
@@ -420,14 +422,9 @@ func (s *Server) autoMatchFreshTitle(ctx context.Context, titleID int64, name st
 		Genres:         pick.Genres,
 		Rating:         pick.Rating,
 	}
-	if err := s.applyCandidate(ctx, titleID, cand); err != nil {
+	if err := s.applyCandidateMode(ctx, titleID, cand, false, &candidateIdentity{name: pick.Name, year: pick.Year}); err != nil {
 		s.deps.Logger.Warn("auto-match: apply candidate failed", "title_id", titleID, "error", err)
 		return
-	}
-	if err := s.deps.Queries.UpdateTitleNameYear(ctx, sqlc.UpdateTitleNameYearParams{
-		Name: pick.Name, Year: sqlNullInt64(pick.Year), ID: titleID,
-	}); err != nil {
-		s.deps.Logger.Warn("auto-match: update title identity failed", "title_id", titleID, "error", err)
 	}
 }
 
@@ -956,7 +953,14 @@ func (s *Server) withTxQueries(ctx context.Context, fn func(q *sqlc.Queries) err
 // independently: a failure is logged and swallowed, preserving any
 // existing relpath while the scalar write still commits.
 func (s *Server) applyCandidate(ctx context.Context, titleID int64, candidate *metadataCandidate) error {
-	return s.applyCandidateMode(ctx, titleID, candidate, false)
+	return s.applyCandidateMode(ctx, titleID, candidate, false, nil)
+}
+
+// candidateIdentity carries the name/year to write atomically with
+// the metadata update (match endpoint and auto-match rename paths).
+type candidateIdentity struct {
+	name string
+	year *int64
 }
 
 // applyCandidateMode writes candidate metadata onto a title. In
@@ -969,7 +973,7 @@ func (s *Server) applyCandidate(ctx context.Context, titleID int64, candidate *m
 // external IDs reset to the candidate's pair, scalars come only from
 // the candidate, and artwork relpaths clear unless the candidate's
 // artwork downloads successfully.
-func (s *Server) applyCandidateMode(ctx context.Context, titleID int64, candidate *metadataCandidate, replace bool) error {
+func (s *Server) applyCandidateMode(ctx context.Context, titleID int64, candidate *metadataCandidate, replace bool, identity *candidateIdentity) error {
 	existing, err := s.deps.Queries.GetTitle(ctx, titleID)
 	if err != nil {
 		return err
@@ -1056,7 +1060,14 @@ func (s *Server) applyCandidateMode(ctx context.Context, titleID int64, candidat
 		}
 	}
 
+	finalName, finalYear := existing.Name, existing.Year
+	if identity != nil {
+		finalName = identity.name
+		finalYear = sqlNullInt64(identity.year)
+	}
 	return s.deps.Queries.UpdateTitleMetadata(ctx, sqlc.UpdateTitleMetadataParams{
+		Name:            finalName,
+		Year:            finalYear,
 		Synopsis:        synopsis,
 		Genres:          genreJSON,
 		Rating:          rating,

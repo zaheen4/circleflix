@@ -8,8 +8,10 @@ import {
   type ReactNode,
 } from "react";
 
+import { useQueryClient } from "@tanstack/react-query";
+
 import { subscribeDownloads, type DownloadJobOut } from "./client";
-import { useDownloads } from "./hooks";
+import { homeQueryKey, libraryStatsQueryKey, useDownloads } from "./hooks";
 
 export interface LiveJobsValue {
   jobs: DownloadJobOut[];
@@ -49,18 +51,44 @@ function isNewer(candidate: DownloadJobOut, current: DownloadJobOut): boolean {
  */
 export function LiveJobsProvider({ children }: { children: ReactNode }) {
   const seedQuery = useDownloads();
+  const queryClient = useQueryClient();
   const [liveJobs, setLiveJobs] = useState<DownloadJobOut[] | null>(null);
   // Date.now() at each SSE snapshot — same epoch clock as react-query's
   // dataUpdatedAt, so the two timestamps are directly comparable.
   const lastSnapshotAtRef = useRef(0);
+  const prevJobsRef = useRef<DownloadJobOut[] | null>(null);
 
   useEffect(() => {
     const unsubscribe = subscribeDownloads((jobs) => {
       lastSnapshotAtRef.current = Date.now();
+      // A job landing in a terminal state changes title/home/stats
+      // surfaces that no mutation invalidates (worker-side
+      // completion, adoption); refresh them off the SSE transition.
+      const prev = prevJobsRef.current;
+      prevJobsRef.current = jobs;
       setLiveJobs(jobs);
+      if (prev) {
+        const prevById = new Map(prev.map((job) => [job.id, job.status]));
+        const transitioned = jobs.some((job) => {
+          const before = prevById.get(job.id);
+          return (
+            (before === undefined &&
+              (job.status === "complete" || job.status === "error")) ||
+            (before !== undefined &&
+              before !== job.status &&
+              (job.status === "complete" || job.status === "error"))
+          );
+        });
+        if (transitioned) {
+          void queryClient.invalidateQueries({ queryKey: ["title"] });
+          void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+          void queryClient.invalidateQueries({ queryKey: ["titles"] });
+          void queryClient.invalidateQueries({ queryKey: libraryStatsQueryKey });
+        }
+      }
     });
     return unsubscribe;
-  }, []);
+  }, [queryClient]);
 
   const jobs: DownloadJobOut[] =
     seedQuery.data != null &&

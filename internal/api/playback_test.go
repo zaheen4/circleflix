@@ -137,6 +137,7 @@ type fakePlayerProc struct {
 	once    sync.Once
 }
 
+func (p *fakePlayerProc) Pid() int         { return 0 }
 func (p *fakePlayerProc) Terminate() error { p.finish(); return nil }
 func (p *fakePlayerProc) Kill() error      { p.finish(); return nil }
 func (p *fakePlayerProc) Wait() error      { <-p.release; return nil }

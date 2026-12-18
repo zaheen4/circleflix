@@ -72,6 +72,11 @@ type Server struct {
 	deps       Deps
 	humaAPI    huma.API
 	settingsMu sync.Mutex
+	// metadataApplyMu serializes candidate application (collision
+	// check + write) across the match endpoint and add-time
+	// auto-match, since external IDs have no unique index to guard
+	// the check-then-apply sequence.
+	metadataApplyMu sync.Mutex
 
 	// detectCache memoizes player detection (it shells out to
 	// xdg-mime/LookPath probes); inputs are the configured mode+path,

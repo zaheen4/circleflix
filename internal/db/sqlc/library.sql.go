@@ -1172,12 +1172,14 @@ func (q *Queries) UpdateTitleGenresRating(ctx context.Context, arg UpdateTitleGe
 
 const updateTitleMetadata = `-- name: UpdateTitleMetadata :exec
 UPDATE titles
-SET synopsis = ?, genres = ?, rating = ?, tvmaze_id = ?, tmdb_id = ?,
+SET name = ?, year = ?, synopsis = ?, genres = ?, rating = ?, tvmaze_id = ?, tmdb_id = ?,
     poster_relpath = ?, backdrop_relpath = ?
 WHERE id = ?
 `
 
 type UpdateTitleMetadataParams struct {
+	Name            string
+	Year            sql.NullInt64
 	Synopsis        sql.NullString
 	Genres          string
 	Rating          sql.NullFloat64
@@ -1190,6 +1192,8 @@ type UpdateTitleMetadataParams struct {
 
 func (q *Queries) UpdateTitleMetadata(ctx context.Context, arg UpdateTitleMetadataParams) error {
 	_, err := q.db.ExecContext(ctx, updateTitleMetadata,
+		arg.Name,
+		arg.Year,
 		arg.Synopsis,
 		arg.Genres,
 		arg.Rating,

@@ -147,7 +147,7 @@ export function usePostSearch(query: string) {
     queryFn: () =>
       api<PostSearchOut>(`/api/sources/search?q=${encodeURIComponent(trimmed)}`),
     enabled: trimmed.length >= 2,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 60 * 1000,
   });
 }
 
@@ -186,6 +186,7 @@ export function useAddTitle() {
       queryClient.setQueryData(titleQueryKey(title.id), title);
       void queryClient.invalidateQueries({ queryKey: homeQueryKey });
       void queryClient.invalidateQueries({ queryKey: ["titles"] });
+      void queryClient.invalidateQueries({ queryKey: ["global-search"] });
     },
   });
 }
@@ -541,14 +542,14 @@ export function usePlayEpisode() {
 
 /**
  * Currently tracked playback session (GET /api/playback/active), or null
- * when nothing is playing. Shared cache across every row (one fetch per
- * 30s window, no polling interval).
+ * when nothing is playing. Shared cache across every row; no
+ * polling interval — freshness comes from mount/focus refetch and
+ * invalidation after own-tab play launches.
  */
 export function usePlaybackActive() {
   return useQuery<PlaybackActiveOut>({
     queryKey: playbackActiveQueryKey,
     queryFn: () => api<PlaybackActiveOut>("/api/playback/active"),
-    staleTime: 30 * 1000,
   });
 }
 
@@ -606,9 +607,11 @@ export function useSetProgress() {
           progress_seconds: progressSeconds,
         } satisfies ProgressRequest),
       }),
-    onSuccess: () => {
+    onSuccess: (result, variables) => {
+      queryClient.setQueryData(episodeQueryKey(variables.episodeId), result);
       void queryClient.invalidateQueries({ queryKey: ["title"] });
       void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+      void queryClient.invalidateQueries({ queryKey: ["titles"] });
     },
   });
 }
@@ -716,6 +719,7 @@ export function useImportCommit() {
       void queryClient.invalidateQueries({ queryKey: homeQueryKey });
       void queryClient.invalidateQueries({ queryKey: downloadsQueryKey });
       void queryClient.invalidateQueries({ queryKey: libraryStatsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: ["global-search"] });
     },
   });
 }
@@ -738,6 +742,7 @@ export function useDeleteTitle() {
       void queryClient.invalidateQueries({ queryKey: homeQueryKey });
       void queryClient.invalidateQueries({ queryKey: downloadsQueryKey });
       void queryClient.invalidateQueries({ queryKey: libraryStatsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: ["global-search"] });
       void queryClient.removeQueries({
         queryKey: titleQueryKey(variables.titleId),
       });
@@ -804,6 +809,7 @@ export function useSetSeasonWatched() {
         });
       }
       void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+      void queryClient.invalidateQueries({ queryKey: ["titles"] });
     },
   });
 }
@@ -830,6 +836,7 @@ export function useSetTitleWatched() {
         });
       }
       void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+      void queryClient.invalidateQueries({ queryKey: ["titles"] });
     },
   });
 }

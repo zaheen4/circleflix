@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -132,6 +134,43 @@ type execProcess struct {
 	done     chan struct{}
 	waitErr  error
 	stdinW   *os.File
+	stderr   *cappedBuffer
+}
+
+func (p *execProcess) Pid() int {
+	if p.cmd.Process == nil {
+		return 0
+	}
+	return p.cmd.Process.Pid
+}
+
+// cappedBuffer captures child stderr up to a bound so player startup
+// failures (Qt platform/geometry errors) are diagnosable from the
+// backend log instead of vanishing into /dev/null.
+type cappedBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+const maxStderrCapture = 64 * 1024
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if room := maxStderrCapture - len(b.buf); room > 0 {
+		if len(p) > room {
+			b.buf = append(b.buf, p[:room]...)
+		} else {
+			b.buf = append(b.buf, p...)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *cappedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.buf)
 }
 
 func newExecProcess(cmd *exec.Cmd) *execProcess {
@@ -159,9 +198,21 @@ func (p *execProcess) Wait() error {
 		if p.stdinW != nil {
 			_ = p.stdinW.Close()
 		}
+		if p.waitErr != nil && p.stderr != nil {
+			if tail := strings.TrimSpace(p.stderr.String()); tail != "" {
+				slog.Warn("player process exited with error", "pid", p.Pid(), "error", p.waitErr, "stderr_tail", tailString(tail, 500))
+			}
+		}
 	})
 	<-p.done
 	return p.waitErr
+}
+
+func tailString(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[len(s)-n:]
 }
 
 func (p *execProcess) Exited() bool {
@@ -185,6 +236,8 @@ func defaultSpawn(argv []string) (Process, error) {
 	} else {
 		stdinW = nil
 	}
+	stderrBuf := &cappedBuffer{}
+	cmd.Stderr = stderrBuf
 	if err := cmd.Start(); err != nil {
 		if stdinR != nil {
 			_ = stdinR.Close()
@@ -199,7 +252,65 @@ func defaultSpawn(argv []string) (Process, error) {
 	}
 	proc := newExecProcess(cmd)
 	proc.stdinW = stdinW
+	proc.stderr = stderrBuf
 	return proc, nil
+}
+
+// parseHyprClients finds the window address for a pid in
+// `hyprctl clients -j` output.
+func parseHyprClients(data []byte, pid int) (string, bool) {
+	var clients []struct {
+		PID     int    `json:"pid"`
+		Address string `json:"address"`
+	}
+	if err := json.Unmarshal(data, &clients); err != nil {
+		return "", false
+	}
+	for _, c := range clients {
+		if c.PID == pid && c.Address != "" {
+			return c.Address, true
+		}
+	}
+	return "", false
+}
+
+// activateSpawnedWindow best-effort focuses a freshly spawned player
+// window on Hyprland. Spawns carry no xdg-activation token (the
+// backend owns no focused surface), so without this the window can
+// land unfocused/behind the browser while audio plays. Silent no-op
+// on other compositors or when hyprctl is unavailable.
+func (s *Service) activateSpawnedWindow(pid int) {
+	if pid <= 0 || runtime.GOOS != "linux" {
+		return
+	}
+	if os.Getenv("HYPRLAND_INSTANCE_SIGNATURE") == "" {
+		return
+	}
+	hyprctl, err := exec.LookPath("hyprctl")
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for {
+		out, cerr := exec.CommandContext(ctx, hyprctl, "clients", "-j").Output()
+		if cerr == nil {
+			if addr, ok := parseHyprClients(out, pid); ok {
+				if ferr := exec.CommandContext(ctx, hyprctl, "dispatch", "focuswindow", "address:"+addr).Run(); ferr != nil {
+					s.logger().Warn("player window focus failed", "pid", pid, "error", ferr)
+				} else {
+					s.logger().Info("player window focused", "pid", pid, "address", addr)
+				}
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			s.logger().Warn("player window not found for activation", "pid", pid)
+			return
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
 }
 
 func freeLoopbackPort() (int, error) {
@@ -485,6 +596,11 @@ func (s *Service) buildSession(mode, binary string, resume int64, episodeIDs []i
 		common.Proc = proc
 		common.Password = password
 		common.Port = port
+		s.logger().Info("spawned vlc", "pid", proc.Pid(), "port", port)
+		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+			s.logger().Warn("spawned vlc without DISPLAY/WAYLAND_DISPLAY; window may not appear", "pid", proc.Pid())
+		}
+		go s.activateSpawnedWindow(proc.Pid())
 	case "mpc":
 		proc, err := s.opts.Spawn(MPCArgv(binary, paths...))
 		if err != nil {

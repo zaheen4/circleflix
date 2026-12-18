@@ -1,5 +1,10 @@
 import { ChevronDown, ChevronUp, GripVertical, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
 import { ApiError, type PlayerTestOut } from "../api/client";
 import { formatBytes } from "../lib/format";
@@ -605,9 +610,15 @@ export function AudioLanguagePanel() {
   const [prefs, setPrefs] = useState<string[]>(() => storedAudioLangPrefs());
   const [adding, setAdding] = useState("eng");
   const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [overIndex, setOverIndex] = useState<number | null>(null);
+  const rowRefs = useRef<Array<HTMLLIElement | null>>([]);
+  // Refs mirror state for use inside window pointer listeners, whose
+  // closures would otherwise go stale across live reorders.
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const dragIndexRef = useRef<number | null>(null);
 
   const update = (next: string[]) => {
+    prefsRef.current = next;
     setPrefs(next);
     persistAudioLangPrefs(next);
   };
@@ -623,10 +634,46 @@ export function AudioLanguagePanel() {
   };
   const moveTo = (from: number | null, to: number | null) => {
     if (from == null || to == null || from === to) return;
-    const next = [...prefs];
+    const next = [...prefsRef.current];
     const [item] = next.splice(from, 1);
     next.splice(to, 0, item);
     update(next);
+  };
+  // Pointer-based drag with live reordering: rows shift as the
+  // pointer crosses their midpoints, instead of highlight-only
+  // native HTML5 DnD that reorders on drop.
+  const startPointerDrag = (event: ReactPointerEvent, index: number) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    event.preventDefault();
+    dragIndexRef.current = index;
+    setDragIndex(index);
+    const onMove = (moveEvent: PointerEvent) => {
+      const from = dragIndexRef.current;
+      if (from == null) return;
+      let target = prefsRef.current.length - 1;
+      for (let i = 0; i < rowRefs.current.length; i++) {
+        const rect = rowRefs.current[i]?.getBoundingClientRect();
+        if (rect && moveEvent.clientY < rect.top + rect.height / 2) {
+          target = i;
+          break;
+        }
+      }
+      if (target !== from) {
+        moveTo(from, target);
+        dragIndexRef.current = target;
+        setDragIndex(target);
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      dragIndexRef.current = null;
+      setDragIndex(null);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
   const add = () => {
     if (!adding || prefs.includes(adding)) return;
@@ -655,50 +702,25 @@ export function AudioLanguagePanel() {
           No preferences — each file&apos;s own default track is used.
         </p>
       ) : (
-        <ol className="space-y-2">
+        <ol className={`space-y-2 ${dragIndex != null ? "select-none" : ""}`}>
           {prefs.map((code, i) => (
             <li
               key={code}
-              draggable={dragIndex === i}
-              onDragStart={(event) => {
-                event.dataTransfer.effectAllowed = "move";
-                event.dataTransfer.setData("text/plain", code);
-              }}
-              onDragEnd={(event) => {
-                event.currentTarget.draggable = false;
-                setDragIndex(null);
-                setOverIndex(null);
-              }}
-              onDragOver={(event) => {
-                event.preventDefault();
-                event.dataTransfer.dropEffect = "move";
-                setOverIndex(i);
-              }}
-              onDragLeave={() => setOverIndex(null)}
-              onDrop={(event) => {
-                event.preventDefault();
-                moveTo(dragIndex, i);
-                setDragIndex(null);
-                setOverIndex(null);
+              ref={(el) => {
+                rowRefs.current[i] = el;
               }}
               className={`flex items-center gap-2 rounded-md border border-border bg-surface2 px-3 py-1.5 ${
-                dragIndex === i ? "opacity-50" : ""
-              } ${overIndex === i && dragIndex !== i ? "ring-2 ring-accent" : ""}`}
+                dragIndex === i
+                  ? "relative z-10 opacity-60 shadow-lg ring-2 ring-accent"
+                  : ""
+              }`}
             >
               <span
                 role="button"
                 tabIndex={-1}
                 aria-label={`Drag to reorder ${audioLangLabel(code)}`}
                 title="Drag to reorder"
-                onPointerDown={(event) => {
-                  // The browser decides draggability at mousedown, so
-                  // flip the row's draggable attribute synchronously
-                  // here (React state alone lands too late for this
-                  // press); dragIndex drives the styling/re-render.
-                  const row = event.currentTarget.closest("li");
-                  if (row) row.draggable = true;
-                  setDragIndex(i);
-                }}
+                onPointerDown={(event) => startPointerDrag(event, i)}
                 className="flex min-h-11 min-w-8 shrink-0 cursor-grab touch-none items-center justify-center text-muted active:cursor-grabbing"
               >
                 <GripVertical aria-hidden="true" className="size-4 shrink-0" />
