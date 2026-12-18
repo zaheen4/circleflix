@@ -8,6 +8,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -165,7 +167,7 @@ func registerMetadataEndpoints(api huma.API, s *Server) {
 			existing := title.PosterRelpath.String
 			return &posterFallbackOutput{Body: PosterFallbackOut{PosterRelpath: &existing}}, nil
 		}
-		relpath, postID := s.ensurePosterFromPostsSearch(ctx, title)
+		relpath, postID := s.ensurePostFallback(ctx, title)
 		return &posterFallbackOutput{Body: PosterFallbackOut{PosterRelpath: relpath, SourcePostID: postID}}, nil
 	})
 }
@@ -451,51 +453,150 @@ func jsonMarshalStrings(values []string) (string, error) {
 	return "[" + strings.Join(quoted, ",") + "]", nil
 }
 
-// ensurePosterFromPostsSearch mirrors posts.ensure_poster_from_posts_search:
-// exact-match name search, image download, atomic write to
-// <posters>/circleftp-<post_id>.jpg, poster_relpath persisted. Every
-// failure is swallowed (nil, nil).
-func (s *Server) ensurePosterFromPostsSearch(ctx context.Context, title sqlc.Title) (*string, *int64) {
+// ensurePostFallback mirrors posts.ensure_poster_from_posts_search,
+// expanded: exact-match name search, then poster + cover (backdrop)
+// downloads, synopsis from the post description, and movie runtime
+// from the post watchTime label — all from the one matched CircleFTP
+// post, needing no TMDB/TVmaze key. Blank title fields only are
+// filled; every failure is swallowed (nil, nil) except that
+// poster-less results still keep any synopsis/runtime fills. The
+// returned relpath/postID describe the poster outcome for the
+// poster-fallback endpoint.
+func (s *Server) ensurePostFallback(ctx context.Context, title sqlc.Title) (*string, *int64) {
 	query := strings.TrimSpace(title.Name)
 	if title.Year.Valid {
 		query += fmt.Sprintf(" %d", title.Year.Int64)
 	}
 	results, err := s.deps.Scraper.SearchPosts(ctx, query)
 	if err != nil {
-		s.deps.Logger.Warn("CircleFTP poster name-search failed", "title_id", title.ID, "error", err)
+		s.deps.Logger.Warn("CircleFTP post fallback name-search failed", "title_id", title.ID, "error", err)
 		return nil, nil
 	}
 	match := findExactPostMatch(title, results)
-	if match == nil || match.ImageFilename == nil {
+	if match == nil {
 		return nil, nil
 	}
-	data, ok := s.deps.Scraper.FetchPosterBytes(ctx, *match.ImageFilename)
+	// Best-effort detail fetch for cover/metaData/watchTime; the
+	// search summary already carries synopsis + watchTime.
+	var detail map[string]any
+	if d, derr := s.deps.Scraper.FetchPostDetail(ctx, fmt.Sprint(match.PostID)); derr == nil {
+		detail = d
+	} else {
+		s.deps.Logger.Warn("CircleFTP post fallback detail fetch failed", "title_id", title.ID, "post_id", match.PostID, "error", derr)
+	}
+	detailString := func(key string) string {
+		if detail == nil {
+			return ""
+		}
+		if v, ok := detail[key].(string); ok {
+			return strings.TrimSpace(v)
+		}
+		return ""
+	}
+	if s.deps.Config != nil {
+		postersDir := s.deps.Config.PostersDir()
+		var posterRelpath *string
+		if match.ImageFilename != nil && (!title.PosterRelpath.Valid || title.PosterRelpath.String == "") {
+			if rel, ok := s.writePostImage(ctx, postersDir, *match.ImageFilename, fmt.Sprintf("circleftp-%d.jpg", match.PostID)); ok {
+				if err := s.deps.Queries.UpdateTitlePosterRelpath(ctx, sqlc.UpdateTitlePosterRelpathParams{
+					PosterRelpath: sql.NullString{String: rel, Valid: true}, ID: title.ID,
+				}); err != nil {
+					s.deps.Logger.Warn("CircleFTP post fallback poster commit failed", "title_id", title.ID, "error", err)
+				} else {
+					posterRelpath = &rel
+				}
+			}
+		}
+		if !title.BackdropRelpath.Valid || title.BackdropRelpath.String == "" {
+			if cover := scraper.ValidImageFilename(detailString("cover")); cover != nil {
+				if rel, ok := s.writePostImage(ctx, postersDir, *cover, fmt.Sprintf("circleftp-%d-backdrop.jpg", match.PostID)); ok {
+					if err := s.deps.Queries.UpdateTitleBackdropRelpath(ctx, sqlc.UpdateTitleBackdropRelpathParams{
+						BackdropRelpath: sql.NullString{String: rel, Valid: true}, ID: title.ID,
+					}); err != nil {
+						s.deps.Logger.Warn("CircleFTP post fallback backdrop commit failed", "title_id", title.ID, "error", err)
+					}
+				}
+			}
+		}
+		// Synopsis + runtime fills proceed even if artwork failed.
+		synopsisText := detailString("metaData")
+		if synopsisText == "" && match.Synopsis != nil {
+			synopsisText = *match.Synopsis
+		}
+		if (!title.Synopsis.Valid || title.Synopsis.String == "") && synopsisText != "" {
+			if stripped := metadata.StripHTML(&synopsisText); stripped != nil && *stripped != "" {
+				if err := s.deps.Queries.UpdateTitleSynopsis(ctx, sqlc.UpdateTitleSynopsisParams{
+					Synopsis: sql.NullString{String: *stripped, Valid: true}, ID: title.ID,
+				}); err != nil {
+					s.deps.Logger.Warn("CircleFTP post fallback synopsis commit failed", "title_id", title.ID, "error", err)
+				}
+			}
+		}
+		if title.Kind == "movie" {
+			watchText := detailString("watchTime")
+			if watchText == "" && match.WatchTime != nil {
+				watchText = *match.WatchTime
+			}
+			if secs := parseWatchTime(watchText); secs > 0 {
+				if err := s.deps.Queries.SetMovieRuntimeByTitle(ctx, sqlc.SetMovieRuntimeByTitleParams{
+					RuntimeSeconds: sql.NullInt64{Int64: secs, Valid: true}, TitleID: title.ID,
+				}); err != nil {
+					s.deps.Logger.Warn("CircleFTP post fallback runtime commit failed", "title_id", title.ID, "error", err)
+				}
+			}
+		}
+		if posterRelpath != nil {
+			postID := match.PostID
+			return posterRelpath, &postID
+		}
+		return nil, nil
+	}
+	return nil, nil
+}
+
+// writePostImage downloads an uploads image and atomically writes it
+// under postersDir, returning its data/posters relpath.
+func (s *Server) writePostImage(ctx context.Context, postersDir, imageFilename, destName string) (string, bool) {
+	data, ok := s.deps.Scraper.FetchPosterBytes(ctx, imageFilename)
 	if !ok {
-		return nil, nil
+		return "", false
 	}
-	postersDir := s.deps.Config.PostersDir()
 	if err := os.MkdirAll(postersDir, 0o755); err != nil {
-		return nil, nil
+		return "", false
 	}
-	dest := filepath.Join(postersDir, fmt.Sprintf("circleftp-%d.jpg", match.PostID))
-	tmp := filepath.Join(postersDir, fmt.Sprintf(".circleftp-%d.jpg.tmp", match.PostID))
+	dest := filepath.Join(postersDir, destName)
+	tmp := filepath.Join(postersDir, "."+destName+".tmp")
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		_ = os.Remove(tmp)
-		return nil, nil
+		return "", false
 	}
 	if err := os.Rename(tmp, dest); err != nil {
 		_ = os.Remove(tmp)
-		return nil, nil
+		return "", false
 	}
-	relpath := fmt.Sprintf("data/posters/circleftp-%d.jpg", match.PostID)
-	if err := s.deps.Queries.UpdateTitlePosterRelpath(ctx, sqlc.UpdateTitlePosterRelpathParams{
-		PosterRelpath: sql.NullString{String: relpath, Valid: true}, ID: title.ID,
-	}); err != nil {
-		s.deps.Logger.Warn("CircleFTP poster fallback commit failed", "title_id", title.ID, "error", err)
-		return nil, nil
+	return "data/posters/" + destName, true
+}
+
+var (
+	watchHoursRe = regexp.MustCompile(`(\d+)\s*h`)
+	watchMinsRe  = regexp.MustCompile(`(\d+)\s*m`)
+)
+
+// parseWatchTime parses a post watchTime label ("2h 49m", "45m") into
+// seconds; 0 when no component is present.
+func parseWatchTime(text string) int64 {
+	var total int64
+	if m := watchHoursRe.FindStringSubmatch(text); m != nil {
+		if h, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+			total += h * 3600
+		}
 	}
-	postID := match.PostID
-	return &relpath, &postID
+	if m := watchMinsRe.FindStringSubmatch(text); m != nil {
+		if mins, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+			total += mins * 60
+		}
+	}
+	return total
 }
 
 var tvPostTypes = map[string]bool{"series": true}
@@ -525,8 +626,18 @@ func findExactPostMatch(title sqlc.Title, results []scraper.PostSummary) *scrape
 		if resultYear != nil {
 			text = strings.TrimSpace(*resultYear)
 		}
-		yearText := fmt.Sprintf("%d", year.Int64)
-		return text == yearText || strings.HasPrefix(text, yearText+"-") || strings.HasPrefix(text, yearText+" ")
+		// CircleFTP sometimes lists a neighbouring year (festival vs
+		// release): accept ±1 alongside the exact normalized-name and
+		// kind-type requirements.
+		if len(text) < 4 {
+			return false
+		}
+		postYear, err := strconv.ParseInt(text[:4], 10, 64)
+		if err != nil {
+			return false
+		}
+		diff := postYear - year.Int64
+		return diff >= -1 && diff <= 1
 	}
 	for i := range results {
 		result := results[i]

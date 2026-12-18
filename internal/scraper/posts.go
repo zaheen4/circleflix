@@ -35,6 +35,11 @@ type PostSummary struct {
 	ImageURL      *string
 	ImageFilename *string
 	Categories    []string
+	// Synopsis is the post's metaData description text (may contain
+	// HTML; callers strip it). WatchTime is the post's runtime label
+	// for movies (e.g. "2h 49m"), empty for series.
+	Synopsis  *string
+	WatchTime *string
 }
 
 // ValidImageFilename mirrors posts.valid_image_filename.
@@ -115,6 +120,8 @@ func summaryFromPost(post map[string]any) *PostSummary {
 		ImageURL:      imageURL,
 		ImageFilename: image,
 		Categories:    categories,
+		Synopsis:      cleanOptional(post["metaData"]),
+		WatchTime:     cleanOptional(post["watchTime"]),
 	}
 }
 

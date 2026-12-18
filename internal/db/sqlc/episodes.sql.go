@@ -179,6 +179,22 @@ func (q *Queries) SetEpisodeWatchedAt(ctx context.Context, arg SetEpisodeWatched
 	return err
 }
 
+const setMovieRuntimeByTitle = `-- name: SetMovieRuntimeByTitle :exec
+UPDATE episodes
+SET runtime_seconds = ?
+WHERE title_id = ?
+`
+
+type SetMovieRuntimeByTitleParams struct {
+	RuntimeSeconds sql.NullInt64
+	TitleID        int64
+}
+
+func (q *Queries) SetMovieRuntimeByTitle(ctx context.Context, arg SetMovieRuntimeByTitleParams) error {
+	_, err := q.db.ExecContext(ctx, setMovieRuntimeByTitle, arg.RuntimeSeconds, arg.TitleID)
+	return err
+}
+
 const updateEpisodeProgress = `-- name: UpdateEpisodeProgress :exec
 UPDATE episodes
 SET progress_seconds = ?

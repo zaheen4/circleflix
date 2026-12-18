@@ -80,7 +80,9 @@ func (s *Server) homePayload(ctx context.Context) (*HomeOut, error) {
 		sort.SliceStable(episodes, func(i, j int) bool { return episodeLess(episodes[i], episodes[j]) })
 		playable := []sqlc.Episode{}
 		for _, ep := range episodes {
-			if ep.Status != "unmatched" {
+			// Superseded copies are hidden duplicates: they must not
+			// count as unwatched next episodes or block suppression.
+			if ep.Status != "unmatched" && ep.Status != "superseded" {
 				playable = append(playable, ep)
 			}
 		}

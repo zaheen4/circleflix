@@ -343,6 +343,7 @@ func (s *Server) addTitle(ctx context.Context, in *addTitleInput) (*addTitleOutp
 	} else {
 		s.autoMatchFreshTitle(ctx, createdID, name, year, kindValue)
 	}
+	s.autoPostFallback(ctx, createdID)
 	detail, err := s.getTitleDetail(ctx, createdID)
 	if err != nil {
 		return nil, err
@@ -428,6 +429,29 @@ func (s *Server) autoMatchFreshTitle(ctx context.Context, titleID int64, name st
 	}); err != nil {
 		s.deps.Logger.Warn("auto-match: update title identity failed", "title_id", titleID, "error", err)
 	}
+}
+
+// autoPostFallback best-effort fills poster/backdrop/synopsis (and
+// movie runtime) from the exact-matched CircleFTP post when the
+// fresh title still has no poster after candidate/auto-match — the
+// tokenless path (no TMDB key, no confident provider match). Bounded
+// by the same aggregate deadline as auto-match; never fails the add.
+func (s *Server) autoPostFallback(ctx context.Context, titleID int64) {
+	if s.deps.Config == nil || s.deps.Scraper == nil || s.deps.Queries == nil {
+		return
+	}
+	title, err := s.deps.Queries.GetTitle(ctx, titleID)
+	if err != nil {
+		return
+	}
+	hasPoster := title.PosterRelpath.Valid && title.PosterRelpath.String != ""
+	hasBackdrop := title.BackdropRelpath.Valid && title.BackdropRelpath.String != ""
+	if hasPoster && hasBackdrop {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, autoMatchTimeout)
+	defer cancel()
+	s.ensurePostFallback(ctx, title)
 }
 
 // errNoMatchedEpisodes aborts a merge when no incoming episode

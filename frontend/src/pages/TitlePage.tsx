@@ -49,8 +49,8 @@ import {
   useSetAutoDownloadNext,
   useSetSeasonWatched,
   useSetTitleWatched,
+  useSettings,
   useTitle,
-  useTitles,
 } from "../api/hooks";
 import { useLiveJobs } from "../api/liveJobs";
 import { useToast } from "../components/Toast";
@@ -60,7 +60,7 @@ import { DownloadButton } from "../components/DownloadButton";
 import { EmptyState } from "../components/EmptyState";
 import { EpisodeRow } from "../components/EpisodeRow";
 import { ErrorState } from "../components/ErrorState";
-import { PosterArtwork, PosterCard } from "../components/PosterCard";
+import { PosterArtwork } from "../components/PosterCard";
 import { SeasonTabs } from "../components/SeasonTabs";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { Skeleton } from "../components/Skeleton";
@@ -276,6 +276,13 @@ function MatchMetadataSection({
 
   if (dismissed) return null;
 
+  const filledLabels = [
+    title.poster_relpath ? "poster" : null,
+    title.synopsis ? "synopsis" : null,
+  ]
+    .filter(Boolean)
+    .join(" and ");
+
   return (
     <section
       aria-label={isRematch ? "Re-match metadata" : "Match metadata"}
@@ -289,7 +296,9 @@ function MatchMetadataSection({
           <p className="text-sm text-muted">
             {isRematch
               ? `Currently matched to ${title.name}${title.year ? ` (${title.year})` : ""}. Finding a different match keeps your episodes and history.`
-              : "This title has no TVmaze/TMDB match yet. Skipping is fine — you can match it later."}
+              : filledLabels
+                ? `This title has no TVmaze/TMDB match yet. Already filled from CircleFTP: ${filledLabels}. Matching adds genres, rating, and IDs.`
+                : "This title has no TVmaze/TMDB match yet. Skipping is fine — you can match it later."}
           </p>
         </div>
         <div className="flex gap-2">
@@ -747,7 +756,7 @@ export function TitlePage() {
   // plain numeric segments parse identically.
   const titleId = id ? parseInt(id, 10) : null;
   const { data, isPending, isError, error, refetch } = useTitle(titleId);
-  const allTitles = useTitles();
+  const settingsQuery = useSettings();
   const setSeasonWatched = useSetSeasonWatched();
   const setTitleWatched = useSetTitleWatched();
   const deleteFiles = useDeleteFiles();
@@ -1077,6 +1086,14 @@ export function TitlePage() {
   const backdrop = backdropUrl(data);
   const heroPoster = posterUrl(data);
   const needsMatch = data.tvmaze_id == null && data.tmdb_id == null;
+  // Movies can only match via TMDB; without a configured token the
+  // initial panel's search is guaranteed empty, so hide it entirely
+  // (series keep it — TVmaze needs no key).
+  const hideInitialPanel =
+    data.kind === "movie" &&
+    settingsQuery.data != null &&
+    !settingsQuery.data.tmdb_configured;
+  const showInitialPanel = needsMatch && !hideInitialPanel;
   const sourceLine = [
     ...new Set(
       data.sources.map(
@@ -1230,22 +1247,6 @@ export function TitlePage() {
   const menuItemClass =
     "flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
   const dangerMenuItemClass = menuItemClass.replace("text-text", "text-danger");
-
-  const currentGenres = new Set(
-    (data.genres ?? [])
-      .map((genre) => genre.trim().toLowerCase())
-      .filter(Boolean),
-  );
-  const moreLikeThis =
-    currentGenres.size === 0
-      ? []
-      : (allTitles.data ?? []).filter(
-          (title) =>
-            title.id !== data.id &&
-            (title.genres ?? []).some((genre) =>
-              currentGenres.has(genre.trim().toLowerCase()),
-            ),
-        );
 
   const handleViewUpNext = () => {
     if (!upNextEpisode) return;
@@ -1658,25 +1659,27 @@ export function TitlePage() {
                     {playPlaylist.isPending ? "Starting…" : "Play season"}
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={
-                    allTitleEpisodes.length === 0 ||
-                    setTitleWatched.isPending ||
-                    setSeasonWatched.isPending
-                  }
-                  onClick={() => {
-                    setActionsMenuOpen(false);
-                    markTitleWatched();
-                  }}
-                  className={menuItemClass}
-                >
-                  <Check aria-hidden="true" className="size-4 shrink-0" />
-                  {setTitleWatched.isPending
-                    ? "Updating watched..."
-                    : markTitleWatchedLabel}
-                </button>
+                {data.kind !== "movie" ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={
+                      allTitleEpisodes.length === 0 ||
+                      setTitleWatched.isPending ||
+                      setSeasonWatched.isPending
+                    }
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      markTitleWatched();
+                    }}
+                    className={menuItemClass}
+                  >
+                    <Check aria-hidden="true" className="size-4 shrink-0" />
+                    {setTitleWatched.isPending
+                      ? "Updating watched..."
+                      : markTitleWatchedLabel}
+                  </button>
+                ) : null}
                 {!data.poster_relpath ? (
                   <button
                     type="button"
@@ -1763,10 +1766,10 @@ export function TitlePage() {
         </div>
       </div>
 
-      {needsMatch || showRematch ? (
+      {showInitialPanel || showRematch ? (
         <MatchMetadataSection
           title={data}
-          mode={needsMatch ? "initial" : "rematch"}
+          mode={showInitialPanel ? "initial" : "rematch"}
           onClose={() => setShowRematch(false)}
         />
       ) : null}
@@ -1927,21 +1930,6 @@ export function TitlePage() {
               />
             ))}
           </ul>
-        </div>
-      ) : null}
-
-      {moreLikeThis.length >= 2 ? (
-        <div className="space-y-3">
-          <h2 className="text-lg font-semibold text-text">More like this</h2>
-          <div className="flex gap-4 overflow-x-auto px-1 pt-1 pb-2">
-            {moreLikeThis.map((title) => (
-              <PosterCard
-                key={title.id}
-                title={title}
-                className="w-32 shrink-0 sm:w-36"
-              />
-            ))}
-          </div>
         </div>
       ) : null}
 

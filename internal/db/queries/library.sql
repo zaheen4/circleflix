@@ -14,6 +14,7 @@ SELECT
         END
     ), 0) AS REAL) AS progress_sum
 FROM episodes
+WHERE status != 'superseded'
 GROUP BY title_id;
 
 -- name: ListSeasonsByTitle :many
@@ -192,6 +193,11 @@ WHERE id = ?;
 -- name: UpdateTitleBackdropRelpath :exec
 UPDATE titles
 SET backdrop_relpath = ?
+WHERE id = ?;
+
+-- name: UpdateTitleSynopsis :exec
+UPDATE titles
+SET synopsis = ?
 WHERE id = ?;
 
 -- name: UpdateTitleTmdbID :exec

@@ -999,6 +999,7 @@ SELECT
         END
     ), 0) AS REAL) AS progress_sum
 FROM episodes
+WHERE status != 'superseded'
 GROUP BY title_id
 `
 
@@ -1247,6 +1248,22 @@ type UpdateTitleSourceURLParams struct {
 
 func (q *Queries) UpdateTitleSourceURL(ctx context.Context, arg UpdateTitleSourceURLParams) error {
 	_, err := q.db.ExecContext(ctx, updateTitleSourceURL, arg.SourceUrl, arg.ID)
+	return err
+}
+
+const updateTitleSynopsis = `-- name: UpdateTitleSynopsis :exec
+UPDATE titles
+SET synopsis = ?
+WHERE id = ?
+`
+
+type UpdateTitleSynopsisParams struct {
+	Synopsis sql.NullString
+	ID       int64
+}
+
+func (q *Queries) UpdateTitleSynopsis(ctx context.Context, arg UpdateTitleSynopsisParams) error {
+	_, err := q.db.ExecContext(ctx, updateTitleSynopsis, arg.Synopsis, arg.ID)
 	return err
 }
 

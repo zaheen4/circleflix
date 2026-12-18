@@ -646,10 +646,17 @@ export function HomePage() {
 
   const recentlyWatched = useMemo(() => {
     const library = allTitles.data ?? [];
+    // Titles already surfaced by Continue Watching are not repeated
+    // here; the row is capped so it stays a shortcut, not a second
+    // copy of the Library grid.
+    const continueWatchingIDs = new Set(
+      (home.data?.continue_watching ?? []).map((entry) => entry.title.id),
+    );
     // Absent aggregates (pre-integration server) read as null, which
     // makes the row omit itself rather than render empty.
     return library
       .filter((title) => {
+        if (continueWatchingIDs.has(title.id)) return false;
         if (!title.last_watched_at) return false;
         return Number.isFinite(Date.parse(title.last_watched_at));
       })
@@ -658,8 +665,9 @@ export function HomePage() {
           Date.parse(b.last_watched_at ?? "") -
           Date.parse(a.last_watched_at ?? "");
         return delta !== 0 ? delta : a.name.localeCompare(b.name);
-      });
-  }, [allTitles.data]);
+      })
+      .slice(0, 12);
+  }, [allTitles.data, home.data]);
 
   // Truly-empty library (unfiltered total == 0): the control bar is dead
   // there, so it hides entirely. Unknown while allTitles is pending, so
