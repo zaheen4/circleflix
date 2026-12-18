@@ -230,6 +230,12 @@ func walkVideoFiles(root string) []string {
 	const maxWorkers = 8
 	rootResolved := resolvePath(root)
 	sem := make(chan struct{}, maxWorkers)
+	// spawnSem bounds goroutines spawned per subdirectory: the
+	// work sem above bounds concurrent ReadDir sections, but a
+	// 10k-directory tree would still spawn 10k goroutines blocked
+	// on it. Acquired before spawn, released as the child starts
+	// (child then acquires the work sem itself).
+	spawnSem := make(chan struct{}, 64)
 	var mu sync.Mutex
 	files := []string{}
 	var wg sync.WaitGroup
@@ -276,8 +282,12 @@ func walkVideoFiles(root string) []string {
 		files = append(files, found...)
 		mu.Unlock()
 		for _, sub := range subdirs {
+			spawnSem <- struct{}{}
 			wg.Add(1)
-			go walk(sub, depth+1)
+			go func(sub string, depth int) {
+				<-spawnSem
+				walk(sub, depth)
+			}(sub, depth+1)
 		}
 	}
 	wg.Add(1)

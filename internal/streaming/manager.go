@@ -181,7 +181,12 @@ type Manager struct {
 	// profile from copy+AAC encodes and must never starve
 	// segmenting. trickInflight single-flights per-name generation
 	// (guarded by trickMu).
-	trickSem      chan struct{}
+	trickSem chan struct{}
+	// frameSem bounds concurrent frame extractions (hover
+	// previews + captures) to 2-wide: single-flight is
+	// per-destination only, so scrubbing across slots would
+	// otherwise spawn unbounded ffmpeg input-seeks.
+	frameSem      chan struct{}
 	trickMu       sync.Mutex
 	trickInflight map[string]struct{}
 
@@ -203,6 +208,7 @@ type Manager struct {
 	// (see vod.go).
 	vodMu       sync.Mutex
 	vodSessions map[string]*vodSession
+	closing     atomic.Bool // set at Shutdown start; blocks new prefetch kicks
 }
 
 // maxConcurrentPrepares bounds simultaneous background remuxes.
@@ -273,6 +279,7 @@ func NewManager(opts Options) *Manager {
 		activeKeys: map[string]int{}, keyLocks: map[string]*keyLock{},
 		prepareSem: make(chan struct{}, maxConcurrentPrepares),
 		trickSem:   make(chan struct{}, 1), trickInflight: map[string]struct{}{},
+		frameSem:        make(chan struct{}, 2),
 		frameInflight:   map[string]chan struct{}{},
 		segmentGrids:    map[string][]float64{},
 		sourceKeyframes: map[string][]float64{},
@@ -646,6 +653,19 @@ func (m *Manager) PurgeEpisode(episodeID int64) int {
 			m.log().Warn("could not purge frames dir", "name", base, "error", err)
 		}
 	}
+	subFound, _ := filepath.Glob(filepath.Join(m.CacheDir, "subtitles", fmt.Sprintf("ep%d-*", episodeID)))
+	for _, p := range subFound {
+		base := filepath.Base(p)
+		if m.isActive(base) {
+			continue
+		}
+		if err := os.RemoveAll(p); err == nil {
+			removed++
+			m.forgetPrepare(base)
+		} else {
+			m.log().Warn("could not purge subtitles dir", "name", base, "error", err)
+		}
+	}
 	return removed
 }
 
@@ -658,7 +678,7 @@ func (m *Manager) PurgeAll(episodeIDs []int64) int {
 		}
 		removed := 0
 		for _, e := range entries {
-			if (e.Name() == "hls" || e.Name() == "trickplay" || e.Name() == "frames") && e.IsDir() {
+			if (e.Name() == "hls" || e.Name() == "hls-vod" || e.Name() == "trickplay" || e.Name() == "frames" || e.Name() == "subtitles") && e.IsDir() {
 				// HLS/trickplay dirs live one level down; purge each
 				// non-active entry dir, then the (now empty) root.
 				root := filepath.Join(m.CacheDir, e.Name())
@@ -677,6 +697,9 @@ func (m *Manager) PurgeAll(episodeIDs []int64) int {
 					if err == nil {
 						removed++
 						m.forgetPrepare(sub.Name())
+						m.vodMu.Lock()
+						delete(m.vodSessions, sub.Name())
+						m.vodMu.Unlock()
 					}
 				}
 				_ = os.Remove(root)
@@ -723,6 +746,12 @@ func (m *Manager) forgetPrepare(name string) {
 			delete(m.byEpisode, ep)
 		}
 	}
+	// Evicted VOD session dirs must not resurrect via a stale
+	// in-memory session (it would re-encode into the just-evicted
+	// dir until the next sweep); drop the registration too.
+	m.vodMu.Lock()
+	delete(m.vodSessions, name)
+	m.vodMu.Unlock()
 }
 
 // ---- child registry -----------------------------------------------------------
@@ -787,11 +816,13 @@ func (m *Manager) TerminateRemux(episodeID int64, cacheName string) {
 
 // Shutdown cancels prepares and terminates all children.
 func (m *Manager) Shutdown(ctx context.Context) {
+	m.closing.Store(true)
 	m.cancel()
 	// In-flight VOD segment encodes derive from m.ctx (cancelled
-	// above) and their processes are in the registry below. Await
-	// prefetch goroutines so no encode outlives the manager (they
-	// observe the cancelled ctx and stop after the current encode).
+	// above) and their processes are in the registry below. Block
+	// new prefetch kicks per-session under prefetchMu (so no
+	// WaitGroup Add can race the Wait below), then await workers
+	// bounded by ctx so no encode outlives the manager.
 	m.vodMu.Lock()
 	sessions := make([]*vodSession, 0, len(m.vodSessions))
 	for _, s := range m.vodSessions {
@@ -800,7 +831,20 @@ func (m *Manager) Shutdown(ctx context.Context) {
 	m.vodSessions = map[string]*vodSession{}
 	m.vodMu.Unlock()
 	for _, s := range sessions {
-		s.prefetchWg.Wait()
+		s.prefetchMu.Lock()
+		s.closing = true
+		s.prefetchMu.Unlock()
+	}
+	waitCh := make(chan struct{})
+	go func() {
+		for _, s := range sessions {
+			s.prefetchWg.Wait()
+		}
+		close(waitCh)
+	}()
+	select {
+	case <-waitCh:
+	case <-ctx.Done():
 	}
 	m.mu.Lock()
 	tasks := make([]*prepareTask, 0, len(m.prepares))

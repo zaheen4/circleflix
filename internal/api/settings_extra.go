@@ -249,7 +249,7 @@ func (s *Server) testPlayer(ctx context.Context, mode, playerPath string) Player
 	if normalized == "none" {
 		return fail("player is disabled (mode=none); nothing to probe")
 	}
-	detected := s.detectPlayerCached
+	detected := s.detectPlayerFresh
 	var binary *string
 	if strings.TrimSpace(playerPath) != "" {
 		raw := expandUserPath(strings.TrimSpace(playerPath))

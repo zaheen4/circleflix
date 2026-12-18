@@ -116,6 +116,14 @@ func (s *Server) orphansDeleteHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	root := resolvePath(s.deps.Config.LibraryPath)
+	// Re-validate against the CURRENT tracked set at delete time:
+	// a file listed by an earlier scan may have become tracked
+	// since (download created/adopted), and must never be deleted.
+	tracked, err := s.trackedDestSet(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, notFoundBody{Detail: "Internal Server Error"})
+		return
+	}
 	out := orphansDeleteOut{}
 	for _, rel := range in.Paths {
 		if rel == "" || filepath.IsAbs(rel) {
@@ -123,6 +131,16 @@ func (s *Server) orphansDeleteHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		abs := filepath.Join(root, filepath.FromSlash(rel))
 		if !pathWithin(abs, root) || abs == root {
+			continue
+		}
+		// Containment on the symlink-resolved path: a symlinked
+		// directory inside the library must not let delete escape
+		// the root (lexical pathWithin alone is insufficient).
+		resolved := resolvePath(abs)
+		if tracked[resolved] {
+			continue
+		}
+		if !pathWithin(resolved, root) || resolved == root {
 			continue
 		}
 		info, err := os.Stat(abs)

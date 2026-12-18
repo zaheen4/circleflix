@@ -99,6 +99,13 @@ func (w *Worker) ResumeJob(ctx context.Context, jobID int64) (JobSnapshot, error
 	}
 
 	// Paused: fast path when the gid is live and a slot is free.
+	// Serialize with the scheduler's tryStart under tryStartMu:
+	// without it, a concurrent scheduler start could AddURI a
+	// second gid for the same destination while this fast path
+	// unpauses the original gid — two uncontrolled transfers
+	// writing one file.
+	w.tryStartMu.Lock()
+	defer w.tryStartMu.Unlock()
 	limits := w.GetLimits()
 	w.mu.Lock()
 	activeCount := len(w.active)

@@ -466,6 +466,18 @@ func registerPlayback(api huma.API, s *Server) {
 			if len(siblings) == 0 {
 				return nil
 			}
+			// Refuse while a sibling copy is queued/active: hiding
+			// it would strand its job, whose completion would
+			// resurrect the superseded row over the new primary.
+			for _, sib := range siblings {
+				jobs, jerr := q.ListIncompleteJobsByEpisode(ctx, sql.NullInt64{Int64: sib.ID, Valid: true})
+				if jerr != nil {
+					return internalErr(s, "make primary: list sibling jobs", jerr)
+				}
+				if len(jobs) > 0 {
+					return httpErr(http.StatusConflict, "Another copy of this episode is still downloading. Wait for it to finish or cancel it before switching the primary copy.")
+				}
+			}
 			progress := ep.ProgressSeconds
 			watchedAt := ep.WatchedAt
 			for _, sib := range siblings {

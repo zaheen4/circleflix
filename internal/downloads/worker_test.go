@@ -1611,8 +1611,8 @@ func TestAdoptableFile(t *testing.T) {
 	if size, ok := adoptableFile(full, &exact); !ok || size != 100 {
 		t.Errorf("exact match = %d,%v, want 100,true", size, ok)
 	}
-	if _, ok := adoptableFile(full, nil); !ok {
-		t.Error("nil expected size should adopt on filename+existence")
+	if _, ok := adoptableFile(full, nil); ok {
+		t.Error("nil expected size must not adopt (unknown size cannot verify completeness)")
 	}
 	short := mk("short.mkv", 50)
 	if _, ok := adoptableFile(short, &exact); ok {
@@ -1647,6 +1647,12 @@ func TestWorkerAdoptsExistingLibraryFile(t *testing.T) {
 	// on its own, turning a lost race into a waitFor timeout).
 	job, err := env.worker.CreateJob(context.Background(), title, ep)
 	if err != nil {
+		t.Fatal(err)
+	}
+	// Adoption requires a known expected size (the placed file is
+	// 100 bytes); record it on the episode row before enqueueing.
+	if _, err := env.db.ExecContext(context.Background(),
+		`UPDATE episodes SET size_bytes = 100 WHERE id = ?`, ep.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Dir(job.DestPath), 0o755); err != nil {

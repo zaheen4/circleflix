@@ -239,10 +239,13 @@ func (w *Worker) tryStart(ctx context.Context, jobID int64) (bool, error) {
 // adoptableFile reports whether destPath already holds the complete
 // file for a queued job and returns its size. Requirements: a
 // regular non-empty file at the exact destination, no aria2 control
-// file beside it, and an exact size match when the expected size is
-// known (nil expected size adopts on filename+existence alone).
+// file beside it, and an exact size match against a KNOWN expected
+// size. Unknown expected size never adopts: filename+existence
+// alone cannot distinguish a complete file from a truncated or
+// placeholder copy, and adoption marks the job complete and
+// cascades AutoNext.
 func adoptableFile(destPath string, expectedSize *int64) (int64, bool) {
-	if destPath == "" {
+	if destPath == "" || expectedSize == nil || *expectedSize <= 0 {
 		return 0, false
 	}
 	info, err := os.Stat(destPath)
@@ -252,7 +255,7 @@ func adoptableFile(destPath string, expectedSize *int64) (int64, bool) {
 	if _, err := os.Stat(destPath + ".aria2"); err == nil {
 		return 0, false
 	}
-	if expectedSize != nil && info.Size() != *expectedSize {
+	if info.Size() != *expectedSize {
 		return 0, false
 	}
 	return info.Size(), true
@@ -425,8 +428,19 @@ func (w *Worker) applyStatus(ctx context.Context, jobID int64, st StatusResult) 
 				}
 			}
 			if ep != nil {
-				if err := q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{Status: "downloaded", ID: ep.ID}); err != nil {
-					return err
+				// Never resurrect a superseded copy: if the row was
+				// hidden as a non-primary duplicate while this job
+				// ran, completion must not flip it back to
+				// downloaded over the chosen primary. Re-read
+				// inside the tx so a concurrent make-primary wins.
+				cur, gerr := q.GetEpisode(ctx, ep.ID)
+				if gerr != nil {
+					return gerr
+				}
+				if cur.Status != "superseded" {
+					if err := q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{Status: "downloaded", ID: ep.ID}); err != nil {
+						return err
+					}
 				}
 			}
 			return q.CompleteJob(ctx, sqlc.CompleteJobParams{BytesDownloaded: bytesDone, ID: jobID})

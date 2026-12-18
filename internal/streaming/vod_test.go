@@ -3,6 +3,7 @@ package streaming
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -243,6 +244,125 @@ func TestVODPrefetchEncodesAhead(t *testing.T) {
 			t.Fatalf("prefetch encoded %d/%d segments by deadline", ready, len(grid))
 		}
 		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func TestAlignKfOffset(t *testing.T) {
+	// Irregular source keyframes: unique alignment.
+	src := []float64{0, 11.929, 16.516, 26.193, 27.736, 30.572, 44.253}
+	off := -11.845
+	fileKf := []float64{11.929 + off, 16.516 + off, 26.193 + off, 27.736 + off}
+	gotOff, m, ok := alignKfOffset(fileKf, src, 16.516)
+	if !ok || m != 1 || math.Abs(gotOff-off) > 0.01 {
+		t.Errorf("align irregular = (%v, %d, %v), want (%v, 1, true)", gotOff, m, ok, off)
+	}
+	// Uniform GOP: every offset by a multiple of 5s scores equal;
+	// seekIn disambiguates to the candidate starting at-or-before it.
+	srcU := []float64{0, 5, 10, 15, 20, 25, 30}
+	fileU := []float64{0, 5, 10} // encoded from seek at 10s, rebased to 0
+	gotOff, m, ok = alignKfOffset(fileU, srcU, 10)
+	if !ok || m != 2 || gotOff != -10 {
+		t.Errorf("align uniform = (%v, %d, %v), want (-10, 2, true)", gotOff, m, ok)
+	}
+	// Drift: file diffs trail by growing amounts (spread up to ~2s
+	// over many fragments) still aligns (threshold 4s), median offset.
+	fileDrift := []float64{0.1, 5.05, 10.2, 15.9}
+	srcD := []float64{0, 5, 10, 16, 21}
+	if _, _, ok := alignKfOffset(fileDrift, srcD, 0); !ok {
+		t.Errorf("align drift: expected ok with spread %v", 0.9)
+	}
+	// No alignment: unrelated diffs.
+	if _, _, ok := alignKfOffset([]float64{0, 3, 100}, src, 0); ok {
+		t.Errorf("align unrelated: expected ok=false")
+	}
+	// Empty inputs.
+	if _, _, ok := alignKfOffset(nil, src, 0); ok {
+		t.Errorf("align empty file list: expected ok=false")
+	}
+	if _, _, ok := alignKfOffset(fileKf, nil, 0); ok {
+		t.Errorf("align empty source list: expected ok=false")
+	}
+}
+
+// TestVODSegmentReadyRejectsOvershootCache plants an overshooting
+// segment (20s of media in a 5s window) in the session dir and
+// verifies it is treated as not-ready and self-heals via encode.
+func TestVODSegmentReadyRejectsOvershootCache(t *testing.T) {
+	ffmpeg, _ := requireFFmpeg(t)
+	src := vodTestClip(t, ffmpeg)
+	mgr := NewManager(Options{CacheDir: filepath.Join(filepath.Dir(src), "cache"), MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+
+	audioIdx := int64(1)
+	_, dir, err := mgr.VODLayout(21, &audioIdx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Plant overshoot: generous 20s encode as seg0 (window is 5s).
+	runCmd(t, ffmpeg, "-y", "-i", src, "-t", "20",
+		"-map", "0:v:0", "-map", "0:1", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-threads", "1",
+		"-f", "segment", "-segment_format", "mp4",
+		"-segment_format_options", "movflags=frag_keyframe+empty_moov+default_base_moof",
+		"-segment_header_filename", filepath.Join(dir, "init-seg00000.mp4"),
+		"-individual_header_trailer", "0", "-reset_timestamps", "0",
+		"-segment_time", "86400", "-segment_start_number", "0",
+		filepath.Join(dir, "seg-%05d.m4s"))
+	name, err := mgr.StartVODPrepare(21, &audioIdx, src, ffmpeg, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := mgr.vodSessionForName(name)
+	if s.segmentReady(0) {
+		t.Fatal("overshoot cached segment reported ready")
+	}
+	ready, err := mgr.EnsureVODSegment(21, &audioIdx, src, ffmpeg, 60, 0, 60*time.Second)
+	if err != nil || !ready {
+		t.Fatalf("EnsureVODSegment(0) after overshoot plant = %v, %v", ready, err)
+	}
+	if !s.segmentReady(0) {
+		t.Fatal("segment 0 still not ready after self-healing encode")
+	}
+}
+
+// TestVODInitMissingSelfHeals: a cached segment whose init file
+// was deleted must report not-ready and re-encode (previously a
+// permanent 503 wedge for init-seg requests).
+func TestVODInitMissingSelfHeals(t *testing.T) {
+	ffmpeg, _ := requireFFmpeg(t)
+	src := vodTestClip(t, ffmpeg)
+	mgr := NewManager(Options{CacheDir: filepath.Join(filepath.Dir(src), "cache"), MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+
+	audioIdx := int64(1)
+	name, err := mgr.StartVODPrepare(31, &audioIdx, src, ffmpeg, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := mgr.vodSessionForName(name)
+	ready, err := mgr.EnsureVODSegment(31, &audioIdx, src, ffmpeg, 60, 0, 60*time.Second)
+	if err != nil || !ready {
+		t.Fatalf("initial ensure = %v, %v", ready, err)
+	}
+	initPath := filepath.Join(s.dir, "init-seg00000.mp4")
+	if _, err := os.Stat(initPath); err != nil {
+		t.Fatalf("init missing after encode: %v", err)
+	}
+	if err := os.Remove(initPath); err != nil {
+		t.Fatal(err)
+	}
+	s.forgetSpan(0)
+	if s.segmentReady(0) {
+		t.Fatal("segment with missing init reported ready")
+	}
+	ready, err = mgr.EnsureVODSegment(31, &audioIdx, src, ffmpeg, 60, 0, 60*time.Second)
+	if err != nil || !ready {
+		t.Fatalf("ensure after init deletion = %v, %v", ready, err)
+	}
+	if _, err := os.Stat(initPath); err != nil {
+		t.Fatalf("init not restored after re-encode: %v", err)
 	}
 }
 

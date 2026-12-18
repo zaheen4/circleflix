@@ -721,7 +721,7 @@ export function Seekbar({
       setScrubValue(null);
       return;
     }
-    const timer = setTimeout(() => setScrubValue(null), 3000);
+    const timer = setTimeout(() => setScrubValue(null), 15000);
     return () => clearTimeout(timer);
   }, [scrubValue, seekValue]);
   return (

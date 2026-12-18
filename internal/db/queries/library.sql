@@ -47,6 +47,11 @@ SELECT * FROM download_jobs
 WHERE status = 'complete' AND episode_id = ?
 ORDER BY id ASC;
 
+-- name: ListIncompleteJobsByEpisode :many
+SELECT * FROM download_jobs
+WHERE status IN ('queued', 'active') AND episode_id = ?
+ORDER BY id ASC;
+
 -- name: SearchTitlesByName :many
 SELECT * FROM titles
 WHERE name LIKE '%' || ? || '%'

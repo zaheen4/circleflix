@@ -437,6 +437,13 @@ func (s *Server) prepareStatusHandler(w http.ResponseWriter, r *http.Request) {
 	name := streaming.CacheName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size())
 	if r.URL.Query().Get("format") == "hls" {
 		hlsName := streaming.HLSName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size())
+		// Sessions are in-memory: after a restart, register this
+		// one lazily so status reflects the on-disk cache instead
+		// of reporting idle forever. Best-effort (ffmpeg may be
+		// absent; status then stays idle).
+		if ffmpeg := s.deps.StreamCache.FFmpeg(); ffmpeg != nil {
+			_, _ = s.deps.StreamCache.StartVODPrepare(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds())
+		}
 		st := s.deps.StreamCache.StatusForName(hlsName)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error, "start_pts": st.StartPTS,
@@ -583,18 +590,9 @@ func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
 		return
 	}
-	name, data, verr := s.deps.StreamCache.VODPlaylist(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds())
+	_, data, verr := s.deps.StreamCache.VODPlaylist(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds())
 	if verr != nil {
 		s.writeStreamingError(w, verr)
-		return
-	}
-	if st := s.deps.StreamCache.StatusForName(name); st.State == "error" {
-		detail := "HLS preparation failed"
-		if st.Error != nil && *st.Error != "" {
-			detail = *st.Error
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusBadGateway, notFoundBody{Detail: detail})
 		return
 	}
 	// hls.js resolves segment URIs relative to the playlist URL
@@ -616,38 +614,30 @@ func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// validHLSSegmentFile reports whether file is exactly the fMP4 init
-// segment (legacy init.mp4 or a per-segment init-seg<digits>.mp4)
-// or a seg-<digits>.m4s media segment (basename only).
+// validHLSSegmentFile reports whether file is exactly a
+// per-segment init-seg<digits>.mp4 or a seg-<digits>.m4s media
+// segment (basename only, bounded digit run).
 func validHLSSegmentFile(file string) bool {
-	if file == "init.mp4" {
-		return true
-	}
-	if strings.HasPrefix(file, "init-seg") && strings.HasSuffix(file, ".mp4") {
-		digits := file[len("init-seg") : len(file)-len(".mp4")]
-		if digits == "" {
+	// Digit runs are length-capped so absurd indexes 404 here
+	// instead of overflowing parsers downstream into 503 loops.
+	digitsIn := func(s string) bool {
+		if s == "" || len(s) > 9 {
 			return false
 		}
-		for _, c := range digits {
+		for _, c := range s {
 			if c < '0' || c > '9' {
 				return false
 			}
 		}
 		return true
 	}
+	if strings.HasPrefix(file, "init-seg") && strings.HasSuffix(file, ".mp4") {
+		return digitsIn(file[len("init-seg") : len(file)-len(".mp4")])
+	}
 	if !strings.HasPrefix(file, "seg-") || !strings.HasSuffix(file, ".m4s") {
 		return false
 	}
-	digits := file[len("seg-") : len(file)-len(".m4s")]
-	if digits == "" {
-		return false
-	}
-	for _, c := range digits {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
+	return digitsIn(file[len("seg-") : len(file)-len(".m4s")])
 }
 
 // hlsSegmentHandler serves one immutable init/media segment by
@@ -690,11 +680,6 @@ func (s *Server) hlsSegmentHandler(w http.ResponseWriter, r *http.Request) {
 // segment is encoded on demand (bounded wait), then
 // 503+Retry-After for hls.js to retry.
 func (s *Server) vodSegmentServe(w http.ResponseWriter, r *http.Request, epID int64, path string, audioIndex *int64, durationSeconds float64, file string) {
-	ffmpeg := s.deps.StreamCache.FFmpeg()
-	if ffmpeg == nil {
-		s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
-		return
-	}
 	// Which segment must be encoded for this request: the segment
 	// itself, or the range start for a per-segment init file.
 	ensureIdx := -1
@@ -716,18 +701,41 @@ func (s *Server) vodSegmentServe(w http.ResponseWriter, r *http.Request, epID in
 		return
 	}
 	filePath := filepath.Join(dir, file)
-	if ensureIdx >= 0 {
-		// Always go through EnsureVODSegment (not just on Stat
-		// miss): it verifies cached segments' presentation spans
-		// and re-encodes malformed ones self-healingly, and its
-		// fast path returns immediately for ready segments.
-		if _, cerr := s.deps.StreamCache.EnsureVODSegment(epID, audioIndex, path, *ffmpeg, durationSeconds, ensureIdx, vodEnsureBudget); cerr != nil {
+	// Ready-gated serving: only verified-ready segments are
+	// served (with the year-long immutable header); anything
+	// else goes through bounded ensure-encode and then
+	// 503+Retry-After. Within a live session, cached-ready
+	// segments serve without ffmpeg present at all; after a
+	// restart the session is lazily registered (grid only
+	// needs ffprobe) so verified cache hits still serve.
+	ready := ensureIdx < 0 || s.deps.StreamCache.VODSegmentReady(name, ensureIdx)
+	if !ready && ensureIdx >= 0 {
+		if _, rerr := s.deps.StreamCache.StartVODPrepare(epID, audioIndex, path, "", durationSeconds); rerr == nil {
+			ready = s.deps.StreamCache.VODSegmentReady(name, ensureIdx)
+		}
+	}
+	if !ready {
+		// Beyond the timeline: 404 (session may not exist yet;
+		// EnsureVODSegment registers it and computes the grid).
+		ffmpeg := s.deps.StreamCache.FFmpeg()
+		if ffmpeg == nil {
+			s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
+			return
+		}
+		readyNow, cerr := s.deps.StreamCache.EnsureVODSegment(epID, audioIndex, path, *ffmpeg, durationSeconds, ensureIdx, vodEnsureBudget)
+		if cerr != nil {
 			s.writeStreamingError(w, cerr)
 			return
 		}
-		// Beyond the timeline: the segment does not exist.
 		if n := s.deps.StreamCache.VODGridLen(name); n > 0 && ensureIdx >= n {
 			writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "HLS segment not found"})
+			return
+		}
+		if !readyNow {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Retry-After", "1")
+			w.Header().Set("X-CircleFlix-HLS-Not-Ready", "1")
+			writeJSON(w, http.StatusServiceUnavailable, notFoundBody{Detail: "HLS segment not encoded yet"})
 			return
 		}
 	}

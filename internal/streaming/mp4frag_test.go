@@ -125,6 +125,13 @@ func TestSampleTrimLongGOP(t *testing.T) {
 	if n < 80 || n > 120 {
 		t.Errorf("video packets = %d, want ~98 for 9.75s at 10fps", n)
 	}
+	// The trimmed file must actually decode (sample-heavy trun
+	// rewrite could corrupt sample layout silently).
+	ffmpegPath := ffmpeg
+	dec := exec.Command(ffmpegPath, "-v", "error", "-i", probePath, "-f", "null", "-")
+	if out, derr := dec.CombinedOutput(); derr != nil {
+		t.Errorf("decode of sample-trimmed segment failed: %v\n%s", derr, out)
+	}
 }
 
 func TestTrimSegmentToWindowPresentationBound(t *testing.T) {

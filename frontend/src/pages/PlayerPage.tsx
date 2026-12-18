@@ -1398,6 +1398,7 @@ export function PlayerPage() {
       try {
         const response = await fetch(frameUrl(targetEpisodeId, slot));
         if (!response.ok) return;
+        if (frameEpisodeRef.current !== targetEpisodeId) return;
         const url = frameUrl(targetEpisodeId, slot);
         frameCacheRef.current.set(slot, url);
         const hover = frameHoverRef.current;

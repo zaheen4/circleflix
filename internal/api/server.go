@@ -80,6 +80,7 @@ type Server struct {
 	detectKey string
 	detectVal playback.Detected
 	detectOK  bool
+	detectAt  time.Time
 }
 
 // NewServer builds a Server from deps, applying defaults.
@@ -443,17 +444,34 @@ func streamingOptions(deps Deps) streaming.Options {
 	return opts
 }
 
+// detectPlayerTTL bounds how long a memoized detection is trusted
+// before re-probing (players can be installed/removed while the
+// server runs).
+const detectPlayerTTL = 60 * time.Second
+
 // detectPlayerCached returns the memoized DetectPlayer result for
-// (mode, playerPath), computing it once per distinct key.
+// (mode, playerPath), refreshing on key change or TTL expiry.
 func (s *Server) detectPlayerCached(mode, playerPath string) playback.Detected {
 	key := mode + "\x00" + playerPath
 	s.detectMu.Lock()
 	defer s.detectMu.Unlock()
-	if s.detectOK && s.detectKey == key {
+	if s.detectOK && s.detectKey == key && time.Since(s.detectAt) < detectPlayerTTL {
 		return s.detectVal
 	}
 	v := s.deps.DetectPlayer(mode, playerPath)
-	s.detectKey, s.detectVal, s.detectOK = key, v, true
+	s.detectKey, s.detectVal, s.detectOK, s.detectAt = key, v, true, time.Now()
+	return v
+}
+
+// detectPlayerFresh always re-probes and refreshes the cache —
+// used by the settings "test player" action, whose purpose is a
+// fresh probe.
+func (s *Server) detectPlayerFresh(mode, playerPath string) playback.Detected {
+	v := s.deps.DetectPlayer(mode, playerPath)
+	key := mode + "\x00" + playerPath
+	s.detectMu.Lock()
+	s.detectKey, s.detectVal, s.detectOK, s.detectAt = key, v, true, time.Now()
+	s.detectMu.Unlock()
 	return v
 }
 

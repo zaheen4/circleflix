@@ -37,6 +37,31 @@ func (m *Manager) stemLayout(episodeID int64, sourcePath, subdir string) (string
 	return name, filepath.Join(m.CacheDir, subdir, name), nil
 }
 
+// acquireFrameSlot bounds concurrent frame extractions to the
+// frameSem capacity (2-wide; nil sem on literal-constructed
+// managers means unbounded, mirroring trickplay's nil handling).
+func (m *Manager) acquireFrameSlot(ctx context.Context) bool {
+	if m.frameSem == nil {
+		return true
+	}
+	select {
+	case m.frameSem <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (m *Manager) releaseFrameSlot() {
+	if m.frameSem == nil {
+		return
+	}
+	select {
+	case <-m.frameSem:
+	default:
+	}
+}
+
 // EnsureFrame returns the cached frame file for (source, slot),
 // extracting it synchronously on a cache miss. Concurrent requests
 // for the same slot single-flight on one ffmpeg run (keyed by the
@@ -78,7 +103,15 @@ func (m *Manager) EnsureFrame(ctx context.Context, episodeID int64, sourcePath, 
 		m.frameInflight[dest] = done
 		m.frameMu.Unlock()
 
+		if !m.acquireFrameSlot(ctx) {
+			m.frameMu.Lock()
+			delete(m.frameInflight, dest)
+			m.frameMu.Unlock()
+			close(done)
+			return "", ctx.Err()
+		}
 		err := m.extractFrame(ctx, name, dir, dest, sourcePath, ffmpeg, slot)
+		m.releaseFrameSlot()
 
 		m.frameMu.Lock()
 		delete(m.frameInflight, dest)
@@ -132,8 +165,16 @@ func (m *Manager) EnsureExactFrame(ctx context.Context, episodeID int64, sourceP
 		m.frameInflight[dest] = done
 		m.frameMu.Unlock()
 
+		if !m.acquireFrameSlot(ctx) {
+			m.frameMu.Lock()
+			delete(m.frameInflight, dest)
+			m.frameMu.Unlock()
+			close(done)
+			return "", ctx.Err()
+		}
 		err := m.extractFrameFile(ctx, name, dir, dest, sourcePath, ffmpeg,
 			fmt.Sprintf("%.3f", float64(ms)/1000), false, fmt.Sprintf("frame-exact:%s:%d", name, ms))
+		m.releaseFrameSlot()
 
 		m.frameMu.Lock()
 		delete(m.frameInflight, dest)

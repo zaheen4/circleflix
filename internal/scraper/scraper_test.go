@@ -353,7 +353,7 @@ func TestEnrichPostFolderSizesParallel(t *testing.T) {
 		idx := 0
 		for _, seg := range strings.Split(r.URL.Path, "/") {
 			if strings.HasPrefix(seg, "F") {
-				fmt.Sscanf(seg, "F%d", &idx)
+				_, _ = fmt.Sscanf(seg, "F%d", &idx)
 			}
 		}
 		body := `<table><tr><td><a href="ep.mkv">ep.mkv</a></td><td>-</td><td>` +

@@ -1,5 +1,5 @@
-import { FolderSearch, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { FolderSearch, Trash2, X } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import {
   AudioLanguagePanel,
@@ -14,6 +14,7 @@ import { Skeleton } from "../components/Skeleton";
 import { api, apiErrorDetail } from "../api/client";
 import { useDownloadLimits, useSettings, useUpdateCheck } from "../api/hooks";
 import { formatBytes } from "../lib/format";
+import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 
 const REPO_URL = "https://github.com/zaheen4/circleflix";
 const INSTALL_GUIDE_URL = `${REPO_URL}/blob/main/INSTALL.md`;
@@ -90,6 +91,26 @@ function OrphanFilesPanel() {
   const [scan, setScan] = useState<OrphansOut | null>(null);
   const [busy, setBusy] = useState<"scan" | "delete" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Destructive deletes always confirm first (count + bytes named),
+  // matching every other destructive flow in the app.
+  const [pendingDelete, setPendingDelete] = useState<{
+    paths: string[];
+    bytes: number;
+  } | null>(null);
+  const deleteDialogRef = useRef<HTMLDialogElement>(null);
+  const deleteUid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const deleteHeadingId = `orphan-delete-heading-${deleteUid}`;
+  const deleteDescId = `orphan-delete-desc-${deleteUid}`;
+  const deleteBusy = busy === "delete";
+  useDialogHistoryGuard(pendingDelete != null, () => setPendingDelete(null), {
+    disabled: deleteBusy,
+  });
+  useLayoutEffect(() => {
+    const dialog = deleteDialogRef.current;
+    if (!dialog) return;
+    if (pendingDelete != null && !dialog.open) dialog.showModal();
+    else if (pendingDelete == null && dialog.open) dialog.close();
+  }, [pendingDelete]);
 
   const runScan = async () => {
     setBusy("scan");
@@ -149,7 +170,12 @@ function OrphanFilesPanel() {
           <Button
             variant="danger"
             loading={busy === "delete"}
-            onClick={() => void removeFiles(scan.files.map((f) => f.path))}
+            onClick={() =>
+              setPendingDelete({
+                paths: scan.files.map((f) => f.path),
+                bytes: scan.total_bytes,
+              })
+            }
             icon={<Trash2 aria-hidden="true" className="size-4 shrink-0" />}
           >
             Delete all ({formatBytes(scan.total_bytes)})
@@ -194,7 +220,9 @@ function OrphanFilesPanel() {
                   icon={<Trash2 aria-hidden="true" className="size-4 shrink-0" />}
                   aria-label={`Delete untracked file ${file.path}`}
                   disabled={busy === "delete"}
-                  onClick={() => void removeFiles([file.path])}
+                  onClick={() =>
+                    setPendingDelete({ paths: [file.path], bytes: file.size_bytes })
+                  }
                   className="shrink-0"
                 >
                   <span className="sr-only">Delete {file.path}</span>
@@ -204,6 +232,66 @@ function OrphanFilesPanel() {
           </ul>
         </>
       ) : null}
+      <dialog
+        ref={deleteDialogRef}
+        aria-labelledby={deleteHeadingId}
+        aria-describedby={deleteDescId}
+        onClose={() => setPendingDelete(null)}
+        onCancel={(event) => {
+          if (deleteBusy) event.preventDefault();
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget && !deleteBusy) {
+            setPendingDelete(null);
+          }
+        }}
+        className="m-auto w-[calc(100vw-2rem)] max-w-md rounded-lg border border-border bg-surface p-0 text-text shadow-2xl backdrop:bg-bg/80"
+      >
+        <div className="space-y-4 p-5">
+          <div className="flex items-start justify-between gap-3">
+            <h3 id={deleteHeadingId} className="text-base font-semibold text-text">
+              Delete untracked files?
+            </h3>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={deleteBusy}
+              onClick={() => setPendingDelete(null)}
+              aria-label="Close"
+              className="min-w-11 px-2"
+            >
+              <X aria-hidden="true" className="size-4" />
+            </Button>
+          </div>
+          <p id={deleteDescId} className="text-sm text-muted">
+            {pendingDelete
+              ? `${pendingDelete.paths.length} untracked file${pendingDelete.paths.length === 1 ? "" : "s"} · ${formatBytes(pendingDelete.bytes)} will be permanently deleted from your library. This cannot be undone.`
+              : ""}
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              variant="secondary"
+              disabled={deleteBusy}
+              onClick={() => setPendingDelete(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              loading={deleteBusy}
+              disabled={pendingDelete == null}
+              onClick={() => {
+                const paths = pendingDelete?.paths ?? [];
+                setPendingDelete(null);
+                void removeFiles(paths);
+              }}
+              icon={<Trash2 aria-hidden="true" className="size-4 shrink-0" />}
+            >
+              Delete
+            </Button>
+          </div>
+        </div>
+      </dialog>
     </div>
   );
 }
