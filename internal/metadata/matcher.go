@@ -218,6 +218,37 @@ func FindCandidates(ctx context.Context, name string, year *int64, kind string, 
 	return merged, nil
 }
 
+// PickConfidentMatch returns the single candidate whose normalized
+// name equals the derived name and whose year agrees: when the
+// derived year is known the candidate year must equal it; when it is
+// nil any candidate year agrees. Exactly one agreement picks it;
+// zero or multiple agreements — including cross-provider pairs,
+// which cannot be proven to be the same work here — yield nil and
+// the caller leaves the title for manual matching.
+func PickConfidentMatch(candidates []Candidate, name string, year *int64) *Candidate {
+	normalized := NormalizeName(name)
+	if normalized == "" {
+		return nil
+	}
+	var pick *Candidate
+	count := 0
+	for i := range candidates {
+		c := &candidates[i]
+		if NormalizeName(c.Name) != normalized {
+			continue
+		}
+		if year != nil && (c.Year == nil || *c.Year != *year) {
+			continue
+		}
+		count++
+		pick = c
+	}
+	if count != 1 {
+		return nil
+	}
+	return pick
+}
+
 func strPtr(s string) *string {
 	if s == "" {
 		return nil

@@ -10,6 +10,17 @@ import (
 	"database/sql"
 )
 
+const clearEpisodeEnrichmentByTitle = `-- name: ClearEpisodeEnrichmentByTitle :exec
+UPDATE episodes
+SET name = NULL, airdate = NULL, runtime_seconds = NULL, thumb_relpath = NULL
+WHERE title_id = ?
+`
+
+func (q *Queries) ClearEpisodeEnrichmentByTitle(ctx context.Context, titleID int64) error {
+	_, err := q.db.ExecContext(ctx, clearEpisodeEnrichmentByTitle, titleID)
+	return err
+}
+
 const getEpisode = `-- name: GetEpisode :one
 SELECT id, title_id, season_number, number, name, airdate, filename, file_url, size_bytes, quality, host, status, watched_at, progress_seconds, runtime_seconds, thumb_relpath FROM episodes
 WHERE id = ?

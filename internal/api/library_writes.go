@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -339,12 +340,94 @@ func (s *Server) addTitle(ctx context.Context, in *addTitleInput) (*addTitleOutp
 		if err := s.applyCandidate(ctx, createdID, candidate); err != nil {
 			return nil, internalErr(s, "apply metadata candidate", err)
 		}
+	} else {
+		s.autoMatchFreshTitle(ctx, createdID, name, year, kindValue)
 	}
 	detail, err := s.getTitleDetail(ctx, createdID)
 	if err != nil {
 		return nil, err
 	}
 	return &addTitleOutput{Status: http.StatusCreated, Body: detail.Body}, nil
+}
+
+// autoMatchFreshTitle best-effort applies a confident TVmaze/TMDB
+// match to a freshly inserted title. Every failure mode (provider
+// unavailable, ambiguous candidates, external-id collision, apply
+// errors) logs and leaves the title for manual matching — the add
+// itself already succeeded and must not fail because of metadata.
+// autoMatchTimeout bounds the whole auto-match step (provider
+// searches plus artwork downloads) so a slow provider can never
+// slow-roll the add request that already committed the title.
+const autoMatchTimeout = 20 * time.Second
+
+func (s *Server) autoMatchFreshTitle(ctx context.Context, titleID int64, name string, year *int64, kind string) {
+	ctx, cancel := context.WithTimeout(ctx, autoMatchTimeout)
+	defer cancel()
+	// Search providers without FindCandidates' dedupe: dedupe would
+	// collapse two distinct same-name+year shows from one provider
+	// into one candidate and hide the ambiguity from the picker.
+	// A TVmaze failure aborts auto-match entirely: without that
+	// provider's results uniqueness cannot be proven, so a lone
+	// TMDB hit must not auto-apply (manual panel remains).
+	var candidates []metadata.Candidate
+	if kind == "tv" && s.deps.TVmaze != nil {
+		tvCandidates, terr := s.deps.TVmaze.Search(ctx, name)
+		if terr != nil {
+			s.deps.Logger.Warn("auto-match: TVmaze search failed, skipping", "title_id", titleID, "error", terr)
+			return
+		}
+		candidates = append(candidates, tvCandidates...)
+	}
+	if s.deps.TMDB != nil {
+		candidates = append(candidates, s.deps.TMDB.Search(ctx, name, kind)...)
+	}
+	pick := metadata.PickConfidentMatch(candidates, name, year)
+	if pick == nil {
+		return
+	}
+	var holder *sqlc.Title
+	switch pick.ExternalSource {
+	case "tvmaze":
+		if found, ferr := s.deps.Queries.GetTitleByExternalID(ctx, sql.NullInt64{Int64: pick.ExternalID, Valid: true}); ferr == nil && found.ID != titleID {
+			holder = &found
+		} else if ferr != nil && !errors.Is(ferr, sql.ErrNoRows) {
+			s.deps.Logger.Warn("auto-match: collision check failed", "title_id", titleID, "error", ferr)
+			return
+		}
+	case "tmdb":
+		if found, ferr := s.deps.Queries.GetTitleByTMDBID(ctx, sql.NullInt64{Int64: pick.ExternalID, Valid: true}); ferr == nil && found.ID != titleID {
+			holder = &found
+		} else if ferr != nil && !errors.Is(ferr, sql.ErrNoRows) {
+			s.deps.Logger.Warn("auto-match: collision check failed", "title_id", titleID, "error", ferr)
+			return
+		}
+	default:
+		return
+	}
+	if holder != nil {
+		s.deps.Logger.Warn("auto-match: external id already held by another title", "title_id", titleID, "holder_id", holder.ID, "source", pick.ExternalSource, "external_id", pick.ExternalID)
+		return
+	}
+	cand := &metadataCandidate{
+		ExternalSource: pick.ExternalSource,
+		ExternalID:     pick.ExternalID,
+		Name:           pick.Name,
+		Year:           pick.Year,
+		PosterURL:      pick.PosterURL,
+		Overview:       pick.Overview,
+		BackdropURL:    pick.BackdropURL,
+		Genres:         pick.Genres,
+		Rating:         pick.Rating,
+	}
+	if err := s.applyCandidate(ctx, titleID, cand); err != nil {
+		s.deps.Logger.Warn("auto-match: apply candidate failed", "title_id", titleID, "error", err)
+		return
+	}
+	if err := s.deps.Queries.UpdateTitleNameYear(ctx, sqlc.UpdateTitleNameYearParams{
+		Name: pick.Name, Year: sqlNullInt64(pick.Year), ID: titleID,
+	}); err != nil {
+		s.deps.Logger.Warn("auto-match: update title identity failed", "title_id", titleID, "error", err)
+	}
 }
 
 // errNoMatchedEpisodes aborts a merge when no incoming episode
@@ -849,21 +932,35 @@ func (s *Server) withTxQueries(ctx context.Context, fn func(q *sqlc.Queries) err
 // independently: a failure is logged and swallowed, preserving any
 // existing relpath while the scalar write still commits.
 func (s *Server) applyCandidate(ctx context.Context, titleID int64, candidate *metadataCandidate) error {
-	// Existing artwork survives a failed/absent download (Python
-	// apply_metadata semantics); only a successful download replaces it.
-	// Scalar fields behave the same way: blank candidate values keep
-	// the title's existing synopsis/genres/rating and the other
-	// external ID, so a sparse candidate applied on merge cannot wipe
-	// metadata the title already has.
+	return s.applyCandidateMode(ctx, titleID, candidate, false)
+}
+
+// applyCandidateMode writes candidate metadata onto a title. In
+// default (initial-match) mode, existing artwork survives a
+// failed/absent download (Python apply_metadata semantics) and blank
+// candidate scalars keep the title's existing synopsis/genres/rating
+// and the other external ID, so a sparse candidate applied on merge
+// cannot wipe metadata the title already has. In replace mode
+// (re-matching a wrong identity), every field starts blank: both
+// external IDs reset to the candidate's pair, scalars come only from
+// the candidate, and artwork relpaths clear unless the candidate's
+// artwork downloads successfully.
+func (s *Server) applyCandidateMode(ctx context.Context, titleID int64, candidate *metadataCandidate, replace bool) error {
 	existing, err := s.deps.Queries.GetTitle(ctx, titleID)
 	if err != nil {
 		return err
 	}
 	synopsis := existing.Synopsis
+	if replace {
+		synopsis = sql.NullString{}
+	}
 	if candidate.Overview != nil && *candidate.Overview != "" {
 		synopsis = sql.NullString{String: *candidate.Overview, Valid: true}
 	}
 	genreJSON := existing.Genres
+	if replace {
+		genreJSON = "[]"
+	}
 	if len(candidate.Genres) > 0 {
 		raw, merr := json.Marshal(candidate.Genres)
 		if merr != nil {
@@ -875,10 +972,16 @@ func (s *Server) applyCandidate(ctx context.Context, titleID int64, candidate *m
 		genreJSON = "[]"
 	}
 	rating := existing.Rating
+	if replace {
+		rating = sql.NullFloat64{}
+	}
 	if candidate.Rating != nil {
 		rating = sql.NullFloat64{Float64: *candidate.Rating, Valid: true}
 	}
 	tvmazeID, tmdbID := existing.TvmazeID, existing.TmdbID
+	if replace {
+		tvmazeID, tmdbID = sql.NullInt64{}, sql.NullInt64{}
+	}
 	switch candidate.ExternalSource {
 	case "tvmaze":
 		tvmazeID = sql.NullInt64{Int64: candidate.ExternalID, Valid: true}
@@ -887,6 +990,10 @@ func (s *Server) applyCandidate(ctx context.Context, titleID int64, candidate *m
 	}
 	posterRelpath := existing.PosterRelpath
 	backdropRelpath := existing.BackdropRelpath
+	if replace {
+		posterRelpath = sql.NullString{}
+		backdropRelpath = sql.NullString{}
+	}
 	if s.deps.Config != nil {
 		source := strings.ToLower(strings.TrimSpace(candidate.ExternalSource))
 		postersDir := s.deps.Config.PostersDir()

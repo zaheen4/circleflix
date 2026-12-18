@@ -77,8 +77,31 @@ func registerMetadataEndpoints(api huma.API, s *Server) {
 		if holder != nil {
 			return nil, httpErr(http.StatusConflict, fmt.Sprintf("This %s title is already in your library as %s", candidate.ExternalSource, holder.Name))
 		}
-		if err := s.applyCandidate(ctx, title.ID, &candidate); err != nil {
+		// Re-matching to a different identity replaces wholesale
+		// (other provider ID cleared, artwork cleared unless the new
+		// candidate's downloads succeed); first-time matches preserve
+		// blanks as before.
+		isRematch := false
+		if title.TvmazeID.Valid || title.TmdbID.Valid {
+			switch candidate.ExternalSource {
+			case "tvmaze":
+				isRematch = !title.TvmazeID.Valid || title.TvmazeID.Int64 != candidate.ExternalID || title.TmdbID.Valid
+			case "tmdb":
+				isRematch = !title.TmdbID.Valid || title.TmdbID.Int64 != candidate.ExternalID || title.TvmazeID.Valid
+			}
+		}
+		if isRematch {
+			if _, busy := enrichRunning.Load(title.ID); busy {
+				return nil, httpErr(http.StatusConflict, "Enrichment is running for this title — try matching again in a moment")
+			}
+		}
+		if err := s.applyCandidateMode(ctx, title.ID, &candidate, isRematch); err != nil {
 			return nil, internalErr(s, "apply candidate", err)
+		}
+		if isRematch {
+			if err := s.deps.Queries.ClearEpisodeEnrichmentByTitle(ctx, title.ID); err != nil {
+				return nil, internalErr(s, "clear episode enrichment", err)
+			}
 		}
 		if err := s.deps.Queries.UpdateTitleNameYear(ctx, sqlc.UpdateTitleNameYearParams{
 			Name: candidate.Name, Year: sqlNullInt64(candidate.Year), ID: title.ID,
@@ -228,6 +251,11 @@ func (s *Server) runLazyEnrichment(ctx context.Context, titleID int64) {
 	episodes, err := s.deps.TVmaze.Episodes(ctx, title.TvmazeID.Int64)
 	if err != nil {
 		s.deps.Logger.Warn("lazy enrichment: TVmaze episodes fetch failed", "title_id", titleID, "error", err)
+		return
+	}
+	// Re-validate before writing episode rows: a re-match may have
+	// replaced the TVmaze identity while the fetch was in flight.
+	if fresh, ferr := s.deps.Queries.GetTitle(ctx, titleID); ferr != nil || !fresh.TvmazeID.Valid || fresh.TvmazeID.Int64 != title.TvmazeID.Int64 {
 		return
 	}
 	for _, meta := range episodes {

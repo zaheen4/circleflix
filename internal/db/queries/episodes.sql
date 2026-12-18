@@ -15,6 +15,11 @@ INSERT INTO episodes (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
+-- name: ClearEpisodeEnrichmentByTitle :exec
+UPDATE episodes
+SET name = NULL, airdate = NULL, runtime_seconds = NULL, thumb_relpath = NULL
+WHERE title_id = ?;
+
 -- name: UpdateEpisodeProgress :exec
 UPDATE episodes
 SET progress_seconds = ?

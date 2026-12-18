@@ -220,7 +220,16 @@ function CandidatePoster({
   );
 }
 
-function MatchMetadataSection({ title }: { title: TitleDetailOut }) {
+function MatchMetadataSection({
+  title,
+  mode = "initial",
+  onClose,
+}: {
+  title: TitleDetailOut;
+  mode?: "initial" | "rematch";
+  onClose?: () => void;
+}) {
+  const isRematch = mode === "rematch";
   const queryClient = useQueryClient();
   const [dismissed, setDismissed] = useState(false);
   const [candidates, setCandidates] = useState<MetadataCandidateOut[] | null>(null);
@@ -253,6 +262,7 @@ function MatchMetadataSection({ title }: { title: TitleDetailOut }) {
       queryClient.setQueryData(titleQueryKey(title.id), detail);
       void queryClient.invalidateQueries({ queryKey: ["home"] });
       void queryClient.invalidateQueries({ queryKey: ["titles"] });
+      if (isRematch) onClose?.();
     },
     onError: (err) =>
       setError(
@@ -268,15 +278,18 @@ function MatchMetadataSection({ title }: { title: TitleDetailOut }) {
 
   return (
     <section
-      aria-label="Match metadata"
+      aria-label={isRematch ? "Re-match metadata" : "Match metadata"}
       className="space-y-3 rounded-lg border border-border bg-surface p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-text">Match metadata</h2>
+          <h2 className="text-lg font-semibold text-text">
+            {isRematch ? "Re-match metadata" : "Match metadata"}
+          </h2>
           <p className="text-sm text-muted">
-            This title has no TVmaze/TMDB match yet. Skipping is fine — you can
-            match it later.
+            {isRematch
+              ? `Currently matched to ${title.name}${title.year ? ` (${title.year})` : ""}. Finding a different match keeps your episodes and history.`
+              : "This title has no TVmaze/TMDB match yet. Skipping is fine — you can match it later."}
           </p>
         </div>
         <div className="flex gap-2">
@@ -288,9 +301,15 @@ function MatchMetadataSection({ title }: { title: TitleDetailOut }) {
           >
             {findCandidates.isPending ? "Searching..." : "Find matches"}
           </Button>
-          <Button variant="secondary" onClick={() => setDismissed(true)}>
-            Skip metadata
-          </Button>
+          {isRematch ? (
+            <Button variant="secondary" onClick={() => onClose?.()}>
+              Done
+            </Button>
+          ) : (
+            <Button variant="secondary" onClick={() => setDismissed(true)}>
+              Skip metadata
+            </Button>
+          )}
         </div>
       </div>
 
@@ -747,11 +766,13 @@ export function TitlePage() {
 
   // Overflow ("More actions") menu for secondary title actions.
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
+  const [showRematch, setShowRematch] = useState(false);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
   const actionsMenuTriggerId = `title-actions-trigger-${titleId ?? "none"}`;
 
   useEffect(() => {
     setActionsMenuOpen(false);
+    setShowRematch(false);
   }, [titleId]);
 
   useEffect(() => {
@@ -1673,6 +1694,20 @@ export function TitlePage() {
                       : "Fetch poster from CircleFTP"}
                   </button>
                 ) : null}
+                {!needsMatch ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      setShowRematch(true);
+                    }}
+                    className={menuItemClass}
+                  >
+                    <Search aria-hidden="true" className="size-4 shrink-0" />
+                    Re-match metadata
+                  </button>
+                ) : null}
                 <div role="separator" aria-hidden="true" className="my-1 border-t border-border" />
                 {titleWatchedDownloaded.length > 0 ? (
                   <button
@@ -1728,7 +1763,13 @@ export function TitlePage() {
         </div>
       </div>
 
-      {needsMatch ? <MatchMetadataSection title={data} /> : null}
+      {needsMatch || showRematch ? (
+        <MatchMetadataSection
+          title={data}
+          mode={needsMatch ? "initial" : "rematch"}
+          onClose={() => setShowRematch(false)}
+        />
+      ) : null}
 
       {/* Space warning + auto-download toggle (below the hero actions) */}
       <div className="space-y-3">

@@ -10,6 +10,52 @@ import (
 	"time"
 )
 
+func int64p(v int64) *int64 { return &v }
+
+func TestPickConfidentMatch(t *testing.T) {
+	t.Parallel()
+	mk := func(src string, id int64, name string, year *int64) Candidate {
+		return Candidate{ExternalSource: src, ExternalID: id, Name: name, Year: year}
+	}
+	cases := []struct {
+		name       string
+		candidates []Candidate
+		title      string
+		year       *int64
+		wantID     int64 // 0 = nil
+	}{
+		{"unique exact", []Candidate{mk("tmdb", 1, "Mr. Robot", int64p(2015))}, "Mr Robot", int64p(2015), 1},
+		{"two same-source same name+year ambiguous", []Candidate{mk("tmdb", 1, "Mr. Robot", int64p(2015)), mk("tmdb", 2, "Mr. Robot", int64p(2015))}, "Mr Robot", int64p(2015), 0},
+		{"cross-provider two agreements ambiguous", []Candidate{mk("tmdb", 1, "Mr. Robot", int64p(2015)), mk("tvmaze", 2, "Mr. Robot", int64p(2015))}, "Mr Robot", int64p(2015), 0},
+		{"nil derived year cross-provider different years", []Candidate{mk("tmdb", 1, "Mr. Robot", int64p(2015)), mk("tvmaze", 2, "Mr. Robot", int64p(2019))}, "Mr Robot", nil, 0},
+		{"year mismatch", []Candidate{mk("tmdb", 1, "Mr. Robot", int64p(2020))}, "Mr Robot", int64p(2015), 0},
+		{"nil derived year unique name", []Candidate{mk("tmdb", 1, "Mr. Robot", int64p(2015))}, "Mr Robot", nil, 1},
+		{"nil derived year two names", []Candidate{mk("tmdb", 1, "Mr. Robot", int64p(2015)), mk("tmdb", 2, "Mr. Robot", int64p(2019))}, "Mr Robot", nil, 0},
+		{"candidate year nil derived set", []Candidate{mk("tmdb", 1, "Mr. Robot", nil)}, "Mr Robot", int64p(2015), 0},
+		{"name mismatch", []Candidate{mk("tmdb", 1, "Mr. Robot", int64p(2015))}, "Other Show", int64p(2015), 0},
+		{"empty", nil, "Mr. Robot", int64p(2015), 0},
+		{"one survivor among others", []Candidate{mk("tmdb", 1, "Mr. Robot", int64p(2015)), mk("tmdb", 2, "Mr. Robot", int64p(2019)), mk("tmdb", 3, "Unrelated", int64p(2015))}, "Mr. Robot", int64p(2015), 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := PickConfidentMatch(tc.candidates, tc.title, tc.year)
+			if tc.wantID == 0 {
+				if got != nil {
+					t.Errorf("got %+v, want nil", got)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatalf("got nil, want candidate %d", tc.wantID)
+			}
+			if got.ExternalID != tc.wantID {
+				t.Errorf("got id %d (%s), want %d", got.ExternalID, got.ExternalSource, tc.wantID)
+			}
+		})
+	}
+}
+
 func TestStripHTMLAndParseYear(t *testing.T) {
 	t.Parallel()
 	s := "<p>Hello <b>World</b></p><br>again &amp; more"
