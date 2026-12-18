@@ -18,11 +18,36 @@ describe("playerKeyAction play/pause guard", () => {
     expect(playerKeyAction(ev({ key: "K" }))).toEqual({ type: "toggle-play" });
   });
 
-  it("returns null for Space/K on button, link, and video targets", () => {
+  it("keeps Space native on button/link/video but lets K toggle there", () => {
     for (const targetKind of ["button", "link", "video"] as const) {
+      // Space activates the focused element natively: stay out.
       expect(playerKeyAction(ev({ key: " ", targetKind }))).toBeNull();
-      expect(playerKeyAction(ev({ key: "k", targetKind }))).toBeNull();
-      expect(playerKeyAction(ev({ key: "K", targetKind }))).toBeNull();
+      // K has no native activation: it must toggle everywhere.
+      expect(playerKeyAction(ev({ key: "k", targetKind }))).toEqual({
+        type: "toggle-play",
+      });
+      expect(playerKeyAction(ev({ key: "K", targetKind }))).toEqual({
+        type: "toggle-play",
+      });
+    }
+  });
+
+  it("lets Space/K and letter keys work on the focused seek slider, arrows stay native", () => {
+    expect(playerKeyAction(ev({ key: " ", targetKind: "range" }))).toEqual({
+      type: "toggle-play",
+    });
+    expect(playerKeyAction(ev({ key: "k", targetKind: "range" }))).toEqual({
+      type: "toggle-play",
+    });
+    expect(playerKeyAction(ev({ key: "m", targetKind: "range" }))).toEqual({
+      type: "toggle-mute",
+    });
+    expect(playerKeyAction(ev({ key: "5", targetKind: "range" }))).toEqual({
+      type: "seek-percent",
+      percent: 50,
+    });
+    for (const key of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]) {
+      expect(playerKeyAction(ev({ key, targetKind: "range" }))).toBeNull();
     }
   });
 });

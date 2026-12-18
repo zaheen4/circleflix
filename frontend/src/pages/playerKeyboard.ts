@@ -19,7 +19,14 @@ export interface PlayerKeyEventLike {
   ctrlKey?: boolean;
   metaKey?: boolean;
   altKey?: boolean;
-  targetKind: "editable" | "select" | "button" | "link" | "video" | "other";
+  targetKind:
+    | "editable"
+    | "select"
+    | "button"
+    | "link"
+    | "video"
+    | "range"
+    | "other";
 }
 
 const REPEATABLE_ACTIONS = new Set<PlayerKeyAction["type"]>([
@@ -38,10 +45,27 @@ export function playerKeyAction(
   let action: PlayerKeyAction | null = null;
   const { key } = e;
 
+  if (e.targetKind === "range" && key.startsWith("Arrow")) {
+    // The focused slider owns the arrow keys natively (its change
+    // events drive the same seek path); acting here too would
+    // double-seek.
+    return null;
+  }
+
   if (key === " " || key === "k" || key === "K") {
-    // A focused button/link/video already handles Space/K natively;
-    // acting here too would double-toggle.
-    if (e.targetKind !== "other") return null;
+    // Space activates a focused button/link/video natively — acting
+    // here too would double-toggle, so Space stays native there.
+    // K has no native activation anywhere, so it toggles on every
+    // non-editable target (including buttons and the seek slider,
+    // whose focus previously made both keys feel dead).
+    if (
+      key === " " &&
+      (e.targetKind === "button" ||
+        e.targetKind === "link" ||
+        e.targetKind === "video")
+    ) {
+      return null;
+    }
     action = { type: "toggle-play" };
   } else if (key === "ArrowLeft" || key === "j" || key === "J") {
     action = { type: "seek-by", seconds: -10 };

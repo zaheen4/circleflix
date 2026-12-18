@@ -248,3 +248,84 @@ func TestEnsureExactFrameRealFFmpeg(t *testing.T) {
 		t.Errorf("exact frame dims = %dx%d ok=%v, want full-res 128x96", w, h, ok)
 	}
 }
+
+type fakePauseProc struct {
+	pauses  int
+	resumes int
+}
+
+func (p *fakePauseProc) Terminate() error { return nil }
+func (p *fakePauseProc) Wait() error      { return nil }
+func (p *fakePauseProc) Kill() error      { return nil }
+func (p *fakePauseProc) Pause() error     { p.pauses++; return nil }
+func (p *fakePauseProc) Resume() error    { p.resumes++; return nil }
+
+// TestServeThrottlePauseResume pins the encode-throttle state
+// machine: pause when encoded >180s ahead of served, resume when
+// serves catch back up within the window. Pause must be sticky
+// (no repeated pauses) and NoteServed monotonic.
+func TestServeThrottlePauseResume(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+	proc := &fakePauseProc{}
+	mgr.registerToken("hls:ep1.hls", proc)
+
+	mgr.NoteServed("ep1.hls", 0)
+	mgr.maybePauseAhead("ep1.hls", 100)
+	if proc.pauses != 0 {
+		t.Fatalf("pauses = %d at ahead=100, want 0", proc.pauses)
+	}
+	mgr.maybePauseAhead("ep1.hls", 200)
+	if proc.pauses != 1 {
+		t.Fatalf("pauses = %d at ahead=200, want 1", proc.pauses)
+	}
+	mgr.maybePauseAhead("ep1.hls", 400)
+	if proc.pauses != 1 {
+		t.Fatalf("pauses = %d while already paused, want 1 (sticky)", proc.pauses)
+	}
+	// Served catches up to within the window: resume once.
+	mgr.NoteServed("ep1.hls", 50) // 400-50=350 still ahead: no resume
+	if proc.resumes != 0 {
+		t.Fatalf("resumes = %d at ahead=350, want 0", proc.resumes)
+	}
+	mgr.NoteServed("ep1.hls", 300) // 400-300=100 within window: resume
+	if proc.resumes != 1 {
+		t.Fatalf("resumes = %d, want 1", proc.resumes)
+	}
+	// Monotonic: an older serve does not move the position back.
+	mgr.NoteServed("ep1.hls", 10)
+	mgr.maybePauseAhead("ep1.hls", 500) // 500-300=200 > 180: pause again
+	if proc.pauses != 2 {
+		t.Fatalf("pauses = %d, want 2 (monotonic pos kept 300)", proc.pauses)
+	}
+	// No registered process: pause attempt is a safe no-op.
+	mgr.maybePauseAhead("ep404.hls", 9999)
+}
+
+func TestSegmentStartSeconds(t *testing.T) {
+	t.Parallel()
+	playlist := []byte("#EXTM3U\n#EXT-X-TARGETDURATION:6\n" +
+		"#EXTINF:4.000000,\nseg-0000.m4s\n" +
+		"#EXTINF:6.500000,\nseg-0001.m4s\n" +
+		"#EXTINF:4.000000,\nseg-0002.m4s\n#EXT-X-ENDLIST\n")
+	cases := []struct {
+		file string
+		want float64
+		ok   bool
+	}{
+		{"seg-0000.m4s", 0, true},
+		{"seg-0001.m4s", 4.0, true},
+		{"seg-0002.m4s", 10.5, true},
+		{"seg-0003.m4s", 0, false},
+		{"init.mp4", 0, false},
+		{"evil.m4s", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := segmentStartSeconds(playlist, tc.file)
+		if ok != tc.ok || (ok && got != tc.want) {
+			t.Errorf("segmentStartSeconds(%q) = %v,%v, want %v,%v", tc.file, got, ok, tc.want, tc.ok)
+		}
+	}
+}

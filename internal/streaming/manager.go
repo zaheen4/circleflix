@@ -29,7 +29,14 @@ type Process interface {
 	Terminate() error
 	Wait() error
 	Kill() error
+	// Pause freezes the process (SIGSTOP) and Resume continues it
+	// (SIGCONT); on platforms without them they return an error and
+	// the caller treats pausing as unavailable.
+	Pause() error
+	Resume() error
 }
+
+var errPauseUnsupported = fmt.Errorf("process pause unsupported on this platform")
 
 type execChild struct {
 	cmd      *exec.Cmd
@@ -50,6 +57,28 @@ func (p *execChild) Kill() error {
 		return nil
 	}
 	return p.cmd.Process.Kill()
+}
+
+func (p *execChild) Pause() error {
+	if p.cmd.Process == nil {
+		return nil
+	}
+	sig, ok := pauseSignal()
+	if !ok {
+		return errPauseUnsupported
+	}
+	return p.cmd.Process.Signal(sig)
+}
+
+func (p *execChild) Resume() error {
+	if p.cmd.Process == nil {
+		return nil
+	}
+	sig, ok := contSignal()
+	if !ok {
+		return errPauseUnsupported
+	}
+	return p.cmd.Process.Signal(sig)
 }
 
 func (p *execChild) Wait() error {
@@ -168,7 +197,27 @@ type Manager struct {
 	// name's source path so StatusForName can lazily re-probe.
 	startPTS        map[string]float64
 	startPTSSources map[string]string
+
+	// serveTracks tracks, per HLS prepare name, the furthest
+	// window position the client has actually been served and how
+	// far the background encode has processed. When the encode is
+	// more than aheadWindowSec ahead of the served position it is
+	// SIGSTOP-paused (zero CPU) until serves catch up — the same
+	// throttle model Jellyfin/Plex use, so pausing playback or
+	// closing the tab stops burning CPU without killing the encode.
+	serveMu     sync.Mutex
+	serveTracks map[string]*serveTrack
 }
+
+type serveTrack struct {
+	posSec       float64 // furthest served window position (seconds)
+	processedSec float64 // furthest encoded window position (seconds)
+	paused       bool
+}
+
+// aheadWindowSec is how far a background HLS encode may run ahead
+// of the furthest served segment before it is paused.
+const aheadWindowSec = 180.0
 
 // maxConcurrentPrepares bounds simultaneous background remuxes.
 const maxConcurrentPrepares = 2
@@ -240,6 +289,7 @@ func NewManager(opts Options) *Manager {
 		frameInflight:   map[string]chan struct{}{},
 		startPTS:        map[string]float64{},
 		startPTSSources: map[string]string{},
+		serveTracks:     map[string]*serveTrack{},
 	}
 	m.sweepPartials()
 	m.SweepExpired("")
@@ -271,6 +321,124 @@ func (m *Manager) UnmarkActive(name string) int {
 	}
 	delete(m.activeKeys, name)
 	return 0
+}
+
+// NoteServed records that the client has now been served the
+// window position posSec (seconds into the HLS window) of prepare
+// name. Monotonic: re-serves never move the position backwards.
+// Resumes a throttled (SIGSTOP-paused) encode once the served
+// position is back within aheadWindowSec of the encoded edge.
+func (m *Manager) NoteServed(name string, posSec float64) {
+	m.serveMu.Lock()
+	if m.serveTracks == nil {
+		m.serveTracks = map[string]*serveTrack{}
+	}
+	tr := m.serveTracks[name]
+	if tr == nil {
+		tr = &serveTrack{}
+		m.serveTracks[name] = tr
+	}
+	if posSec > tr.posSec {
+		tr.posSec = posSec
+	}
+	shouldResume := tr.paused && tr.processedSec-tr.posSec <= aheadWindowSec
+	if shouldResume {
+		tr.paused = false
+	}
+	m.serveMu.Unlock()
+	m.mu.Lock()
+	proc := m.procs["hls:"+name]
+	m.mu.Unlock()
+	if shouldResume && proc != nil {
+		_ = proc.Resume()
+	}
+}
+
+// maybePauseAhead pauses the background encode for name when it has
+// processed more than aheadWindowSec beyond the served position.
+// Called from HLS progress callbacks; a no-op when pauses are
+// unsupported (Windows) or no process is registered yet.
+func (m *Manager) maybePauseAhead(name string, processedSec float64) {
+	m.serveMu.Lock()
+	if m.serveTracks == nil {
+		m.serveTracks = map[string]*serveTrack{}
+	}
+	tr := m.serveTracks[name]
+	if tr == nil {
+		tr = &serveTrack{}
+		m.serveTracks[name] = tr
+	}
+	if processedSec > tr.processedSec {
+		tr.processedSec = processedSec
+	}
+	shouldPause := !tr.paused && tr.processedSec-tr.posSec > aheadWindowSec
+	m.serveMu.Unlock()
+	m.mu.Lock()
+	proc := m.procs["hls:"+name]
+	m.mu.Unlock()
+	if shouldPause && proc != nil {
+		if err := proc.Pause(); err == nil {
+			m.serveMu.Lock()
+			tr.paused = true
+			m.serveMu.Unlock()
+		}
+	}
+}
+
+func (m *Manager) forgetServeTrack(name string) {
+	m.serveMu.Lock()
+	delete(m.serveTracks, name)
+	m.serveMu.Unlock()
+}
+
+var segFileRe = regexp.MustCompile(`^seg-(\d+)\.m4s$`)
+
+// segmentStartSeconds returns the window-relative start time (in
+// seconds) of segment file within playlist data: the summed
+// EXTINF durations of all preceding segments. ok=false when the
+// file is not a media segment or the playlist lacks it.
+func segmentStartSeconds(playlist []byte, file string) (float64, bool) {
+	matches := segFileRe.FindStringSubmatch(file)
+	if matches == nil {
+		return 0, false
+	}
+	wantIdx, err := strconv.Atoi(matches[1])
+	if err != nil {
+		return 0, false
+	}
+	var pos float64
+	idx := 0
+	for _, line := range strings.Split(string(playlist), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#EXTINF:") {
+			durStr := strings.TrimPrefix(line, "#EXTINF:")
+			durStr = strings.SplitN(durStr, ",", 2)[0]
+			dur, perr := strconv.ParseFloat(strings.TrimSpace(durStr), 64)
+			if perr != nil {
+				return 0, false
+			}
+			if idx == wantIdx {
+				return pos, true
+			}
+			pos += dur
+			idx++
+		}
+	}
+	return 0, false
+}
+
+// NoteServedSegment records a segment serve: posSec is derived
+// from the playlist cumulative durations so the throttle tracks
+// the real playhead. Falls back to position 0 (seed-only) when the
+// playlist cannot be parsed.
+func (m *Manager) NoteServedSegment(name, playlistPath, file string) {
+	pos := 0.0
+	if data, err := os.ReadFile(playlistPath); err == nil {
+		if start, ok := segmentStartSeconds(data, file); ok {
+			pos = start
+		}
+	}
+	m.NoteServed(name, pos)
 }
 
 func (m *Manager) isActive(name string) bool {
@@ -664,6 +832,9 @@ func (m *Manager) forgetPrepare(name string) {
 			delete(m.byEpisode, ep)
 		}
 	}
+	m.serveMu.Lock()
+	delete(m.serveTracks, name)
+	m.serveMu.Unlock()
 }
 
 // ---- child registry -----------------------------------------------------------
@@ -837,7 +1008,7 @@ func (m *Manager) remuxLocked(ctx context.Context, episodeID int64, audioIndex *
 	}
 	cmd := []string{ffmpeg, "-y", "-i", sourcePath, "-map", "0:v:0"}
 	if audioIndex != nil {
-		cmd = append(cmd, "-map", fmt.Sprintf("0:%d", *audioIndex), "-c:a", "aac", "-b:a", "160k")
+		cmd = append(cmd, "-map", fmt.Sprintf("0:%d", *audioIndex), "-c:a", "aac", "-b:a", "160k", "-threads", "2")
 	} else {
 		cmd = append(cmd, "-an")
 	}
@@ -1100,6 +1271,7 @@ func (m *Manager) runPrepare(ctx context.Context, task *prepareTask, name string
 			delete(m.prepares, name)
 		}
 		m.mu.Unlock()
+		m.forgetServeTrack(name)
 		close(task.done)
 	}()
 	onProgress := m.progressReporter(name, durationSeconds)
@@ -1350,6 +1522,7 @@ func (m *Manager) StartHLSPrepare(episodeID int64, audioIndex *int64, sourcePath
 		m.failClaimedPrepare(task, name)
 		return "", httpError(503, "Could not prepare this file for browser playback")
 	}
+	m.NoteServed(name, 0)
 	go m.runHLSPrepare(taskCtx, task, name, episodeID, audioIndex, sourcePath, ffmpeg, durationSeconds, bucket)
 	// Probe the source keyframe synchronously (independent of
 	// ffmpeg progress) and stamp StartPTS so this response carries
@@ -1379,6 +1552,7 @@ func (m *Manager) runHLSPrepare(ctx context.Context, task *prepareTask, name str
 			delete(m.prepares, name)
 		}
 		m.mu.Unlock()
+		m.forgetServeTrack(name)
 		close(task.done)
 	}()
 	// Percent/ETA track the window from the bucket to EOF, not the
@@ -1390,7 +1564,11 @@ func (m *Manager) runHLSPrepare(ctx context.Context, task *prepareTask, name str
 			remaining = 0
 		}
 	}
-	onProgress := m.progressReporter(name, remaining)
+	baseProgress := m.progressReporter(name, remaining)
+	onProgress := func(p float64) {
+		baseProgress(p)
+		m.maybePauseAhead(name, p)
+	}
 	_, dir, err := m.HLSLayout(episodeID, audioIndex, sourcePath, bucket)
 	if err == nil {
 		err = m.segmentLocked(ctx, episodeID, audioIndex, sourcePath, ffmpeg, name, dir, bucket, onProgress)
@@ -1481,11 +1659,15 @@ func (m *Manager) segmentLocked(ctx context.Context, episodeID int64, audioIndex
 		// owns absolute-time mapping.
 		cmd = append(cmd, "-ss", strconv.FormatInt(bucket, 10))
 	}
-	cmd = append(cmd, "-i", sourcePath, "-map", "0:v:0")
+	// -readrate 10 paces input consumption (Jellyfin-style throttle):
+	// the background encode spreads over ~10x realtime instead of
+	// bursting every core to race to EOF, while still staying far
+	// ahead of the playhead.
+	cmd = append(cmd, "-readrate", "10", "-i", sourcePath, "-map", "0:v:0")
 	if audioIndex != nil {
 		// -ac 2: Chromium MSE rejects 6-channel 5.1(side) AAC in fMP4
 		// HLS (append fails); stereo downmix plays in Chromium/Firefox.
-		cmd = append(cmd, "-map", fmt.Sprintf("0:%d", *audioIndex), "-c:a", "aac", "-b:a", "160k", "-ac", "2")
+		cmd = append(cmd, "-map", fmt.Sprintf("0:%d", *audioIndex), "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-threads", "1")
 	} else {
 		cmd = append(cmd, "-an")
 	}
@@ -1673,6 +1855,7 @@ func (m *Manager) StartHLSRenditions(episodeID int64, audios []RenditionAudio, s
 		return "", httpError(503, "Could not prepare this file for browser playback")
 	}
 	audiosCopy := append([]RenditionAudio(nil), audios...)
+	m.NoteServed(name, 0)
 	go m.runHLSRenditions(taskCtx, task, name, episodeID, audiosCopy, sourcePath, ffmpeg, durationSeconds, bucket)
 	m.noteStartPTSSource(name, sourcePath)
 	if pts, ok := m.actualStartPTS(name, sourcePath, bucket, m.ffprobePath()); ok {
@@ -1699,6 +1882,7 @@ func (m *Manager) runHLSRenditions(ctx context.Context, task *prepareTask, name 
 			delete(m.prepares, name)
 		}
 		m.mu.Unlock()
+		m.forgetServeTrack(name)
 		close(task.done)
 	}()
 	remaining := durationSeconds
@@ -1708,7 +1892,11 @@ func (m *Manager) runHLSRenditions(ctx context.Context, task *prepareTask, name 
 			remaining = 0
 		}
 	}
-	onProgress := m.progressReporter(name, remaining)
+	baseProgress := m.progressReporter(name, remaining)
+	onProgress := func(p float64) {
+		baseProgress(p)
+		m.maybePauseAhead(name, p)
+	}
 	_, dir, err := m.RenditionLayout(episodeID, sourcePath, bucket)
 	if err == nil {
 		err = m.segmentRenditionsLocked(ctx, episodeID, audios, sourcePath, ffmpeg, name, dir, bucket, onProgress)
@@ -1751,7 +1939,8 @@ func (m *Manager) segmentRenditionsLocked(ctx context.Context, episodeID int64, 
 	if bucket > 0 {
 		cmd = append(cmd, "-ss", strconv.FormatInt(bucket, 10))
 	}
-	cmd = append(cmd, "-i", sourcePath)
+	// -readrate 10: pace the background encode (see legacy path).
+	cmd = append(cmd, "-readrate", "10", "-i", sourcePath)
 	hlsOut := func(sub string) []string {
 		subDir := filepath.Join(dir, sub)
 		_ = os.MkdirAll(subDir, 0o755)
@@ -1769,7 +1958,9 @@ func (m *Manager) segmentRenditionsLocked(ctx context.Context, episodeID int64, 
 	cmd = append(cmd, hlsOut("v")...)
 	for _, a := range audios {
 		// -ac 2: Chromium MSE rejects multichannel AAC (see legacy path).
-		cmd = append(cmd, "-map", fmt.Sprintf("0:%d", a.StreamIndex), "-c:a", "aac", "-b:a", "160k", "-ac", "2")
+		// -threads 1 per rendition bounds background encode CPU when
+		// several audio encodes run in the same pass.
+		cmd = append(cmd, "-map", fmt.Sprintf("0:%d", a.StreamIndex), "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-threads", "1")
 		cmd = append(cmd, hlsOut(fmt.Sprintf("a%d", a.StreamIndex))...)
 	}
 	rc, err := m.execFFmpeg(ctx, cmd, "hls:"+name, onProgress)

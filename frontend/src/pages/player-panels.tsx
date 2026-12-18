@@ -15,7 +15,14 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import type { ChangeEvent, PointerEvent, RefObject } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 
 import type { PlaybackTrackOut } from "../api/client";
 import { Button } from "../components/Button";
@@ -709,27 +716,46 @@ export interface SeekbarPreviews {
 export function Seekbar({
   onPointerMove,
   onPointerLeave,
-  bufferedPercent,
+  bufferedSegment,
   chapterMarkers,
   seekMin,
   seekMax,
   seekValue,
   seekValueText,
-  onSeekInput,
+  onSeekCommit,
   previews,
 }: {
   onPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
   onPointerLeave: () => void;
-  bufferedPercent: number;
+  /** Encoded/buffered window as percentages of the full timeline. */
+  bufferedSegment: { leftPct: number; widthPct: number };
   chapterMarkers: ChapterMarker[];
   seekMin: number;
   seekMax: number;
   seekValue: number;
   seekValueText: string;
-  onSeekInput: (event: ChangeEvent<HTMLInputElement>) => void;
+  /** Commit a scrubbed position (absolute seconds), once, on release. */
+  onSeekCommit: (value: number) => void;
   previews: SeekbarPreviews;
 }) {
   const { storyboard: storyboardPreview, frame: framePreview } = previews;
+  // Scrubbing is commit-on-release: input events during a drag only
+  // move the thumb (local state); the native change event — fired
+  // once on pointer release, and per press for keyboard steps —
+  // commits exactly one seek. Seeking per input event would restart
+  // bucket segmenting for every intermediate drag position.
+  const seekInputRef = useRef<HTMLInputElement | null>(null);
+  const [scrubValue, setScrubValue] = useState<number | null>(null);
+  useEffect(() => {
+    const input = seekInputRef.current;
+    if (!input) return;
+    const onChange = () => {
+      onSeekCommit(Number(input.value));
+      setScrubValue(null);
+    };
+    input.addEventListener("change", onChange);
+    return () => input.removeEventListener("change", onChange);
+  }, [onSeekCommit]);
   return (
     <div className="flex items-center gap-3">
       <div
@@ -739,8 +765,11 @@ export function Seekbar({
       >
         <div className="absolute left-0 h-1.5 w-full overflow-hidden rounded-full bg-surface2">
           <div
-            className="h-full bg-muted/40"
-            style={{ width: `${bufferedPercent}%` }}
+            className="absolute h-full bg-muted/40"
+            style={{
+              left: `${bufferedSegment.leftPct}%`,
+              width: `${bufferedSegment.widthPct}%`,
+            }}
           />
         </div>
         {chapterMarkers.map((marker) => (
@@ -752,14 +781,15 @@ export function Seekbar({
           />
         ))}
         <input
+          ref={seekInputRef}
           type="range"
           min={seekMin}
           max={seekMax}
           step={1}
-          value={seekValue}
+          value={scrubValue ?? seekValue}
           aria-label="Seek"
           aria-valuetext={seekValueText}
-          onChange={onSeekInput}
+          onInput={(event) => setScrubValue(Number(event.currentTarget.value))}
           className="absolute inset-0 h-full w-full cursor-pointer accent-accent"
         />
         {storyboardPreview ? (

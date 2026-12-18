@@ -689,6 +689,7 @@ func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 	// Keep the watched dir recent in the LRU: segment writes stop once
 	// encoding finishes, but playback continues from these files.
 	streaming.TouchFile(filepath.Join(dir, "index.m3u8"))
+	s.deps.StreamCache.NoteServed(name, 0)
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
@@ -770,6 +771,7 @@ func (s *Server) hlsSegmentHandler(w http.ResponseWriter, r *http.Request) {
 	s.deps.StreamCache.MarkActive(name)
 	defer s.deps.StreamCache.UnmarkActive(name)
 	streaming.TouchFile(filepath.Join(dir, "index.m3u8"))
+	s.deps.StreamCache.NoteServedSegment(name, filepath.Join(dir, "index.m3u8"), file)
 	w.Header().Set("Content-Type", "video/mp4")
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	http.ServeContent(w, r, file, info.ModTime(), f)
@@ -809,6 +811,7 @@ func (s *Server) serveHLSMaster(w http.ResponseWriter, r *http.Request, epID int
 	}
 	data = streaming.RewriteHLSMaster(data, bucket)
 	streaming.TouchFile(filepath.Join(dir, "index.m3u8"))
+	s.deps.StreamCache.NoteServed(name, 0)
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
@@ -904,6 +907,7 @@ func (s *Server) hlsRenditionHandler(w http.ResponseWriter, r *http.Request) {
 		// query must be carried (hls.js drops the playlist query).
 		data = streaming.RewriteHLSPlaylist(data, nil, bucket)
 		streaming.TouchFile(filepath.Join(dir, "index.m3u8"))
+		s.deps.StreamCache.NoteServed(name, 0)
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusOK)
@@ -926,6 +930,7 @@ func (s *Server) hlsRenditionHandler(w http.ResponseWriter, r *http.Request) {
 	s.deps.StreamCache.MarkActive(name)
 	defer s.deps.StreamCache.UnmarkActive(name)
 	streaming.TouchFile(filepath.Join(dir, "index.m3u8"))
+	s.deps.StreamCache.NoteServedSegment(name, filepath.Join(dir, rendition, "index.m3u8"), file)
 	w.Header().Set("Content-Type", "video/mp4")
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	http.ServeContent(w, r, file, info.ModTime(), f)

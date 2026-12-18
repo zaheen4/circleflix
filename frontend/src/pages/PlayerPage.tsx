@@ -1142,6 +1142,20 @@ export function PlayerPage() {
   // every restart marks the choice made for this episode.
   const restartAtResume = useCallback(
     (absoluteTarget: number) => {
+      // Cancel the superseded activation's segmenting so its ffmpeg
+      // stops burning CPU in the background (far-seek drags used to
+      // leave several bucket encodes running concurrently).
+      const prev = hlsActivationRef.current;
+      if (
+        prev &&
+        (prev.episodeId !== episodeId ||
+          prev.start !== bucketForResume(absoluteTarget))
+      ) {
+        void api<PrepareStatusOut>(
+          `/api/playback/${prev.episodeId}/prepare${playbackQuery(prev.audio, "hls", prev.start)}`,
+          { method: "DELETE" },
+        ).catch(() => {});
+      }
       const video = videoRef.current;
       resumeOverrideRef.current = absoluteTarget;
       resumeOverrideWasPlayingRef.current =
@@ -1343,6 +1357,7 @@ export function PlayerPage() {
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const sync = (event?: Event) => {
       // First sync for this element: apply persisted volume/rate
       // from transport state before reading element values back.
@@ -1431,6 +1446,30 @@ export function PlayerPage() {
         if (pending.wasPlaying) {
           void video.play().catch(() => {});
         }
+        return;
+      }
+      // Deferred leg: the target is beyond the encoded window so
+      // far. Start playing from wherever the element is (when the
+      // user was playing) instead of sitting paused until the
+      // encoder catches up, and poll until the exact seek lands —
+      // element events alone cannot drive this while paused.
+      if (
+        pending &&
+        !gateWouldClaim &&
+        !prepareRequest &&
+        !resumeAppliedRef.current &&
+        Number.isFinite(video.duration) &&
+        shouldDeferPendingSeek(pending.target, video.duration)
+      ) {
+        if (pending.wasPlaying && video.paused) {
+          void video.play().catch(() => {});
+        }
+        if (retryTimer == null) {
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            sync();
+          }, 250);
+        }
       }
     };
     sync();
@@ -1450,6 +1489,7 @@ export function PlayerPage() {
     ] as const;
     events.forEach((event) => video.addEventListener(event, sync));
     return () => {
+      if (retryTimer != null) clearTimeout(retryTimer);
       events.forEach((event) => video.removeEventListener(event, sync));
     };
     // streamInitialized gates the element's mount on the direct-play
@@ -1468,15 +1508,8 @@ export function PlayerPage() {
     video.currentTime = nextTime;
   };
 
-  const handleSeekInput = (event: ChangeEvent<HTMLInputElement>) => {
-    const video = videoRef.current;
-    if (!video) return;
-    // The slider speaks absolute seconds; the element is window-relative.
-    video.currentTime = toWindowTime(
-      Number(event.target.value),
-      hlsOffsetRef.current,
-    );
-  };
+  // Slider seeks commit through seekToAbsolute on release (see
+  // Seekbar); handleSeekInput is gone.
 
   // Double-tap edge thirds of the video seek ∓10s (Video.js pattern).
   // Taps starting on controls/dialogs inside the wrapper are ignored;
@@ -2127,13 +2160,21 @@ export function PlayerPage() {
     hlsOffset,
     transport.duration,
   );
-  const bufferedPercent =
-    displayedDuration > hlsOffset
-      ? Math.min(
-          100,
-          (transport.bufferedEnd / (displayedDuration - hlsOffset)) * 100,
-        )
-      : 0;
+  // The slider always spans the full runtime (0..displayedDuration):
+  // the encoded window is drawn as a segment of it, so earlier parts
+  // of the film stay reachable (committing there restarts at that
+  // bucket, usually a cache hit) instead of being "lost" past the
+  // current window's edge.
+  const bufferedSegment =
+    displayedDuration > 0
+      ? {
+          leftPct: Math.min(100, (hlsOffset / displayedDuration) * 100),
+          widthPct: Math.min(
+            100 - (hlsOffset / displayedDuration) * 100,
+            (transport.bufferedEnd / displayedDuration) * 100,
+          ),
+        }
+      : { leftPct: 0, widthPct: 0 };
   const transportMuted = transport.muted || transport.volume === 0;
   const currentRate = PLAYBACK_RATES.reduce(
     (best, rate) =>
@@ -2397,24 +2438,20 @@ export function PlayerPage() {
                   <Seekbar
                     onPointerMove={handleTimelinePointerMove}
                     onPointerLeave={handleTimelinePointerLeave}
-                    bufferedPercent={bufferedPercent}
+                    bufferedSegment={bufferedSegment}
                     chapterMarkers={chapters.flatMap((chapter) => {
-                      const pct = chapterMarkerPercent(
-                        chapter.start_seconds,
-                        hlsOffset,
-                        transport.duration,
-                      );
-                      return pct == null ? [] : [{ index: chapter.index, pct }];
+                      if (displayedDuration <= 0) return [];
+                      const pct =
+                        (chapter.start_seconds / displayedDuration) * 100;
+                      return pct < 0 || pct > 100
+                        ? []
+                        : [{ index: chapter.index, pct }];
                     })}
-                    seekMin={hlsOffset}
+                    seekMin={0}
                     seekMax={displayedDuration}
-                    seekValue={
-                      transport.duration > 0
-                        ? Math.min(displayedCurrentTime, displayedDuration)
-                        : 0
-                    }
+                    seekValue={Math.min(displayedCurrentTime, displayedDuration)}
                     seekValueText={formatPlayerTime(displayedCurrentTime)}
-                    onSeekInput={handleSeekInput}
+                    onSeekCommit={seekToAbsolute}
                     previews={{
                       storyboard: storyboardPreview,
                       frame: storyboardCues ? null : framePreview,

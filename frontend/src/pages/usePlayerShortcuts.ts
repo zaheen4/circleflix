@@ -71,6 +71,11 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
       let targetKind: PlayerKeyEventLike["targetKind"] = "other";
       if (target) {
         if (
+          target.tagName === "INPUT" &&
+          (target as HTMLInputElement).type === "range"
+        ) {
+          targetKind = "range";
+        } else if (
           target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.isContentEditable
