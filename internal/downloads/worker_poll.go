@@ -18,6 +18,15 @@ import (
 // leaves active state.
 func (w *Worker) spawnPoll(jobID int64) {
 	w.mu.Lock()
+	// The poller registration (or its pre-existing reuse) is what
+	// protects this job from reconcile demotion, so this attempt's
+	// starting-guard refcount is released here — atomically with
+	// registration — never between tryStart returning and it.
+	if n := w.startingIDs[jobID]; n > 1 {
+		w.startingIDs[jobID] = n - 1
+	} else {
+		delete(w.startingIDs, jobID)
+	}
 	if w.lifeCtx == nil {
 		w.mu.Unlock()
 		return
@@ -40,6 +49,11 @@ func (w *Worker) spawnPoll(jobID int64) {
 // failure message (addUri/engine-start failures inside are already
 // routed through failJob and return (false, nil) like Python).
 func (w *Worker) tryStart(ctx context.Context, jobID int64) (bool, error) {
+	// Serialize starts: a second concurrent tryStart for the same
+	// job re-reads status only after the first has activated (or
+	// adopted/failed) it, so it cannot duplicate the engine start.
+	w.tryStartMu.Lock()
+	defer w.tryStartMu.Unlock()
 	job, err := w.queries.GetDownloadJob(ctx, jobID)
 	if err != nil {
 		return false, nil // missing/gone: discard like Python

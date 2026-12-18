@@ -518,6 +518,7 @@ func (m *Manager) cacheEntries() []cacheEntry {
 	entries = append(entries, m.hlsEntries()...)
 	entries = append(entries, m.trickplayEntries()...)
 	entries = append(entries, m.framesEntries()...)
+	entries = append(entries, m.subtitlesEntries()...)
 	return entries
 }
 
@@ -599,6 +600,10 @@ func (m *Manager) framesEntries() []cacheEntry {
 	return m.dirEntries("frames", "ep*")
 }
 
+func (m *Manager) subtitlesEntries() []cacheEntry {
+	return m.dirEntries("subtitles", "ep*")
+}
+
 // removeCacheEntry deletes a cache entry: whole dirs for HLS, files otherwise.
 func removeCacheEntry(e cacheEntry) error {
 	if e.isDir {
@@ -631,6 +636,7 @@ func (m *Manager) SweepExpired(keepName string) int {
 	removed := 0
 	sweepEntries := append(append(m.mp4Entries(), m.hlsEntries()...), m.trickplayEntries()...)
 	sweepEntries = append(sweepEntries, m.framesEntries()...)
+	sweepEntries = append(sweepEntries, m.subtitlesEntries()...)
 	for _, e := range sweepEntries {
 		if e.mtimeNs >= cutoff || e.name == keepName || m.isActive(e.name) || m.recentlyServed(e.mtimeNs) {
 			continue
@@ -1601,18 +1607,40 @@ func (m *Manager) StartHLSPrepare(episodeID int64, audioIndex *int64, sourcePath
 	if !claimed {
 		return name, nil
 	}
-	// Fresh attempt under the won claim: clear any partial output
-	// from a previous settled attempt before segmenting again.
-	if err := os.RemoveAll(dir); err != nil {
-		m.failClaimedPrepare(task, name)
-		return "", httpError(503, "Could not prepare this file for browser playback")
+	// Under the won claim: resume partial output from a previous
+	// settled attempt when its playlist parses and its segments
+	// are intact (append_list continuation); otherwise clear it
+	// and segment fresh.
+	resumeCount, resumeOffsetSec, resumeComplete, resumable := parsePartialPlaylist(dir)
+	if resumable && resumeComplete {
+		// Finished between the fast-path check and the claim.
+		m.mu.Lock()
+		if cur, ok := m.prepares[name]; ok && cur == task {
+			delete(m.prepares, name)
+		}
+		m.state[name] = &PrepareState{State: "done", Percent: float64Ptr(100), ETASeconds: int64Ptr(0)}
+		m.mu.Unlock()
+		task.cancel()
+		close(task.done)
+		m.noteStartPTSSource(name, sourcePath)
+		if pts, ok := m.actualStartPTS(name, sourcePath, bucket, m.ffprobePath()); ok {
+			m.setStartPTS(name, pts)
+		}
+		return name, nil
+	}
+	if !resumable {
+		if err := os.RemoveAll(dir); err != nil {
+			m.failClaimedPrepare(task, name)
+			return "", httpError(503, "Could not prepare this file for browser playback")
+		}
+		resumeCount, resumeOffsetSec = 0, 0
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		m.failClaimedPrepare(task, name)
 		return "", httpError(503, "Could not prepare this file for browser playback")
 	}
 	m.NoteServed(name, 0)
-	go m.runHLSPrepare(taskCtx, task, name, episodeID, audioIndex, sourcePath, ffmpeg, durationSeconds, bucket)
+	go m.runHLSPrepare(taskCtx, task, name, episodeID, audioIndex, sourcePath, ffmpeg, durationSeconds, bucket, resumeCount, resumeOffsetSec)
 	// Probe the source keyframe synchronously (independent of
 	// ffmpeg progress) and stamp StartPTS so this response carries
 	// the actual first-segment start when probing succeeds.
@@ -1623,7 +1651,7 @@ func (m *Manager) StartHLSPrepare(episodeID int64, audioIndex *int64, sourcePath
 	return name, nil
 }
 
-func (m *Manager) runHLSPrepare(ctx context.Context, task *prepareTask, name string, episodeID int64, audioIndex *int64, sourcePath, ffmpeg string, durationSeconds float64, bucket int64) {
+func (m *Manager) runHLSPrepare(ctx context.Context, task *prepareTask, name string, episodeID int64, audioIndex *int64, sourcePath, ffmpeg string, durationSeconds float64, bucket int64, resumeCount int, resumeOffsetSec float64) {
 	if !m.acquirePrepareSlot(ctx) {
 		m.setState(name, &PrepareState{State: "cancelled"})
 		m.mu.Lock()
@@ -1660,7 +1688,7 @@ func (m *Manager) runHLSPrepare(ctx context.Context, task *prepareTask, name str
 	}
 	_, dir, err := m.HLSLayout(episodeID, audioIndex, sourcePath, bucket)
 	if err == nil {
-		err = m.segmentLocked(ctx, episodeID, audioIndex, sourcePath, ffmpeg, name, dir, bucket, onProgress)
+		err = m.segmentLocked(ctx, episodeID, audioIndex, sourcePath, ffmpeg, name, dir, bucket, onProgress, resumeCount, resumeOffsetSec)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -1724,7 +1752,48 @@ func sourceStem(name string) string {
 // segments, video copy + AAC) into dir. The event playlist is flushed
 // incrementally by ffmpeg and served live by the API layer while this
 // runs; on success the finalized playlist is enforced against the cap.
-func (m *Manager) segmentLocked(ctx context.Context, episodeID int64, audioIndex *int64, sourcePath, ffmpeg, name, dir string, bucket int64, onProgress func(float64)) error {
+// parsePartialPlaylist inspects an existing HLS dir for resumable
+// partial output: a parseable event playlist whose segments are
+// seg-%04d.m4s sequential from 0, whose last listed segment file
+// and init.mp4 exist. Returns segment count, summed EXTINF
+// duration (the resume offset within the window), ENDLIST
+// presence, and whether the dir is safely resumable.
+func parsePartialPlaylist(dir string) (count int, offsetSec float64, complete bool, ok bool) {
+	data, err := os.ReadFile(filepath.Join(dir, "index.m3u8"))
+	if err != nil {
+		return 0, 0, false, false
+	}
+	var lastURI string
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "#EXTINF:"):
+			durStr := strings.SplitN(strings.TrimPrefix(line, "#EXTINF:"), ",", 2)[0]
+			dur, perr := strconv.ParseFloat(strings.TrimSpace(durStr), 64)
+			if perr != nil {
+				return 0, 0, false, false
+			}
+			offsetSec += dur
+			count++
+		case line == "#EXT-X-ENDLIST":
+			complete = true
+		case line != "" && !strings.HasPrefix(line, "#"):
+			lastURI = line
+		}
+	}
+	if count == 0 || lastURI != fmt.Sprintf("seg-%04d.m4s", count-1) {
+		return 0, 0, complete, false
+	}
+	if _, err := os.Stat(filepath.Join(dir, lastURI)); err != nil {
+		return 0, 0, complete, false
+	}
+	if _, err := os.Stat(filepath.Join(dir, "init.mp4")); err != nil {
+		return 0, 0, complete, false
+	}
+	return count, offsetSec, complete, true
+}
+
+func (m *Manager) segmentLocked(ctx context.Context, episodeID int64, audioIndex *int64, sourcePath, ffmpeg, name, dir string, bucket int64, onProgress func(float64), resumeCount int, resumeOffsetSec float64) error {
 	m.evictOtherEpisodeHLS(episodeID, name)
 	// Free-space preflight (507): output is roughly the source size.
 	if info, err := os.Stat(sourcePath); err == nil {
@@ -1740,13 +1809,29 @@ func (m *Manager) segmentLocked(ctx context.Context, episodeID int64, audioIndex
 	m.MarkActive(name)
 	defer m.UnmarkActive(name)
 	bucket = QuantizeBucket(bucket)
+	// Resume path: snapshot the first run's init so it can be
+	// restored after the resumed encode (which overwrites
+	// init.mp4 with its own offset variant) — segments from both
+	// runs must share the first run's initialization segment.
+	var savedInit []byte
+	if resumeCount > 0 {
+		if b, rerr := os.ReadFile(filepath.Join(dir, "init.mp4")); rerr == nil {
+			savedInit = b
+		}
+	}
 	cmd := []string{ffmpeg, "-y"}
-	if bucket > 0 {
-		// Input-seek to the bucket start (fast start). No output
-		// timestamp offset: segments start near tfdt 0 and the
-		// playlist timeline stays window-relative; the frontend
+	seekSec := float64(bucket) + resumeOffsetSec
+	if seekSec > 0 {
+		// Input-seek to the bucket start (or, when resuming, to the
+		// first unencoded segment boundary). No output timestamp
+		// offset on a fresh encode: segments start near tfdt 0 and
+		// the playlist timeline stays window-relative; the frontend
 		// owns absolute-time mapping.
-		cmd = append(cmd, "-ss", strconv.FormatInt(bucket, 10))
+		if resumeOffsetSec > 0 {
+			cmd = append(cmd, "-ss", strconv.FormatFloat(seekSec, 'f', 3, 64))
+		} else {
+			cmd = append(cmd, "-ss", strconv.FormatInt(bucket, 10))
+		}
 	}
 	// -readrate 10 paces input consumption (Jellyfin-style throttle):
 	// the background encode spreads over ~10x realtime instead of
@@ -1765,10 +1850,41 @@ func (m *Manager) segmentLocked(ctx context.Context, episodeID int64, audioIndex
 	}
 	cmd = append(cmd, "-c:v", "copy",
 		"-f", "hls", "-hls_time", "4", "-hls_playlist_type", "event",
-		"-hls_segment_type", "fmp4",
+		"-hls_segment_type", "fmp4")
+	if resumeCount > 0 {
+		// Continue the existing event playlist: shift output
+		// timestamps by the already-encoded offset so resumed
+		// segments' tfdt continues the first run's timeline, and
+		// append with continuing segment numbers.
+		cmd = append(cmd,
+			"-output_ts_offset", strconv.FormatFloat(resumeOffsetSec, 'f', 3, 64),
+			"-hls_flags", "append_list",
+			"-start_number", strconv.Itoa(resumeCount))
+	}
+	cmd = append(cmd,
 		"-hls_segment_filename", filepath.Join(dir, "seg-%04d.m4s"),
 		filepath.Join(dir, "index.m3u8"))
-	rc, err := m.execFFmpeg(ctx, cmd, "hls:"+name, onProgress)
+	prog := onProgress
+	if resumeCount > 0 && onProgress != nil {
+		prog = func(p float64) { onProgress(p + resumeOffsetSec) }
+	}
+	rc, err := m.execFFmpeg(ctx, cmd, "hls:"+name, prog)
+	if savedInit != nil {
+		// Restore the first run's init (atomically) so segments
+		// from both runs share one initialization segment.
+		tmp, terr := os.CreateTemp(dir, ".init-restore-*")
+		if terr == nil {
+			if _, werr := tmp.Write(savedInit); werr == nil {
+				_ = tmp.Close()
+				if rerr := os.Rename(tmp.Name(), filepath.Join(dir, "init.mp4")); rerr != nil {
+					m.log().Warn("could not restore initial init segment", "name", name, "error", rerr)
+				}
+			} else {
+				_ = tmp.Close()
+			}
+			_ = os.Remove(tmp.Name())
+		}
+	}
 	if err != nil {
 		return httpError(503, "Could not segment media file")
 	}
@@ -2213,8 +2329,100 @@ func (m *Manager) CancelPrepare(episodeID int64) bool {
 	}
 }
 
-// ExtractSubtitles mirrors the subtitles endpoint extraction.
+// SubtitleLayout resolves the cached extracted-subtitle dir for a
+// source file: <CacheDir>/subtitles/<stem>/ (audio-independent,
+// shared across audio selections like frames/trickplay).
+func (m *Manager) SubtitleLayout(episodeID int64, sourcePath string) (string, string, error) {
+	return m.stemLayout(episodeID, sourcePath, "subtitles")
+}
+
+// readCachedSubtitle loads a previously extracted WebVTT file,
+// validating size cap and header; ok=false means treat as a miss.
+func readCachedSubtitle(dest string) ([]byte, bool) {
+	body, err := os.ReadFile(dest)
+	if err != nil || len(body) > SubtitleCapBytes {
+		return nil, false
+	}
+	if !strings.HasPrefix(strings.TrimLeft(string(body), " \t\r\n"), "WEBVTT") {
+		return nil, false
+	}
+	return body, true
+}
+
+// writeCachedSubtitle atomically stores an extraction (temp+rename
+// in the destination dir). Best-effort: failures are ignored so a
+// cache-write problem never fails the subtitle request itself.
+func writeCachedSubtitle(dest string, body []byte) {
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".subs-*.vtt")
+	if err != nil {
+		return
+	}
+	tmpPath := tmp.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
+	if _, err := tmp.Write(body); err != nil {
+		_ = tmp.Close()
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		return
+	}
+	_ = os.Rename(tmpPath, dest)
+}
+
+// ExtractSubtitles returns the WebVTT extraction for a track,
+// cached on disk per (source, track): subtitle tracks are
+// re-fetched on every seek restart/remount, so re-running ffmpeg
+// per request (the Python-era behaviour) wasted seconds of CPU
+// per fetch. Concurrent misses single-flight like frame
+// extraction; the caller still applies any seek-window shift.
 func (m *Manager) ExtractSubtitles(ctx context.Context, ffmpeg, sourcePath string, trackIndex int64, episodeID int64) ([]byte, error) {
+	_, dir, layoutErr := m.SubtitleLayout(episodeID, sourcePath)
+	if layoutErr != nil {
+		return m.extractSubtitlesUncached(ctx, ffmpeg, sourcePath, trackIndex, episodeID)
+	}
+	dest := filepath.Join(dir, fmt.Sprintf("%d.vtt", trackIndex))
+	if body, ok := readCachedSubtitle(dest); ok {
+		return body, nil
+	}
+	for {
+		m.frameMu.Lock()
+		if m.frameInflight == nil {
+			m.frameInflight = map[string]chan struct{}{}
+		}
+		if done, running := m.frameInflight[dest]; running {
+			m.frameMu.Unlock()
+			select {
+			case <-done:
+				if body, ok := readCachedSubtitle(dest); ok {
+					return body, nil
+				}
+				continue // leader failed; re-claim as the next leader
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		done := make(chan struct{})
+		m.frameInflight[dest] = done
+		m.frameMu.Unlock()
+
+		body, err := m.extractSubtitlesUncached(ctx, ffmpeg, sourcePath, trackIndex, episodeID)
+		if err == nil {
+			writeCachedSubtitle(dest, body)
+		}
+		m.frameMu.Lock()
+		delete(m.frameInflight, dest)
+		m.frameMu.Unlock()
+		close(done)
+		return body, err
+	}
+}
+
+// extractSubtitlesUncached mirrors the subtitles endpoint extraction.
+func (m *Manager) extractSubtitlesUncached(ctx context.Context, ffmpeg, sourcePath string, trackIndex int64, episodeID int64) ([]byte, error) {
 	extractCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(extractCtx, ffmpeg, "-v", "error", "-i", sourcePath,

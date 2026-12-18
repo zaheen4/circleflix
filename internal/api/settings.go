@@ -81,7 +81,7 @@ func libraryInfo(libraryPath string) LibraryInfoOut {
 
 func (s *Server) settingsSnapshot() SettingsOut {
 	cfg := s.deps.Config
-	detected := s.deps.DetectPlayer(cfg.PlayerMode, cfg.PlayerPath)
+	detected := s.detectPlayerCached(cfg.PlayerMode, cfg.PlayerPath)
 	var playerPath *string
 	if cfg.PlayerPath != "" {
 		playerPath = &cfg.PlayerPath

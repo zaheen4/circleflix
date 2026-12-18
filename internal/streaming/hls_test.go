@@ -1188,3 +1188,203 @@ func TestSegmentGridRealFFprobe(t *testing.T) {
 		t.Error("second SegmentGrid call did not hit the cache")
 	}
 }
+
+// TestExtractSubtitlesCached: extraction runs once per
+// (source, track); repeats serve the disk cache without invoking
+// ffmpeg, a corrupt cache re-extracts, and a different track
+// extracts separately.
+func TestExtractSubtitlesCached(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mkv")
+	if err := os.WriteFile(src, []byte("fake-media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n" +
+		"printf 'invoke\\n' >> '" + dir + "/invocations.log'\n" +
+		"printf 'WEBVTT\\n\\n00:00.500 --> 00:02.000\\nhello\\n'\n"
+	fake := writeFakeHLS(t, dir, "ffmpeg-subs", script)
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+	count := func() int {
+		data, err := os.ReadFile(filepath.Join(dir, "invocations.log"))
+		if err != nil {
+			return 0
+		}
+		return strings.Count(strings.TrimSpace(string(data)), "invoke")
+	}
+
+	body, err := mgr.ExtractSubtitles(context.Background(), fake, src, 3, 91)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "hello") || count() != 1 {
+		t.Fatalf("first extract body/count = %q/%d, want hello/1", body, count())
+	}
+	body2, err := mgr.ExtractSubtitles(context.Background(), fake, src, 3, 91)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body2) != string(body) || count() != 1 {
+		t.Fatalf("cached extract invocations = %d, want 1 (cache hit)", count())
+	}
+	// Cache file lives under subtitles/<stem>/3.vtt and is counted
+	// by the cache-cap entries.
+	_, subsDir, err := mgr.SubtitleLayout(91, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(subsDir, "3.vtt")); err != nil {
+		t.Fatalf("cache file missing: %v", err)
+	}
+	found := false
+	for _, e := range mgr.cacheEntries() {
+		if strings.Contains(e.path, "subtitles") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("subtitle cache dir missing from cacheEntries (cap accounting)")
+	}
+
+	// Different track extracts again.
+	if _, err := mgr.ExtractSubtitles(context.Background(), fake, src, 4, 91); err != nil {
+		t.Fatal(err)
+	}
+	if count() != 2 {
+		t.Errorf("invocations after second track = %d, want 2", count())
+	}
+
+	// Corrupt cache (bad header) is treated as a miss and repaired.
+	if err := os.WriteFile(filepath.Join(subsDir, "3.vtt"), []byte("junk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body3, err := mgr.ExtractSubtitles(context.Background(), fake, src, 3, 91)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body3), "hello") || count() != 3 {
+		t.Errorf("after corrupt cache: body/count = %q/%d, want hello/3", body3, count())
+	}
+}
+
+func TestParsePartialPlaylist(t *testing.T) {
+	t.Parallel()
+	mk := func(t *testing.T, playlist string, files ...string) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "index.m3u8"), []byte(playlist), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "init.mp4"), []byte("init"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			if err := os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	partial := "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.000000,\nseg-0000.m4s\n#EXTINF:6.000000,\nseg-0001.m4s\n"
+
+	dir := mk(t, partial, "seg-0000.m4s", "seg-0001.m4s")
+	count, offset, complete, ok := parsePartialPlaylist(dir)
+	if !ok || count != 2 || offset != 10 || complete {
+		t.Errorf("partial = %d,%v,%v,%v, want 2,10,false,true", count, offset, complete, ok)
+	}
+	dir = mk(t, partial+"#EXT-X-ENDLIST\n", "seg-0000.m4s", "seg-0001.m4s")
+	if _, _, complete, ok = parsePartialPlaylist(dir); !ok || !complete {
+		t.Errorf("complete = ok=%v complete=%v, want true,true", ok, complete)
+	}
+	// Missing last segment file: not resumable.
+	dir = mk(t, partial, "seg-0000.m4s")
+	if _, _, _, ok = parsePartialPlaylist(dir); ok {
+		t.Error("missing segment file must not be resumable")
+	}
+	// Numbering gap: not resumable.
+	dir = mk(t, "#EXTM3U\n#EXTINF:4.000000,\nseg-0000.m4s\n#EXTINF:6.000000,\nseg-0007.m4s\n", "seg-0000.m4s", "seg-0007.m4s")
+	if _, _, _, ok = parsePartialPlaylist(dir); ok {
+		t.Error("numbering gap must not be resumable")
+	}
+	// Garbage / missing playlist: not resumable.
+	dir = mk(t, "not a playlist\n")
+	if _, _, _, ok = parsePartialPlaylist(dir); ok {
+		t.Error("garbage playlist must not be resumable")
+	}
+	if _, _, _, ok = parsePartialPlaylist(filepath.Join(t.TempDir(), "nope")); ok {
+		t.Error("missing dir must not be resumable")
+	}
+}
+
+// TestStartHLSPrepareResumesPartialDir: a claimed re-prepare of a
+// partially encoded bucket continues with append_list +
+// start_number + output_ts_offset instead of wiping the dir, and
+// the original init.mp4 is restored afterwards.
+func TestStartHLSPrepareResumesPartialDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
+	t.Parallel()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mkv")
+	if err := os.WriteFile(src, []byte("fake-media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$@\" > '" + dir + "/argv.log'\n" +
+		"for last; do :; done\n" +
+		"d=$(dirname \"$last\")\n" +
+		"printf 'INIT-B' > \"$d/init.mp4\"\n" +
+		"printf 'new-seg2' > \"$d/seg-0002.m4s\"\n" +
+		"printf '#EXTINF:5.000000,\\nseg-0002.m4s\\n#EXT-X-ENDLIST\\n' >> \"$last\"\n"
+	fake := writeFakeHLS(t, dir, "ffmpeg-resume", script)
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+
+	_, hlsDir, err := mgr.HLSLayout(81, int64Ptr(1), src, 1800)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(hlsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seed := "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.000000,\nseg-0000.m4s\n#EXTINF:6.000000,\nseg-0001.m4s\n"
+	if err := os.WriteFile(filepath.Join(hlsDir, "index.m3u8"), []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hlsDir, "init.mp4"), []byte("INIT-A"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hlsDir, "seg-0000.m4s"), []byte("old-seg0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hlsDir, "seg-0001.m4s"), []byte("old-seg1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	name, err := mgr.StartHLSPrepare(81, int64Ptr(1), src, fake, 2000, 1800)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := waitForHLSState(t, mgr, name, "done", 10*time.Second)
+	_ = st
+	argv, err := os.ReadFile(filepath.Join(dir, "argv.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := string(argv)
+	for _, want := range []string{"append_list", "-start_number", "2", "-output_ts_offset", "10.000", "-ss", "1810.000"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("resume argv missing %q:\n%s", want, joined)
+		}
+	}
+	for seg, want := range map[string]string{"seg-0000.m4s": "old-seg0", "seg-0001.m4s": "old-seg1", "init.mp4": "INIT-A"} {
+		got, err := os.ReadFile(filepath.Join(hlsDir, seg))
+		if err != nil || string(got) != want {
+			t.Errorf("%s = %q (err %v), want %q (preserved/restored)", seg, got, err, want)
+		}
+	}
+}

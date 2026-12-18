@@ -95,12 +95,20 @@ type Worker struct {
 	limitsMu sync.RWMutex
 	limits   Limits
 
-	mu           sync.Mutex
-	startMu      sync.Mutex
-	wake         chan struct{}
-	queue        []int64
-	active       map[int64]bool
-	starting     int
+	mu      sync.Mutex
+	startMu sync.Mutex
+	// tryStartMu serializes tryStart: two concurrent starts for the
+	// same job (scheduler pop racing Start-time reconcile) must not
+	// both pass the queued check and issue duplicate engine starts.
+	tryStartMu sync.Mutex
+	wake       chan struct{}
+	queue      []int64
+	active     map[int64]bool
+	starting   int
+	// startingIDs tracks jobs between dequeue and poller
+	// registration; reconcile must not demote their just-claimed
+	// active rows back to queued (would allow a second claim).
+	startingIDs  map[int64]int
 	deferred     map[int64]bool
 	retryWaiting map[int64]bool
 	pollCancels  map[int64]*pollEntry
@@ -153,6 +161,7 @@ func NewWorker(cfg *config.Config, q *sqlc.Queries, engine Engine, opts Options)
 		pollInt:      opts.PollInterval,
 		wake:         make(chan struct{}, 1),
 		active:       map[int64]bool{},
+		startingIDs:  map[int64]int{},
 		deferred:     map[int64]bool{},
 		retryWaiting: map[int64]bool{},
 		pollCancels:  map[int64]*pollEntry{},
@@ -488,6 +497,13 @@ func (w *Worker) reconcileOnStart(ctx context.Context) []int64 {
 	for id := range w.pollCancels {
 		skipActive[id] = true
 	}
+	// Jobs claimed by this incarnation whose poller has not
+	// registered yet are mid-start, not orphans: demoting them
+	// would let a second tryStart claim and duplicate the engine
+	// download.
+	for id := range w.startingIDs {
+		skipActive[id] = true
+	}
 	w.mu.Unlock()
 
 	jobs, err := w.queries.ListQueuedAndActiveJobs(ctx)
@@ -799,6 +815,10 @@ func (w *Worker) popNextJobID(ctx context.Context) (int64, bool) {
 			w.queue = append(w.queue, id)
 		}
 	}
+	if w.startingIDs == nil {
+		w.startingIDs = map[int64]int{}
+	}
+	w.startingIDs[best]++
 	w.mu.Unlock()
 	return best, true
 }
@@ -830,6 +850,17 @@ func (w *Worker) schedulerLoop(ctx context.Context, done chan struct{}) {
 			started, err := w.tryStart(ctx, jobID)
 			w.mu.Lock()
 			w.starting--
+			if !started {
+				// No poller will register for this attempt; release
+				// this attempt's starting guard refcount (spawnPoll
+				// releases it on the started path once the poller
+				// is registered).
+				if n := w.startingIDs[jobID]; n > 1 {
+					w.startingIDs[jobID] = n - 1
+				} else {
+					delete(w.startingIDs, jobID)
+				}
+			}
 			w.mu.Unlock()
 			if err != nil {
 				w.logger().Warn("failed to start job", "job_id", jobID, "error", err)

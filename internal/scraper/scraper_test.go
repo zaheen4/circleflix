@@ -3,6 +3,7 @@ package scraper
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -327,3 +328,86 @@ type urlErrorForTest struct{}
 func (e *urlErrorForTest) Error() string   { return "forced transport failure" }
 func (e *urlErrorForTest) Timeout() bool   { return false }
 func (e *urlErrorForTest) Temporary() bool { return false }
+
+// TestEnrichPostFolderSizesParallel: listing fetches run on a
+// bounded pool (not sequentially), results land on the right
+// folders in order, and the 12-folder cap still applies.
+func TestEnrichPostFolderSizesParallel(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	cur, peak, reqs := 0, 0, 0
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		cur++
+		reqs++
+		if cur > peak {
+			peak = cur
+		}
+		mu.Unlock()
+		time.Sleep(60 * time.Millisecond)
+		mu.Lock()
+		cur--
+		mu.Unlock()
+		// Folder URLs look like .../F<i>/ — echo a listing whose
+		// single entry carries a folder-specific size.
+		idx := 0
+		for _, seg := range strings.Split(r.URL.Path, "/") {
+			if strings.HasPrefix(seg, "F") {
+				fmt.Sscanf(seg, "F%d", &idx)
+			}
+		}
+		body := `<table><tr><td><a href="ep.mkv">ep.mkv</a></td><td>-</td><td>` +
+			fmt.Sprintf("%dG", idx+1) + `</td></tr></table>`
+		return cannedResponse(200, body, nil), nil
+	})
+	c := testClient(rt)
+	makeFolders := func(n int) []SourceFolder {
+		folders := make([]SourceFolder, n)
+		for i := range folders {
+			folders[i] = SourceFolder{
+				BaseURL: fmt.Sprintf("http://ftp6.circleftp.net/FILE/F%d/", i),
+				Entries: []DirEntry{{Name: "ep.mkv"}},
+			}
+		}
+		return folders
+	}
+
+	folders := makeFolders(8)
+	start := time.Now()
+	out := c.enrichPostFolderSizes(context.Background(), folders)
+	elapsed := time.Since(start)
+	if elapsed >= 400*time.Millisecond {
+		t.Errorf("enrich took %v for 8x60ms fetches, want well under sequential 480ms", elapsed)
+	}
+	mu.Lock()
+	gotPeak, gotReqs := peak, reqs
+	mu.Unlock()
+	if gotPeak < 3 || gotPeak > enrichWorkers {
+		t.Errorf("peak concurrency = %d, want 3..%d (bounded pool)", gotPeak, enrichWorkers)
+	}
+	if gotReqs != 8 {
+		t.Errorf("listing requests = %d, want 8", gotReqs)
+	}
+	for i := range out {
+		want := int64(i+1) << 30
+		if out[i].Entries[0].SizeBytes == nil || *out[i].Entries[0].SizeBytes != want {
+			t.Errorf("folder %d size = %v, want %d (order preserved)", i, out[i].Entries[0].SizeBytes, want)
+		}
+	}
+
+	// Cap: only the first maxEnrichFolders folders are enriched.
+	mu.Lock()
+	reqs = 0
+	mu.Unlock()
+	folders = makeFolders(maxEnrichFolders + 2)
+	out = c.enrichPostFolderSizes(context.Background(), folders)
+	mu.Lock()
+	gotReqs = reqs
+	mu.Unlock()
+	if gotReqs != maxEnrichFolders {
+		t.Errorf("capped requests = %d, want %d", gotReqs, maxEnrichFolders)
+	}
+	if out[maxEnrichFolders].Entries[0].SizeBytes != nil {
+		t.Error("folder beyond cap was enriched, want untouched")
+	}
+}

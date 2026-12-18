@@ -13,6 +13,7 @@ import (
 	"testing/fstest"
 
 	"github.com/zaheen4/circleflix/internal/config"
+	"github.com/zaheen4/circleflix/internal/playback"
 )
 
 func settingsTestServer(t *testing.T) (*Server, http.Handler, *config.Config, string) {
@@ -178,5 +179,35 @@ func TestSettingsPatchUpdateCheckAppliesLive(t *testing.T) {
 	}
 	if strings.Contains(string(data), `"update_check_enabled": true`) {
 		t.Errorf("persisted config still true: %s", data)
+	}
+}
+
+// TestDetectPlayerCached: settings snapshots memoize player
+// detection per (mode, path) — repeat GETs must not re-probe.
+func TestDetectPlayerCached(t *testing.T) {
+	t.Parallel()
+	srv, handler, cfg, _ := settingsTestServer(t)
+	calls := 0
+	srv.deps.DetectPlayer = func(mode, playerPath string) playback.Detected {
+		calls++
+		return playback.Detected{Binary: playbackStrp("/usr/bin/vlc"), Source: playbackStrp("path")}
+	}
+	for i := 0; i < 3; i++ {
+		rec := doJSON(handler, http.MethodGet, "/api/settings", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET settings %d = %d (%s)", i, rec.Code, rec.Body.String())
+		}
+	}
+	if calls != 1 {
+		t.Errorf("DetectPlayer calls after 3 GETs = %d, want 1 (cached)", calls)
+	}
+	// A changed mode re-detects.
+	cfg.PlayerMode = "vlc"
+	rec := doJSON(handler, http.MethodGet, "/api/settings", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET settings after mode change = %d", rec.Code)
+	}
+	if calls != 2 {
+		t.Errorf("DetectPlayer calls after mode change = %d, want 2", calls)
 	}
 }

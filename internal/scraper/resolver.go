@@ -585,14 +585,23 @@ func (c *Client) FetchFolderListing(ctx context.Context, rawurl string) ([]DirEn
 
 const maxEnrichFolders = 12
 
+// enrichWorkers bounds concurrent folder-listing fetches during
+// post enrichment (independent HTTP GETs; each worker writes only
+// its own folder index, so results stay order-stable).
+const enrichWorkers = 4
+
 func (c *Client) enrichPostFolderSizes(ctx context.Context, folders []SourceFolder) []SourceFolder {
-	for i := range folders {
-		if i >= maxEnrichFolders {
-			break
-		}
+	limit := len(folders)
+	if limit > maxEnrichFolders {
+		limit = maxEnrichFolders
+	}
+	if limit == 0 {
+		return folders
+	}
+	enrichOne := func(i int) {
 		listing, err := c.fetchListing(ctx, folders[i].BaseURL)
 		if err != nil {
-			continue
+			return
 		}
 		sizes := map[string]*int64{}
 		for _, e := range listing {
@@ -601,7 +610,7 @@ func (c *Client) enrichPostFolderSizes(ctx context.Context, folders []SourceFold
 			}
 		}
 		if len(sizes) == 0 {
-			continue
+			return
 		}
 		for j := range folders[i].Entries {
 			if s, ok := sizes[folders[i].Entries[j].Name]; ok {
@@ -609,6 +618,29 @@ func (c *Client) enrichPostFolderSizes(ctx context.Context, folders []SourceFold
 			}
 		}
 	}
+	workers := enrichWorkers
+	if workers > limit {
+		workers = limit
+	}
+	jobs := make(chan int, limit)
+	for i := 0; i < limit; i++ {
+		jobs <- i
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				enrichOne(i)
+			}
+		}()
+	}
+	wg.Wait()
 	return folders
 }
 

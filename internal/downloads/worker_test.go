@@ -1641,18 +1641,21 @@ func TestWorkerAdoptsExistingLibraryFile(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t, Options{})
 	title, ep := env.seedTitleEpisode(t, "Show", "available")
-	job := env.enqueueEpisode(t, title, ep)
-	jobRow, err := env.queries.GetDownloadJob(context.Background(), job.ID)
+	// Create the job and place the complete file BEFORE enqueueing:
+	// Enqueue auto-starts the worker, so writing afterwards races
+	// tryStart's adoption check (and the fake engine never completes
+	// on its own, turning a lost race into a waitFor timeout).
+	job, err := env.worker.CreateJob(context.Background(), title, ep)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Dir(jobRow.DestPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(job.DestPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(jobRow.DestPath, make([]byte, 100), 0o644); err != nil {
+	if err := os.WriteFile(job.DestPath, make([]byte, 100), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.worker.Start(context.Background()); err != nil {
+	if err := env.worker.Enqueue(context.Background(), []int64{job.ID}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "job adopted complete", func() bool { return env.jobStatus(t, job.ID) == "complete" })
@@ -1713,9 +1716,12 @@ func TestWorkerNoAdoptOnMismatchOrPartial(t *testing.T) {
 			waitFor(t, "job complete via engine", func() bool { return env.jobStatus(t, job.ID) == "complete" })
 			env.engine.mu.Lock()
 			adds := len(env.engine.addCalls)
+			callsCopy := append([]fakeAddCall{}, env.engine.addCalls...)
 			env.engine.mu.Unlock()
 			if adds != 1 {
-				t.Errorf("addUri calls = %d, want 1 (no adoption)", adds)
+				row, _ := env.queries.GetDownloadJob(context.Background(), job.ID)
+				allJobs, _ := env.queries.ListJobsByTitle(context.Background(), title.ID)
+				t.Errorf("addUri calls = %d, want 1 (no adoption); calls=%+v job=%+v allJobs=%+v", adds, callsCopy, row, allJobs)
 			}
 		})
 	}

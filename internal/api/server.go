@@ -72,6 +72,14 @@ type Server struct {
 	deps       Deps
 	humaAPI    huma.API
 	settingsMu sync.Mutex
+
+	// detectCache memoizes player detection (it shells out to
+	// xdg-mime/LookPath probes); inputs are the configured mode+path,
+	// so a key change re-detects.
+	detectMu  sync.Mutex
+	detectKey string
+	detectVal playback.Detected
+	detectOK  bool
 }
 
 // NewServer builds a Server from deps, applying defaults.
@@ -433,6 +441,20 @@ func streamingOptions(deps Deps) streaming.Options {
 		}
 	}
 	return opts
+}
+
+// detectPlayerCached returns the memoized DetectPlayer result for
+// (mode, playerPath), computing it once per distinct key.
+func (s *Server) detectPlayerCached(mode, playerPath string) playback.Detected {
+	key := mode + "\x00" + playerPath
+	s.detectMu.Lock()
+	defer s.detectMu.Unlock()
+	if s.detectOK && s.detectKey == key {
+		return s.detectVal
+	}
+	v := s.deps.DetectPlayer(mode, playerPath)
+	s.detectKey, s.detectVal, s.detectOK = key, v, true
+	return v
 }
 
 // Close stops playback + streaming children (process shutdown seam).
