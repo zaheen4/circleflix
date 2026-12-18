@@ -413,6 +413,34 @@ export function audioLangOptions(
   ];
 }
 
+/**
+ * Download filename for a saved frame, grouped for scanning:
+ * ISO-style capture timestamp, slugified title (+ episode code),
+ * and the absolute playback position (h-mm-ss) — e.g.
+ * "2026-12-18T10-45-12_dune-part-two_s01e01_0-29.jpg". The
+ * timestamp prefix keeps same-title/same-position captures
+ * distinct and sorts Downloads chronologically; underscores
+ * separate the groups (dashes stay inside them).
+ */
+export function frameSaveFilename(
+  titleName: string,
+  code: string,
+  absSeconds: number,
+  now: Date = new Date(),
+): string {
+  const slug = (text: string): string =>
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stampPart = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+  const parts = [stampPart, slug(titleName), slug(code), formatPlayerTime(absSeconds).replace(/:/g, "-")].filter(
+    Boolean,
+  );
+  return `${parts.length > 0 ? parts.join("_") : "frame"}.jpg`;
+}
+
 function initialSubtitleSize(): string {
   try {
     const stored = localStorage.getItem(SUBTITLE_SIZE_STORAGE_KEY);
@@ -1214,6 +1242,43 @@ export function PlayerPage() {
 
   // Keyboard shortcuts (see playerKeyboard.ts for the keymap);
   // the listener wiring lives in usePlayerShortcuts.
+  const [savingFrame, setSavingFrame] = useState(false);
+  // Save the exact current frame as a full-resolution JPEG via the
+  // server's exact frame endpoint (absolute source time).
+  const handleSaveFrame = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || episodeId == null || savingFrame) return;
+    setSavingFrame(true);
+    const abs = toAbsoluteTime(video.currentTime, hlsOffsetRef.current);
+    void (async () => {
+      try {
+        const response = await fetch(
+          `/api/playback/${episodeId}/frame?at=${abs.toFixed(3)}&exact=1`,
+        );
+        if (!response.ok) throw new Error("frame request failed");
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const filename = frameSaveFilename(
+          title?.name ?? "frame",
+          episode ? episodeCode(episode) : "",
+          abs,
+        );
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = filename;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        toast.success(`Saved ${filename}`);
+      } catch {
+        toast.error("Could not save frame");
+      } finally {
+        setSavingFrame(false);
+      }
+    })();
+  }, [episode, episodeId, savingFrame, toast, title]);
+
   const handleToggleShortcutsPanel = useCallback(() => {
     setShowShortcuts((value) => !value);
   }, []);
@@ -1235,6 +1300,7 @@ export function PlayerPage() {
     onToggleFullscreen: handleToggleFullscreen,
     onToggleCaptions: handleToggleCaptions,
     onToggleShortcuts: handleToggleShortcutsPanel,
+    onSaveFrame: handleSaveFrame,
   });
 
 
@@ -2419,6 +2485,8 @@ export function PlayerPage() {
                   onSpeedChange={handleSpeedChange}
                   externalPending={playEpisode.isPending}
                   onExternalPlay={handleExternalPlay}
+                  saveFramePending={savingFrame}
+                  onSaveFrame={handleSaveFrame}
                   shortcutsExpanded={showShortcuts}
                   onToggleShortcuts={() => {
                     setShowShortcuts((value) => !value);

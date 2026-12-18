@@ -143,3 +143,108 @@ func TestEnsureFrameRealFFmpeg(t *testing.T) {
 		t.Errorf("frame dims = %dx%d ok=%v, want 320x240", w, h, ok)
 	}
 }
+
+// TestEnsureExactFrameFake pins exact-mode semantics: millisecond
+// seek (no 10s quantisation), no scale filter, content-addressed
+// dest name, cache hits per exact timestamp.
+func TestEnsureExactFrameFake(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mkv")
+	if err := os.WriteFile(src, []byte("fake-media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$@\" > '" + dir + "/argv.log'\n" +
+		"printf 'invoke\\n' >> '" + dir + "/invocations.log'\n" +
+		"for last; do :; done\n" +
+		"printf 'exact-bytes' > \"$last\"\n"
+	fake := writeFakeHLS(t, dir, "ffmpeg-exact", script)
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+
+	dest, err := mgr.EnsureExactFrame(context.Background(), 73, src, fake, 25.5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(dest) != "frame-exact-25500.jpg" {
+		t.Errorf("exact path = %q, want frame-exact-25500.jpg", dest)
+	}
+	argv, err := os.ReadFile(filepath.Join(dir, "argv.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := string(argv)
+	if !strings.Contains(joined, "-ss\n25.500\n") {
+		t.Errorf("argv missing millisecond seek -ss 25.500:\n%s", joined)
+	}
+	if strings.Contains(joined, "scale=320") {
+		t.Errorf("exact extraction must not scale:\n%s", joined)
+	}
+	countInvocations := func() int {
+		data, err := os.ReadFile(filepath.Join(dir, "invocations.log"))
+		if err != nil {
+			return 0
+		}
+		return strings.Count(strings.TrimSpace(string(data)), "invoke")
+	}
+	// Same exact timestamp: cache hit, no new invocation.
+	if _, err := mgr.EnsureExactFrame(context.Background(), 73, src, fake, 25.5); err != nil {
+		t.Fatal(err)
+	}
+	// Millisecond rounding: 25.5004 rounds to the same key.
+	if _, err := mgr.EnsureExactFrame(context.Background(), 73, src, fake, 25.5004); err != nil {
+		t.Fatal(err)
+	}
+	if got := countInvocations(); got != 1 {
+		t.Errorf("invocations = %d, want 1 (cache hits)", got)
+	}
+	// A different millisecond extracts again.
+	dest2, err := mgr.EnsureExactFrame(context.Background(), 73, src, fake, 25.501)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(dest2) != "frame-exact-25501.jpg" {
+		t.Errorf("exact path 2 = %q, want frame-exact-25501.jpg", dest2)
+	}
+	if got := countInvocations(); got != 2 {
+		t.Errorf("invocations = %d, want 2", got)
+	}
+}
+
+// TestEnsureExactFrameRealFFmpeg: full-resolution JPEG at the exact
+// timestamp (no 320px thumbnail scale, no slot rounding).
+func TestEnsureExactFrameRealFFmpeg(t *testing.T) {
+	t.Parallel()
+	ffmpeg, ffprobe := requireFFmpeg(t)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "clip.mkv")
+	runCmd(t, ffmpeg, "-y",
+		"-f", "lavfi", "-i", "testsrc2=duration=30:size=128x96:rate=10",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=30",
+		"-map", "0:v", "-map", "1:a",
+		"-c:v", "libx264", "-c:a", "aac",
+		src)
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+	dest, err := mgr.EnsureExactFrame(context.Background(), 74, src, ffmpeg, 25.5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(dest) != "frame-exact-25500.jpg" {
+		t.Errorf("exact path = %q, want frame-exact-25500.jpg", dest)
+	}
+	data, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) < 3 || data[0] != 0xff || data[1] != 0xd8 || data[2] != 0xff {
+		t.Errorf("frame is not JPEG magic: % x", data[:min(8, len(data))])
+	}
+	w, h, ok := probeImageDims(ffprobe, dest)
+	if !ok || w != 128 || h != 96 {
+		t.Errorf("exact frame dims = %dx%d ok=%v, want full-res 128x96", w, h, ok)
+	}
+}

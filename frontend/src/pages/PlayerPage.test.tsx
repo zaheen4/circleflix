@@ -27,6 +27,7 @@ import {
   storedAudioLangPref,
   preferredAudioIndex,
   audioLangOptions,
+  frameSaveFilename,
   subtitleSizeCue,
   subtitleStartParam,
   audioRenditionOrdinal,
@@ -443,6 +444,22 @@ describe("chapterMarkerPercent", () => {
     expect(chapterMarkerPercent(1800, 1500, 0)).toBeNull();
     expect(chapterMarkerPercent(1800, 1500, Number.NaN)).toBeNull();
     expect(chapterMarkerPercent(Number.NaN, 1500, 600)).toBeNull();
+  });
+});
+
+describe("frameSaveFilename", () => {
+  const day = new Date(2026, 11, 18, 10, 30, 0);
+  it("slugifies title/code and formats the position with capture datetime", () => {
+    expect(frameSaveFilename("Dune: Part Two", "", 5025, day)).toBe(
+      "2026-12-18T10-30-00_dune-part-two_1-23-45.jpg",
+    );
+    expect(frameSaveFilename("Mr. Robot", "S01E10", 754, day)).toBe(
+      "2026-12-18T10-30-00_mr-robot_s01e10_12-34.jpg",
+    );
+    expect(frameSaveFilename("  ", "", 0, day)).toBe("2026-12-18T10-30-00_0-00.jpg");
+    expect(frameSaveFilename("Amélie!!", "", 61, day)).toBe(
+      "2026-12-18T10-30-00_am-lie_1-01.jpg",
+    );
   });
 });
 

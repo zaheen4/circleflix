@@ -144,6 +144,12 @@ describe("playerKeyAction toggles, speed, episodes, help", () => {
     expect(playerKeyAction(ev({ key: "I" }))).toEqual({ type: "toggle-pip" });
   });
 
+  it("maps s/S to save-frame, once (held key does not repeat)", () => {
+    expect(playerKeyAction(ev({ key: "s" }))).toEqual({ type: "save-frame" });
+    expect(playerKeyAction(ev({ key: "S" }))).toEqual({ type: "save-frame" });
+    expect(playerKeyAction(ev({ key: "s", repeat: true }))).toBeNull();
+  });
+
   it("maps < and > to speed steps in the right direction", () => {
     expect(playerKeyAction(ev({ key: "<" }))).toEqual({
       type: "speed-step",

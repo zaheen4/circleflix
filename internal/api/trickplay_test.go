@@ -226,3 +226,88 @@ func TestFrameEndpoint(t *testing.T) {
 		t.Errorf("invocations after cache hit = %d, want 1", got)
 	}
 }
+
+// TestFrameEndpointExact pins &exact=1 semantics: millisecond
+// precision (no 10s slot quantisation), out-of-range rejected
+// without extracting, repeat same-timestamp requests hit cache.
+func TestFrameEndpointExact(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not available")
+	}
+	t.Parallel()
+
+	var fakePath string
+	env := newPlaybackEnv(t, playback.Options{}, streaming.Options{
+		MaxBytes: 1 << 30,
+		ToolOptions: streaming.ToolOptions{
+			EnvLookup: func(k string) (string, bool) {
+				if k == "CIRCLEFLIX_FFMPEG" && fakePath != "" {
+					return fakePath, true
+				}
+				return "", false
+			},
+		},
+	})
+	invLog := filepath.Join(env.root, "exact-invocations.log")
+	fakePath = filepath.Join(env.root, "ffmpeg-exact-fake")
+	script := "#!/bin/sh\n" +
+		"printf 'invoke\\n' >> '" + invLog + "'\n" +
+		"for last; do :; done\n" +
+		"printf 'exact-bytes' > \"$last\"\n"
+	if err := os.WriteFile(fakePath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clip := makeMediaClip(t, env.root) // 1s clip
+	_, ep, _ := env.seedEpisodeFile(t, "downloaded")
+	ctx := context.Background()
+	if _, err := env.db.ExecContext(ctx, `UPDATE download_jobs SET dest_path=? WHERE episode_id=? AND status='complete'`, clip, ep.ID); err != nil {
+		t.Fatal(err)
+	}
+	countInvocations := func() int {
+		data, err := os.ReadFile(invLog)
+		if err != nil {
+			return 0
+		}
+		return strings.Count(strings.TrimSpace(string(data)), "invoke")
+	}
+	framePath := func(q string) string {
+		return fmt.Sprintf("/api/playback/%d/frame?%s", ep.ID, q)
+	}
+
+	// Exact beyond duration -> 404 without extracting.
+	rec := doPlayback(env.handler, http.MethodGet, framePath("at=25&exact=1"), "", loopbackAddr)
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "out of range") {
+		t.Errorf("exact at=25 = %d (%s), want 404 out of range", rec.Code, rec.Body.String())
+	}
+	if got := countInvocations(); got != 0 {
+		t.Errorf("invocations = %d, want 0", got)
+	}
+
+	// Exact inside duration extracts once; repeat hits cache.
+	rec = doPlayback(env.handler, http.MethodGet, framePath("at=0.5&exact=1"), "", loopbackAddr)
+	if rec.Code != http.StatusOK || rec.Body.String() != "exact-bytes" {
+		t.Fatalf("exact at=0.5 = %d (%q), want 200 exact-bytes", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/jpeg" {
+		t.Errorf("exact Content-Type = %q, want image/jpeg", ct)
+	}
+	rec = doPlayback(env.handler, http.MethodGet, framePath("at=0.5&exact=1"), "", loopbackAddr)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("exact repeat = %d, want 200", rec.Code)
+	}
+	if got := countInvocations(); got != 1 {
+		t.Errorf("invocations = %d, want 1 (exact cache hit)", got)
+	}
+
+	// Slot mode at the same timestamp is a separate cache entry.
+	rec = doPlayback(env.handler, http.MethodGet, framePath("at=0.5"), "", loopbackAddr)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("slot at=0.5 = %d, want 200", rec.Code)
+	}
+	if got := countInvocations(); got != 2 {
+		t.Errorf("invocations = %d, want 2 (slot entry separate from exact)", got)
+	}
+}

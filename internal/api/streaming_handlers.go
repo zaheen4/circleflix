@@ -1081,6 +1081,9 @@ func (s *Server) trickplayFileHandler(w http.ResponseWriter, r *http.Request) {
 
 // frameHandler serves an on-demand still for ?at=<seconds>,
 // quantised to a 10s slot and cached immutably per source+slot.
+// With &exact=1 it instead serves the full-resolution frame at the
+// exact timestamp (millisecond precision, content-addressed cache
+// key) for user-saved screenshots.
 // Extraction failures surface as 502; out-of-range slots as 404.
 func (s *Server) frameHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -1106,8 +1109,9 @@ func (s *Server) frameHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeStreamingError(w, err)
 		return
 	}
+	exact := r.URL.Query().Get("exact") == "1" || r.URL.Query().Get("exact") == "true"
 	slot := streaming.FrameSlot(at)
-	if duration := probe.DurationSeconds(); duration > 0 && float64(slot) > duration {
+	if duration := probe.DurationSeconds(); duration > 0 && ((exact && at > duration) || (!exact && float64(slot) > duration)) {
 		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "Frame timestamp out of range"})
 		return
 	}
@@ -1116,7 +1120,12 @@ func (s *Server) frameHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
 		return
 	}
-	dest, err := s.deps.StreamCache.EnsureFrame(r.Context(), ep.ID, path, *ffmpeg, slot)
+	var dest string
+	if exact {
+		dest, err = s.deps.StreamCache.EnsureExactFrame(r.Context(), ep.ID, path, *ffmpeg, at)
+	} else {
+		dest, err = s.deps.StreamCache.EnsureFrame(r.Context(), ep.ID, path, *ffmpeg, slot)
+	}
 	if err != nil {
 		s.writeStreamingError(w, err)
 		return

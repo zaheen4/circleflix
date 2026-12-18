@@ -2,6 +2,7 @@ import {
   List,
   Loader2,
   Maximize,
+  Camera,
   MonitorPlay,
   Pause,
   PictureInPicture2,
@@ -338,6 +339,8 @@ export function SettingsPopover({
   onSpeedChange,
   externalPending,
   onExternalPlay,
+  saveFramePending,
+  onSaveFrame,
   shortcutsExpanded,
   onToggleShortcuts,
 }: {
@@ -357,6 +360,8 @@ export function SettingsPopover({
   onSpeedChange: (event: ChangeEvent<HTMLSelectElement>) => void;
   externalPending: boolean;
   onExternalPlay: () => void;
+  saveFramePending: boolean;
+  onSaveFrame: () => void;
   shortcutsExpanded: boolean;
   onToggleShortcuts: () => void;
 }) {
@@ -458,6 +463,17 @@ export function SettingsPopover({
         aria-label="Play in your player (external player)"
       >
         {externalPending ? "Starting…" : "External player"}
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
+        loading={saveFramePending}
+        onClick={onSaveFrame}
+        icon={<Camera aria-hidden="true" className="size-4 shrink-0" />}
+        className="w-full"
+        aria-label="Save frame as image"
+      >
+        {saveFramePending ? "Saving…" : "Save frame"}
       </Button>
       <Button
         variant="secondary"

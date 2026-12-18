@@ -1,4 +1,5 @@
 export type PlayerKeyAction =
+  | { type: "save-frame" }
   | { type: "toggle-play" }
   | { type: "seek-by"; seconds: number }
   | { type: "seek-percent"; percent: number }
@@ -70,6 +71,8 @@ export function playerKeyAction(
     action = { type: "prev-episode" };
   } else if (key === "?") {
     action = { type: "toggle-help" };
+  } else if (key === "s" || key === "S") {
+    action = { type: "save-frame" };
   }
 
   if (!action) return null;
@@ -111,4 +114,5 @@ export const SHORTCUT_HELP: { keys: string; action: string }[] = [
   { keys: "n", action: "Next episode" },
   { keys: "Shift + N", action: "Previous episode" },
   { keys: "?", action: "Show / hide keyboard shortcuts" },
+  { keys: "S", action: "Save frame as image" },
 ];

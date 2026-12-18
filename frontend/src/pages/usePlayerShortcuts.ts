@@ -34,6 +34,7 @@ export interface PlayerShortcutsDeps {
   onToggleFullscreen: () => void;
   onToggleCaptions: () => void;
   onToggleShortcuts: () => void;
+  onSaveFrame: () => void;
 }
 
 /**
@@ -61,6 +62,7 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
     onToggleFullscreen,
     onToggleCaptions,
     onToggleShortcuts,
+    onSaveFrame,
   } = deps;
 
   useEffect(() => {
@@ -182,6 +184,10 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
           showHint(video.muted ? "Muted" : "Unmuted");
           break;
         }
+        case "save-frame": {
+          onSaveFrame();
+          break;
+        }
         case "toggle-fullscreen": {
           onToggleFullscreen();
           break;
@@ -232,5 +238,6 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
     bufferedEnd,
     duration,
     onToggleShortcuts,
+    onSaveFrame,
   ]);
 }
