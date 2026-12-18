@@ -13,3 +13,7 @@ func terminateSignal() os.Signal { return os.Kill }
 // (background encodes run unpaced, as before).
 func pauseSignal() (os.Signal, bool) { return nil, false }
 func contSignal() (os.Signal, bool)  { return nil, false }
+
+// wrapNice is a no-op on Windows (thread caps in the ffmpeg argv
+// still apply).
+func wrapNice(argv []string) []string { return argv }

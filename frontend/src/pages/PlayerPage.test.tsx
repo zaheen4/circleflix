@@ -8,8 +8,6 @@ import type {
 } from "../api/client";
 import {
   PrepareProgress,
-  activationOffset,
-  bucketForResume,
   chapterMarkerPercent,
   findNextDownloadedEpisode,
   findPrevDownloadedEpisode,
@@ -18,10 +16,8 @@ import {
   fullDurationSeconds,
   isBrowserNativeTracks,
   nextEpisodeLabel,
-  seekNeedsRestart,
   shouldDeferPendingSeek,
   shouldOfferResume,
-  startOverNeedsBucketRestart,
   storedPlaybackRate,
   storedVolume,
   storedAudioLangPrefs,
@@ -29,10 +25,7 @@ import {
   preferredAudioIndex,
   frameSaveFilename,
   subtitleSizeCue,
-  subtitleStartParam,
   audioRenditionOrdinal,
-  toAbsoluteTime,
-  toWindowTime,
 } from "./PlayerPage";
 
 function track(partial: Partial<PlaybackTrackOut>): PlaybackTrackOut {
@@ -265,40 +258,6 @@ describe("formatPlayerTime", () => {
   });
 });
 
-describe("bucketForResume", () => {
-  it("uses bucket 0 below 300 seconds", () => {
-    expect(bucketForResume(0)).toBe(0);
-    expect(bucketForResume(299)).toBe(0);
-  });
-
-  it("floors resumes at or above 300 seconds to 300s buckets", () => {
-    expect(bucketForResume(300)).toBe(300);
-    expect(bucketForResume(1581)).toBe(1500);
-  });
-
-  it("returns 0 for NaN and negative positions", () => {
-    expect(bucketForResume(Number.NaN)).toBe(0);
-    expect(bucketForResume(-5)).toBe(0);
-  });
-});
-
-describe("activationOffset", () => {
-  it("uses the reported start_pts when present (including 0)", () => {
-    expect(activationOffset({ start_pts: 2702.4 }, 2700)).toBe(2702.4);
-    expect(activationOffset({ start_pts: 0 }, 2700)).toBe(0);
-  });
-
-  it("falls back to the requested bucket when start_pts is null or absent", () => {
-    expect(activationOffset({ start_pts: null }, 2700)).toBe(2700);
-    expect(activationOffset({}, 2700)).toBe(2700);
-  });
-
-  it("falls back to the requested bucket for negative or NaN start_pts", () => {
-    expect(activationOffset({ start_pts: -1 }, 2700)).toBe(2700);
-    expect(activationOffset({ start_pts: Number.NaN }, 2700)).toBe(2700);
-  });
-});
-
 describe("audioRenditionOrdinal", () => {
   it("maps stream indexes to probe-order ordinals (any audio count)", () => {
     expect(audioRenditionOrdinal(1, [1, 2])).toBe(0);
@@ -310,77 +269,21 @@ describe("audioRenditionOrdinal", () => {
   });
 });
 
-describe("subtitleStartParam", () => {
-  it("quantises actual PTS offsets back to their bucket", () => {
-    expect(subtitleStartParam(1794.626)).toBe(1800);
-    expect(subtitleStartParam(298.173)).toBe(300);
-    expect(subtitleStartParam(2915.5)).toBe(3000);
-    expect(subtitleStartParam(300)).toBe(300);
-  });
-
-  it("rounds near-boundary offsets to the nearest bucket", () => {
-    expect(subtitleStartParam(299.9)).toBe(300);
-    expect(subtitleStartParam(0.083)).toBe(0);
-    expect(subtitleStartParam(0)).toBe(0);
-  });
-
-  it("returns 0 for negative and non-finite offsets", () => {
-    expect(subtitleStartParam(-5)).toBe(0);
-    expect(subtitleStartParam(Number.NaN)).toBe(0);
-    expect(subtitleStartParam(Number.POSITIVE_INFINITY)).toBe(0);
-  });
-});
-
 describe("fullDurationSeconds", () => {
-  it("prefers the known runtime over offset + element duration", () => {
-    expect(fullDurationSeconds(3240, 2700, 100)).toBe(3240);
-    expect(fullDurationSeconds(3240, 0, 100)).toBe(3240);
+  it("prefers the known runtime over the element duration", () => {
+    expect(fullDurationSeconds(3240, 100)).toBe(3240);
   });
 
-  it("falls back to offset + element duration without a runtime", () => {
-    expect(fullDurationSeconds(null, 2700, 540)).toBe(3240);
-    expect(fullDurationSeconds(undefined, 0, 30)).toBe(30);
-    expect(fullDurationSeconds(0, 2700, 540)).toBe(3240);
-    expect(fullDurationSeconds(Number.NaN, 100, 50)).toBe(150);
+  it("falls back to the element duration without a runtime", () => {
+    expect(fullDurationSeconds(null, 540)).toBe(540);
+    expect(fullDurationSeconds(undefined, 30)).toBe(30);
+    expect(fullDurationSeconds(0, 540)).toBe(540);
+    expect(fullDurationSeconds(Number.NaN, 50)).toBe(50);
   });
 
-  it("treats unusable element durations as 0 beyond the offset", () => {
-    expect(fullDurationSeconds(null, 2700, 0)).toBe(2700);
-    expect(fullDurationSeconds(null, 2700, Number.NaN)).toBe(2700);
-  });
-});
-
-describe("startOverNeedsBucketRestart", () => {
-  it("is false when no bucket offset is active", () => {
-    expect(startOverNeedsBucketRestart(0)).toBe(false);
-  });
-
-  it("is true when a seek bucket offset is active", () => {
-    expect(startOverNeedsBucketRestart(1500)).toBe(true);
-  });
-
-  it("is false for negative offsets", () => {
-    expect(startOverNeedsBucketRestart(-300)).toBe(false);
-  });
-});
-
-describe("toAbsoluteTime / toWindowTime", () => {
-  it("maps window time to absolute with the bucket offset", () => {
-    expect(toAbsoluteTime(81, 1500)).toBe(1581);
-    expect(toAbsoluteTime(0, 1500)).toBe(1500);
-    expect(toAbsoluteTime(81, 0)).toBe(81);
-  });
-
-  it("maps absolute time to window time, clamped at 0", () => {
-    expect(toWindowTime(1581, 1500)).toBe(81);
-    expect(toWindowTime(1500, 1500)).toBe(0);
-    expect(toWindowTime(1000, 1500)).toBe(0);
-    expect(toWindowTime(81, 0)).toBe(81);
-  });
-
-  it("returns the offset for non-finite window times", () => {
-    expect(toAbsoluteTime(Number.NaN, 1500)).toBe(1500);
-    expect(toAbsoluteTime(Number.POSITIVE_INFINITY, 1500)).toBe(1500);
+  it("treats unusable element durations as 0", () => {
+    expect(fullDurationSeconds(null, 0)).toBe(0);
+    expect(fullDurationSeconds(null, Number.NaN)).toBe(0);
   });
 });
 
@@ -400,50 +303,22 @@ describe("shouldDeferPendingSeek", () => {
   });
 });
 
-describe("seekNeedsRestart", () => {
-  it("is false inside the served window", () => {
-    expect(seekNeedsRestart(1800, 1500, 600, 600)).toBe(false);
-  });
-
-  it("is true before the window", () => {
-    expect(seekNeedsRestart(1000, 1500, 600, 600)).toBe(true);
-  });
-
-  it("is true beyond buffered edge + 60, false exactly at it", () => {
-    // offset 1500 + bufferedEnd 300 + 60 = 1860 threshold.
-    expect(seekNeedsRestart(1861, 1500, 300, 600)).toBe(true);
-    expect(seekNeedsRestart(1860, 1500, 300, 600)).toBe(false);
-  });
-
-  it("falls back to windowDuration when bufferedEnd is 0", () => {
-    // offset 1500 + duration 600 + 60 = 2160 threshold.
-    expect(seekNeedsRestart(2000, 1500, 0, 600)).toBe(false);
-    expect(seekNeedsRestart(2200, 1500, 0, 600)).toBe(true);
-  });
-
-  it("is false for non-finite inputs", () => {
-    expect(seekNeedsRestart(Number.NaN, 1500, 300, 600)).toBe(false);
-    expect(seekNeedsRestart(1800, Number.NaN, 300, 600)).toBe(false);
-    expect(seekNeedsRestart(1800, 1500, 0, Number.NaN)).toBe(false);
-  });
-});
-
 describe("chapterMarkerPercent", () => {
-  it("returns null before the window and beyond its end", () => {
-    expect(chapterMarkerPercent(1000, 1500, 600)).toBeNull();
-    expect(chapterMarkerPercent(2200, 1500, 600)).toBeNull();
+  it("returns null before the start and beyond the end", () => {
+    expect(chapterMarkerPercent(-10, 600)).toBeNull();
+    expect(chapterMarkerPercent(2200, 600)).toBeNull();
   });
 
-  it("maps window start, middle, and end to 0, 50, and 100", () => {
-    expect(chapterMarkerPercent(1500, 1500, 600)).toBe(0);
-    expect(chapterMarkerPercent(1800, 1500, 600)).toBe(50);
-    expect(chapterMarkerPercent(2100, 1500, 600)).toBe(100);
+  it("maps start, middle, and end to 0, 50, and 100", () => {
+    expect(chapterMarkerPercent(0, 600)).toBe(0);
+    expect(chapterMarkerPercent(300, 600)).toBe(50);
+    expect(chapterMarkerPercent(600, 600)).toBe(100);
   });
 
   it("returns null for zero or non-finite durations/inputs", () => {
-    expect(chapterMarkerPercent(1800, 1500, 0)).toBeNull();
-    expect(chapterMarkerPercent(1800, 1500, Number.NaN)).toBeNull();
-    expect(chapterMarkerPercent(Number.NaN, 1500, 600)).toBeNull();
+    expect(chapterMarkerPercent(300, 0)).toBeNull();
+    expect(chapterMarkerPercent(300, Number.NaN)).toBeNull();
+    expect(chapterMarkerPercent(Number.NaN, 600)).toBeNull();
   });
 });
 
@@ -568,14 +443,14 @@ describe("storedPlaybackRate / storedVolume", () => {
 });
 
 describe("subtitleSizeCue", () => {
-  it("returns the cue for each known size", () => {
-    expect(subtitleSizeCue("small")).toBe("0.85em");
-    expect(subtitleSizeCue("default")).toBe("1em");
-    expect(subtitleSizeCue("large")).toBe("1.3em");
+  it("returns the cue multiplier for each known size", () => {
+    expect(subtitleSizeCue("small")).toBe("0.85");
+    expect(subtitleSizeCue("default")).toBe("1");
+    expect(subtitleSizeCue("large")).toBe("1.3");
   });
 
   it("falls back to the default cue for unknown or null values", () => {
-    expect(subtitleSizeCue("huge")).toBe("1em");
-    expect(subtitleSizeCue(null)).toBe("1em");
+    expect(subtitleSizeCue("huge")).toBe("1");
+    expect(subtitleSizeCue(null)).toBe("1");
   });
 });

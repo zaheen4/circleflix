@@ -8,7 +8,6 @@ import { api, type PrepareStatusOut } from "../api/client";
 import {
   hlsPlaylistUrl,
   playbackQuery,
-  toAbsoluteTime,
   type HlsActivation,
   type PendingRestore,
   type PrepareRequest,
@@ -22,7 +21,6 @@ export interface HlsAttachDeps {
   streamFormat: "hls" | undefined;
   streamKey: number;
   videoRef: RefObject<HTMLVideoElement | null>;
-  hlsOffsetRef: RefObject<number>;
   hlsActivationRef: RefObject<HlsActivation | null>;
   hlsFallbackRef: RefObject<string | null>;
   hlsAttachRef: RefObject<ActiveHlsAttach | null>;
@@ -50,7 +48,6 @@ export function useHlsAttach(deps: HlsAttachDeps) {
     streamFormat,
     streamKey,
     videoRef,
-    hlsOffsetRef,
     hlsActivationRef,
     hlsFallbackRef,
     hlsAttachRef,
@@ -72,23 +69,10 @@ export function useHlsAttach(deps: HlsAttachDeps) {
     hlsAttachRef.current = null;
     setRenditionAudio(null);
     hlsPlayingRef.current = false;
-    // The mp4 timeline is absolute: convert any pending restore
-    // (window-relative while the bucket was active) back before
-    // dropping the offset, so the remounted element seeks right.
-    if (pendingRestoreRef.current) {
-      pendingRestoreRef.current = {
-        ...pendingRestoreRef.current,
-        target: toAbsoluteTime(
-          pendingRestoreRef.current.target,
-          hlsOffsetRef.current,
-        ),
-      };
-    }
-    hlsOffsetRef.current = 0;
-    // Stop the now-useless HLS encode instead of letting it run to
-    // EOF in the background while the mp4 remux takes over.
+    // Stop any in-flight VOD segment encodes for this activation
+    // instead of letting them run while the mp4 remux takes over.
     void api<PrepareStatusOut>(
-      `/api/playback/${activation.episodeId}/prepare${playbackQuery(activation.audio, "hls", activation.start)}`,
+      `/api/playback/${activation.episodeId}/prepare${playbackQuery(activation.audio, "hls")}`,
       { method: "DELETE" },
     ).catch(() => {});
     setPrepareRequest({
@@ -130,7 +114,7 @@ export function useHlsAttach(deps: HlsAttachDeps) {
     let activeResult: ActiveHlsAttach | null = null;
     void attachHlsSource(
       video,
-      hlsPlaylistUrl(activation.episodeId, activation.audio, activation.start),
+      hlsPlaylistUrl(activation.episodeId, activation.audio),
       {
         onFatalError: () => {
           // Stale attach from a superseded activation (e.g. its

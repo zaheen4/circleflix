@@ -12,13 +12,10 @@ import {
   fullDurationSeconds,
   persistPlaybackRate,
   persistVolume,
-  seekNeedsRestart,
-  startOverNeedsBucketRestart,
 } from "./playerTimeline";
 
 export interface PlayerShortcutsDeps {
   videoRef: RefObject<HTMLVideoElement | null>;
-  hlsOffsetRef: RefObject<number>;
   episode: EpisodeOut | null | undefined;
   nextEpisode: EpisodeOut | null;
   prevEpisode: EpisodeOut | null;
@@ -26,10 +23,7 @@ export interface PlayerShortcutsDeps {
   navigate: NavigateFunction;
   resumeChoice: { target: number } | null;
   onResumeChoice: () => void;
-  onRestartAtResume: (seconds: number) => void;
   seekToAbsolute: (seconds: number) => void;
-  bufferedEnd: number;
-  duration: number;
   showHint: (text: string) => void;
   onToggleFullscreen: () => void;
   onToggleCaptions: () => void;
@@ -46,7 +40,6 @@ export interface PlayerShortcutsDeps {
 export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
   const {
     videoRef,
-    hlsOffsetRef,
     episode,
     nextEpisode,
     prevEpisode,
@@ -54,10 +47,7 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
     navigate,
     resumeChoice,
     onResumeChoice,
-    onRestartAtResume,
     seekToAbsolute,
-    bufferedEnd,
-    duration,
     showHint,
     onToggleFullscreen,
     onToggleCaptions,
@@ -128,10 +118,6 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
             // Space/K while the resume choice is pending resumes,
             // via the same path as the Resume button.
             onResumeChoice();
-          } else if (video.ended && startOverNeedsBucketRestart(hlsOffsetRef.current)) {
-            // Replay in bucket mode restarts at the episode
-            // beginning via a fresh bucket-0 activation.
-            onRestartAtResume(0);
           } else if (video.paused || video.ended) {
             void video.play().catch(() => {});
           } else {
@@ -140,16 +126,8 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
           break;
         }
         case "seek-by": {
-          const absTarget =
-            hlsOffsetRef.current + video.currentTime + action.seconds;
-          const willRestart = seekNeedsRestart(
-            absTarget,
-            hlsOffsetRef.current,
-            bufferedEnd,
-            duration,
-          );
-          seekToAbsolute(absTarget);
-          if (!willRestart && !resumeChoice) {
+          seekToAbsolute(video.currentTime + action.seconds);
+          if (!resumeChoice) {
             showHint(
               `${action.seconds > 0 ? "+" : "-"}${Math.abs(action.seconds)}s`,
             );
@@ -159,10 +137,9 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
         case "seek-percent": {
           if (Number.isFinite(video.duration) && video.duration > 0) {
             // Percent is of the true full runtime (probe runtime when
-            // known, else offset + current element duration).
+            // known, else the current element duration).
             const fullDuration = fullDurationSeconds(
               episode?.runtime_seconds,
-              hlsOffsetRef.current,
               video.duration,
             );
             seekToAbsolute((action.percent / 100) * fullDuration);
@@ -235,13 +212,10 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
     navigate,
     nextEpisode,
     prevEpisode,
-    onRestartAtResume,
     resumeChoice,
     seekToAbsolute,
     showHint,
     title,
-    bufferedEnd,
-    duration,
     onToggleShortcuts,
     onSaveFrame,
   ]);

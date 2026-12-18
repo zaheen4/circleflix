@@ -103,7 +103,10 @@ func (m *Manager) runTrickplay(ctx context.Context, name, dir, sourcePath, ffmpe
 	if durationSeconds > 0 {
 		capSprites = int(math.Ceil(durationSeconds/1000)) + 1
 	}
-	argv := []string{ffmpeg, "-y", "-i", sourcePath, "-an",
+	// -threads 2 caps decode parallelism (the child also runs
+	// niced via execFFmpeg): a full-film sprite pass must never
+	// saturate the host while playback is decoding in the browser.
+	argv := []string{ffmpeg, "-y", "-threads", "2", "-i", sourcePath, "-an",
 		"-vf", "fps=1/10,scale=160:-1,tile=10x10",
 		"-frames:v", strconv.Itoa(capSprites),
 		filepath.Join(dir, "sprite-%03d.jpg")}

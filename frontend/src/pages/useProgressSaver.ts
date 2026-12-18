@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 
 import { saveProgressKeepalive, useSetProgress } from "../api/hooks";
-import { toAbsoluteTime } from "./playerTimeline";
 
 const AUTO_SAVE_MS = 10_000;
 
@@ -9,13 +8,13 @@ export interface ProgressSaverDeps {
   episodeId: number | null;
   episodeIdValid: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
-  hlsOffsetRef: RefObject<number>;
   endedRef: RefObject<boolean>;
 }
 
 /**
- * Progress persistence (DB stores absolute seconds; callers pass
- * element time). Saves are suppressed until `resumeAppliedRef`
+ * Progress persistence (DB stores absolute seconds; the element
+ * timeline is absolute, so callers pass position directly). Saves
+ * are suppressed until `resumeAppliedRef`
  * flips true — the page sets it after the mount's restore seek
  * (resume or audio-restore) has landed, otherwise a pause or
  * pagehide at currentTime=0 during load would overwrite the saved
@@ -26,7 +25,6 @@ export function useProgressSaver({
   episodeId,
   episodeIdValid,
   videoRef,
-  hlsOffsetRef,
   endedRef,
 }: ProgressSaverDeps) {
   const resumeAppliedRef = useRef(false);
@@ -39,8 +37,7 @@ export function useProgressSaver({
       if (!episodeIdValid || episodeId == null || endedRef.current) return;
       if (!resumeAppliedRef.current) return;
       if (!Number.isFinite(position)) return;
-      // Callers pass element time; the DB stores absolute seconds.
-      const rounded = Math.floor(toAbsoluteTime(position, hlsOffsetRef.current));
+      const rounded = Math.floor(position);
       if (!Number.isFinite(rounded) || rounded < 0) return;
       if (rounded === lastSavedRef.current) return;
       lastSavedRef.current = rounded;
@@ -77,12 +74,8 @@ export function useProgressSaver({
     const save = () => {
       if (episodeId == null || endedRef.current) return;
       if (!resumeAppliedRef.current) return;
-      const elementPosition = Math.floor(videoRef.current?.currentTime ?? 0);
-      if (!Number.isFinite(elementPosition) || elementPosition < 0) return;
-      // Element time -> absolute seconds for storage/dedupe.
-      const position = Math.floor(
-        toAbsoluteTime(elementPosition, hlsOffsetRef.current),
-      );
+      const position = Math.floor(videoRef.current?.currentTime ?? 0);
+      if (!Number.isFinite(position) || position < 0) return;
       if (position === lastSavedRef.current) return;
       lastSavedRef.current = position;
       saveProgressKeepalive(episodeId, position);

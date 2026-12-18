@@ -27,8 +27,18 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  /* Subtitle cues: readable box, viewport-scaled size (the
+     --subtitle-size var is a unitless multiplier from the size
+     preference). Vertical placement is lifted by the server
+     (line:75% cue settings) so cues clear the transport chrome. */
   video::cue {
-    font-size: var(--subtitle-size, 1em);
+    font-size: calc(var(--subtitle-size, 1) * 2.6vmin);
+    font-weight: 600;
+    line-height: 1.35;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.72);
+    padding: 0.08em 0.4em;
+    border-radius: 0.18em;
   }
 
   @keyframes cf-page-in {

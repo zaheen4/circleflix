@@ -289,10 +289,13 @@ export function trackLabel(
   return unique.length > 0 ? unique.join(" · ") : `${kind} ${ordinal}`;
 }
 
+// Cue size multipliers (unitless): theme.css scales them by vmin
+// so subtitles grow with the video instead of staying at a fixed
+// pixel size.
 export const SUBTITLE_SIZES = [
-  { value: "small", label: "Small", cue: "0.85em" },
-  { value: "default", label: "Default", cue: "1em" },
-  { value: "large", label: "Large", cue: "1.3em" },
+  { value: "small", label: "Small", cue: "0.85" },
+  { value: "default", label: "Default", cue: "1" },
+  { value: "large", label: "Large", cue: "1.3" },
 ] as const;
 
 const selectClassName =
@@ -690,8 +693,8 @@ export function Seekbar({
   // Scrubbing is commit-on-release: input events during a drag only
   // move the thumb (local state); the native change event — fired
   // once on pointer release, and per press for keyboard steps —
-  // commits exactly one seek. Seeking per input event would restart
-  // bucket segmenting for every intermediate drag position.
+  // commits exactly one seek. Seeking per input event would fire a
+  // segment encode for every intermediate drag position.
   const seekInputRef = useRef<HTMLInputElement | null>(null);
   const [scrubValue, setScrubValue] = useState<number | null>(null);
   useEffect(() => {
@@ -699,11 +702,28 @@ export function Seekbar({
     if (!input) return;
     const onChange = () => {
       onSeekCommit(Number(input.value));
-      setScrubValue(null);
+      // Keep showing the committed position until the element's
+      // own time catches up (seek landing lags the commit by
+      // segment fetch + decode); clearing here made the thumb
+      // snap back to the pre-seek position and then jump — the
+      // rubberband. The catch-up effect below releases it.
     };
     input.addEventListener("change", onChange);
     return () => input.removeEventListener("change", onChange);
   }, [onSeekCommit]);
+  // Release the optimistic scrub value once the element position
+  // arrives at it (within a small tolerance for sub-second
+  // landing jitter), with a hard timeout so a failed seek cannot
+  // wedge the thumb forever.
+  useEffect(() => {
+    if (scrubValue == null) return;
+    if (Math.abs(seekValue - scrubValue) <= 1.5) {
+      setScrubValue(null);
+      return;
+    }
+    const timer = setTimeout(() => setScrubValue(null), 3000);
+    return () => clearTimeout(timer);
+  }, [scrubValue, seekValue]);
   return (
     <div className="flex items-center gap-3">
       <div
@@ -736,7 +756,7 @@ export function Seekbar({
           step={1}
           value={scrubValue ?? seekValue}
           aria-label="Seek"
-          aria-valuetext={seekValueText}
+          aria-valuetext={scrubValue != null ? formatPlayerTime(scrubValue) : seekValueText}
           onInput={(event) => setScrubValue(Number(event.currentTarget.value))}
           className="absolute inset-0 h-full w-full cursor-pointer accent-accent"
         />

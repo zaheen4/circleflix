@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -114,31 +115,30 @@ func parseAudioQuery(r *http.Request) (*int64, error) {
 	return &n, nil
 }
 
-// parseStartQuery extracts the optional ?start= seek offset in
-// seconds, quantised to its 300s bucket. Absent means bucket 0;
-// present-but-empty, unparseable, or negative is a 422. Callers on
-// non-HLS (mp4) paths simply do not call this.
-func parseStartQuery(r *http.Request) (int64, error) {
+// parseStartQuery validates the legacy ?start= seek offset for
+// backwards compatibility: the VOD timeline is absolute and the
+// value is ignored, but present-but-empty, unparseable, or
+// negative still 422s as before. Callers on non-HLS (mp4) paths
+// simply do not call this.
+func parseStartQuery(r *http.Request) error {
 	raw := r.URL.Query().Get("start")
 	if raw == "" {
 		if _, present := r.URL.Query()["start"]; !present {
-			return 0, nil
+			return nil
 		}
-		return 0, httpErr(http.StatusUnprocessableEntity, "Invalid start offset")
+		return httpErr(http.StatusUnprocessableEntity, "Invalid start offset")
 	}
 	n, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || n < 0 {
-		return 0, httpErr(http.StatusUnprocessableEntity, "Invalid start offset")
+		return httpErr(http.StatusUnprocessableEntity, "Invalid start offset")
 	}
-	return streaming.QuantizeBucket(n), nil
+	return nil
 }
 
 // HLS serving is single-audio per session (the session's audio is
-// chosen at prepare time from the query): multi-audio sources use
-// the legacy per-audio prepare, so an audio switch is a prepare
-// cycle at the current position (Jellyfin/Plex session model),
-// not an in-place rendition track change. The manager's rendition
-// segmenting remains available but is no longer routed.
+// chosen at prepare time from the query): an audio switch is a
+// prepare cycle at the current position (Jellyfin/Plex session
+// model), not an in-place rendition track change.
 
 // parseFrameAtQuery extracts the required ?at= frame timestamp in
 // seconds (float). Absent, present-but-empty, unparseable, NaN/Inf,
@@ -290,10 +290,8 @@ func (s *Server) preparePostHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeStreamingError(w, err)
 		return
 	}
-	var startBucket int64
 	if r.URL.Query().Get("format") == "hls" {
-		startBucket, err = parseStartQuery(r)
-		if err != nil {
+		if err := parseStartQuery(r); err != nil {
 			s.writeStreamingError(w, err)
 			return
 		}
@@ -323,7 +321,7 @@ func (s *Server) preparePostHandler(w http.ResponseWriter, r *http.Request) {
 			s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
 			return
 		}
-		name, err := s.deps.StreamCache.StartHLSPrepare(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds(), startBucket)
+		name, err := s.deps.StreamCache.StartVODPrepare(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds())
 		if err != nil {
 			s.writeStreamingError(w, err)
 			return
@@ -418,10 +416,8 @@ func (s *Server) prepareStatusHandler(w http.ResponseWriter, r *http.Request) {
 	if audioStream != nil {
 		audioIndex = &audioStream.Index
 	}
-	var startBucket int64
 	if r.URL.Query().Get("format") == "hls" {
-		startBucket, err = parseStartQuery(r)
-		if err != nil {
+		if err := parseStartQuery(r); err != nil {
 			s.writeStreamingError(w, err)
 			return
 		}
@@ -440,7 +436,7 @@ func (s *Server) prepareStatusHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	name := streaming.CacheName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size())
 	if r.URL.Query().Get("format") == "hls" {
-		hlsName := streaming.HLSName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size(), startBucket)
+		hlsName := streaming.HLSName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size())
 		st := s.deps.StreamCache.StatusForName(hlsName)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error, "start_pts": st.StartPTS,
@@ -499,10 +495,8 @@ func (s *Server) prepareDeleteHandler(w http.ResponseWriter, r *http.Request) {
 	if audioStream != nil {
 		audioIndex = &audioStream.Index
 	}
-	var startBucket int64
 	if r.URL.Query().Get("format") == "hls" {
-		startBucket, err = parseStartQuery(r)
-		if err != nil {
+		if err := parseStartQuery(r); err != nil {
 			s.writeStreamingError(w, err)
 			return
 		}
@@ -514,8 +508,8 @@ func (s *Server) prepareDeleteHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	name := streaming.CacheName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size())
 	if r.URL.Query().Get("format") == "hls" {
-		hlsName := streaming.HLSName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size(), startBucket)
-		st := s.deps.StreamCache.CancelPrepareName(r.Context(), hlsName)
+		hlsName := streaming.HLSName(ep.ID, audioIndex, info.ModTime().UnixNano(), info.Size())
+		st := s.deps.StreamCache.CancelVODPrepare(r.Context(), hlsName)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"state": st.State, "percent": st.Percent, "eta_seconds": st.ETASeconds, "error": st.Error, "start_pts": st.StartPTS,
 		})
@@ -558,10 +552,9 @@ func (s *Server) resolveHLSSource(r *http.Request, epID int64) (sqlc.Episode, st
 	return ep, path, audioIndex, probe, nil
 }
 
-// hlsPlaylistHandler serves the live ffmpeg event playlist. It ensures
-// segmenting is started (idempotent), then serves the current
-// playlist file verbatim: 503 while no playlist exists yet, 502 when
-// preparation has errored.
+// hlsPlaylistHandler serves the server-generated full-timeline VOD
+// playlist (registering the session when needed): 502 when the
+// session has errored.
 func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		notFoundStdlib(w, r)
@@ -576,8 +569,7 @@ func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
 		return
 	}
-	bucket, err := parseStartQuery(r)
-	if err != nil {
+	if err := parseStartQuery(r); err != nil {
 		s.writeStreamingError(w, err)
 		return
 	}
@@ -591,9 +583,9 @@ func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
 		return
 	}
-	name, err := s.deps.StreamCache.StartHLSPrepare(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds(), bucket)
-	if err != nil {
-		s.writeStreamingError(w, err)
+	name, data, verr := s.deps.StreamCache.VODPlaylist(ep.ID, audioIndex, path, *ffmpeg, probe.DurationSeconds())
+	if verr != nil {
+		s.writeStreamingError(w, verr)
 		return
 	}
 	if st := s.deps.StreamCache.StatusForName(name); st.State == "error" {
@@ -605,34 +597,17 @@ func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, notFoundBody{Detail: detail})
 		return
 	}
-	_, dir, err := s.deps.StreamCache.HLSLayout(ep.ID, audioIndex, path, bucket)
-	if err != nil {
-		s.writeStreamingError(w, err)
-		return
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "index.m3u8"))
-	if err != nil {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-CircleFlix-HLS-Not-Ready", "1")
-		writeJSON(w, http.StatusServiceUnavailable, notFoundBody{Detail: "HLS playlist not ready yet"})
-		return
-	}
 	// hls.js resolves segment URIs relative to the playlist URL
-	// without its query; carry the effective audio+bucket on every
-	// URI. The default audio needs no ?audio= (segment requests
-	// without it resolve to the same default dir), so pass nil for
-	// it — bucket-0 default playlists stay byte-identical.
+	// without its query; carry the effective audio on every URI.
+	// The default audio needs no ?audio= (segment requests without
+	// it resolve to the same default session), so pass nil for it.
 	rewriteAudio := audioIndex
 	if audioIndex != nil {
 		if def, _ := probe.PickAudio(nil); def != nil && def.Index == *audioIndex {
 			rewriteAudio = nil
 		}
 	}
-	data = streaming.RewriteHLSPlaylist(data, rewriteAudio, bucket)
-	// Keep the watched dir recent in the LRU: segment writes stop once
-	// encoding finishes, but playback continues from these files.
-	streaming.TouchFile(filepath.Join(dir, "index.m3u8"))
-	s.deps.StreamCache.NoteServed(name, 0)
+	data = streaming.RewriteHLSPlaylist(data, rewriteAudio)
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
@@ -642,9 +617,22 @@ func (s *Server) hlsPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // validHLSSegmentFile reports whether file is exactly the fMP4 init
-// segment or a seg-<digits>.m4s media segment (basename only).
+// segment (legacy init.mp4 or a per-segment init-seg<digits>.mp4)
+// or a seg-<digits>.m4s media segment (basename only).
 func validHLSSegmentFile(file string) bool {
 	if file == "init.mp4" {
+		return true
+	}
+	if strings.HasPrefix(file, "init-seg") && strings.HasSuffix(file, ".mp4") {
+		digits := file[len("init-seg") : len(file)-len(".mp4")]
+		if digits == "" {
+			return false
+		}
+		for _, c := range digits {
+			if c < '0' || c > '9' {
+				return false
+			}
+		}
 		return true
 	}
 	if !strings.HasPrefix(file, "seg-") || !strings.HasSuffix(file, ".m4s") {
@@ -662,10 +650,11 @@ func validHLSSegmentFile(file string) bool {
 	return true
 }
 
-// hlsSegmentHandler serves one immutable init/media segment by name.
-// Missing segments (including names outside the validated shapes)
-// are 404; segment names never change once written, hence the
-// immutable cache header.
+// hlsSegmentHandler serves one immutable init/media segment by
+// name (encoding it on demand when missing). Names outside the
+// validated shapes, and segments beyond the timeline, are 404;
+// segment names never change once written, hence the immutable
+// cache header.
 func (s *Server) hlsSegmentHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		notFoundStdlib(w, r)
@@ -680,8 +669,7 @@ func (s *Server) hlsSegmentHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
 		return
 	}
-	bucket, err := parseStartQuery(r)
-	if err != nil {
+	if err := parseStartQuery(r); err != nil {
 		s.writeStreamingError(w, err)
 		return
 	}
@@ -690,19 +678,63 @@ func (s *Server) hlsSegmentHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "HLS segment not found"})
 		return
 	}
-	ep, path, audioIndex, _, err := s.resolveHLSSource(r, epID)
+	ep, path, audioIndex, probe, err := s.resolveHLSSource(r, epID)
 	if err != nil {
 		s.writeStreamingError(w, err)
 		return
 	}
-	name, dir, err := s.deps.StreamCache.HLSLayout(ep.ID, audioIndex, path, bucket)
+	s.vodSegmentServe(w, r, ep.ID, path, audioIndex, probe.DurationSeconds(), file)
+}
+
+// vodSegmentServe serves one VOD segment/init file: a missing
+// segment is encoded on demand (bounded wait), then
+// 503+Retry-After for hls.js to retry.
+func (s *Server) vodSegmentServe(w http.ResponseWriter, r *http.Request, epID int64, path string, audioIndex *int64, durationSeconds float64, file string) {
+	ffmpeg := s.deps.StreamCache.FFmpeg()
+	if ffmpeg == nil {
+		s.writeStreamingError(w, httpErr(http.StatusServiceUnavailable, "ffmpeg is not available on this host"))
+		return
+	}
+	// Which segment must be encoded for this request: the segment
+	// itself, or the range start for a per-segment init file.
+	ensureIdx := -1
+	if strings.HasPrefix(file, "seg-") {
+		digits := strings.TrimSuffix(strings.TrimPrefix(file, "seg-"), ".m4s")
+		if n, perr := strconv.Atoi(digits); perr == nil {
+			ensureIdx = n
+		}
+	} else if strings.HasPrefix(file, "init-seg") {
+		digits := strings.TrimSuffix(strings.TrimPrefix(file, "init-seg"), ".mp4")
+		if n, perr := strconv.Atoi(digits); perr == nil {
+			ensureIdx = n
+		}
+	}
+	serveIdx := ensureIdx
+	name, dir, err := s.deps.StreamCache.VODLayout(epID, audioIndex, path)
 	if err != nil {
 		s.writeStreamingError(w, err)
 		return
 	}
-	f, err := os.Open(filepath.Join(dir, file))
+	filePath := filepath.Join(dir, file)
+	if ensureIdx >= 0 {
+		if _, statErr := os.Stat(filePath); statErr != nil {
+			if _, cerr := s.deps.StreamCache.EnsureVODSegment(epID, audioIndex, path, *ffmpeg, durationSeconds, ensureIdx, vodEnsureBudget); cerr != nil {
+				s.writeStreamingError(w, cerr)
+				return
+			}
+			// Beyond the timeline: the segment does not exist.
+			if n := s.deps.StreamCache.VODGridLen(name); n > 0 && ensureIdx >= n {
+				writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "HLS segment not found"})
+				return
+			}
+		}
+	}
+	f, err := os.Open(filePath)
 	if err != nil {
-		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "HLS segment not found"})
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Retry-After", "1")
+		w.Header().Set("X-CircleFlix-HLS-Not-Ready", "1")
+		writeJSON(w, http.StatusServiceUnavailable, notFoundBody{Detail: "HLS segment not encoded yet"})
 		return
 	}
 	defer func() { _ = f.Close() }()
@@ -713,12 +745,18 @@ func (s *Server) hlsSegmentHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	s.deps.StreamCache.MarkActive(name)
 	defer s.deps.StreamCache.UnmarkActive(name)
-	streaming.TouchFile(filepath.Join(dir, "index.m3u8"))
-	s.deps.StreamCache.NoteServedSegment(name, filepath.Join(dir, "index.m3u8"), file)
+	streaming.TouchFile(filePath)
+	if serveIdx >= 0 {
+		s.deps.StreamCache.VODNoteServed(name, serveIdx)
+	}
 	w.Header().Set("Content-Type", "video/mp4")
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	http.ServeContent(w, r, file, info.ModTime(), f)
 }
+
+// vodEnsureBudget bounds how long a segment request waits for
+// on-demand encoding before 503+Retry-After.
+const vodEnsureBudget = 12 * time.Second
 
 // storyboardHandler ensures trickplay generation is running and
 // serves storyboard.vtt verbatim once generation has completed
@@ -943,6 +981,21 @@ func (s *Server) frameHandler(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, filepath.Base(dest), info.ModTime(), f)
 }
 
+// liftSubtitleCues appends a line:75% cue setting to every cue
+// timing line that lacks one, lifting browser-rendered subtitles
+// above the transport chrome (a two-line cue at 75% still ends
+// clear of the seekbar/transport rows). Timing and payload are
+// untouched.
+func liftSubtitleCues(body []byte) []byte {
+	lines := strings.Split(string(body), "\n")
+	for i, line := range lines {
+		if strings.Contains(line, " --> ") && !strings.Contains(line, " line:") {
+			lines[i] = line + " line:75%"
+		}
+	}
+	return []byte(strings.Join(lines, "\n"))
+}
+
 func (s *Server) subtitleHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		notFoundStdlib(w, r)
@@ -957,8 +1010,7 @@ func (s *Server) subtitleHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeStreamingError(w, errUnprocessable("Invalid episode id"))
 		return
 	}
-	bucket, err := parseStartQuery(r)
-	if err != nil {
+	if err := parseStartQuery(r); err != nil {
 		s.writeStreamingError(w, err)
 		return
 	}
@@ -1007,20 +1059,11 @@ func (s *Server) subtitleHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeStreamingError(w, err)
 		return
 	}
-	if bucket > 0 {
-		// Shift by the actual first-segment start (keyframe
-		// undershoot can be up to one GOP below the bucket);
-		// fall back to the bucket when it cannot be probed yet.
-		offsetMs := bucket * 1000
-		var defAudio *int64
-		if def, _ := probe.PickAudio(nil); def != nil {
-			defAudio = &def.Index
-		}
-		if pts, ok := s.deps.StreamCache.StartPTSFor(ep.ID, defAudio, path, bucket); ok {
-			offsetMs = int64(math.Round(pts * 1000))
-		}
-		body = streaming.ShiftWebVTT(body, offsetMs)
-	}
+	// The VOD timeline is absolute: cues are served unshifted
+	// (a legacy ?start= is validated above and ignored). Cues are
+	// lifted to line:75% so they clear the player's transport
+	// chrome instead of sitting on the bottom edge.
+	body = liftSubtitleCues(body)
 	w.Header().Set("Content-Type", "text/vtt")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)

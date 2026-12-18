@@ -10,7 +10,6 @@ import {
   MAX_PREPARE_POLLS,
   PREPARE_GENERIC_ERROR,
   PREPARE_TIMEOUT_ERROR,
-  activationOffset,
   hlsPlaylistUrl,
   playbackQuery,
   type HlsActivation,
@@ -30,7 +29,6 @@ export interface PreparePollingDeps {
   setPrepareError: Dispatch<SetStateAction<string | null>>;
   setActionError: Dispatch<SetStateAction<string | null>>;
   setRenditionAudio: Dispatch<SetStateAction<number | null>>;
-  hlsOffsetRef: RefObject<number>;
   hlsFallbackRef: RefObject<string | null>;
   hlsActivationRef: RefObject<HlsActivation | null>;
   pendingRestoreRef: RefObject<PendingRestore | null>;
@@ -58,7 +56,6 @@ export function usePreparePolling(deps: PreparePollingDeps) {
     setPrepareError,
     setActionError,
     setRenditionAudio,
-    hlsOffsetRef,
     hlsFallbackRef,
     hlsActivationRef,
     pendingRestoreRef,
@@ -67,7 +64,7 @@ export function usePreparePolling(deps: PreparePollingDeps) {
 
   useEffect(() => {
     if (!prepareRequest) return;
-    const { episodeId: prepareEpisodeId, audio, initial, format, start } =
+    const { episodeId: prepareEpisodeId, audio, initial, format } =
       prepareRequest;
     const isHlsRequest = format === "hls";
     let cancelled = false;
@@ -75,9 +72,6 @@ export function usePreparePolling(deps: PreparePollingDeps) {
     let polls = 0;
 
     const complete = () => {
-      // Non-HLS activation landed: drop stale bucket tracking now
-      // (a failed switch keeps the old bucket until this point).
-      if (format === undefined) hlsOffsetRef.current = 0;
       // Fresh mount: drop any stale fatal error from a superseded
       // activation so it cannot block this stream from mounting.
       setVideoError(null);
@@ -130,7 +124,7 @@ export function usePreparePolling(deps: PreparePollingDeps) {
       }
       try {
         const status = await api<PrepareStatusOut>(
-          `/api/playback/${prepareEpisodeId}/prepare-status${playbackQuery(audio, format, start)}`,
+          `/api/playback/${prepareEpisodeId}/prepare-status${playbackQuery(audio, format)}`,
         );
         if (cancelled) return;
         if (!handleStatus(status)) return;
@@ -147,7 +141,7 @@ export function usePreparePolling(deps: PreparePollingDeps) {
       let started: PrepareStatusOut;
       try {
         started = await api<PrepareStatusOut>(
-          `/api/playback/${prepareEpisodeId}/prepare${playbackQuery(audio, format, start)}`,
+          `/api/playback/${prepareEpisodeId}/prepare${playbackQuery(audio, format)}`,
           { method: "POST" },
         );
       } catch (error) {
@@ -179,7 +173,7 @@ export function usePreparePolling(deps: PreparePollingDeps) {
           // playlist actually serves; only then mount (which destroys
           // the old attach via cleanup). Probe timeout takes the
           // non-initial fail() path — old stream keeps playing.
-          const playlistUrl = hlsPlaylistUrl(prepareEpisodeId, audio, start);
+          const playlistUrl = hlsPlaylistUrl(prepareEpisodeId, audio);
           const probeDeadline = Date.now() + 15000;
           let ready = false;
           while (!cancelled && Date.now() < probeDeadline) {
@@ -204,12 +198,10 @@ export function usePreparePolling(deps: PreparePollingDeps) {
         // Fresh mount: drop any stale fatal error from a superseded
         // activation so it cannot block this stream from mounting.
         setVideoError(null);
-        hlsOffsetRef.current = activationOffset(started, start ?? 0);
         hlsActivationRef.current = {
           episodeId: prepareEpisodeId,
           audio,
           initial,
-          start: start ?? 0,
         };
         setPrepareStatus(null);
         setPrepareRequest(null);

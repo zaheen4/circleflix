@@ -2,12 +2,12 @@ import { PLAYBACK_RATES } from "./playerKeyboard";
 
 /**
  * True total duration for display/seek math: the probe runtime
- * when known, else the mapping offset plus the element's current
- * (live-edge) duration.
+ * when known, else the element's current duration. The HLS
+ * timeline is absolute (full-length VOD playlist), so element
+ * time IS source time everywhere and no offset mapping exists.
  */
 export function fullDurationSeconds(
   runtimeSeconds: number | null | undefined,
-  offset: number,
   elementDuration: number,
 ): number {
   if (
@@ -17,40 +17,9 @@ export function fullDurationSeconds(
   ) {
     return runtimeSeconds;
   }
-  return (
-    offset +
-    (Number.isFinite(elementDuration) && elementDuration > 0
-      ? elementDuration
-      : 0)
-  );
-}
-
-/**
- * Whether "Start over" must restart the activation at bucket 0:
- * in a bucketed window, element 0 is the bucket start, not the
- * episode beginning, so only a fresh bucket-0 activation can
- * honour restart-from-the-beginning.
- */
-export function startOverNeedsBucketRestart(offset: number): boolean {
-  return offset > 0;
-}
-
-/**
- * Whether an absolute seek target lies outside what the current
- * HLS window can serve directly (before the bucket, or beyond
- * the buffered edge + 60s grace), requiring a fresh activation
- * at that target's bucket instead of an element seek.
- */
-export function seekNeedsRestart(
-  absTarget: number,
-  offset: number,
-  bufferedEnd: number,
-  windowDuration: number,
-): boolean {
-  if (!Number.isFinite(absTarget) || !Number.isFinite(offset)) return false;
-  const edge = bufferedEnd > 0 ? bufferedEnd : windowDuration;
-  if (!Number.isFinite(edge)) return false;
-  return absTarget < offset || absTarget > offset + edge + 60;
+  return Number.isFinite(elementDuration) && elementDuration > 0
+    ? elementDuration
+    : 0;
 }
 
 const SPEED_STORAGE_KEY = "circleflix-player-speed";
@@ -90,16 +59,6 @@ export function persistPlaybackRate(rate: number) {
   }
 }
 
-/** Element (window-relative) time -> absolute source time. */
-export function toAbsoluteTime(windowSeconds: number, offset: number): number {
-  return Number.isFinite(windowSeconds) ? offset + windowSeconds : offset;
-}
-
-/** Absolute source time -> element (window-relative) time, clamped at 0. */
-export function toWindowTime(absoluteSeconds: number, offset: number): number {
-  return Math.max(0, absoluteSeconds - offset);
-}
-
 export interface PendingRestore {
   target: number;
   wasPlaying: boolean;
@@ -113,20 +72,16 @@ export interface PrepareRequest {
   episodeId: number;
   audio: number | null;
   initial: boolean;
-  // "hls" requests background HLS segmenting for this activation
+  // "hls" requests on-demand VOD segmenting for this activation
   // (instant start); absent means the existing remux-then-play flow.
+  // The VOD timeline is absolute: no start offset is ever sent.
   format?: "hls";
-  // HLS seek bucket (absolute seconds) to start segmenting at;
-  // only sent with format=hls when > 0. The element timeline is
-  // window-relative to this offset while the bucket is active.
-  start?: number;
 }
 
 export interface HlsActivation {
   episodeId: number;
   audio: number | null;
   initial: boolean;
-  start: number;
 }
 
 export interface PlayerStreamState {
@@ -144,12 +99,10 @@ export const PREPARE_GENERIC_ERROR =
 export function playbackQuery(
   audio: number | null,
   format?: string,
-  start?: number,
 ): string {
   const params = new URLSearchParams();
   if (audio != null) params.set("audio", String(audio));
   if (format) params.set("format", format);
-  if (start != null && start > 0) params.set("start", String(start));
   const query = params.toString();
   return query ? `?${query}` : "";
 }
@@ -157,24 +110,8 @@ export function playbackQuery(
 export function hlsPlaylistUrl(
   episodeId: number,
   audio: number | null,
-  start?: number,
 ): string {
-  return `/api/playback/${episodeId}/hls/index.m3u8${playbackQuery(audio, undefined, start)}`;
-}
-
-/**
- * Mapping offset for a started HLS activation: the actual
- * first-segment PTS when the server reported one (exact, correcting
- * keyframe undershoot), else the requested quantised bucket.
- */
-export function activationOffset(
-  started: { start_pts?: number | null },
-  requestedBucket: number,
-): number {
-  const pts = started.start_pts;
-  return pts != null && Number.isFinite(pts) && pts >= 0
-    ? pts
-    : requestedBucket;
+  return `/api/playback/${episodeId}/hls/index.m3u8${playbackQuery(audio, undefined)}`;
 }
 
 export function persistVolume(volume: number) {
