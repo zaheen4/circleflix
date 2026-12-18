@@ -18,6 +18,7 @@ import type { ChangeEvent, PointerEvent, RefObject } from "react";
 
 import type { PlaybackTrackOut } from "../api/client";
 import { Button } from "../components/Button";
+import { ErrorState } from "../components/ErrorState";
 import { formatResumeAt } from "../lib/format";
 import { PLAYBACK_RATES, SHORTCUT_HELP } from "./playerKeyboard";
 import { previewStyle, type StoryboardCue } from "./trickplay";
@@ -796,6 +797,158 @@ export function Seekbar({
           </div>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+export function PreparingChip({
+  percent,
+  eta,
+  showCancel,
+  onCancel,
+}: {
+  percent: number | null;
+  eta: string | null;
+  showCancel: boolean;
+  onCancel: () => void;
+}) {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/60 text-white"
+    >
+      <Loader2
+        aria-hidden="true"
+        className="size-8 animate-spin text-accent motion-reduce:animate-none"
+      />
+      <p className="text-sm font-medium">Preparing playback…</p>
+      <p className="max-w-sm text-center text-xs text-white/80">
+        First play prepares a browser-friendly copy of this file.
+        Long episodes can take a moment.
+      </p>
+      <PrepareProgress percent={percent} eta={eta} />
+      {showCancel ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="pointer-events-auto"
+          onClick={onCancel}
+        >
+          Cancel
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+export function CenterPlayButton({
+  isEnded,
+  onClick,
+}: {
+  isEnded: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-hidden="true"
+      onClick={onClick}
+      aria-label={isEnded ? "Replay" : "Play"}
+      className="absolute top-1/2 left-1/2 flex size-16 min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white transition hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-accent"
+    >
+      {isEnded ? (
+        <RotateCcw aria-hidden="true" className="size-8" />
+      ) : (
+        <Play aria-hidden="true" className="size-8 fill-current" />
+      )}
+    </button>
+  );
+}
+
+function ExternalPlayBlock({
+  externalPending,
+  onExternalPlay,
+  actionError,
+}: {
+  externalPending: boolean;
+  onExternalPlay: () => void;
+  actionError: string | null;
+}) {
+  return (
+    <div className="-mt-6 flex flex-col items-center gap-2 px-6 pb-8">
+      <Button
+        variant="primary"
+        loading={externalPending}
+        onClick={onExternalPlay}
+        icon={<Play aria-hidden="true" className="size-4 shrink-0 fill-current" />}
+        aria-label="Play in your player"
+      >
+        {externalPending ? "Starting…" : "Play in your player"}
+      </Button>
+      {actionError ? (
+        <p role="alert" className="max-w-md text-center text-xs text-danger">
+          {actionError}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function MissingToolPanel({
+  tool,
+  externalPending,
+  onExternalPlay,
+  actionError,
+}: {
+  tool: string;
+  externalPending: boolean;
+  onExternalPlay: () => void;
+  actionError: string | null;
+}) {
+  return (
+    <div className="rounded-xl border border-border bg-surface">
+      <ErrorState
+        message="Browser player isn't available"
+        detail={`This install is missing ${tool}, which the built-in browser player needs to play this file. External players work without it.`}
+      />
+      <ExternalPlayBlock
+        externalPending={externalPending}
+        onExternalPlay={onExternalPlay}
+        actionError={actionError}
+      />
+    </div>
+  );
+}
+
+export function FatalErrorPanel({
+  message,
+  detail,
+  onRetry,
+  showExternal,
+  externalPending,
+  onExternalPlay,
+  actionError,
+}: {
+  message: string;
+  detail: string;
+  onRetry: (() => void) | undefined;
+  showExternal: boolean;
+  externalPending: boolean;
+  onExternalPlay: () => void;
+  actionError: string | null;
+}) {
+  return (
+    <div className="rounded-xl border border-border bg-surface">
+      <ErrorState message={message} detail={detail} onRetry={onRetry} />
+      {showExternal ? (
+        <ExternalPlayBlock
+          externalPending={externalPending}
+          onExternalPlay={onExternalPlay}
+          actionError={actionError}
+        />
+      ) : null}
     </div>
   );
 }

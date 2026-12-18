@@ -29,17 +29,14 @@ import {
 } from "../api/client";
 import {
   playSuccessMessage,
-  saveProgressKeepalive,
   useEpisode,
   usePlaybackTracks,
   usePlayEpisode,
-  useSetProgress,
   useSetWatched,
   useTitle,
 } from "../api/hooks";
 import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
-import { ErrorState } from "../components/ErrorState";
 import { useToast } from "../components/Toast";
 import {
   episodeCode,
@@ -65,18 +62,21 @@ import {
   previewStyle,
   type StoryboardCue,
 } from "./trickplay";
-import {
-  PLAYBACK_RATES,
-  nextPlaybackRate,
-  playerKeyAction,
-  type PlayerKeyEventLike,
-} from "./playerKeyboard";
+import { PLAYBACK_RATES } from "./playerKeyboard";
+import { usePlayerShortcuts } from "./usePlayerShortcuts";
+import { useHlsAttach, type ActiveHlsAttach } from "./useHlsAttach";
+import { usePreparePolling } from "./usePreparePolling";
+import { useProgressSaver } from "./useProgressSaver";
 import { useUpNextCountdown } from "./useUpNextCountdown";
 import {
+  CenterPlayButton,
   ChaptersPanel,
+  FatalErrorPanel,
   LoadingPlayer,
+  MissingToolPanel,
   PrepareOverlay,
   PrepareProgress,
+  PreparingChip,
   ResumePrompt,
   SUBTITLE_SIZES,
   Seekbar,
@@ -94,55 +94,54 @@ export {
   PrepareProgress,
   SUBTITLE_SIZES,
 } from "./player-panels";
+import {
+  fullDurationSeconds,
+  hlsPlaylistUrl,
+  persistPlaybackRate,
+  persistVolume,
+  playbackQuery,
+  seekNeedsRestart,
+  startOverNeedsBucketRestart,
+  storedPlaybackRate,
+  storedVolume,
+  toAbsoluteTime,
+  toWindowTime,
+  type HlsActivation,
+  type PendingRestore,
+  type PlayerStreamState,
+  type PrepareRequest,
+} from "./playerTimeline";
 
-const AUTO_SAVE_MS = 10_000;
+export {
+  activationOffset,
+  fullDurationSeconds,
+  seekNeedsRestart,
+  startOverNeedsBucketRestart,
+  storedPlaybackRate,
+  storedVolume,
+  toAbsoluteTime,
+  toWindowTime,
+} from "./playerTimeline";
+
+// AUTO_SAVE_MS now lives in useProgressSaver.ts.
 
 // Keep-next-ready prepare fires once playback enters its final
 // stretch (or ends, whichever first) so the next episode's remux
 // is warm by the time it is opened.
 const KEEP_NEXT_REMAINING_SEC = 300;
 
-interface PendingRestore {
-  target: number;
-  wasPlaying: boolean;
-  // True only for the mount's initial resume restore (set by the
-  // stream-init effect); audio-switch/retry restores never set it,
-  // so they can never trigger the resume/start-over choice.
-  initial?: boolean;
-}
+// PendingRestore now lives in playerTimeline.ts.
 
 interface ResolvedEpisode {
   title: TitleDetailOut;
   episode: EpisodeOut;
 }
 
-interface PrepareRequest {
-  episodeId: number;
-  audio: number | null;
-  initial: boolean;
-  // "hls" requests background HLS segmenting for this activation
-  // (instant start); absent means the existing remux-then-play flow.
-  format?: "hls";
-  // HLS seek bucket (absolute seconds) to start segmenting at;
-  // only sent with format=hls when > 0. The element timeline is
-  // window-relative to this offset while the bucket is active.
-  start?: number;
-}
+// PrepareRequest / HlsActivation now live in playerTimeline.ts.
 
-interface HlsActivation {
-  episodeId: number;
-  audio: number | null;
-  initial: boolean;
-  start: number;
-}
+// ActiveHlsAttach now lives in useHlsAttach.ts.
 
-type ActiveHlsAttach = Exclude<HlsAttachResult, { kind: "unsupported" }>;
-
-const MAX_PREPARE_POLLS = 1800;
-const PREPARE_TIMEOUT_ERROR =
-  "Preparing this file is taking too long. Please try again.";
-const PREPARE_GENERIC_ERROR =
-  "Could not prepare this file for browser playback.";
+// MAX_PREPARE_POLLS / PREPARE_* errors now live in playerTimeline.ts.
 
 /** Client mirror of the backend's browser-native test. */
 export function isBrowserNativeTracks(tracks: PlaybackTracksOut): boolean {
@@ -291,83 +290,17 @@ export function audioRenditionOrdinal(
   return audioStreamIndices.indexOf(streamIndex);
 }
 
-/**
- * True total duration for display/seek math: the probe runtime
- * when known, else the mapping offset plus the element's current
- * (live-edge) duration.
- */
-export function fullDurationSeconds(
-  runtimeSeconds: number | null | undefined,
-  offset: number,
-  elementDuration: number,
-): number {
-  if (
-    runtimeSeconds != null &&
-    Number.isFinite(runtimeSeconds) &&
-    runtimeSeconds > 0
-  ) {
-    return runtimeSeconds;
-  }
-  return (
-    offset +
-    (Number.isFinite(elementDuration) && elementDuration > 0
-      ? elementDuration
-      : 0)
-  );
-}
+// fullDurationSeconds now lives in playerTimeline.ts (re-exported
+// below the imports so existing importers keep working).
 
-/**
- * Mapping offset for a started HLS activation: the actual
- * first-segment PTS when the server reported one (exact, correcting
- * keyframe undershoot), else the requested quantised bucket.
- */
-export function activationOffset(
-  started: { start_pts?: number | null },
-  requestedBucket: number,
-): number {
-  const pts = started.start_pts;
-  return pts != null && Number.isFinite(pts) && pts >= 0
-    ? pts
-    : requestedBucket;
-}
+// activationOffset now lives in playerTimeline.ts (re-exported
+// below the imports).
 
-/**
- * Whether "Start over" must restart the activation at bucket 0:
- * in a bucketed window, element 0 is the bucket start, not the
- * episode beginning, so only a fresh bucket-0 activation can
- * honour restart-from-the-beginning.
- */
-export function startOverNeedsBucketRestart(offset: number): boolean {
-  return offset > 0;
-}
+// startOverNeedsBucketRestart / seekNeedsRestart now live in
+// playerTimeline.ts (re-exported below the imports).
 
-/**
- * Whether an absolute seek target lies outside what the current
- * HLS window can serve directly (before the bucket, or beyond
- * the buffered edge + 60s grace), requiring a fresh activation
- * at that target's bucket instead of an element seek.
- */
-export function seekNeedsRestart(
-  absTarget: number,
-  offset: number,
-  bufferedEnd: number,
-  windowDuration: number,
-): boolean {
-  if (!Number.isFinite(absTarget) || !Number.isFinite(offset)) return false;
-  const edge = bufferedEnd > 0 ? bufferedEnd : windowDuration;
-  if (!Number.isFinite(edge)) return false;
-  return absTarget < offset || absTarget > offset + edge + 60;
-}
-
-/** Element (window-relative) time -> absolute source time. */
-export function toAbsoluteTime(windowSeconds: number, offset: number): number {
-  return Number.isFinite(windowSeconds) ? offset + windowSeconds : offset;
-}
-
-/** Absolute source time -> element (window-relative) time, clamped at 0. */
-export function toWindowTime(absoluteSeconds: number, offset: number): number {
-  return Math.max(0, absoluteSeconds - offset);
-}
+// toAbsoluteTime / toWindowTime now live in playerTimeline.ts
+// (re-exported below the imports).
 
 /**
  * Whether a saved position is far enough in to be worth an explicit
@@ -399,50 +332,9 @@ export function subtitleSizeCue(value: string | null): string {
 }
 
 const SUBTITLE_SIZE_STORAGE_KEY = "circleflix-player-subtitle-size";
-const SPEED_STORAGE_KEY = "circleflix-player-speed";
-const VOLUME_STORAGE_KEY = "circleflix-player-volume";
 
-/** Persisted playback rate (localStorage), validated against PLAYBACK_RATES. */
-export function storedPlaybackRate(): number {
-  try {
-    const raw = localStorage.getItem(SPEED_STORAGE_KEY);
-    if (raw == null) return 1;
-    const value = Number(raw);
-    return Number.isFinite(value) && PLAYBACK_RATES.includes(value)
-      ? value
-      : 1;
-  } catch {
-    return 1;
-  }
-}
-
-/** Persisted volume 0..1 (localStorage), validated to range. */
-export function storedVolume(): number {
-  try {
-    const raw = localStorage.getItem(VOLUME_STORAGE_KEY);
-    if (raw == null) return 1;
-    const value = Number(raw);
-    return Number.isFinite(value) && value >= 0 && value <= 1 ? value : 1;
-  } catch {
-    return 1;
-  }
-}
-
-function persistPlaybackRate(rate: number) {
-  try {
-    localStorage.setItem(SPEED_STORAGE_KEY, String(rate));
-  } catch {
-    // Storage unavailable: rate still applies for this session.
-  }
-}
-
-function persistVolume(volume: number) {
-  try {
-    localStorage.setItem(VOLUME_STORAGE_KEY, String(volume));
-  } catch {
-    // Storage unavailable: volume still applies for this session.
-  }
-}
+// SPEED/VOLUME storage keys and the stored/persist helpers now
+// live in playerTimeline.ts (re-exported below the imports).
 
 const AUDIO_LANG_STORAGE_KEY = "circleflix-player-audio-lang";
 
@@ -546,26 +438,7 @@ function streamUrl(
 }
 
 /** `?audio=…&format=hls&start=…` query for prepare/prepare-status/cancel calls. */
-function playbackQuery(
-  audio: number | null,
-  format?: string,
-  start?: number,
-): string {
-  const params = new URLSearchParams();
-  if (audio != null) params.set("audio", String(audio));
-  if (format) params.set("format", format);
-  if (start != null && start > 0) params.set("start", String(start));
-  const query = params.toString();
-  return query ? `?${query}` : "";
-}
-
-function hlsPlaylistUrl(
-  episodeId: number,
-  audio: number | null,
-  start?: number,
-): string {
-  return `/api/playback/${episodeId}/hls/index.m3u8${playbackQuery(audio, undefined, start)}`;
-}
+// playbackQuery / hlsPlaylistUrl now live in playerTimeline.ts.
 
 function mimeSupported(mime: string): boolean {
   try {
@@ -713,7 +586,6 @@ export function PlayerPage() {
     titleIdValid ? titleId : (episodeQuery.data?.title_id ?? null),
   );
   const tracksQuery = usePlaybackTracks(episodeIdValid ? episodeId : null);
-  const setProgress = useSetProgress();
   const setWatched = useSetWatched();
   const playEpisode = usePlayEpisode();
 
@@ -764,14 +636,6 @@ export function PlayerPage() {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const pendingRestoreRef = useRef<PendingRestore | null>(null);
-  // Saves are suppressed until the mount's restore seek (resume, or an
-  // audio-switch restore) has actually landed; otherwise a pause or
-  // pagehide at currentTime=0 during load would overwrite the saved
-  // progress with 0. Starts false; the init effect flips it true when
-  // no restore is needed, and seeked/canplay flip it after a restore.
-  const resumeAppliedRef = useRef(false);
-  const lastSavedRef = useRef(-1);
-  const lastSaveAtRef = useRef(0);
   const endedRef = useRef(false);
   const watchedSentRef = useRef(false);
   const streamInitForRef = useRef<number | null>(null);
@@ -797,6 +661,16 @@ export function PlayerPage() {
   // episode change. All app-facing times are absolute; the element
   // time is window-relative while this is > 0.
   const hlsOffsetRef = useRef(0);
+  // Progress saving (incl. the resumeAppliedRef suppression latch
+  // the init/seeked/canplay code flips) lives in useProgressSaver.
+  const { resumeAppliedRef, saveProgress, maybeSaveProgress } =
+    useProgressSaver({
+      episodeId,
+      episodeIdValid,
+      videoRef,
+      hlsOffsetRef,
+      endedRef,
+    });
   // Element key (episode+stream key) whose transport defaults
   // (persisted volume/rate) were already applied to the element.
   const transportDefaultsAppliedRef = useRef<string | null>(null);
@@ -822,11 +696,10 @@ export function PlayerPage() {
   const savedCaptionsRef = useRef<string | null>(null);
   const keyHintTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [streamState, setStreamState] = useState<{
-    audio: number | null;
-    key: number;
-    format?: "hls";
-  }>({ audio: null, key: 0 });
+  const [streamState, setStreamState] = useState<PlayerStreamState>({
+    audio: null,
+    key: 0,
+  });
   // Audio chosen via an in-place HLS rendition switch. Kept apart
   // from streamState.audio on purpose: changing streamState.audio
   // re-runs the attach effect, whose cleanup destroys the live
@@ -1090,363 +963,49 @@ export function PlayerPage() {
     streamRestartNonce,
     tracks,
   ]);
-
-  // Background preparation: POST starts (or reuses) the server
-  // remux (mp4) or HLS segmenting (format=hls). Mp4 polls status on
-  // a setTimeout chain; done mounts (first play) or remounts the
-  // stream (audio switch) so the usual loadedmetadata restore
-  // applies. HLS instead mounts in hls mode as soon as segmenting
-  // starts (the attach effect owns the playlist). Errors surface
-  // through prepareError. Transient poll failures keep polling.
-  useEffect(() => {
-    if (!prepareRequest) return;
-    const { episodeId: prepareEpisodeId, audio, initial, format, start } =
-      prepareRequest;
-    const isHlsRequest = format === "hls";
-    let cancelled = false;
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    let polls = 0;
-
-    const complete = () => {
-      // Non-HLS activation landed: drop stale bucket tracking now
-      // (a failed switch keeps the old bucket until this point).
-      if (format === undefined) hlsOffsetRef.current = 0;
-      // Fresh mount: drop any stale fatal error from a superseded
-      // activation so it cannot block this stream from mounting.
-      setVideoError(null);
-      setPrepareStatus(null);
-      setPrepareRequest(null);
-      setIsPreparing(true);
-      setStreamState((prev) => ({ audio, key: prev.key + 1 }));
-      if (initial) setStreamInitialized(true);
-    };
-
-    const fail = (message: string) => {
-      setPrepareStatus(null);
-      setPrepareRequest(null);
-      setIsPreparing(false);
-      if (initial) {
-        setPrepareError(message);
-      } else {
-        // Audio-switch preparation failed: keep the current stream
-        // playing and surface the failure inline instead.
-        pendingRestoreRef.current = null;
-        resumeAppliedRef.current = true;
-        setActionError(message);
-      }
-    };
-
-    // Returns true when polling should continue.
-    const handleStatus = (status: PrepareStatusOut): boolean => {
-      if (status.state === "done") {
-        complete();
-        return false;
-      }
-      if (status.state === "error") {
-        fail(status.error ?? PREPARE_GENERIC_ERROR);
-        return false;
-      }
-      if (status.state === "cancelled") {
-        fail(status.error ?? "Preparing this file was cancelled.");
-        return false;
-      }
-      setPrepareStatus(status);
-      return true;
-    };
-
-    const tick = async () => {
-      if (cancelled) return;
-      polls += 1;
-      if (polls > MAX_PREPARE_POLLS) {
-        fail(PREPARE_TIMEOUT_ERROR);
-        return;
-      }
-      try {
-        const status = await api<PrepareStatusOut>(
-          `/api/playback/${prepareEpisodeId}/prepare-status${playbackQuery(audio, format, start)}`,
-        );
-        if (cancelled) return;
-        if (!handleStatus(status)) return;
-      } catch {
-        if (cancelled) return;
-        // Transient fetch failure: keep polling.
-      }
-      if (!cancelled) {
-        timeout = setTimeout(() => void tick(), 1000);
-      }
-    };
-
-    void (async () => {
-      let started: PrepareStatusOut;
-      try {
-        started = await api<PrepareStatusOut>(
-          `/api/playback/${prepareEpisodeId}/prepare${playbackQuery(audio, format, start)}`,
-          { method: "POST" },
-        );
-      } catch (error) {
-        if (cancelled) return;
-        const detail = error instanceof ApiError ? error.detail : "";
-        fail(
-          detail && !/^Request failed with status \d+$/.test(detail)
-            ? detail
-            : PREPARE_GENERIC_ERROR,
-        );
-        return;
-      }
-      if (cancelled) return;
-      if (isHlsRequest) {
-        // HLS: do not wait for preparation to finish. Mount the
-        // player in hls mode now; the attach effect attaches the
-        // live playlist (503 until the first segment, retried by
-        // hls.js/native playback) while segmenting continues.
-        if (started.state === "error") {
-          fail(started.error ?? PREPARE_GENERIC_ERROR);
-          return;
-        }
-        if (started.state === "cancelled") {
-          fail(started.error ?? "Preparing this file was cancelled.");
-          return;
-        }
-        if (!initial) {
-          // Audio switch: keep the old stream playing until the new
-          // playlist actually serves; only then mount (which destroys
-          // the old attach via cleanup). Probe timeout takes the
-          // non-initial fail() path — old stream keeps playing.
-          const playlistUrl = hlsPlaylistUrl(prepareEpisodeId, audio, start);
-          const probeDeadline = Date.now() + 15000;
-          let ready = false;
-          while (!cancelled && Date.now() < probeDeadline) {
-            try {
-              const probe = await fetch(playlistUrl);
-              if (probe.ok) {
-                ready = true;
-                break;
-              }
-            } catch {
-              // Transient failure: retry until the deadline.
-            }
-            await new Promise((resolve) => setTimeout(resolve, 500));
-          }
-          if (cancelled) return;
-          if (!ready) {
-            fail(PREPARE_TIMEOUT_ERROR);
-            return;
-          }
-        }
-        hlsFallbackRef.current = null;
-        // Fresh mount: drop any stale fatal error from a superseded
-        // activation so it cannot block this stream from mounting.
-        setVideoError(null);
-        hlsOffsetRef.current = activationOffset(started, start ?? 0);
-        hlsActivationRef.current = {
-          episodeId: prepareEpisodeId,
-          audio,
-          initial,
-          start: start ?? 0,
-        };
-        setPrepareStatus(null);
-        setPrepareRequest(null);
-        setStreamState((prev) => ({
-          audio,
-          key: prev.key + 1,
-          format: "hls",
-        }));
-        setRenditionAudio(null);
-        if (initial) setStreamInitialized(true);
-        return;
-      }
-      if (!handleStatus(started)) return;
-      timeout = setTimeout(() => void tick(), 1000);
-    })();
-
-    return () => {
-      cancelled = true;
-      if (timeout !== undefined) clearTimeout(timeout);
-    };
-  }, [prepareRequest]);
-
-  // HLS attach failed (unsupported at attach time, or a fatal error
-  // before playback started): tear down and run the existing mp4
-  // prepare flow for this activation, at most once per episode/audio.
-  const fallbackHlsToMp4 = useCallback((activation: HlsActivation) => {
-    const key = `${activation.episodeId}:${activation.audio}`;
-    if (hlsFallbackRef.current === key) return;
-    hlsFallbackRef.current = key;
-    hlsAttachRef.current?.destroy();
-    hlsAttachRef.current = null;
-    setRenditionAudio(null);
-    hlsPlayingRef.current = false;
-    // The mp4 timeline is absolute: convert any pending restore
-    // (window-relative while the bucket was active) back before
-    // dropping the offset, so the remounted element seeks right.
-    if (pendingRestoreRef.current) {
-      pendingRestoreRef.current = {
-        ...pendingRestoreRef.current,
-        target: toAbsoluteTime(
-          pendingRestoreRef.current.target,
-          hlsOffsetRef.current,
-        ),
-      };
-    }
-    hlsOffsetRef.current = 0;
-    setPrepareRequest({
-      episodeId: activation.episodeId,
-      audio: activation.audio,
-      initial: activation.initial,
-    });
-  }, []);
-
-  // Attach/detach the HLS source for hls-mode streams. Keyed by
-  // streamState.key (the <video> remounts per key), so cleanup
-  // destroys the previous attachment on audio switch, episode
-  // change, fallback remount, and unmount. The pending-restore
-  // seek in handleLoadedMetadata operates on this same element.
-  useEffect(() => {
-    if (streamState.format !== "hls" || episodeId == null) return;
-    const activation = hlsActivationRef.current;
-    // Stale activation from a previous episode/audio: the new
-    // activation's start will bump the key and re-run this effect.
-    if (
-      !activation ||
-      activation.episodeId !== episodeId ||
-      activation.audio !== streamState.audio
-    ) {
-      return;
-    }
-    const video = videoRef.current;
-    if (!video) return;
-    hlsPlayingRef.current = false;
-    // Pre-seek to the pending restore target before attach so
-    // hls.js loads that fragment natively (see startPosition in
-    // attachHlsSource) instead of seeking mid-load afterwards.
-    const pendingTarget = pendingRestoreRef.current?.target;
-    if (pendingTarget != null && pendingTarget > 0) {
-      try {
-        video.currentTime = pendingTarget;
-      } catch {
-        // Seeking before attach is best-effort.
-      }
-    }
-    const resultHolder: { current: HlsAttachResult | null } = { current: null };
-    let cancelled = false;
-    let activeResult: ActiveHlsAttach | null = null;
-    void attachHlsSource(
-      video,
-      hlsPlaylistUrl(activation.episodeId, activation.audio, activation.start),
-      {
-        onFatalError: () => {
-          // Stale attach from a superseded activation (e.g. its
-          // fatal lands during a restart gap): ignore entirely —
-          // acting on current global state would destroy the new
-          // attach and poison the player with a sticky error.
-          if (hlsAttachRef.current !== resultHolder.current) return;
-          if (!hlsPlayingRef.current) {
-            fallbackHlsToMp4(activation);
-          } else {
-            // Already playing: surface the failure instead of
-            // yanking the current stream into a remux restart.
-            hlsAttachRef.current?.destroy();
-            hlsAttachRef.current = null;
-            setVideoError("Playback stopped unexpectedly. Please try again.");
-          }
-        },
-      },
-    )
-      .then((result) => {
-        if (result.kind === "unsupported") {
-          if (!cancelled) fallbackHlsToMp4(activation);
-          return;
-        }
-        if (cancelled) {
-          // Cleanup won the race while the library was loading:
-          // tear the late attach down immediately.
-          result.destroy();
-          return;
-        }
-        resultHolder.current = result;
-        activeResult = result;
-        hlsAttachRef.current = result;
-      })
-      .catch(() => {
-        if (!cancelled) fallbackHlsToMp4(activation);
-      });
-    return () => {
-      cancelled = true;
-      activeResult?.destroy();
-      if (activeResult && hlsAttachRef.current === activeResult) {
-        hlsAttachRef.current = null;
-      }
-    };
-  }, [
+  // Background preparation polling lives in usePreparePolling.
+  usePreparePolling({
+    prepareRequest,
+    setPrepareRequest,
+    setPrepareStatus,
+    setIsPreparing,
+    setStreamState,
+    setStreamInitialized,
+    setVideoError,
+    setPrepareError,
+    setActionError,
+    setRenditionAudio,
+    hlsOffsetRef,
+    hlsFallbackRef,
+    hlsActivationRef,
+    pendingRestoreRef,
+    resumeAppliedRef,
+  });
+  // HLS attach lifecycle (attach effect + mp4 fallback) lives in
+  // useHlsAttach; the fallback callback is also used by the
+  // native-error path in handleVideoError below.
+  const { fallbackHlsToMp4 } = useHlsAttach({
     episodeId,
-    fallbackHlsToMp4,
-    streamState.audio,
-    streamState.format,
-    streamState.key,
-  ]);
+    streamAudio: streamState.audio,
+    streamFormat: streamState.format,
+    streamKey: streamState.key,
+    videoRef,
+    hlsOffsetRef,
+    hlsActivationRef,
+    hlsFallbackRef,
+    hlsAttachRef,
+    hlsPlayingRef,
+    pendingRestoreRef,
+    setPrepareRequest,
+    setVideoError,
+    setRenditionAudio,
+  });
 
   const currentPosition = useCallback((): number => {
     return videoRef.current?.currentTime ?? 0;
   }, []);
 
-  const saveProgress = useCallback(
-    (position: number) => {
-      if (!episodeIdValid || endedRef.current) return;
-      // Never overwrite saved progress before this mount's resume (or
-      // audio-restore) seek has landed — currentTime is still 0 then.
-      if (!resumeAppliedRef.current) return;
-      if (!Number.isFinite(position)) return;
-      // Callers pass element time; the DB stores absolute seconds.
-      const rounded = Math.floor(toAbsoluteTime(position, hlsOffsetRef.current));
-      if (!Number.isFinite(rounded) || rounded < 0) return;
-      if (rounded === lastSavedRef.current) return;
-      lastSavedRef.current = rounded;
-      lastSaveAtRef.current = performance.now();
-      setProgress.mutate(
-        { episodeId, progressSeconds: rounded },
-        {
-          onError: () => {
-            if (lastSavedRef.current === rounded) lastSavedRef.current = -1;
-          },
-        },
-      );
-    },
-    [episodeId, episodeIdValid, setProgress],
-  );
-
-  // Leave-time save: pagehide/beforeunload, visibilitychange to
-  // hidden (mobile/background-tab discard paths may not fire
-  // pagehide), plus unmount (SPA navigation shows neither event).
-  // Same endpoint as useSetProgress, keepalive.
-  useEffect(() => {
-    if (!episodeIdValid) return;
-    const save = () => {
-      if (endedRef.current) return;
-      if (!resumeAppliedRef.current) return;
-      const elementPosition = Math.floor(videoRef.current?.currentTime ?? 0);
-      if (!Number.isFinite(elementPosition) || elementPosition < 0) return;
-      // Element time -> absolute seconds for storage/dedupe.
-      const position = Math.floor(
-        toAbsoluteTime(elementPosition, hlsOffsetRef.current),
-      );
-      if (position === lastSavedRef.current) return;
-      lastSavedRef.current = position;
-      saveProgressKeepalive(episodeId, position);
-    };
-    const onHide = () => save();
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") save();
-    };
-    window.addEventListener("pagehide", onHide);
-    window.addEventListener("beforeunload", onHide);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      window.removeEventListener("pagehide", onHide);
-      window.removeEventListener("beforeunload", onHide);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      save();
-    };
-  }, [episodeId, episodeIdValid]);
+  // saveProgress + leave-time saving now live in useProgressSaver (above).
 
   /** Reload the file stream for a new audio track (or retry), restoring
    * the current position once the new source's metadata arrives. */
@@ -1653,179 +1212,31 @@ export function PlayerPage() {
     }
   }, []);
 
-  // Keyboard shortcuts (see playerKeyboard.ts for the keymap). The
-  // pure mapper guards modified combos, editable/select targets, and
-  // Space/K on focused interactive elements (which keep native
-  // handling, so playback never double-toggles).
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      let targetKind: PlayerKeyEventLike["targetKind"] = "other";
-      if (target) {
-        if (
-          target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.isContentEditable
-        ) {
-          targetKind = "editable";
-        } else if (target.tagName === "SELECT") {
-          targetKind = "select";
-        } else if (target.tagName === "BUTTON") {
-          targetKind = "button";
-        } else if (target.tagName === "A") {
-          targetKind = "link";
-        } else if (target === videoRef.current) {
-          targetKind = "video";
-        }
-      }
-      const action = playerKeyAction({
-        key: event.key,
-        repeat: event.repeat,
-        ctrlKey: event.ctrlKey,
-        metaKey: event.metaKey,
-        altKey: event.altKey,
-        targetKind,
-      });
-      if (!action) return;
-      event.preventDefault();
-
-      if (action.type === "toggle-help") {
-        setShowShortcuts((value) => !value);
-        return;
-      }
-      if (action.type === "next-episode") {
-        if (nextEpisode && title) {
-          navigate(playPath(nextEpisode, title));
-        }
-        return;
-      }
-      if (action.type === "prev-episode") {
-        if (prevEpisode && title) {
-          navigate(playPath(prevEpisode, title));
-        }
-        return;
-      }
-
-      const video = videoRef.current;
-      if (!video) return;
-
-      switch (action.type) {
-        case "toggle-play": {
-          if (resumeChoice) {
-            // Space/K while the resume choice is pending resumes,
-            // via the same path as the Resume button.
-            handleResumeChoice();
-          } else if (video.ended && startOverNeedsBucketRestart(hlsOffsetRef.current)) {
-            // Replay in bucket mode restarts at the episode
-            // beginning via a fresh bucket-0 activation.
-            restartAtResume(0);
-          } else if (video.paused || video.ended) {
-            void video.play().catch(() => {});
-          } else {
-            video.pause();
-          }
-          break;
-        }
-        case "seek-by": {
-          const absTarget =
-            hlsOffsetRef.current + video.currentTime + action.seconds;
-          const willRestart = seekNeedsRestart(
-            absTarget,
-            hlsOffsetRef.current,
-            transport.bufferedEnd,
-            transport.duration,
-          );
-          seekToAbsolute(absTarget);
-          if (!willRestart && !resumeChoice) {
-            showHint(
-              `${action.seconds > 0 ? "+" : "-"}${Math.abs(action.seconds)}s`,
-            );
-          }
-          break;
-        }
-        case "seek-percent": {
-          if (Number.isFinite(video.duration) && video.duration > 0) {
-            // Percent is of the true full runtime (probe runtime when
-            // known, else offset + current element duration).
-            const fullDuration = fullDurationSeconds(
-              episode?.runtime_seconds,
-              hlsOffsetRef.current,
-              video.duration,
-            );
-            seekToAbsolute((action.percent / 100) * fullDuration);
-            showHint(`${action.percent}%`);
-          }
-          break;
-        }
-        case "volume-step": {
-          const nextVolume = Math.min(
-            1,
-            Math.max(0, Math.round((video.volume + action.delta) * 100) / 100),
-          );
-          video.volume = nextVolume;
-          if (action.delta > 0 && video.muted) {
-            video.muted = false;
-          }
-          persistVolume(video.volume);
-          showHint(`Volume ${Math.round(video.volume * 100)}%`);
-          break;
-        }
-        case "toggle-mute": {
-          video.muted = !video.muted;
-          persistVolume(video.volume);
-          showHint(video.muted ? "Muted" : "Unmuted");
-          break;
-        }
-        case "toggle-fullscreen": {
-          handleToggleFullscreen();
-          break;
-        }
-        case "toggle-captions": {
-          handleToggleCaptions();
-          break;
-        }
-        case "toggle-pip": {
-          if (document.pictureInPictureElement) {
-            void document.exitPictureInPicture().catch(() => {});
-          } else if (video.requestPictureInPicture) {
-            void video
-              .requestPictureInPicture()
-              .then(() => {
-                showHint("Picture in picture");
-              })
-              .catch(() => {});
-          }
-          break;
-        }
-        case "speed-step": {
-          video.playbackRate = nextPlaybackRate(
-            video.playbackRate,
-            action.direction,
-          );
-          persistPlaybackRate(video.playbackRate);
-          showHint(`${video.playbackRate}x`);
-          break;
-        }
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [
+  // Keyboard shortcuts (see playerKeyboard.ts for the keymap);
+  // the listener wiring lives in usePlayerShortcuts.
+  const handleToggleShortcutsPanel = useCallback(() => {
+    setShowShortcuts((value) => !value);
+  }, []);
+  usePlayerShortcuts({
+    videoRef,
+    hlsOffsetRef,
     episode,
-    handleResumeChoice,
-    handleToggleCaptions,
-    handleToggleFullscreen,
-    navigate,
     nextEpisode,
     prevEpisode,
-    restartAtResume,
-    resumeChoice,
-    seekToAbsolute,
-    showHint,
     title,
-    transport.bufferedEnd,
-    transport.duration,
-  ]);
+    navigate,
+    resumeChoice,
+    onResumeChoice: handleResumeChoice,
+    onRestartAtResume: restartAtResume,
+    seekToAbsolute,
+    bufferedEnd: transport.bufferedEnd,
+    duration: transport.duration,
+    showHint,
+    onToggleFullscreen: handleToggleFullscreen,
+    onToggleCaptions: handleToggleCaptions,
+    onToggleShortcuts: handleToggleShortcutsPanel,
+  });
+
 
   const handleExternalPlay = () => {
     if (!episodeIdValid) return;
@@ -2307,9 +1718,7 @@ export function PlayerPage() {
   const handleTimeUpdate = () => {
     const video = videoRef.current;
     if (!video) return;
-    if (performance.now() - lastSaveAtRef.current >= AUTO_SAVE_MS) {
-      saveProgress(video.currentTime);
-    }
+    maybeSaveProgress(video.currentTime);
     const remaining = video.duration - video.currentTime;
     if (
       Number.isFinite(remaining) &&
@@ -2715,70 +2124,34 @@ export function PlayerPage() {
       </div>
 
       {missingTool ? (
-        <div className="rounded-xl border border-border bg-surface">
-          <ErrorState
-            message="Browser player isn't available"
-            detail={`This install is missing ${missingTool}, which the built-in browser player needs to play this file. External players work without it.`}
-          />
-          <div className="-mt-6 flex flex-col items-center gap-2 px-6 pb-8">
-            <Button
-              variant="primary"
-              loading={playEpisode.isPending}
-              onClick={handleExternalPlay}
-              icon={
-                <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
-              }
-              aria-label="Play in your player"
-            >
-              {playEpisode.isPending ? "Starting…" : "Play in your player"}
-            </Button>
-            {actionError ? (
-              <p role="alert" className="max-w-md text-center text-xs text-danger">
-                {actionError}
-              </p>
-            ) : null}
-          </div>
-        </div>
+        <MissingToolPanel
+          tool={missingTool}
+          externalPending={playEpisode.isPending}
+          onExternalPlay={handleExternalPlay}
+          actionError={actionError}
+        />
       ) : fatalDetail ? (
-        <div className="rounded-xl border border-border bg-surface">
-          <ErrorState
-            message={
-              resolutionDetail
-                ? "Couldn't load this episode"
-                : "Couldn't play this file in the browser"
-            }
-            detail={fatalDetail}
-            onRetry={
-              !codecError && videoError
-                ? handleRetry
-                : prepareError
-                  ? handleRetryPrepare
-                  : tracksErrorDetail
-                    ? () => void tracksQuery.refetch()
-                    : undefined
-            }
-          />
-          {resolutionDetail ? null : (
-            <div className="-mt-6 flex flex-col items-center gap-2 px-6 pb-8">
-              <Button
-                variant="primary"
-                loading={playEpisode.isPending}
-                onClick={handleExternalPlay}
-                icon={
-                  <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
-                }
-                aria-label="Play in your player"
-              >
-                {playEpisode.isPending ? "Starting…" : "Play in your player"}
-              </Button>
-              {actionError ? (
-                <p role="alert" className="max-w-md text-center text-xs text-danger">
-                  {actionError}
-                </p>
-              ) : null}
-            </div>
-          )}
-        </div>
+        <FatalErrorPanel
+          message={
+            resolutionDetail
+              ? "Couldn't load this episode"
+              : "Couldn't play this file in the browser"
+          }
+          detail={fatalDetail}
+          onRetry={
+            !codecError && videoError
+              ? handleRetry
+              : prepareError
+                ? handleRetryPrepare
+                : tracksErrorDetail
+                  ? () => void tracksQuery.refetch()
+                  : undefined
+          }
+          showExternal={!resolutionDetail}
+          externalPending={playEpisode.isPending}
+          onExternalPlay={handleExternalPlay}
+          actionError={actionError}
+        />
       ) : showPlayer ? (
         <div
           className={`relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black lg:mx-auto lg:max-w-5xl${chromeHidden ? " cursor-none" : ""}`}
@@ -2849,6 +2222,16 @@ export function PlayerPage() {
             >
               {keyHint}
             </div>
+          ) : null}
+          {isPreparing ? (
+            <PreparingChip
+              percent={preparePercent}
+              eta={prepareEta}
+              showCancel={Boolean(prepareRequest || streamState.format === "hls")}
+              onCancel={handleCancelPrepare}
+            />
+          ) : isPaused ? (
+            <CenterPlayButton isEnded={isEnded} onClick={togglePlayback} />
           ) : null}
           {isPreparing ? (
             <div
