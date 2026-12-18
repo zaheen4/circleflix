@@ -529,17 +529,23 @@ export function AddPage() {
     };
   };
 
-  const handleAdd = () => {
+  const handleAdd = (asSeparateTitle = false) => {
     if (!preview || preview.episode_count === 0) return;
     setAddError(null);
+    const mergedIntoExisting = !asSeparateTitle && preview.possible_duplicate != null;
     addTitle.mutate(
       {
         source_url: preview.url,
         quality: selectedQuality,
+        ...(asSeparateTitle ? { as_separate_title: true } : {}),
       },
       {
         onSuccess: (title) => {
-          toast.success(`Added ${title.name} to your library`);
+          toast.success(
+            mergedIntoExisting
+              ? `Added ${title.name} — new source is now primary; history moved`
+              : `Added ${title.name} to your library`,
+          );
           handleCloseModal();
           clearSearchSelection();
           navigate(titlePath(title));
@@ -733,9 +739,15 @@ export function AddPage() {
             >
               <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted" />
               <span>
-                May already be in your library as &ldquo;
-                {preview.possible_duplicate.name}&rdquo; — adding will create
-                a separate entry unless it&apos;s the same source.
+                Already in your library as &ldquo;
+                {preview.possible_duplicate.name}&rdquo; (
+                {preview.possible_duplicate.hosts.length > 0
+                  ? preview.possible_duplicate.hosts.join(", ")
+                  : "existing source"}
+                , {preview.possible_duplicate.episode_count} episodes).
+                Adding this source makes it primary and moves watched
+                history and progress over; old copies stay on disk and
+                can be switched back per episode.
               </span>
             </div>
           ) : null}
@@ -876,11 +888,22 @@ export function AddPage() {
               variant="primary"
               loading={addTitle.isPending}
               disabled={preview.episode_count === 0 || qualityIndex < -1}
-              onClick={handleAdd}
+              onClick={() => handleAdd(false)}
               icon={<Plus aria-hidden="true" className="size-4" />}
             >
               {addTitle.isPending ? "Adding…" : "Add to library"}
             </Button>
+            {preview.possible_duplicate ? (
+              <Button
+                type="button"
+                variant="secondary"
+                loading={addTitle.isPending}
+                disabled={preview.episode_count === 0 || qualityIndex < -1}
+                onClick={() => handleAdd(true)}
+              >
+                Add as separate title
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="secondary"
@@ -990,9 +1013,16 @@ export function AddPage() {
                     >
                       <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted" />
                       <span>
-                        May already be in your library as &ldquo;
-                        {preview.possible_duplicate.name}&rdquo; — adding will create
-                        a separate entry unless it&apos;s the same source.
+                        Already in your library as &ldquo;
+                        {preview.possible_duplicate.name}&rdquo; (
+                        {preview.possible_duplicate.hosts.length > 0
+                          ? preview.possible_duplicate.hosts.join(", ")
+                          : "existing source"}
+                        , {preview.possible_duplicate.episode_count}{" "}
+                        episodes). Adding this source makes it primary
+                        and moves watched history and progress over; old
+                        copies stay on disk and can be switched back per
+                        episode.
                       </span>
                     </div>
                   ) : null}
@@ -1163,6 +1193,17 @@ export function AddPage() {
             </div>
 
             <div className="flex shrink-0 items-center justify-end gap-3 border-t border-border bg-surface px-5 py-3">
+              {preview?.possible_duplicate ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  loading={addTitle.isPending}
+                  disabled={modalResolving || preview.episode_count === 0}
+                  onClick={() => handleAdd(true)}
+                >
+                  Add as separate title
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="secondary"
@@ -1174,7 +1215,7 @@ export function AddPage() {
                 type="button"
                 variant="primary"
                 loading={addTitle.isPending}
-                onClick={handleAdd}
+                onClick={() => handleAdd(false)}
                 disabled={
                   !preview || modalResolving || preview.episode_count === 0
                 }

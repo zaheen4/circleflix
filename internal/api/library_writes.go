@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -43,6 +44,7 @@ type addTitleInput struct {
 		SourceURL         string             `json:"source_url" doc:"CircleFTP source URL" minLength:"1"`
 		Quality           *string            `json:"quality,omitempty" nullable:"true"`
 		MetadataCandidate *metadataCandidate `json:"metadata_candidate,omitempty"`
+		AsSeparateTitle   *bool              `json:"as_separate_title,omitempty"`
 	}
 }
 
@@ -134,27 +136,34 @@ type deleteTitleInput struct {
 	DeleteFiles bool  `query:"delete_files" doc:"Also delete library files of complete jobs"`
 }
 
-// findExistingTitle mirrors library._find_existing: external id when a
-// candidate is given, then exact source_url, then normalized source_url.
-func (s *Server) findExistingTitle(ctx context.Context, sourceURL string, candidate *metadataCandidate) (*sqlc.Title, error) {
-	if candidate != nil {
-		var found sqlc.Title
-		var err error
-		switch candidate.ExternalSource {
-		case "tvmaze":
-			found, err = s.deps.Queries.GetTitleByExternalID(ctx, sql.NullInt64{Int64: candidate.ExternalID, Valid: true})
-		case "tmdb":
-			found, err = s.deps.Queries.GetTitleByTMDBID(ctx, sql.NullInt64{Int64: candidate.ExternalID, Valid: true})
-		default:
-			err = sql.ErrNoRows
-		}
-		if err == nil {
-			return &found, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
+// findTitleByExternalID returns the title matching a candidate's
+// external id, or nil when the candidate has none / no title matches.
+func (s *Server) findTitleByExternalID(ctx context.Context, candidate *metadataCandidate) (*sqlc.Title, error) {
+	if candidate == nil {
+		return nil, nil
 	}
+	var found sqlc.Title
+	var err error
+	switch candidate.ExternalSource {
+	case "tvmaze":
+		found, err = s.deps.Queries.GetTitleByExternalID(ctx, sql.NullInt64{Int64: candidate.ExternalID, Valid: true})
+	case "tmdb":
+		found, err = s.deps.Queries.GetTitleByTMDBID(ctx, sql.NullInt64{Int64: candidate.ExternalID, Valid: true})
+	default:
+		return nil, nil
+	}
+	if err == nil {
+		return &found, nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return nil, err
+}
+
+// findTitleBySourceURL returns the first title with this exact or
+// normalized source_url, or nil.
+func (s *Server) findTitleBySourceURL(ctx context.Context, sourceURL string) (*sqlc.Title, error) {
 	for _, candidateURL := range []string{sourceURL, normalizeSourceURL(sourceURL)} {
 		if candidateURL == "" {
 			continue
@@ -168,6 +177,21 @@ func (s *Server) findExistingTitle(ctx context.Context, sourceURL string, candid
 		}
 	}
 	return nil, nil
+}
+
+// candidateConflictsWithTitle reports whether a candidate's external
+// id contradicts the external id already stored on a title.
+func candidateConflictsWithTitle(candidate *metadataCandidate, t *sqlc.Title) bool {
+	if candidate == nil || t == nil {
+		return false
+	}
+	switch candidate.ExternalSource {
+	case "tmdb":
+		return t.TmdbID.Valid && t.TmdbID.Int64 != candidate.ExternalID
+	case "tvmaze":
+		return t.TvmazeID.Valid && t.TvmazeID.Int64 != candidate.ExternalID
+	}
+	return false
 }
 
 // normalizeSourceURL strips a trailing slash and lowercases scheme+host.
@@ -194,16 +218,28 @@ func (s *Server) addTitle(ctx context.Context, in *addTitleInput) (*addTitleOutp
 	}
 	candidate := in.Body.MetadataCandidate
 
-	existing, err := s.findExistingTitle(ctx, sourceURL, candidate)
+	byExternal, err := s.findTitleByExternalID(ctx, candidate)
 	if err != nil {
-		return nil, internalErr(s, "find existing title", err)
+		return nil, internalErr(s, "find existing title by external id", err)
 	}
-	if existing != nil {
-		detail, err := s.getTitleDetail(ctx, existing.ID)
+	byURL, err := s.findTitleBySourceURL(ctx, sourceURL)
+	if err != nil {
+		return nil, internalErr(s, "find existing title by source url", err)
+	}
+	// Conflicting identity signals (URL points at one title, the
+	// candidate's external id at another) veto merging entirely.
+	identityConflict := byExternal != nil && byURL != nil && byExternal.ID != byURL.ID
+	if byURL != nil && !identityConflict {
+		// Same source re-added: no-op, as before.
+		detail, err := s.getTitleDetail(ctx, byURL.ID)
 		if err != nil {
 			return nil, err
 		}
 		return &addTitleOutput{Status: http.StatusOK, Body: detail.Body}, nil
+	}
+	var mergeTarget *sqlc.Title
+	if byExternal != nil && byURL == nil {
+		mergeTarget = byExternal
 	}
 
 	folders, err := s.deps.Scraper.ResolveSourceURL(ctx, sourceURL)
@@ -262,6 +298,33 @@ func (s *Server) addTitle(ctx context.Context, in *addTitleInput) (*addTitleOutp
 		kindValue = "tv"
 	}
 
+	asSeparate := in.Body.AsSeparateTitle != nil && *in.Body.AsSeparateTitle
+	if mergeTarget == nil && !identityConflict && !asSeparate {
+		derivedName, derivedYear := deriveIdentity(folders, preview)
+		match, derr := s.findDuplicateTitle(ctx, metadata.NormalizeName(derivedName), derivedYear, preview.KindGuess)
+		if derr != nil {
+			return nil, internalErr(s, "find duplicate title", derr)
+		}
+		if match != nil && !candidateConflictsWithTitle(candidate, match) {
+			mergeTarget = match
+		}
+	}
+	if mergeTarget != nil && !asSeparate {
+		merr := s.mergeSourceIntoTitle(ctx, mergeTarget, sourceURL, quality, selected, candidate)
+		if merr == nil {
+			detail, derr := s.getTitleDetail(ctx, mergeTarget.ID)
+			if derr != nil {
+				return nil, derr
+			}
+			return &addTitleOutput{Status: http.StatusOK, Body: detail.Body}, nil
+		}
+		if !errors.Is(merr, errNoMatchedEpisodes) {
+			return nil, merr
+		}
+		// No incoming episode matched an existing slot: fall through
+		// to the separate-title insert with the existing title untouched.
+	}
+
 	createdID, err := s.insertTitleGraph(ctx, kindValue, name, year, sourceURL, quality, selected)
 	if err != nil {
 		return nil, err
@@ -276,6 +339,201 @@ func (s *Server) addTitle(ctx context.Context, in *addTitleInput) (*addTitleOutp
 		return nil, err
 	}
 	return &addTitleOutput{Status: http.StatusCreated, Body: detail.Body}, nil
+}
+
+// errNoMatchedEpisodes aborts a merge when no incoming episode
+// matched an existing slot; the caller falls back to a separate-title
+// insert with the existing title untouched.
+var errNoMatchedEpisodes = errors.New("no matched episodes to merge")
+
+type episodeSlot struct{ season, number int64 }
+
+// mergeSourceIntoTitle merges a newly resolved source into an existing
+// title: incoming episodes are inserted (or promoted when the exact
+// file_url already exists as a copy) as the primary copies, watched
+// history migrates from the previous copies, and the new source
+// becomes the title's preferred source. Runs in one transaction;
+// title-level updates happen only after at least one episode matched.
+func (s *Server) mergeSourceIntoTitle(ctx context.Context, target *sqlc.Title, sourceURL, quality string, selected []selectedFolder, candidate *metadataCandidate) error {
+	isMovie := target.Kind == "movie"
+	var supersededIDs []int64
+	watchedAny := false
+	err := s.withTxQueries(ctx, func(q *sqlc.Queries) error {
+		existing, err := q.ListEpisodesByTitle(ctx, target.ID)
+		if err != nil {
+			return fmt.Errorf("merge: list episodes: %w", err)
+		}
+		slots := map[episodeSlot][]sqlc.Episode{}
+		for _, ep := range existing {
+			if ep.SeasonNumber.Valid && ep.Number.Valid {
+				key := episodeSlot{season: ep.SeasonNumber.Int64, number: ep.Number.Int64}
+				slots[key] = append(slots[key], ep)
+			}
+		}
+		matched := 0
+		for _, sel := range selected {
+			for _, ep := range sel.episodes {
+				var key episodeSlot
+				if isMovie {
+					key = episodeSlot{season: 1, number: 1}
+				} else {
+					if !ep.Matched || ep.SeasonNumber == nil || ep.Number == nil {
+						s.deps.Logger.Warn("merge: skipping unmatched incoming file", "title_id", target.ID, "filename", ep.Filename)
+						continue
+					}
+					key = episodeSlot{season: *ep.SeasonNumber, number: *ep.Number}
+				}
+				if _, serr := q.GetSeasonByTitleNumber(ctx, sqlc.GetSeasonByTitleNumberParams{TitleID: target.ID, Number: key.season}); serr != nil {
+					if !errors.Is(serr, sql.ErrNoRows) {
+						return fmt.Errorf("merge: load season %d: %w", key.season, serr)
+					}
+					if _, ierr := q.InsertSeason(ctx, sqlc.InsertSeasonParams{TitleID: target.ID, Number: key.season}); ierr != nil {
+						return fmt.Errorf("merge: insert season %d: %w", key.season, ierr)
+					}
+				}
+				copies := slots[key]
+				var row *sqlc.Episode
+				for i := range copies {
+					if copies[i].FileUrl.Valid && ep.FileURL != "" && sameFileURL(copies[i].FileUrl.String, ep.FileURL) {
+						row = &copies[i]
+						break
+					}
+				}
+				if row == nil {
+					var gapfill *sqlc.Episode
+					for i := range copies {
+						if copies[i].Status != "superseded" {
+							gapfill = &copies[i]
+							break
+						}
+					}
+					if gapfill == nil && len(copies) > 0 {
+						gapfill = &copies[0]
+					}
+					stem := strings.TrimSuffix(filepath.Base(ep.Filename), filepath.Ext(ep.Filename))
+					var seasonParam, numberParam sql.NullInt64
+					seasonParam = sql.NullInt64{Int64: key.season, Valid: true}
+					numberParam = sql.NullInt64{Int64: key.number, Valid: true}
+					inserted, ierr := q.InsertEpisode(ctx, sqlc.InsertEpisodeParams{
+						TitleID:         target.ID,
+						SeasonNumber:    seasonParam,
+						Number:          numberParam,
+						Name:            sql.NullString{String: stem, Valid: stem != ""},
+						Airdate:         mergeGapfillString(gapfill, func(e *sqlc.Episode) sql.NullString { return e.Airdate }),
+						Filename:        sql.NullString{String: ep.Filename, Valid: ep.Filename != ""},
+						FileUrl:         sql.NullString{String: ep.FileURL, Valid: ep.FileURL != ""},
+						SizeBytes:       sqlNullInt64(ep.SizeBytes),
+						Quality:         sqlNullString(ep.Quality),
+						Host:            sql.NullString{String: sel.folder.Host, Valid: sel.folder.Host != ""},
+						Status:          "available",
+						RuntimeSeconds:  mergeGapfillRuntime(gapfill),
+						ThumbRelpath:    mergeGapfillString(gapfill, func(e *sqlc.Episode) sql.NullString { return e.ThumbRelpath }),
+						ProgressSeconds: 0,
+					})
+					if ierr != nil {
+						return fmt.Errorf("merge: insert episode: %w", ierr)
+					}
+					row = &inserted
+					copies = append(copies, inserted)
+					slots[key] = copies
+				}
+				var siblings []sqlc.Episode
+				for _, c := range copies {
+					if c.ID != row.ID {
+						siblings = append(siblings, c)
+					}
+				}
+				transferred, perr := promoteEpisodeCopy(ctx, q, *row, siblings)
+				if perr != nil {
+					return fmt.Errorf("merge: promote episode: %w", perr)
+				}
+				if transferred {
+					watchedAny = true
+				}
+				for _, sib := range siblings {
+					supersededIDs = append(supersededIDs, sib.ID)
+				}
+				matched++
+			}
+		}
+		if matched == 0 {
+			return errNoMatchedEpisodes
+		}
+		if err := q.UpdateTitleSourceURL(ctx, sqlc.UpdateTitleSourceURLParams{
+			SourceUrl: sql.NullString{String: sourceURL, Valid: true}, ID: target.ID,
+		}); err != nil {
+			return fmt.Errorf("merge: update title source_url: %w", err)
+		}
+		if err := q.SetSourcesNotPreferred(ctx, target.ID); err != nil {
+			return fmt.Errorf("merge: demote sources: %w", err)
+		}
+		firstSource := true
+		for _, sel := range selected {
+			folderQuality := quality
+			if folderQuality == "" {
+				for _, ep := range sel.episodes {
+					if ep.Quality != nil {
+						folderQuality = *ep.Quality
+						break
+					}
+				}
+			}
+			var qualityParam sql.NullString
+			if folderQuality != "" {
+				qualityParam = sql.NullString{String: folderQuality, Valid: true}
+			}
+			if _, ierr := q.InsertSource(ctx, sqlc.InsertSourceParams{
+				TitleID: target.ID, BaseUrl: sel.folder.BaseURL,
+				Host:    sql.NullString{String: sel.folder.Host, Valid: sel.folder.Host != ""},
+				Quality: qualityParam, IsPreferred: firstSource,
+			}); ierr != nil {
+				return fmt.Errorf("merge: insert source: %w", ierr)
+			}
+			firstSource = false
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if cerr := s.cancelNonTerminalEpisodeJobs(ctx, supersededIDs); cerr != nil {
+		s.deps.Logger.Warn("merge: failed to cancel superseded copy jobs", "title_id", target.ID, "error", cerr)
+	}
+	if watchedAny && s.deps.Worker != nil {
+		s.deps.Worker.NotifyWatched(ctx, target.ID)
+	}
+	if candidate != nil {
+		if err := s.applyCandidate(ctx, target.ID, candidate); err != nil {
+			return internalErr(s, "apply metadata candidate", err)
+		}
+	}
+	return nil
+}
+
+// sameFileURL compares two file URLs ignoring percent-encoding
+// differences (listings escape &, parentheses, + inconsistently).
+func sameFileURL(a, b string) bool {
+	unescape := func(s string) string {
+		if u, err := url.PathUnescape(s); err == nil {
+			return u
+		}
+		return s
+	}
+	return unescape(a) == unescape(b)
+}
+
+func mergeGapfillString(gapfill *sqlc.Episode, pick func(*sqlc.Episode) sql.NullString) sql.NullString {
+	if gapfill == nil {
+		return sql.NullString{}
+	}
+	return pick(gapfill)
+}
+
+func mergeGapfillRuntime(gapfill *sqlc.Episode) sql.NullInt64 {
+	if gapfill == nil {
+		return sql.NullInt64{}
+	}
+	return gapfill.RuntimeSeconds
 }
 
 type selectedFolder struct {

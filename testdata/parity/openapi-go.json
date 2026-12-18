@@ -16,6 +16,9 @@
       "AddTitleInputBody": {
         "additionalProperties": false,
         "properties": {
+          "as_separate_title": {
+            "type": "boolean"
+          },
           "metadata_candidate": {
             "$ref": "#/components/schemas/MetadataCandidate"
           },
@@ -1461,17 +1464,37 @@
       "PossibleDuplicateOut": {
         "additionalProperties": false,
         "properties": {
+          "episode_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "hosts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "type": "string"
           },
           "title_id": {
             "format": "int64",
             "type": "integer"
+          },
+          "year": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
           "title_id",
-          "name"
+          "name",
+          "year",
+          "hosts",
+          "episode_count"
         ],
         "type": "object"
       },
@@ -3159,6 +3182,48 @@
           }
         },
         "summary": "Patch Episode",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/episodes/{episode_id}/make-primary": {
+      "post": {
+        "operationId": "make_primary_api_episodes__episode_id__make_primary_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "episode_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodeOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Make Episode Primary Copy",
         "tags": [
           "library"
         ]

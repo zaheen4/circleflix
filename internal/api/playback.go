@@ -478,63 +478,11 @@ func registerPlayback(api huma.API, s *Server) {
 					return httpErr(http.StatusConflict, "Another copy of this episode is still downloading. Wait for it to finish or cancel it before switching the primary copy.")
 				}
 			}
-			progress := ep.ProgressSeconds
-			watchedAt := ep.WatchedAt
-			for _, sib := range siblings {
-				if sib.ProgressSeconds > progress {
-					progress = sib.ProgressSeconds
-				}
-				if sib.WatchedAt.Valid && (!watchedAt.Valid || sib.WatchedAt.Time.Before(watchedAt.Time)) {
-					watchedAt = sib.WatchedAt
-				}
+			transferred, perr := promoteEpisodeCopy(ctx, q, ep, siblings)
+			if perr != nil {
+				return internalErr(s, "make primary: promote copy", perr)
 			}
-			if progress != ep.ProgressSeconds {
-				if uerr := q.UpdateEpisodeProgress(ctx, sqlc.UpdateEpisodeProgressParams{
-					ProgressSeconds: progress, ID: ep.ID,
-				}); uerr != nil {
-					return internalErr(s, "make primary: transfer progress", uerr)
-				}
-			}
-			if watchedAt.Valid && (!ep.WatchedAt.Valid || watchedAt.Time.Before(ep.WatchedAt.Time)) {
-				if uerr := q.SetEpisodeWatchedAt(ctx, sqlc.SetEpisodeWatchedAtParams{
-					WatchedAt: watchedAt, ID: ep.ID,
-				}); uerr != nil {
-					return internalErr(s, "make primary: transfer watched", uerr)
-				}
-				watchedTransferred = true
-			}
-			if ep.Status == "superseded" {
-				// Promoting a previously hidden copy: restore the
-				// status its download state implies.
-				status := "available"
-				if jobs, jerr := q.ListCompleteJobsByEpisode(ctx, sql.NullInt64{Int64: ep.ID, Valid: true}); jerr == nil && len(jobs) > 0 {
-					status = "downloaded"
-				}
-				if uerr := q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{
-					Status: status, ID: ep.ID,
-				}); uerr != nil {
-					return internalErr(s, "make primary: restore status", uerr)
-				}
-			}
-			for _, sib := range siblings {
-				if uerr := q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{
-					Status: "superseded", ID: sib.ID,
-				}); uerr != nil {
-					return internalErr(s, "make primary: supersede sibling", uerr)
-				}
-				if uerr := q.UpdateEpisodeProgress(ctx, sqlc.UpdateEpisodeProgressParams{
-					ProgressSeconds: 0, ID: sib.ID,
-				}); uerr != nil {
-					return internalErr(s, "make primary: clear sibling progress", uerr)
-				}
-				if sib.WatchedAt.Valid {
-					if uerr := q.SetEpisodeWatchedAt(ctx, sqlc.SetEpisodeWatchedAtParams{
-						WatchedAt: sql.NullTime{}, ID: sib.ID,
-					}); uerr != nil {
-						return internalErr(s, "make primary: clear sibling watched", uerr)
-					}
-				}
-			}
+			watchedTransferred = transferred
 			return nil
 		})
 		if err != nil {
@@ -623,6 +571,94 @@ func registerPlayback(api huma.API, s *Server) {
 		}
 		return s.titleOutResponse(ctx, title.ID)
 	})
+}
+
+// promoteEpisodeCopy aggregates history across ep + siblings (max
+// progress, earliest watched_at), writes it to ep, restores a
+// superseded ep's status from its download state, then supersedes
+// siblings and clears their history. Returns true when a watched_at
+// was transferred onto ep.
+func promoteEpisodeCopy(ctx context.Context, q *sqlc.Queries, ep sqlc.Episode, siblings []sqlc.Episode) (bool, error) {
+	progress := ep.ProgressSeconds
+	watchedAt := ep.WatchedAt
+	for _, sib := range siblings {
+		if sib.ProgressSeconds > progress {
+			progress = sib.ProgressSeconds
+		}
+		if sib.WatchedAt.Valid && (!watchedAt.Valid || sib.WatchedAt.Time.Before(watchedAt.Time)) {
+			watchedAt = sib.WatchedAt
+		}
+	}
+	if progress != ep.ProgressSeconds {
+		if err := q.UpdateEpisodeProgress(ctx, sqlc.UpdateEpisodeProgressParams{
+			ProgressSeconds: progress, ID: ep.ID,
+		}); err != nil {
+			return false, fmt.Errorf("transfer progress: %w", err)
+		}
+	}
+	watchedTransferred := false
+	if watchedAt.Valid && (!ep.WatchedAt.Valid || watchedAt.Time.Before(ep.WatchedAt.Time)) {
+		if err := q.SetEpisodeWatchedAt(ctx, sqlc.SetEpisodeWatchedAtParams{
+			WatchedAt: watchedAt, ID: ep.ID,
+		}); err != nil {
+			return false, fmt.Errorf("transfer watched: %w", err)
+		}
+		watchedTransferred = true
+	}
+	if ep.Status == "superseded" {
+		// Promoting a previously hidden copy: restore the
+		// status its download state implies.
+		status := "available"
+		if jobs, jerr := q.ListCompleteJobsByEpisode(ctx, sql.NullInt64{Int64: ep.ID, Valid: true}); jerr == nil && len(jobs) > 0 {
+			status = "downloaded"
+		}
+		if err := q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{
+			Status: status, ID: ep.ID,
+		}); err != nil {
+			return false, fmt.Errorf("restore status: %w", err)
+		}
+	}
+	for _, sib := range siblings {
+		if err := q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{
+			Status: "superseded", ID: sib.ID,
+		}); err != nil {
+			return false, fmt.Errorf("supersede sibling: %w", err)
+		}
+		if err := q.UpdateEpisodeProgress(ctx, sqlc.UpdateEpisodeProgressParams{
+			ProgressSeconds: 0, ID: sib.ID,
+		}); err != nil {
+			return false, fmt.Errorf("clear sibling progress: %w", err)
+		}
+		if sib.WatchedAt.Valid {
+			if err := q.SetEpisodeWatchedAt(ctx, sqlc.SetEpisodeWatchedAtParams{
+				WatchedAt: sql.NullTime{}, ID: sib.ID,
+			}); err != nil {
+				return false, fmt.Errorf("clear sibling watched: %w", err)
+			}
+		}
+	}
+	return watchedTransferred, nil
+}
+
+// cancelNonTerminalEpisodeJobs cancels queued/active/paused download
+// jobs for the given episodes via the worker. No-op without a worker.
+func (s *Server) cancelNonTerminalEpisodeJobs(ctx context.Context, episodeIDs []int64) error {
+	if s.deps.Worker == nil || s.deps.Queries == nil {
+		return nil
+	}
+	var firstErr error
+	for _, id := range episodeIDs {
+		jobs, err := s.deps.Queries.ListCancellableJobsByEpisode(ctx, sql.NullInt64{Int64: id, Valid: true})
+		if err != nil {
+			return fmt.Errorf("list cancellable jobs for episode %d: %w", id, err)
+		}
+		for _, job := range jobs {
+			if _, cerr := s.deps.Worker.CancelJob(ctx, job.ID); cerr != nil && firstErr == nil {
+				firstErr = fmt.Errorf("cancel job %d: %w", job.ID, cerr)
+			}
+		}
+	}
+	return firstErr
 }
 
 func (s *Server) getTitleOr404(ctx context.Context, titleID int64) (sqlc.Title, error) {

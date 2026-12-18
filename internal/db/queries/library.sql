@@ -52,6 +52,11 @@ SELECT * FROM download_jobs
 WHERE status IN ('queued', 'active') AND episode_id = ?
 ORDER BY id ASC;
 
+-- name: ListCancellableJobsByEpisode :many
+SELECT * FROM download_jobs
+WHERE status IN ('queued', 'active', 'paused') AND episode_id = ?
+ORDER BY id ASC;
+
 -- name: SearchTitlesByName :many
 SELECT * FROM titles
 WHERE name LIKE '%' || ? || '%'
@@ -118,6 +123,16 @@ UPDATE titles
 SET synopsis = ?, genres = ?, rating = ?, tvmaze_id = ?, tmdb_id = ?,
     poster_relpath = ?, backdrop_relpath = ?
 WHERE id = ?;
+
+-- name: UpdateTitleSourceURL :exec
+UPDATE titles
+SET source_url = ?
+WHERE id = ?;
+
+-- name: SetSourcesNotPreferred :exec
+UPDATE sources
+SET is_preferred = 0
+WHERE title_id = ?;
 
 -- name: ListDownloadedCandidates :many
 SELECT * FROM episodes

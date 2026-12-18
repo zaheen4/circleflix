@@ -300,6 +300,52 @@ func (q *Queries) ListAllCompleteJobs(ctx context.Context) ([]DownloadJob, error
 	return items, nil
 }
 
+const listCancellableJobsByEpisode = `-- name: ListCancellableJobsByEpisode :many
+SELECT id, episode_id, title_id, url, dest_path, aria2_gid, status, bytes_downloaded, total_bytes, download_speed_bps, error, priority, attempts, retry_at, created_at, updated_at FROM download_jobs
+WHERE status IN ('queued', 'active', 'paused') AND episode_id = ?
+ORDER BY id ASC
+`
+
+func (q *Queries) ListCancellableJobsByEpisode(ctx context.Context, episodeID sql.NullInt64) ([]DownloadJob, error) {
+	rows, err := q.db.QueryContext(ctx, listCancellableJobsByEpisode, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DownloadJob
+	for rows.Next() {
+		var i DownloadJob
+		if err := rows.Scan(
+			&i.ID,
+			&i.EpisodeID,
+			&i.TitleID,
+			&i.Url,
+			&i.DestPath,
+			&i.Aria2Gid,
+			&i.Status,
+			&i.BytesDownloaded,
+			&i.TotalBytes,
+			&i.DownloadSpeedBps,
+			&i.Error,
+			&i.Priority,
+			&i.Attempts,
+			&i.RetryAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCompleteJobsByEpisode = `-- name: ListCompleteJobsByEpisode :many
 SELECT id, episode_id, title_id, url, dest_path, aria2_gid, status, bytes_downloaded, total_bytes, download_speed_bps, error, priority, attempts, retry_at, created_at, updated_at FROM download_jobs
 WHERE status = 'complete' AND episode_id = ?
@@ -926,6 +972,17 @@ func (q *Queries) SetEpisodeSeasonNumber(ctx context.Context, arg SetEpisodeSeas
 	return err
 }
 
+const setSourcesNotPreferred = `-- name: SetSourcesNotPreferred :exec
+UPDATE sources
+SET is_preferred = 0
+WHERE title_id = ?
+`
+
+func (q *Queries) SetSourcesNotPreferred(ctx context.Context, titleID int64) error {
+	_, err := q.db.ExecContext(ctx, setSourcesNotPreferred, titleID)
+	return err
+}
+
 const titleEpisodeAggregates = `-- name: TitleEpisodeAggregates :many
 SELECT
     title_id,
@@ -1151,6 +1208,22 @@ type UpdateTitlePosterRelpathParams struct {
 
 func (q *Queries) UpdateTitlePosterRelpath(ctx context.Context, arg UpdateTitlePosterRelpathParams) error {
 	_, err := q.db.ExecContext(ctx, updateTitlePosterRelpath, arg.PosterRelpath, arg.ID)
+	return err
+}
+
+const updateTitleSourceURL = `-- name: UpdateTitleSourceURL :exec
+UPDATE titles
+SET source_url = ?
+WHERE id = ?
+`
+
+type UpdateTitleSourceURLParams struct {
+	SourceUrl sql.NullString
+	ID        int64
+}
+
+func (q *Queries) UpdateTitleSourceURL(ctx context.Context, arg UpdateTitleSourceURLParams) error {
+	_, err := q.db.ExecContext(ctx, updateTitleSourceURL, arg.SourceUrl, arg.ID)
 	return err
 }
 

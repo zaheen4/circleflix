@@ -715,7 +715,9 @@ export function EpisodeRow({
                       <Copy aria-hidden="true" className="size-4 shrink-0" />
                       {makePrimary.isPending
                         ? "Making primary…"
-                        : "Make primary copy"}
+                        : episode.host
+                          ? `Make primary copy (${episode.host})`
+                          : "Make primary copy"}
                     </button>
                   ) : null}
                 </div>

@@ -17,6 +17,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/zaheen4/circleflix/internal/db/sqlc"
 	"github.com/zaheen4/circleflix/internal/metadata"
 	"github.com/zaheen4/circleflix/internal/scraper"
 )
@@ -55,8 +56,11 @@ type QualityTotalOut struct {
 
 // PossibleDuplicateOut mirrors schemas.PossibleDuplicateOut.
 type PossibleDuplicateOut struct {
-	TitleID int64  `json:"title_id"`
-	Name    string `json:"name"`
+	TitleID      int64    `json:"title_id"`
+	Name         string   `json:"name"`
+	Year         *int64   `json:"year"`
+	Hosts        []string `json:"hosts"`
+	EpisodeCount int64    `json:"episode_count"`
 }
 
 // ResolveOut mirrors schemas.ResolveOut.
@@ -438,13 +442,15 @@ func deriveIdentity(folders []scraper.SourceFolder, preview ResolveOut) (string,
 	return "Unknown title", nil
 }
 
-func (s *Server) findPossibleDuplicate(ctx context.Context, folders []scraper.SourceFolder, preview ResolveOut) (*PossibleDuplicateOut, error) {
-	if s.deps.Queries == nil {
+// findDuplicateTitle returns the first title (id order) whose
+// normalized name matches, whose kind equals kind (tv/movie only;
+// unknown kind never matches), and whose year matches — a nil year on
+// either side acts as a wildcard.
+func (s *Server) findDuplicateTitle(ctx context.Context, normalized string, year *int64, kind string) (*sqlc.Title, error) {
+	if s.deps.Queries == nil || normalized == "" {
 		return nil, nil
 	}
-	suggestedName, suggestedYear := deriveIdentity(folders, preview)
-	normalized := metadata.NormalizeName(suggestedName)
-	if normalized == "" {
+	if kind != "tv" && kind != "movie" {
 		return nil, nil
 	}
 	// ListTitles is id-ordered enough for a first-match scan; fetch all and
@@ -454,15 +460,61 @@ func (s *Server) findPossibleDuplicate(ctx context.Context, folders []scraper.So
 		return nil, err
 	}
 	sort.Slice(titles, func(i, j int) bool { return titles[i].ID < titles[j].ID })
-	for _, t := range titles {
-		if metadata.NormalizeName(t.Name) != normalized {
+	for i := range titles {
+		t := &titles[i]
+		if t.Kind != kind || metadata.NormalizeName(t.Name) != normalized {
 			continue
 		}
-		if suggestedYear == nil || !t.Year.Valid || t.Year.Int64 == *suggestedYear {
-			return &PossibleDuplicateOut{TitleID: t.ID, Name: t.Name}, nil
+		if year == nil || !t.Year.Valid || t.Year.Int64 == *year {
+			return t, nil
 		}
 	}
 	return nil, nil
+}
+
+func (s *Server) findPossibleDuplicate(ctx context.Context, folders []scraper.SourceFolder, preview ResolveOut) (*PossibleDuplicateOut, error) {
+	if s.deps.Queries == nil {
+		return nil, nil
+	}
+	suggestedName, suggestedYear := deriveIdentity(folders, preview)
+	normalized := metadata.NormalizeName(suggestedName)
+	t, err := s.findDuplicateTitle(ctx, normalized, suggestedYear, preview.KindGuess)
+	if err != nil || t == nil {
+		return nil, err
+	}
+	out := &PossibleDuplicateOut{TitleID: t.ID, Name: t.Name}
+	if t.Year.Valid {
+		year := t.Year.Int64
+		out.Year = &year
+	}
+	episodes, err := s.deps.Queries.ListEpisodesByTitle(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	out.EpisodeCount = int64(len(episodes))
+	sources, err := s.deps.Queries.ListSourcesByTitle(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, src := range sources {
+		if src.Host.Valid && src.Host.String != "" && !seen[src.Host.String] {
+			seen[src.Host.String] = true
+			out.Hosts = append(out.Hosts, src.Host.String)
+		}
+	}
+	if len(out.Hosts) == 0 {
+		for _, ep := range episodes {
+			if ep.Host.Valid && ep.Host.String != "" && !seen[ep.Host.String] {
+				seen[ep.Host.String] = true
+				out.Hosts = append(out.Hosts, ep.Host.String)
+			}
+		}
+	}
+	if out.Hosts == nil {
+		out.Hosts = []string{}
+	}
+	return out, nil
 }
 
 func postSummaryOuts(results []scraper.PostSummary, limit int) []PostSummaryOut {

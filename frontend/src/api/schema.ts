@@ -55,6 +55,10 @@ export interface paths {
     /** Patch Episode */
     patch: operations["patch_episode_api_episodes__episode_id__patch"];
   };
+  "/api/episodes/{episode_id}/make-primary": {
+    /** Make Episode Primary Copy */
+    post: operations["make_primary_api_episodes__episode_id__make_primary_post"];
+  };
   "/api/episodes/{episode_id}/open": {
     /** Open Episode */
     post: operations["open_episode_api_episodes__episode_id__open_post"];
@@ -209,6 +213,7 @@ export interface components {
       session: components["schemas"]["SessionSnapshot"];
     };
     AddTitleInputBody: {
+      as_separate_title?: boolean;
       metadata_candidate?: components["schemas"]["MetadataCandidate"];
       quality?: string | null;
       /** @description CircleFTP source URL */
@@ -588,9 +593,14 @@ export interface components {
       resumed_from: number;
     };
     PossibleDuplicateOut: {
+      /** Format: int64 */
+      episode_count: number;
+      hosts: string[];
       name: string;
       /** Format: int64 */
       title_id: number;
+      /** Format: int64 */
+      year: number | null;
     };
     PostSearchOut: {
       results: components["schemas"]["PostSummaryOut"][];
@@ -1165,6 +1175,28 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["EpisodePatchInputBody"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["EpisodeOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** Make Episode Primary Copy */
+  make_primary_api_episodes__episode_id__make_primary_post: {
+    parameters: {
+      path: {
+        episode_id: number;
       };
     };
     responses: {
