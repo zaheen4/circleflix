@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +43,7 @@ import (
 
 // vodSession tracks one episode+audio VOD session.
 type vodSession struct {
+	mgr         *Manager
 	name        string // HLSName bucket-0 identity (state/active key)
 	episodeID   int64
 	audioIndex  *int64
@@ -49,8 +52,12 @@ type vodSession struct {
 	ffmpeg      string
 	durationSec float64
 
-	mu   sync.Mutex // grid/durationSec (set once at registration)
-	grid []float64
+	mu     sync.Mutex // grid/durationSec/kfList (set once at registration)
+	grid   []float64
+	kfList []float64 // full source keyframe PTS list (for sample-trim alignment)
+	// kfIdxForGrid maps each grid boundary index to its index in
+	// kfList (-1 when unmatched, e.g. the clamped first boundary).
+	kfIdxForGrid []int
 
 	// lastServedSeg is the highest segment index served to the
 	// client (the prefetch lead anchor); prefetchActive guards the
@@ -60,6 +67,17 @@ type vodSession struct {
 	prefetchMu     sync.Mutex
 	prefetchActive bool
 	prefetchWg     sync.WaitGroup
+
+	// spans memoizes measured presentation spans per segment
+	// (files are immutable once installed; entries are dropped
+	// when a segment is re-encoded).
+	spansMu sync.Mutex
+	spans   map[int]spanInfo
+}
+
+type spanInfo struct {
+	span  float64
+	valid bool
 }
 
 func (s *vodSession) gridSlice() []float64 {
@@ -75,6 +93,18 @@ func (s *vodSession) setGrid(grid []float64, durationSec float64) {
 	if durationSec > 0 {
 		s.durationSec = durationSec
 	}
+}
+
+func (s *vodSession) kfListSlice() []float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.kfList
+}
+
+func (s *vodSession) setKfList(kf []float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.kfList = kf
 }
 
 func (s *vodSession) duration() float64 {
@@ -179,15 +209,312 @@ func buildVODPlaylist(grid []float64, durationSec float64) []byte {
 	return []byte(b.String())
 }
 
+// spanToleranceSec is how far a segment's measured presentation
+// span may deviate from its grid window before it is treated as
+// not-ready (re-encoded). Fragment presentation diffs trail grid
+// diffs by ~0.06-0.3s in the muxer output; overshoots beyond this
+// (media from the next GOP kept inside this segment) cause seam
+// stalls in players.
+const spanToleranceSec = 0.4
+
+// measureSpanFile returns the video presentation span (seconds)
+// and first-packet presentation start of an init+segment pair,
+// measured with ffprobe (the authoritative demuxer view), plus
+// whether the packet timeline is dense (no gaps >1s — a sparse
+// result means the encode dropped most video packets, e.g. a
+// -t bound below the output timestamp start). Parser-derived
+// spans are unreliable for segment-muxer output (tfhd default
+// durations are garbage in first fragments, and ffprobe packet
+// durations inherit that garbage for the first sample), so span
+// is computed from packet pts range + trailing frame delta and
+// duration_time is ignored. Callers memoize via segmentSpan.
+// err is non-nil only when measurement itself failed (tool/file
+// problems); a broken-but-readable segment returns valid=false.
+func (m *Manager) measureSpanFile(segPath, initPath string) (span, pres0 float64, valid bool, err error) {
+	ffprobe := m.ffprobePath()
+	if ffprobe == "" {
+		return 0, 0, false, fmt.Errorf("ffprobe not available")
+	}
+	initData, err := os.ReadFile(initPath)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	segData, err := os.ReadFile(segPath)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(segPath), ".span-*")
+	if err != nil {
+		return 0, 0, false, err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if _, err := tmp.Write(initData); err != nil {
+		_ = tmp.Close()
+		return 0, 0, false, err
+	}
+	if _, err := tmp.Write(segData); err != nil {
+		_ = tmp.Close()
+		return 0, 0, false, err
+	}
+	if err := tmp.Close(); err != nil {
+		return 0, 0, false, err
+	}
+	ctx, cancel := context.WithTimeout(m.ctxOrBackground(), 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, ffprobe, "-v", "error",
+		"-select_streams", "v:0", "-show_packets",
+		"-show_entries", "packet=pts_time", "-of", "csv=p=0",
+		tmpName).Output()
+	if err != nil {
+		return 0, 0, false, err
+	}
+	var ptsList []float64
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if v, perr := strconv.ParseFloat(line, 64); perr == nil {
+			ptsList = append(ptsList, v)
+		}
+	}
+	if len(ptsList) == 0 {
+		return 0, 0, false, fmt.Errorf("no video packets in segment")
+	}
+	pres0 = ptsList[0]
+	sorted := append([]float64(nil), ptsList...)
+	sort.Float64s(sorted)
+	maxGap := 0.0
+	for i := 1; i < len(sorted); i++ {
+		if g := sorted[i] - sorted[i-1]; g > maxGap {
+			maxGap = g
+		}
+	}
+	trailing := 0.04
+	if len(sorted) >= 2 {
+		trailing = sorted[len(sorted)-1] - sorted[len(sorted)-2]
+		if trailing <= 0 {
+			trailing = 0.04
+		}
+	}
+	span = (sorted[len(sorted)-1] - sorted[0]) + trailing
+	valid = len(sorted) >= 2 && maxGap <= 1.0
+	return span, pres0, valid, nil
+}
+
+// measurePacketPres returns per-track presentation timestamps
+// (in track timescale ticks, decode order) and the video
+// keyframe presentation times (seconds) for an init+segment
+// pair, via ffprobe on a concatenated temp file. Used to drive
+// sample-accurate trimming without deriving durations from
+// unreliable tfhd defaults.
+func (m *Manager) measurePacketPres(segPath, initPath string) (map[uint32][]int64, []float64, error) {
+	ffprobe := m.ffprobePath()
+	if ffprobe == "" {
+		return nil, nil, fmt.Errorf("ffprobe not available")
+	}
+	initData, err := os.ReadFile(initPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	tracks, err := parseInitTracks(initData)
+	if err != nil {
+		return nil, nil, err
+	}
+	segData, err := os.ReadFile(segPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(segPath), ".pres-*")
+	if err != nil {
+		return nil, nil, err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if _, err := tmp.Write(initData); err != nil {
+		_ = tmp.Close()
+		return nil, nil, err
+	}
+	if _, err := tmp.Write(segData); err != nil {
+		_ = tmp.Close()
+		return nil, nil, err
+	}
+	if err := tmp.Close(); err != nil {
+		return nil, nil, err
+	}
+	out := map[uint32][]int64{}
+	var videoKfSec []float64
+	for _, tc := range tracks {
+		spec := "v:0"
+		isVideo := tc.handler == "vide"
+		if !isVideo {
+			spec = "a:0"
+		}
+		entries := "packet=pts_time"
+		if isVideo {
+			entries = "packet=pts_time,flags"
+		}
+		ctx, cancel := context.WithTimeout(m.ctxOrBackground(), 15*time.Second)
+		res, perr := exec.CommandContext(ctx, ffprobe, "-v", "error",
+			"-select_streams", spec, "-show_packets",
+			"-show_entries", entries, "-of", "csv=p=0",
+			tmpName).Output()
+		cancel()
+		if perr != nil {
+			continue
+		}
+		tscale := float64(tc.timescale)
+		if tscale == 0 {
+			tscale = 16000
+		}
+		var ticks []int64
+		for _, line := range strings.Split(string(res), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			parts := strings.Split(line, ",")
+			v, ferr := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+			if ferr != nil {
+				continue
+			}
+			ticks = append(ticks, int64(math.Round(v*tscale)))
+			if isVideo && len(parts) > 1 && strings.HasPrefix(strings.TrimSpace(parts[1]), "K") {
+				videoKfSec = append(videoKfSec, v)
+			}
+		}
+		if len(ticks) > 0 {
+			out[tc.trackID] = ticks
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil, fmt.Errorf("no packet timestamps measured")
+	}
+	return out, videoKfSec, nil
+}
+
+// alignKfOffset finds the constant offset (file timeline minus
+// source timeline, seconds) aligning encoded-file keyframe
+// presentation times to the source keyframe list, by diff
+// sequence matching. Uniform-GOP sources leave the alignment
+// ambiguous by whole GOP periods; among equally good candidates
+// the one whose first source keyframe is closest to (but not
+// after) seekIn wins — the demuxer lands at-or-before the seek
+// target. It returns the winning source index m (file keyframe
+// k corresponds to source keyframe m+k) so callers can refine
+// the offset locally at the window's keyframe. ok=false when no
+// alignment is convincing (diff spread > 2.5s; presentation
+// diffs drift by ~60ms per fragment in muxer output, so the
+// spread grows slowly along the file).
+func alignKfOffset(fileKfSec, srcKf []float64, seekIn float64) (offset float64, m int, ok bool) {
+	if len(fileKfSec) == 0 || len(srcKf) < len(fileKfSec) {
+		return 0, -1, false
+	}
+	bestScore := math.Inf(1)
+	type cand struct {
+		m     int
+		off   float64
+		score float64
+	}
+	var cands []cand
+	for m := 0; m+len(fileKfSec) <= len(srcKf); m++ {
+		diffs := make([]float64, len(fileKfSec))
+		for k := range fileKfSec {
+			diffs[k] = fileKfSec[k] - srcKf[m+k]
+		}
+		sorted := append([]float64(nil), diffs...)
+		sort.Float64s(sorted)
+		score := sorted[len(sorted)-1] - sorted[0]
+		cands = append(cands, cand{m: m, off: sorted[len(sorted)/2], score: score})
+		if score < bestScore {
+			bestScore = score
+		}
+	}
+	if bestScore > 2.5 {
+		return 0, -1, false
+	}
+	best := cand{m: -1, score: math.Inf(1)}
+	bestDist := math.Inf(1)
+	for _, c := range cands {
+		if c.score > bestScore+0.05 {
+			continue
+		}
+		dist := math.Abs(srcKf[c.m] - seekIn)
+		if srcKf[c.m] > seekIn+0.01 {
+			dist += 1e6 // prefer candidates starting at-or-before the seek
+		}
+		if dist < bestDist {
+			bestDist = dist
+			best = c
+		}
+	}
+	if best.m < 0 {
+		return 0, -1, false
+	}
+	return best.off, best.m, true
+}
+
+// segmentSpan returns the measured presentation span and
+// packet-density validity for a cached segment (memoized; files
+// are immutable once installed). known=false means measurement
+// was impossible (tool/file failure), distinct from a measured
+// invalid segment.
+func (s *vodSession) segmentSpan(segIdx int) (span float64, valid bool, known bool) {
+	s.spansMu.Lock()
+	if s.spans != nil {
+		if v, ok := s.spans[segIdx]; ok {
+			s.spansMu.Unlock()
+			return v.span, v.valid, true
+		}
+	}
+	s.spansMu.Unlock()
+	if s.mgr == nil {
+		return 0, false, false
+	}
+	span, _, valid, err := s.mgr.measureSpanFile(s.segPath(segIdx),
+		filepath.Join(s.dir, fmt.Sprintf("init-seg%05d.mp4", segIdx)))
+	if err != nil {
+		return 0, false, false
+	}
+	s.spansMu.Lock()
+	if s.spans == nil {
+		s.spans = map[int]spanInfo{}
+	}
+	s.spans[segIdx] = spanInfo{span: span, valid: valid}
+	s.spansMu.Unlock()
+	return span, valid, true
+}
+
+func (s *vodSession) forgetSpan(segIdx int) {
+	s.spansMu.Lock()
+	delete(s.spans, segIdx)
+	s.spansMu.Unlock()
+}
+
 // segmentReady reports whether segIdx's media file exists complete
 // (per-segment encodes write to a temp dir and rename into place,
-// init first, so a visible seg file is always complete).
+// init first, so a visible seg file is always complete) AND its
+// measured presentation span matches the grid window within
+// tolerance. Overshooting cached segments (from encodes whose
+// boundary keyframe did not fragment) are treated as missing and
+// re-encoded, so bad cache self-heals.
 func (s *vodSession) segmentReady(segIdx int) bool {
 	if segIdx < 0 || segIdx >= len(s.gridSlice()) {
 		return false
 	}
 	info, err := os.Stat(s.segPath(segIdx))
-	return err == nil && info.Size() > 0
+	if err != nil || info.Size() == 0 {
+		return false
+	}
+	span, valid, known := s.segmentSpan(segIdx)
+	if !known {
+		// Span unverifiable (e.g. ffprobe missing): fall back to
+		// existence so playback degrades rather than re-encoding
+		// forever.
+		return true
+	}
+	return valid && math.Abs(span-s.segDur(segIdx)) <= spanToleranceSec
 }
 
 // encodeSegment encodes exactly grid[segIdx]'s window into the
@@ -228,26 +555,23 @@ func (m *Manager) encodeVODSegment(s *vodSession, segIdx int) error {
 
 func (m *Manager) encodeVODSegmentLocked(s *vodSession, segIdx int, dest, initDest string) error {
 	grid := s.gridSlice()
-	seekIn := grid[segIdx] - 30
-	if seekIn < 0 {
-		seekIn = 0
-	}
-	// Accurate discard via output seek, relative to the input-seek
-	// point. The encode runs past the window end (enough for the
-	// boundary fragment to be flushed) and the segment file is
-	// then truncated in Go at the first fragment starting at/after
-	// the window end (trimSegmentFile). The -t bound starts tight
-	// (dur+nextDur+2 in output-timestamp terms, covering both
-	// anchoring regimes) and retries wider only when no boundary
-	// fragment was present — the common case encodes barely more
-	// than the segment itself instead of ~10x its length.
-	seekRel := grid[segIdx] - seekIn
+	seekIn := grid[segIdx]
 	dur := s.segDur(segIdx)
 	nextDur := dur
 	if segIdx+1 < len(grid) {
 		nextDur = s.segDur(segIdx + 1)
 	}
-	lastSeg := segIdx+1 >= len(grid)
+	// Input-seek only: the demuxer lands at-or-before the window
+	// start (pre-roll kept; sample trimming cuts by presentation
+	// time). Output-seek discard is NOT used: with stream copy it
+	// silently drops most packets in long GOPs (ffmpeg sync
+	// discards by DTS across B-frame reorder). The encode runs
+	// generously past the window end (pre-roll + window + next
+	// segment + margin) so every sample in/after the window is
+	// present for trimming; the file is then sample-trimmed to
+	// exactly [grid[segIdx], grid[segIdx]+dur) in presentation
+	// time, aligned via source-keyframe diffs from ffprobe.
+	bound := dur + nextDur + 45
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
 		return httpError(503, "Could not encode HLS segment")
 	}
@@ -257,95 +581,94 @@ func (m *Manager) encodeVODSegmentLocked(s *vodSession, segIdx int, dest, initDe
 
 	initName := fmt.Sprintf("init-seg%05d.mp4", segIdx)
 	token := fmt.Sprintf("vodseg:%s:%d", s.name, segIdx)
-	bounds := []float64{
-		seekRel + dur + nextDur + 2,
-		seekRel + dur + nextDur + 32,
-		seekRel + dur + nextDur + 92,
+	tmpDir, err := os.MkdirTemp(s.dir, fmt.Sprintf(".tmp-seg%05d-*", segIdx))
+	if err != nil {
+		return httpError(503, "Could not encode HLS segment")
 	}
-	for attempt, bound := range bounds {
-		tmpDir, err := os.MkdirTemp(s.dir, fmt.Sprintf(".tmp-seg%05d-*", segIdx))
-		if err != nil {
-			return httpError(503, "Could not encode HLS segment")
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	ctx, cancel := context.WithTimeout(m.ctxOrBackground(), 120*time.Second)
+	defer cancel()
+	cmd := []string{s.ffmpeg, "-y"}
+	if seekIn > 0 {
+		cmd = append(cmd, "-ss", strconv.FormatFloat(seekIn, 'f', 3, 64))
+	}
+	cmd = append(cmd, "-i", s.sourcePath, "-t", strconv.FormatFloat(bound, 'f', 3, 64), "-map", "0:v:0")
+	if s.audioIndex != nil {
+		// -ac 2: Chromium MSE rejects 6-channel 5.1(side) AAC in fMP4.
+		cmd = append(cmd, "-map", fmt.Sprintf("0:%d", *s.audioIndex), "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-threads", "1")
+	} else {
+		cmd = append(cmd, "-an")
+	}
+	// Segment muxer with frag_keyframe: one moof fragment per
+	// keyframe (the hls muxer writes one fragment per segment,
+	// which cannot be trimmed), externalized header as the init
+	// segment. A single huge segment_time keeps everything in one
+	// segment file; sample trimming cuts it at the window end.
+	cmd = append(cmd,
+		"-c:v", "copy",
+		"-f", "segment",
+		"-segment_format", "mp4",
+		"-segment_format_options", "movflags=frag_keyframe+empty_moov+default_base_moof",
+		"-segment_header_filename", filepath.Join(tmpDir, initName),
+		"-individual_header_trailer", "0",
+		"-reset_timestamps", "0",
+		"-segment_time", "86400",
+		"-segment_start_number", strconv.Itoa(segIdx),
+		filepath.Join(tmpDir, "seg-%05d.m4s"))
+	rc, err := m.execFFmpeg(ctx, cmd, token, nil)
+	if err != nil || rc != 0 {
+		m.log().Warn("vod segment encode failed", "name", s.name, "seg", segIdx, "error", err)
+		return httpError(503, "Could not encode HLS segment")
+	}
+	tmpSeg := filepath.Join(tmpDir, fmt.Sprintf("seg-%05d.m4s", segIdx))
+	tmpInit := filepath.Join(tmpDir, initName)
+	if _, serr := os.Stat(tmpSeg); serr != nil {
+		return httpError(503, "Could not encode HLS segment")
+	}
+	// Sample-trim to the window. Alignment: ffprobe keyframe
+	// presentation times in the encoded file vs the source
+	// keyframe list (diffs must match under a single offset).
+	windowEnd := grid[segIdx] + dur
+	presTicks, fileKfSec, perr := m.measurePacketPres(tmpSeg, tmpInit)
+	if perr != nil {
+		m.log().Warn("could not list packet timestamps for sample trim", "name", s.name, "seg", segIdx, "error", perr)
+	} else if offsetSec, mIdx, ok := alignKfOffset(fileKfSec, s.kfListSlice(), seekIn); ok {
+		// Refine the offset locally at this window's keyframe
+		// (global median drifts with per-fragment jitter).
+		s.mu.Lock()
+		j := -1
+		if segIdx < len(s.kfIdxForGrid) {
+			j = s.kfIdxForGrid[segIdx]
 		}
-		found, err := func() (bool, error) {
-			defer func() { _ = os.RemoveAll(tmpDir) }()
-			ctx, cancel := context.WithTimeout(m.ctxOrBackground(), 120*time.Second)
-			defer cancel()
-			cmd := []string{s.ffmpeg, "-y"}
-			if seekIn > 0 {
-				cmd = append(cmd, "-ss", strconv.FormatFloat(seekIn, 'f', 3, 64))
-			}
-			cmd = append(cmd, "-i", s.sourcePath)
-			if seekRel > 0 {
-				// An output -ss of exactly 0 makes ffmpeg drop every
-				// copied video packet; only emit the discard seek
-				// when needed.
-				cmd = append(cmd, "-ss", strconv.FormatFloat(seekRel, 'f', 3, 64))
-			}
-			cmd = append(cmd, "-t", strconv.FormatFloat(bound, 'f', 3, 64), "-map", "0:v:0")
-			if s.audioIndex != nil {
-				// -ac 2: Chromium MSE rejects 6-channel 5.1(side) AAC in fMP4.
-				cmd = append(cmd, "-map", fmt.Sprintf("0:%d", *s.audioIndex), "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-threads", "1")
-			} else {
-				cmd = append(cmd, "-an")
-			}
-			// Segment muxer with frag_keyframe: one moof fragment per
-			// keyframe (the hls muxer writes one fragment per segment,
-			// which cannot be trimmed), externalized header as the init
-			// segment. A single huge segment_time keeps everything in one
-			// segment file; trimSegmentFile cuts it at the window end.
-			cmd = append(cmd,
-				"-c:v", "copy",
-				"-f", "segment",
-				"-segment_format", "mp4",
-				"-segment_format_options", "movflags=frag_keyframe+empty_moov+default_base_moof",
-				"-segment_header_filename", filepath.Join(tmpDir, initName),
-				"-individual_header_trailer", "0",
-				"-reset_timestamps", "0",
-				"-segment_time", "86400",
-				"-segment_start_number", strconv.Itoa(segIdx),
-				filepath.Join(tmpDir, "seg-%05d.m4s"))
-			rc, err := m.execFFmpeg(ctx, cmd, token, nil)
-			if err != nil || rc != 0 {
-				m.log().Warn("vod segment encode failed", "name", s.name, "seg", segIdx, "error", err)
-				return false, httpError(503, "Could not encode HLS segment")
-			}
-			tmpSeg := filepath.Join(tmpDir, fmt.Sprintf("seg-%05d.m4s", segIdx))
-			tmpInit := filepath.Join(tmpDir, initName)
-			if _, serr := os.Stat(tmpSeg); serr != nil {
-				return false, httpError(503, "Could not encode HLS segment")
-			}
-			found, terr := trimSegmentFile(tmpSeg, tmpInit, dur)
-			if terr != nil {
-				m.log().Warn("could not trim vod segment", "name", s.name, "seg", segIdx, "error", terr)
-				return false, httpError(503, "Could not encode HLS segment")
-			}
-			if !found && !lastSeg && attempt < len(bounds)-1 {
-				// Bound too tight for this file's timestamp
-				// anchoring: discard and retry wider (nothing
-				// was installed, so no over-long segment is
-				// ever servable).
-				return false, nil
-			}
-			// Init first, then the segment: a visible segment file
-			// implies its init is in place.
-			if _, serr := os.Stat(tmpInit); serr == nil {
-				if rerr := os.Rename(tmpInit, initDest); rerr != nil {
-					m.log().Warn("could not install vod init segment", "name", s.name, "seg", segIdx, "error", rerr)
-				}
-			}
-			if rerr := os.Rename(tmpSeg, dest); rerr != nil {
-				return false, httpError(503, "Could not encode HLS segment")
-			}
-			return found, nil
-		}()
-		if err != nil {
-			return err
+		s.mu.Unlock()
+		if j >= mIdx && j-mIdx < len(fileKfSec) {
+			offsetSec = fileKfSec[j-mIdx] - grid[segIdx]
 		}
-		if found || lastSeg || attempt == len(bounds)-1 {
-			return nil
+		if stErr := sampleTrimFile(tmpSeg, tmpInit, grid[segIdx], windowEnd, offsetSec, presTicks); stErr != nil {
+			m.log().Warn("could not sample-trim vod segment", "name", s.name, "seg", segIdx, "error", stErr)
+		}
+	} else {
+		m.log().Warn("could not align segment keyframes for sample trim", "name", s.name, "seg", segIdx)
+		if _, terr := trimSegmentFile(tmpSeg, tmpInit, dur); terr != nil {
+			m.log().Warn("could not trim vod segment", "name", s.name, "seg", segIdx, "error", terr)
 		}
 	}
+	if span, _, valid, merr := m.measureSpanFile(tmpSeg, tmpInit); merr == nil {
+		if !valid || math.Abs(span-dur) > spanToleranceSec {
+			m.log().Warn("vod segment span off after trim", "name", s.name, "seg", segIdx, "span", span, "want", dur, "valid", valid)
+		}
+	}
+	// Init first, then the segment: a visible segment file
+	// implies its init is in place.
+	if _, serr := os.Stat(tmpInit); serr == nil {
+		if rerr := os.Rename(tmpInit, initDest); rerr != nil {
+			m.log().Warn("could not install vod init segment", "name", s.name, "seg", segIdx, "error", rerr)
+		}
+	}
+	if rerr := os.Rename(tmpSeg, dest); rerr != nil {
+		return httpError(503, "Could not encode HLS segment")
+	}
+	s.forgetSpan(segIdx)
 	return nil
 }
 
@@ -407,11 +730,20 @@ func (m *Manager) kickPrefetch(s *vodSession) {
 				m.kickPrefetch(s)
 			}
 		}()
+		lastAttemptSeg := -1
+		lastAttemptAt := time.Time{}
 		for {
 			next, ok := s.nextPrefetchSegment()
 			if !ok {
 				return
 			}
+			if next == lastAttemptSeg && time.Since(lastAttemptAt) < 30*time.Second {
+				// Encode produced a not-ready segment (span
+				// verification failed): don't churn on it in
+				// the background; demand requests will retry.
+				return
+			}
+			lastAttemptSeg, lastAttemptAt = next, time.Now()
 			if err := m.encodeVODSegment(s, next); err != nil {
 				return
 			}
@@ -495,6 +827,7 @@ func (m *Manager) getOrCreateVODSession(episodeID int64, audioIndex *int64, sour
 		return s, nil
 	}
 	s := &vodSession{
+		mgr:  m,
 		name: name, episodeID: episodeID, audioIndex: audioIndex,
 		sourcePath: sourcePath, dir: dir, ffmpeg: ffmpeg,
 		durationSec: durationSec,
@@ -517,6 +850,26 @@ func (m *Manager) ensureVODGrid(s *vodSession, sourcePath string, durationSec fl
 		return httpError(503, "Could not prepare this file for browser playback")
 	}
 	s.setGrid(grid, durationSec)
+	if kf, kerr := m.SourceKeyframes(sourcePath); kerr == nil {
+		s.setKfList(kf)
+		// Map grid boundaries to keyframe indices (boundaries are
+		// keyframe values verbatim, except a clamped first value).
+		idx := make([]int, len(grid))
+		pos := make(map[float64]int, len(kf))
+		for vi, v := range kf {
+			pos[v] = vi
+		}
+		for gi, gv := range grid {
+			if vi, ok := pos[gv]; ok {
+				idx[gi] = vi
+			} else {
+				idx[gi] = -1
+			}
+		}
+		s.mu.Lock()
+		s.kfIdxForGrid = idx
+		s.mu.Unlock()
+	}
 	return nil
 }
 

@@ -717,16 +717,18 @@ func (s *Server) vodSegmentServe(w http.ResponseWriter, r *http.Request, epID in
 	}
 	filePath := filepath.Join(dir, file)
 	if ensureIdx >= 0 {
-		if _, statErr := os.Stat(filePath); statErr != nil {
-			if _, cerr := s.deps.StreamCache.EnsureVODSegment(epID, audioIndex, path, *ffmpeg, durationSeconds, ensureIdx, vodEnsureBudget); cerr != nil {
-				s.writeStreamingError(w, cerr)
-				return
-			}
-			// Beyond the timeline: the segment does not exist.
-			if n := s.deps.StreamCache.VODGridLen(name); n > 0 && ensureIdx >= n {
-				writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "HLS segment not found"})
-				return
-			}
+		// Always go through EnsureVODSegment (not just on Stat
+		// miss): it verifies cached segments' presentation spans
+		// and re-encodes malformed ones self-healingly, and its
+		// fast path returns immediately for ready segments.
+		if _, cerr := s.deps.StreamCache.EnsureVODSegment(epID, audioIndex, path, *ffmpeg, durationSeconds, ensureIdx, vodEnsureBudget); cerr != nil {
+			s.writeStreamingError(w, cerr)
+			return
+		}
+		// Beyond the timeline: the segment does not exist.
+		if n := s.deps.StreamCache.VODGridLen(name); n > 0 && ensureIdx >= n {
+			writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "HLS segment not found"})
+			return
 		}
 	}
 	f, err := os.Open(filePath)

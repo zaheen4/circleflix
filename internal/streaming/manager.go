@@ -194,6 +194,10 @@ type Manager struct {
 	// (seconds, ascending; see SegmentGrid) keyed by
 	// path|mtimeNs|size (guarded by mu).
 	segmentGrids map[string][]float64
+	// sourceKeyframes caches the full source keyframe PTS list
+	// per source (same keys), used to align encoded segment
+	// timelines to grid boundaries during sample trimming.
+	sourceKeyframes map[string][]float64
 
 	// vodSessions holds full-timeline VOD HLS sessions by name
 	// (see vod.go).
@@ -269,8 +273,9 @@ func NewManager(opts Options) *Manager {
 		activeKeys: map[string]int{}, keyLocks: map[string]*keyLock{},
 		prepareSem: make(chan struct{}, maxConcurrentPrepares),
 		trickSem:   make(chan struct{}, 1), trickInflight: map[string]struct{}{},
-		frameInflight: map[string]chan struct{}{},
-		segmentGrids:  map[string][]float64{},
+		frameInflight:   map[string]chan struct{}{},
+		segmentGrids:    map[string][]float64{},
+		sourceKeyframes: map[string][]float64{},
 	}
 	m.sweepPartials()
 	m.SweepExpired("")
@@ -1271,9 +1276,29 @@ func (m *Manager) SegmentGrid(sourcePath string) ([]float64, error) {
 	if m.segmentGrids == nil {
 		m.segmentGrids = map[string][]float64{}
 	}
+	if m.sourceKeyframes == nil {
+		m.sourceKeyframes = map[string][]float64{}
+	}
 	m.segmentGrids[key] = grid
+	m.sourceKeyframes[key] = times
 	m.mu.Unlock()
 	return grid, nil
+}
+
+// SourceKeyframes returns the full source keyframe PTS list for a
+// source file (probing on first use, same cache key as SegmentGrid).
+func (m *Manager) SourceKeyframes(sourcePath string) ([]float64, error) {
+	if _, err := m.SegmentGrid(sourcePath); err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(sourcePath)
+	if err != nil {
+		return nil, err
+	}
+	key := fmt.Sprintf("%s|%d|%d", sourcePath, info.ModTime().UnixNano(), info.Size())
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sourceKeyframes[key], nil
 }
 
 // sourceStem strips ".hls", any "@<bucket>" infix, and the

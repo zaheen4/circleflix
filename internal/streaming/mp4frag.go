@@ -167,20 +167,19 @@ func firstSampleCTOffset(data []byte, cs, ce int64) int64 {
 	return 0
 }
 
+type fragmentInfo struct {
+	offset int64
+	tfdt   uint64 // presentation start (tfdt + first-sample ctts)
+}
+
 // fragmentStarts returns, per moof fragment in segment data, its
 // byte offset and the video track's presentation start (tfdt +
 // first-sample composition offset, in video ticks). Fragments are
 // per-keyframe, so presentation starts are keyframe PTS values —
 // the domain the segment grid lives in (tfdt alone is decode time
 // and trails presentation by the B-frame reorder depth).
-func fragmentStarts(data []byte, videoID uint32) []struct {
-	offset int64
-	tfdt   uint64
-} {
-	var frags []struct {
-		offset int64
-		tfdt   uint64
-	}
+func fragmentStarts(data []byte, videoID uint32) []fragmentInfo {
+	var frags []fragmentInfo
 	for _, top := range scanBoxes(data, 0, int64(len(data))) {
 		if top.typ != "moof" {
 			continue
@@ -220,14 +219,390 @@ func fragmentStarts(data []byte, videoID uint32) []struct {
 				if pres < 0 {
 					pres = 0
 				}
-				frags = append(frags, struct {
-					offset int64
-					tfdt   uint64
-				}{offset: top.offset, tfdt: uint64(pres)})
+				frags = append(frags, fragmentInfo{offset: top.offset, tfdt: uint64(pres)})
 			}
 		}
 	}
 	return frags
+}
+
+// ---- Sample-accurate trimming -------------------------------------------
+//
+// Some boundary keyframes do not start a new fragment in the
+// segment muxer (open-GOP leading pictures), so fragment-level
+// trimming cannot cut there and the segment overshoots its
+// window by seconds. Sample trimming drops individual samples
+// whose presentation time is at/after the window end and rebuilds
+// the trun/mdat layout. Presentation times come from ffprobe
+// packet lists (authoritative demuxer view, aligned by decode
+// order); parser-derived durations are unreliable for
+// segment-muxer output (garbage tfhd defaults).
+
+type segSample struct {
+	offset       int64
+	size         uint32
+	pres         int64 // presentation time, track ticks
+	durPresent   bool
+	dur          uint32
+	sizePresent  bool
+	flagsPresent bool
+	flags        uint32
+	cttsPresent  bool
+	ctts         int32
+}
+
+type trafLayout struct {
+	trackID   uint32
+	timescale uint32
+	tfdt      uint64
+	defDur    uint32
+	defSize   uint32
+	trunVer   byte
+	trunFlags uint32
+	samples   []segSample
+	firstPres int64
+	haveFirst bool
+	tfhdBox   []byte
+	tfdtBox   []byte
+}
+
+// parseTrafSamples extracts samples (file offsets and presentation
+// times) from one traf's tfhd/tfdt/trun boxes. Presentation times
+// come from presTicks[trackID] (ffprobe packet pts in decode
+// order) when available, else tfdt + cumulative durations +
+// ctts derived locally.
+func parseTrafSamples(data []byte, traf mp4Box, moofStart int64, timescaleOf map[uint32]uint32, presTicks map[uint32][]int64, presCounters map[uint32]int) *trafLayout {
+	ts, te := boxContentRange(data, traf)
+	tl := &trafLayout{}
+	var tfdt uint64
+	var dataOffset int64
+	haveDataOffset := false
+	sampleCursor := int64(-1)
+	for _, tc := range scanBoxes(data, ts, te) {
+		cs, ce := boxContentRange(data, tc)
+		switch tc.typ {
+		case "tfhd":
+			tl.tfhdBox = append([]byte(nil), data[tc.offset:tc.offset+tc.size]...)
+			if ce-cs >= 8 {
+				tl.trackID = binary.BigEndian.Uint32(data[cs+4 : cs+8])
+			}
+			flags := uint32(data[cs+1])<<16 | uint32(data[cs+2])<<8 | uint32(data[cs+3])
+			off := cs + 8
+			if flags&0x1 != 0 {
+				off += 8
+			}
+			if flags&0x2 != 0 {
+				off += 4
+			}
+			if flags&0x8 != 0 && off+4 <= ce {
+				tl.defDur = binary.BigEndian.Uint32(data[off : off+4])
+				off += 4
+			}
+			if flags&0x10 != 0 && off+4 <= ce {
+				tl.defSize = binary.BigEndian.Uint32(data[off : off+4])
+			}
+		case "tfdt":
+			tl.tfdtBox = append([]byte(nil), data[tc.offset:tc.offset+tc.size]...)
+			if ce-cs >= 8 {
+				if data[cs] == 1 {
+					tfdt = binary.BigEndian.Uint64(data[cs+4 : cs+12])
+				} else {
+					tfdt = uint64(binary.BigEndian.Uint32(data[cs+4 : cs+8]))
+				}
+			}
+		case "trun":
+			if ce-cs < 8 {
+				continue
+			}
+			tl.trunVer = data[cs]
+			tl.trunFlags = uint32(data[cs+1])<<16 | uint32(data[cs+2])<<8 | uint32(data[cs+3])
+			count := binary.BigEndian.Uint32(data[cs+4 : cs+8])
+			off := cs + 8
+			if tl.trunFlags&0x1 != 0 && off+4 <= ce {
+				dataOffset = int64(int32(binary.BigEndian.Uint32(data[off : off+4])))
+				haveDataOffset = true
+				off += 4
+			}
+			if tl.trunFlags&0x4 != 0 {
+				off += 4
+			}
+			if haveDataOffset {
+				sampleCursor = moofStart + dataOffset
+			}
+			var cumDur int64
+			for i := uint32(0); i < count; i++ {
+				sm := segSample{}
+				dur := tl.defDur
+				size := tl.defSize
+				if tl.trunFlags&0x100 != 0 && off+4 <= ce {
+					sm.durPresent = true
+					sm.dur = binary.BigEndian.Uint32(data[off : off+4])
+					dur = sm.dur
+					off += 4
+				}
+				if tl.trunFlags&0x200 != 0 && off+4 <= ce {
+					sm.sizePresent = true
+					size = binary.BigEndian.Uint32(data[off : off+4])
+					off += 4
+				}
+				if tl.trunFlags&0x400 != 0 && off+4 <= ce {
+					sm.flagsPresent = true
+					sm.flags = binary.BigEndian.Uint32(data[off : off+4])
+					off += 4
+				}
+				var ctts int64
+				if tl.trunFlags&0x800 != 0 && off+4 <= ce {
+					sm.cttsPresent = true
+					sm.ctts = int32(binary.BigEndian.Uint32(data[off : off+4]))
+					ctts = int64(sm.ctts)
+					off += 4
+				}
+				sm.size = size
+				if presList, ok := presTicks[tl.trackID]; ok && presCounters[tl.trackID] < len(presList) {
+					sm.pres = presList[presCounters[tl.trackID]]
+				} else {
+					sm.pres = int64(tfdt) + cumDur + ctts
+				}
+				presCounters[tl.trackID]++
+				if sampleCursor >= 0 {
+					sm.offset = sampleCursor
+					sampleCursor += int64(size)
+				}
+				if !tl.haveFirst {
+					tl.firstPres = sm.pres
+					tl.haveFirst = true
+				}
+				tl.samples = append(tl.samples, sm)
+				cumDur += int64(dur)
+			}
+		}
+	}
+	tl.tfdt = tfdt
+	if ts2, ok := timescaleOf[tl.trackID]; ok {
+		tl.timescale = ts2
+	}
+	return tl
+}
+
+// buildTrunBox renders a trun box for kept samples with the given
+// data-offset (relative to enclosing moof start), preserving the
+// original box's field layout.
+func buildTrunBox(tl *trafLayout, kept []segSample, dataOffset int32) []byte {
+	flags := tl.trunFlags
+	var payload bytes.Buffer
+	_ = binary.Write(&payload, binary.BigEndian,
+		uint32(tl.trunVer)<<24|(flags&0xffffff))
+	_ = binary.Write(&payload, binary.BigEndian, uint32(len(kept)))
+	if flags&0x1 != 0 {
+		_ = binary.Write(&payload, binary.BigEndian, dataOffset)
+	}
+	if flags&0x4 != 0 {
+		var ff uint32
+		if len(kept) > 0 {
+			ff = kept[0].flags
+		}
+		_ = binary.Write(&payload, binary.BigEndian, ff)
+	}
+	for _, sm := range kept {
+		if flags&0x100 != 0 {
+			_ = binary.Write(&payload, binary.BigEndian, sm.dur)
+		}
+		if flags&0x200 != 0 {
+			_ = binary.Write(&payload, binary.BigEndian, sm.size)
+		}
+		if flags&0x400 != 0 {
+			_ = binary.Write(&payload, binary.BigEndian, sm.flags)
+		}
+		if flags&0x800 != 0 {
+			_ = binary.Write(&payload, binary.BigEndian, uint32(sm.ctts))
+		}
+	}
+	return makeBox("trun", payload.Bytes())
+}
+
+func makeBox(typ string, payload []byte) []byte {
+	var buf bytes.Buffer
+	_ = binary.Write(&buf, binary.BigEndian, uint32(len(payload)+8))
+	buf.WriteString(typ)
+	buf.Write(payload)
+	return buf.Bytes()
+}
+
+// sampleTrimSegment drops samples whose presentation time is
+// outside [startSec, endSec) (source timeline, less tolerance at
+// the end) and rebuilds the moof/mdat layout. presTicks maps
+// trackID to presentation times in track ticks (decode order,
+// from ffprobe, in the segment file's own timeline); offsetSec
+// translates source seconds to that file timeline (from keyframe
+// alignment). Lower trimming removes demuxer pre-roll (samples
+// before the window start) so the segment timeline starts
+// exactly at its grid boundary.
+func sampleTrimSegment(segData, initData []byte, startSec, endSec, offsetSec float64, presTicks map[uint32][]int64) ([]byte, error) {
+	tracks, err := parseInitTracks(initData)
+	if err != nil {
+		return nil, err
+	}
+	timescaleOf := map[uint32]uint32{}
+	for _, t := range tracks {
+		timescaleOf[t.trackID] = t.timescale
+	}
+	type frag struct {
+		mfhd  []byte
+		trafs []*trafLayout
+	}
+	var frags []*frag
+	presCounters := map[uint32]int{}
+	trackFirstPres := map[uint32]int64{}
+	for _, top := range scanBoxes(segData, 0, int64(len(segData))) {
+		if top.typ != "moof" {
+			continue
+		}
+		fr := &frag{}
+		s, e := boxContentRange(segData, top)
+		for _, child := range scanBoxes(segData, s, e) {
+			switch child.typ {
+			case "mfhd":
+				fr.mfhd = append([]byte(nil), segData[child.offset:child.offset+child.size]...)
+			case "traf":
+				tl := parseTrafSamples(segData, child, top.offset, timescaleOf, presTicks, presCounters)
+				fr.trafs = append(fr.trafs, tl)
+				if tl.haveFirst {
+					if _, ok := trackFirstPres[tl.trackID]; !ok {
+						trackFirstPres[tl.trackID] = tl.firstPres
+					}
+				}
+			}
+		}
+		frags = append(frags, fr)
+	}
+	if len(frags) == 0 {
+		return nil, fmt.Errorf("no fragments found in segment")
+	}
+	boundsOf := func(tl *trafLayout) (lo, hi int64) {
+		ts := tl.timescale
+		if ts == 0 {
+			ts = 16000
+		}
+		// Window [start, end) in file-timeline ticks, less the
+		// 0.25s end tolerance for presentation-diff jitter (see
+		// fragment trim): samples outside are dropped.
+		lo = int64((startSec+offsetSec)*float64(ts) + 0.5)
+		hiF := (endSec+offsetSec)*float64(ts) - 0.25*float64(ts)
+		if hiF < 0 {
+			hiF = 0
+		}
+		return lo, int64(hiF + 0.5)
+	}
+	_ = trackFirstPres
+	var out bytes.Buffer
+	fragIdx := 0
+	changed := false
+	for _, top := range scanBoxes(segData, 0, int64(len(segData))) {
+		switch top.typ {
+		case "moof":
+			fr := frags[fragIdx]
+			fragIdx++
+			type keptTraf struct {
+				tl   *trafLayout
+				kept []segSample
+			}
+			var keptTrafs []keptTraf
+			for _, tl := range fr.trafs {
+				lo, hi := boundsOf(tl)
+				var kept []segSample
+				for _, sm := range tl.samples {
+					if sm.pres >= lo && sm.pres < hi {
+						kept = append(kept, sm)
+					}
+				}
+				// len(kept)==0: fragment lies entirely past the
+				// window end — drop the traf for this fragment
+				// (buildMoof skips empty trafs).
+				if len(kept) < len(tl.samples) {
+					changed = true
+				}
+				keptTrafs = append(keptTrafs, keptTraf{tl: tl, kept: kept})
+			}
+			var mdatPayload bytes.Buffer
+			for _, kt := range keptTrafs {
+				for _, sm := range kt.kept {
+					if sm.offset < 0 || sm.offset+int64(sm.size) > int64(len(segData)) {
+						return nil, fmt.Errorf("sample data out of range (track %d)", kt.tl.trackID)
+					}
+					mdatPayload.Write(segData[sm.offset : sm.offset+int64(sm.size)])
+				}
+			}
+			buildMoof := func(offsets []int32) []byte {
+				var moofPayload bytes.Buffer
+				if fr.mfhd != nil {
+					moofPayload.Write(fr.mfhd)
+				}
+				for ti, kt := range keptTrafs {
+					if len(kt.kept) == 0 {
+						continue
+					}
+					var trafPayload bytes.Buffer
+					trafPayload.Write(kt.tl.tfhdBox)
+					if kt.tl.tfdtBox != nil {
+						trafPayload.Write(kt.tl.tfdtBox)
+					}
+					trafPayload.Write(buildTrunBox(kt.tl, kt.kept, offsets[ti]))
+					moofPayload.Write(makeBox("traf", trafPayload.Bytes()))
+				}
+				return makeBox("moof", moofPayload.Bytes())
+			}
+			n := len(keptTrafs)
+			probe := buildMoof(make([]int32, n))
+			moofSize := int64(len(probe))
+			offsets := make([]int32, n)
+			cursor := moofSize + 8
+			for ti, kt := range keptTrafs {
+				offsets[ti] = int32(cursor)
+				for _, sm := range kt.kept {
+					cursor += int64(sm.size)
+				}
+			}
+			out.Write(buildMoof(offsets))
+			out.Write(makeBox("mdat", mdatPayload.Bytes()))
+		case "mdat":
+			continue
+		case "sidx", "mfra":
+			changed = true
+			continue
+		default:
+			out.Write(segData[top.offset : top.offset+top.size])
+		}
+	}
+	if !changed {
+		return segData, nil
+	}
+	return out.Bytes(), nil
+}
+
+// sampleTrimFile trims the segment file at path in place to the
+// window [startSec, endSec) (sample-accurate; see
+// sampleTrimSegment).
+func sampleTrimFile(segPath, initPath string, startSec, endSec, offsetSec float64, presTicks map[uint32][]int64) error {
+	initData, err := os.ReadFile(initPath)
+	if err != nil {
+		return err
+	}
+	segData, err := os.ReadFile(segPath)
+	if err != nil {
+		return err
+	}
+	trimmed, err := sampleTrimSegment(segData, initData, startSec, endSec, offsetSec, presTicks)
+	if err != nil {
+		return err
+	}
+	if len(trimmed) == len(segData) {
+		return nil
+	}
+	tmp := segPath + ".strim"
+	if err := os.WriteFile(tmp, trimmed, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, segPath)
 }
 
 // trimSegmentToWindow truncates segData at the first fragment whose

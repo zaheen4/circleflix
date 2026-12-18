@@ -2,7 +2,12 @@ package streaming
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -47,6 +52,79 @@ func testFragment(tfdt uint64, ctts uint32) []byte {
 	trafInner := append(append(testBox("tfhd", tfhdPayload), testBox("tfdt", tfdtPayload)...), testBox("trun", trunPayload)...)
 	moof := testBox("moof", testBox("traf", trafInner))
 	return append(moof, testBox("mdat", []byte("sampledata"))...)
+}
+
+// TestSampleTrimLongGOP exercises sample trimming on a segment
+// whose boundary has no keyframe at all (single fragment): the
+// muxer emits one fragment for the whole encode, so fragment
+// trimming cannot cut — sample trimming must drop samples past
+// the window using ffprobe packet timestamps.
+func TestSampleTrimLongGOP(t *testing.T) {
+	ffmpeg, ffprobe := requireFFmpeg(t)
+	dir := t.TempDir()
+	clip := filepath.Join(dir, "clip.mkv")
+	runCmd(t, ffmpeg, "-y",
+		"-f", "lavfi", "-i", "testsrc2=duration=30:size=128x96:rate=10",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=30",
+		"-map", "0:v", "-map", "1:a",
+		"-c:v", "libx264", "-preset", "ultrafast", "-g", "250", "-sc_threshold", "0", "-c:a", "aac",
+		clip)
+	segDir := filepath.Join(dir, "seg")
+	if err := os.MkdirAll(segDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initPath := filepath.Join(segDir, "init-seg00000.mp4")
+	segPath := filepath.Join(segDir, "seg-00000.m4s")
+	runCmd(t, ffmpeg, "-y", "-i", clip, "-t", "20",
+		"-map", "0:v:0", "-map", "0:1", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-threads", "1",
+		"-f", "segment", "-segment_format", "mp4",
+		"-segment_format_options", "movflags=frag_keyframe+empty_moov+default_base_moof",
+		"-segment_header_filename", initPath,
+		"-individual_header_trailer", "0", "-reset_timestamps", "0",
+		"-segment_time", "86400", "-segment_start_number", "0",
+		filepath.Join(segDir, "seg-%05d.m4s"))
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+	presTicks, _, err := mgr.measurePacketPres(segPath, initPath)
+	if err != nil {
+		t.Fatalf("measurePacketPres: %v", err)
+	}
+	for id, ticks := range presTicks {
+		t.Logf("track %d: %d packet timestamps, first=%d last=%d", id, len(ticks), ticks[0], ticks[len(ticks)-1])
+	}
+	if err := sampleTrimFile(segPath, initPath, 0, 9.75, 0, presTicks); err != nil {
+		t.Fatalf("sampleTrimFile: %v", err)
+	}
+	span, _, valid, err := mgr.measureSpanFile(segPath, initPath)
+	if err != nil {
+		t.Fatalf("measureSpanFile: %v", err)
+	}
+	t.Logf("trimmed span=%v valid=%v", span, valid)
+	if !valid || span < 9.3 || span > 10.2 {
+		t.Errorf("span = %v valid=%v, want ~9.75 valid", span, valid)
+	}
+	// Packet count sanity: ~98 video packets at 10fps for 9.75s.
+	concat, _ := os.ReadFile(initPath)
+	segBytes, _ := os.ReadFile(segPath)
+	probePath := filepath.Join(dir, "probe.mp4")
+	if err := os.WriteFile(probePath, append(concat, segBytes...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, perr := exec.Command(ffprobe, "-v", "error", "-select_streams", "v:0",
+		"-show_packets", "-show_entries", "packet=pts_time", "-of", "csv=p=0", probePath).Output()
+	if perr != nil {
+		t.Fatalf("ffprobe trimmed: %v", perr)
+	}
+	n := 0
+	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if strings.TrimSpace(l) != "" {
+			n++
+		}
+	}
+	t.Logf("trimmed video packets=%d", n)
+	if n < 80 || n > 120 {
+		t.Errorf("video packets = %d, want ~98 for 9.75s at 10fps", n)
+	}
 }
 
 func TestTrimSegmentToWindowPresentationBound(t *testing.T) {
