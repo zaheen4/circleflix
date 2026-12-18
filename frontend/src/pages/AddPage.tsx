@@ -532,7 +532,7 @@ export function AddPage() {
   const handleAdd = (asSeparateTitle = false) => {
     if (!preview || preview.episode_count === 0) return;
     setAddError(null);
-    const mergedIntoExisting = !asSeparateTitle && preview.possible_duplicate != null;
+    const dupTitleID = preview.possible_duplicate?.title_id;
     addTitle.mutate(
       {
         source_url: preview.url,
@@ -541,6 +541,10 @@ export function AddPage() {
       },
       {
         onSuccess: (title) => {
+          // Only claim a merge when the server returned the existing
+          // title; a zero-matched fallback creates a separate title.
+          const mergedIntoExisting =
+            !asSeparateTitle && dupTitleID != null && title.id === dupTitleID;
           toast.success(
             mergedIntoExisting
               ? `Added ${title.name} — new source is now primary; history moved`
@@ -744,6 +748,9 @@ export function AddPage() {
                 {preview.possible_duplicate.hosts.length > 0
                   ? preview.possible_duplicate.hosts.join(", ")
                   : "existing source"}
+                {preview.possible_duplicate.year
+                  ? `, ${preview.possible_duplicate.year}`
+                  : ""}
                 , {preview.possible_duplicate.episode_count} episodes).
                 Adding this source makes it primary and moves watched
                 history and progress over; old copies stay on disk and
@@ -1018,6 +1025,9 @@ export function AddPage() {
                         {preview.possible_duplicate.hosts.length > 0
                           ? preview.possible_duplicate.hosts.join(", ")
                           : "existing source"}
+                        {preview.possible_duplicate.year
+                          ? `, ${preview.possible_duplicate.year}`
+                          : ""}
                         , {preview.possible_duplicate.episode_count}{" "}
                         episodes). Adding this source makes it primary
                         and moves watched history and progress over; old

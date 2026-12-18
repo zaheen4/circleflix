@@ -38,6 +38,26 @@ func testClient(rt roundTripFunc) *Client {
 	}
 }
 
+// Regression: rebuilding a URL from its decoded path loses the
+// original percent-escaping (%26 -> &, %2B -> +, raw parens -> %28),
+// and some CircleFTP roots 404 on the mangled form. Trailing-slash and
+// parent computations must preserve the input encoding exactly.
+func TestURLHelpersPreserveEscaping(t *testing.T) {
+	t.Parallel()
+	root := "http://ftp16.circleftp.net/FILE/Dubbed%20TV%20Series%20%26%20Shows/Mr.%20Robot%20(TV%20Series%202015-2019)%20%5BDual%20Audio%5D%20%5BHin%2BEng%5D/"
+	if got := ensureTrailingSlash(strings.TrimSuffix(root, "/")); got != root {
+		t.Errorf("ensureTrailingSlash(no slash) = %q, want %q", got, root)
+	}
+	if got := ensureTrailingSlash(root); got != root {
+		t.Errorf("ensureTrailingSlash(slashed) = %q, want unchanged %q", got, root)
+	}
+	file := root + "Season%201%201080p/Mr.Robot.S01E01.DD%2B5.1.H.264-Telly.mkv"
+	wantParent := root + "Season%201%201080p/"
+	if got := parentFolderURL(file); got != wantParent {
+		t.Errorf("parentFolderURL = %q, want %q", got, wantParent)
+	}
+}
+
 func TestURLValidation(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

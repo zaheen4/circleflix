@@ -609,7 +609,11 @@ func promoteEpisodeCopy(ctx context.Context, q *sqlc.Queries, ep sqlc.Episode, s
 		// Promoting a previously hidden copy: restore the
 		// status its download state implies.
 		status := "available"
-		if jobs, jerr := q.ListCompleteJobsByEpisode(ctx, sql.NullInt64{Int64: ep.ID, Valid: true}); jerr == nil && len(jobs) > 0 {
+		jobs, jerr := q.ListCompleteJobsByEpisode(ctx, sql.NullInt64{Int64: ep.ID, Valid: true})
+		if jerr != nil {
+			return false, fmt.Errorf("list complete jobs: %w", jerr)
+		}
+		if len(jobs) > 0 {
 			status = "downloaded"
 		}
 		if err := q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{
@@ -650,7 +654,10 @@ func (s *Server) cancelNonTerminalEpisodeJobs(ctx context.Context, episodeIDs []
 	for _, id := range episodeIDs {
 		jobs, err := s.deps.Queries.ListCancellableJobsByEpisode(ctx, sql.NullInt64{Int64: id, Valid: true})
 		if err != nil {
-			return fmt.Errorf("list cancellable jobs for episode %d: %w", id, err)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("list cancellable jobs for episode %d: %w", id, err)
+			}
+			continue
 		}
 		for _, job := range jobs {
 			if _, cerr := s.deps.Worker.CancelJob(ctx, job.ID); cerr != nil && firstErr == nil {

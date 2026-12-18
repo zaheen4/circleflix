@@ -534,7 +534,7 @@ func (w *Worker) applyFailure(ctx context.Context, job sqlc.DownloadJob, message
 	}
 	err := w.withTx(ctx, func(q *sqlc.Queries) error {
 		if job.EpisodeID.Valid {
-			if ep, err := q.GetEpisode(ctx, job.EpisodeID.Int64); err == nil && ep.Status != "downloaded" {
+			if ep, err := q.GetEpisode(ctx, job.EpisodeID.Int64); err == nil && ep.Status != "downloaded" && ep.Status != "superseded" {
 				if err := q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{Status: "available", ID: ep.ID}); err != nil {
 					return err
 				}

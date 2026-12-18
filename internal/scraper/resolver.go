@@ -509,25 +509,33 @@ func guessKind(baseURL string, entries []DirEntry, payloadType string) string {
 	return "unknown"
 }
 
+// splitRawURLSuffix splits rawurl at the first '?' or '#'. Operating
+// on the raw string (instead of rebuilding from the decoded path)
+// preserves the original percent-escaping exactly: rebuilding via
+// url.URL{Path: ...}.String() turns %26 into &, %2B into +, and raw
+// parentheses into %28, which some CircleFTP roots reject with 404.
+func splitRawURLSuffix(rawurl string) (base, suffix string) {
+	if i := strings.IndexAny(rawurl, "?#"); i >= 0 {
+		return rawurl[:i], rawurl[i:]
+	}
+	return rawurl, ""
+}
+
 func ensureTrailingSlash(rawurl string) string {
-	u, err := url.Parse(rawurl)
-	if err != nil {
-		return rawurl
+	base, suffix := splitRawURLSuffix(rawurl)
+	if !strings.HasSuffix(base, "/") {
+		base += "/"
 	}
-	p := u.Path
-	if !strings.HasSuffix(p, "/") {
-		p += "/"
-	}
-	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: p}).String()
+	return base + suffix
 }
 
 func parentFolderURL(fileURL string) string {
-	u, err := url.Parse(fileURL)
-	if err != nil {
+	base, _ := splitRawURLSuffix(fileURL)
+	idx := strings.LastIndex(base, "/")
+	if idx < 0 {
 		return fileURL
 	}
-	parent := u.Path[:strings.LastIndex(u.Path, "/")+1]
-	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: parent}).String()
+	return base[:idx+1]
 }
 
 func entryName(rawurl string) string {

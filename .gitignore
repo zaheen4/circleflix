@@ -15,3 +15,6 @@ build/
 packaging/.cache-components/
 packaging/staging/
 packaging/portable-stage/
+
+# Superpowers planning artifacts (local only, not repo docs)
+docs/superpowers/

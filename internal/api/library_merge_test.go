@@ -54,6 +54,10 @@ func mergeTransport() http.RoundTripper {
 			)), nil
 		case strings.Contains(p, "[Dual Audio]"):
 			return mergeResponse(mergeListing(mergeRow("Season%201%201080p/", "-"))), nil
+		case strings.Contains(p, "John Wick Chapter 4"):
+			return mergeResponse(mergeListing(
+				mergeRow("John Wick Chapter 4 (2023) 1080p BluRay [Multi Audio] [Hin+Eng+Tam+Tel] DDP5.1 ESub x264.mkv", "4G"),
+			)), nil
 		case strings.Contains(p, "Mr. Robot") && strings.HasSuffix(p, "Season 1 1080p/"):
 			return mergeResponse(mergeListing(
 				mergeRow("mr.robot.s01e01.1080p.bluray.x264-rovers.mkv", "5G"),

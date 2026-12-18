@@ -1113,6 +1113,29 @@ func (q *Queries) UpdateEpisodeThumbRelpath(ctx context.Context, arg UpdateEpiso
 	return err
 }
 
+const updateSourceByID = `-- name: UpdateSourceByID :exec
+UPDATE sources
+SET host = ?, quality = ?, is_preferred = ?
+WHERE id = ?
+`
+
+type UpdateSourceByIDParams struct {
+	Host        sql.NullString
+	Quality     sql.NullString
+	IsPreferred bool
+	ID          int64
+}
+
+func (q *Queries) UpdateSourceByID(ctx context.Context, arg UpdateSourceByIDParams) error {
+	_, err := q.db.ExecContext(ctx, updateSourceByID,
+		arg.Host,
+		arg.Quality,
+		arg.IsPreferred,
+		arg.ID,
+	)
+	return err
+}
+
 const updateTitleBackdropRelpath = `-- name: UpdateTitleBackdropRelpath :exec
 UPDATE titles
 SET backdrop_relpath = ?

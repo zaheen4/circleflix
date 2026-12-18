@@ -238,24 +238,27 @@ func (w *Worker) RetryJob(ctx context.Context, jobID int64) (JobSnapshot, error)
 			w.logger().Debug("aria2 remove of old gid failed for job", "job_id", jobID, "error", err)
 		}
 	}
-	var retryEp *sqlc.Episode
-	if episodeID.Valid {
-		if ep, err := w.queries.GetEpisode(ctx, episodeID.Int64); err == nil {
-			retryEp = &ep
-		}
-	}
 	if err := w.withTx(ctx, func(q *sqlc.Queries) error {
 		if err := q.ResetJobForRetry(ctx, jobID); err != nil {
 			return err
 		}
-		if retryEp != nil {
-			if retryEp.SizeBytes.Valid {
-				if err := q.SetJobTotalBytes(ctx, sqlc.SetJobTotalBytesParams{TotalBytes: retryEp.SizeBytes, ID: jobID}); err != nil {
+		if episodeID.Valid {
+			// Re-read inside the tx: a merge may have superseded
+			// this copy since the job was loaded above.
+			fresh, ferr := q.GetEpisode(ctx, episodeID.Int64)
+			if ferr != nil {
+				if errors.Is(ferr, sql.ErrNoRows) {
+					return nil
+				}
+				return ferr
+			}
+			if fresh.SizeBytes.Valid {
+				if err := q.SetJobTotalBytes(ctx, sqlc.SetJobTotalBytesParams{TotalBytes: fresh.SizeBytes, ID: jobID}); err != nil {
 					return err
 				}
 			}
-			if retryEp.Status != "downloaded" {
-				return q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{Status: "queued", ID: retryEp.ID})
+			if fresh.Status != "downloaded" && fresh.Status != "superseded" {
+				return q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{Status: "queued", ID: fresh.ID})
 			}
 		}
 		return nil

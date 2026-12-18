@@ -134,6 +134,11 @@ UPDATE sources
 SET is_preferred = 0
 WHERE title_id = ?;
 
+-- name: UpdateSourceByID :exec
+UPDATE sources
+SET host = ?, quality = ?, is_preferred = ?
+WHERE id = ?;
+
 -- name: ListDownloadedCandidates :many
 SELECT * FROM episodes
 WHERE status = 'downloaded'
