@@ -24,9 +24,9 @@ import {
   startOverNeedsBucketRestart,
   storedPlaybackRate,
   storedVolume,
-  storedAudioLangPref,
+  storedAudioLangPrefs,
+  persistAudioLangPrefs,
   preferredAudioIndex,
-  audioLangOptions,
   frameSaveFilename,
   subtitleSizeCue,
   subtitleStartParam,
@@ -463,7 +463,7 @@ describe("frameSaveFilename", () => {
   });
 });
 
-describe("preferredAudioIndex / audioLangOptions / storedAudioLangPref", () => {
+describe("preferredAudioIndex / storedAudioLangPrefs", () => {
   const dune = [
     { index: 1, language: "hin", title: "mkvCinemas", default: true },
     { index: 2, language: "eng", title: "mkvCinemas", default: false },
@@ -477,52 +477,45 @@ describe("preferredAudioIndex / audioLangOptions / storedAudioLangPref", () => {
     localStorage.clear();
   });
 
-  it("prefers English over the file default by default", () => {
-    expect(preferredAudioIndex(dune, "eng")).toBe(2);
-    expect(preferredAudioIndex(dune, "ENG")).toBe(2);
-  });
-
-  it("honors the file default for auto, and falls back when absent", () => {
-    expect(preferredAudioIndex(dune, "auto")).toBe(1);
-    expect(preferredAudioIndex(dune, "spa")).toBe(1);
-    expect(preferredAudioIndex(dune, "")).toBe(1);
+  it("tries preferences in order, auto resolves to the file default", () => {
+    expect(preferredAudioIndex(dune, ["eng", "auto"])).toBe(2);
+    expect(preferredAudioIndex(dune, ["hin", "eng"])).toBe(1);
+    expect(preferredAudioIndex(dune, ["auto"])).toBe(1);
+    expect(preferredAudioIndex(dune, ["spa", "auto"])).toBe(1);
+    expect(preferredAudioIndex(dune, ["spa"])).toBe(1);
+    expect(preferredAudioIndex(dune, [])).toBe(1);
   });
 
   it("matches by language name/title and handles edge cases", () => {
-    expect(preferredAudioIndex(dune, "hindi")).toBe(1);
-    expect(preferredAudioIndex([], "eng")).toBeNull();
+    expect(preferredAudioIndex(dune, ["hindi"])).toBe(1);
+    expect(preferredAudioIndex([], ["eng"])).toBeNull();
     const noDefault = [
       { index: 5, language: "fra", title: null, default: false },
       { index: 7, language: "eng", title: null, default: false },
     ];
-    expect(preferredAudioIndex(noDefault, "auto")).toBe(5);
-    expect(preferredAudioIndex(noDefault, "eng")).toBe(7);
+    expect(preferredAudioIndex(noDefault, ["auto"])).toBe(5);
+    expect(preferredAudioIndex(noDefault, ["eng"])).toBe(7);
   });
 
-  it("stored pref defaults to eng and validates values", () => {
-    expect(storedAudioLangPref()).toBe("eng");
-    localStorage.setItem("circleflix-player-audio-lang", "hin");
-    expect(storedAudioLangPref()).toBe("hin");
+  it("stored prefs default to [eng, auto] and roundtrip through persist", () => {
+    expect(storedAudioLangPrefs()).toEqual(["eng", "auto"]);
+    persistAudioLangPrefs(["hin", "eng"]);
+    expect(storedAudioLangPrefs()).toEqual(["hin", "eng"]);
+    // Legacy scalar key stays in sync with the first preference.
+    expect(localStorage.getItem("circleflix-player-audio-lang")).toBe("hin");
+  });
+
+  it("migrates the legacy scalar pref and validates entries", () => {
+    localStorage.setItem("circleflix-player-audio-lang", "spa");
+    expect(storedAudioLangPrefs()).toEqual(["spa", "auto"]);
+    localStorage.clear();
     localStorage.setItem("circleflix-player-audio-lang", "auto");
-    expect(storedAudioLangPref()).toBe("auto");
-    localStorage.setItem("circleflix-player-audio-lang", "not a lang!");
-    expect(storedAudioLangPref()).toBe("eng");
-  });
-
-  it("options are English, File default, then other file languages", () => {
-    expect(audioLangOptions(dune)).toEqual([
-      { value: "eng", label: "English" },
-      { value: "auto", label: "File default" },
-      { value: "hin", label: "Hindi" },
-    ]);
-    // Duplicate eng tracks and language-less tracks add nothing.
-    expect(
-      audioLangOptions([
-        ...dune,
-        { index: 9, language: "eng", title: null, default: false },
-        { index: 10, language: null, title: "Commentary", default: false },
-      ]),
-    ).toHaveLength(3);
+    expect(storedAudioLangPrefs()).toEqual(["auto"]);
+    localStorage.setItem(
+      "circleflix-player-audio-lang-prefs",
+      JSON.stringify(["ENG", "eng", "not a lang!", "hin", 42, "auto"]),
+    );
+    expect(storedAudioLangPrefs()).toEqual(["eng", "hin", "auto"]);
   });
 });
 

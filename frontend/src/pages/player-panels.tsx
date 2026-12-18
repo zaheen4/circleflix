@@ -29,6 +29,7 @@ import { Button } from "../components/Button";
 import { ErrorState } from "../components/ErrorState";
 import { formatResumeAt } from "../lib/format";
 import { PLAYBACK_RATES, SHORTCUT_HELP } from "./playerKeyboard";
+import { languageName } from "./playerTimeline";
 import { previewStyle, type StoryboardCue } from "./trickplay";
 
 /** Transport clock: `m:ss` under an hour, `h:mm:ss` above. */
@@ -274,39 +275,7 @@ export function ResumePrompt({
   );
 }
 
-const LANGUAGE_NAMES: Record<string, string> = {
-  eng: "English",
-  spa: "Spanish",
-  fre: "French",
-  fra: "French",
-  ger: "German",
-  deu: "German",
-  ita: "Italian",
-  por: "Portuguese",
-  jpn: "Japanese",
-  kor: "Korean",
-  chi: "Chinese",
-  zho: "Chinese",
-  rus: "Russian",
-  ara: "Arabic",
-  hin: "Hindi",
-  dut: "Dutch",
-  nld: "Dutch",
-  swe: "Swedish",
-  nor: "Norwegian",
-  dan: "Danish",
-  fin: "Finnish",
-  pol: "Polish",
-  tur: "Turkish",
-  ukr: "Ukrainian",
-};
-
-export function languageName(language: string | null): string | null {
-  if (!language) return null;
-  const trimmed = language.trim();
-  if (!trimmed) return null;
-  return LANGUAGE_NAMES[trimmed.toLowerCase()] ?? trimmed;
-}
+// LANGUAGE_NAMES/languageName now live in playerTimeline.ts.
 
 export function trackLabel(
   track: PlaybackTrackOut,
@@ -331,9 +300,6 @@ const selectClassName =
 
 export function SettingsPopover({
   popoverRef,
-  audioLangValue,
-  audioLangOptions,
-  onAudioLangChange,
   audioTracks,
   audioValue,
   onAudioChange,
@@ -352,9 +318,6 @@ export function SettingsPopover({
   onToggleShortcuts,
 }: {
   popoverRef: RefObject<HTMLDivElement | null>;
-  audioLangValue: string;
-  audioLangOptions: { value: string; label: string }[];
-  onAudioLangChange: (event: ChangeEvent<HTMLSelectElement>) => void;
   audioTracks: PlaybackTrackOut[];
   audioValue: number;
   onAudioChange: (event: ChangeEvent<HTMLSelectElement>) => void;
@@ -379,21 +342,6 @@ export function SettingsPopover({
       aria-label="Player settings"
       className="absolute inset-x-3 bottom-32 z-20 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-xl sm:left-auto sm:right-3 sm:w-80"
     >
-      <label className="block text-xs text-muted">
-        Preferred audio language
-        <select
-          value={audioLangValue}
-          onChange={onAudioLangChange}
-          aria-label="Preferred audio language"
-          className={selectClassName}
-        >
-          {audioLangOptions.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </label>
       {audioTracks.length > 1 ? (
         <label className="block text-xs text-muted">
           Audio

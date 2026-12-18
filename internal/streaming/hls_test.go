@@ -1114,3 +1114,77 @@ func TestStartHLSRenditionsLifecycle(t *testing.T) {
 		t.Errorf("fast-path restart = %q, %v, state %+v; want done no-op", third, err, mgr.StatusForName(name))
 	}
 }
+
+func TestSegmentBoundariesPure(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		kf   []float64
+		want []float64
+	}{
+		{"empty", nil, []float64{0}},
+		{"single", []float64{0}, []float64{0}},
+		{"dense keyframes", []float64{0, 1, 2, 3, 4, 5, 8, 9, 12}, []float64{0, 4, 8, 12}},
+		{"sparse keyframes", []float64{0, 10, 25}, []float64{0, 10, 25}},
+		{"negative first clamps", []float64{-2, 1, 3, 6}, []float64{0, 6}},
+		{"offset start", []float64{1.5, 3, 5.4, 5.6, 9.5}, []float64{1.5, 5.6}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := segmentBoundaries(tc.kf)
+			if len(got) != len(tc.want) {
+				t.Fatalf("boundaries = %v, want %v", got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Fatalf("boundaries = %v, want %v", got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// TestSegmentGridRealFFprobe: grid over a real clip is monotonic,
+// gaps ≥ the interval (except possibly the last), and cached.
+func TestSegmentGridRealFFprobe(t *testing.T) {
+	t.Parallel()
+	ffmpeg, _ := requireFFmpeg(t)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "clip.mkv")
+	runCmd(t, ffmpeg, "-y",
+		"-f", "lavfi", "-i", "testsrc2=duration=30:size=128x96:rate=10",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=30",
+		"-map", "0:v", "-map", "1:a",
+		"-c:v", "libx264", "-preset", "ultrafast", "-g", "15", "-c:a", "aac",
+		src)
+	mgr := NewManager(Options{CacheDir: filepath.Join(dir, "cache"), MaxBytes: 1 << 30})
+	defer mgr.Shutdown(context.Background())
+	grid, err := mgr.SegmentGrid(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(grid) < 4 {
+		t.Fatalf("grid too short: %v", grid)
+	}
+	if grid[0] < 0 || grid[0] > 2 {
+		t.Errorf("first boundary = %v, want near 0", grid[0])
+	}
+	for i := 1; i < len(grid); i++ {
+		gap := grid[i] - grid[i-1]
+		if gap < segmentGridIntervalSec-0.001 {
+			t.Errorf("gap %d = %v < interval %v (grid %v)", i, gap, segmentGridIntervalSec, grid)
+		}
+	}
+	if grid[len(grid)-1] > 30 {
+		t.Errorf("last boundary %v beyond duration 30", grid[len(grid)-1])
+	}
+	// Cached: second call returns the same backing slice.
+	grid2, err := mgr.SegmentGrid(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if &grid[0] != &grid2[0] {
+		t.Error("second SegmentGrid call did not hit the cache")
+	}
+}

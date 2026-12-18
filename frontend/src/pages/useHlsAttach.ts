@@ -4,8 +4,10 @@ import {
   attachHlsSource,
   type HlsAttachResult,
 } from "./hlsPlayback";
+import { api, type PrepareStatusOut } from "../api/client";
 import {
   hlsPlaylistUrl,
+  playbackQuery,
   toAbsoluteTime,
   type HlsActivation,
   type PendingRestore,
@@ -83,6 +85,12 @@ export function useHlsAttach(deps: HlsAttachDeps) {
       };
     }
     hlsOffsetRef.current = 0;
+    // Stop the now-useless HLS encode instead of letting it run to
+    // EOF in the background while the mp4 remux takes over.
+    void api<PrepareStatusOut>(
+      `/api/playback/${activation.episodeId}/prepare${playbackQuery(activation.audio, "hls", activation.start)}`,
+      { method: "DELETE" },
+    ).catch(() => {});
     setPrepareRequest({
       episodeId: activation.episodeId,
       audio: activation.audio,

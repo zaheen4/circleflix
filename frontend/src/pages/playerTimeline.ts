@@ -184,3 +184,163 @@ export function persistVolume(volume: number) {
     // Storage unavailable: volume still applies for this session.
   }
 }
+
+const LANGUAGE_NAMES: Record<string, string> = {
+  eng: "English",
+  spa: "Spanish",
+  fre: "French",
+  fra: "French",
+  ger: "German",
+  deu: "German",
+  ita: "Italian",
+  por: "Portuguese",
+  jpn: "Japanese",
+  kor: "Korean",
+  chi: "Chinese",
+  zho: "Chinese",
+  rus: "Russian",
+  ara: "Arabic",
+  hin: "Hindi",
+  dut: "Dutch",
+  nld: "Dutch",
+  swe: "Swedish",
+  nor: "Norwegian",
+  dan: "Danish",
+  fin: "Finnish",
+  pol: "Polish",
+  tur: "Turkish",
+  ukr: "Ukrainian",
+};
+
+export function languageName(language: string | null): string | null {
+  if (!language) return null;
+  const trimmed = language.trim();
+  if (!trimmed) return null;
+  return LANGUAGE_NAMES[trimmed.toLowerCase()] ?? trimmed;
+}
+
+/** Languages offered in the priority-list editor (ISO codes). */
+export const AUDIO_LANGUAGE_CHOICES: { code: string; label: string }[] = [
+  { code: "eng", label: "English" },
+  { code: "hin", label: "Hindi" },
+  { code: "spa", label: "Spanish" },
+  { code: "fre", label: "French" },
+  { code: "ger", label: "German" },
+  { code: "ita", label: "Italian" },
+  { code: "por", label: "Portuguese" },
+  { code: "jpn", label: "Japanese" },
+  { code: "kor", label: "Korean" },
+  { code: "chi", label: "Chinese" },
+  { code: "rus", label: "Russian" },
+  { code: "ara", label: "Arabic" },
+  { code: "dut", label: "Dutch" },
+  { code: "swe", label: "Swedish" },
+  { code: "nor", label: "Norwegian" },
+  { code: "dan", label: "Danish" },
+  { code: "fin", label: "Finnish" },
+  { code: "pol", label: "Polish" },
+  { code: "tur", label: "Turkish" },
+  { code: "ukr", label: "Ukrainian" },
+];
+
+/** Display label for a preference entry ("auto" = the file's default). */
+export function audioLangLabel(code: string): string {
+  if (code === "auto") return "File default";
+  return (
+    AUDIO_LANGUAGE_CHOICES.find((c) => c.code === code)?.label ??
+    languageName(code) ??
+    code
+  );
+}
+
+const AUDIO_LANG_PREFS_STORAGE_KEY = "circleflix-player-audio-lang-prefs";
+const AUDIO_LANG_LEGACY_STORAGE_KEY = "circleflix-player-audio-lang";
+const AUDIO_LANG_CODE_RE = /^[a-z]{2,3}(-[a-z0-9]+)*$/;
+
+function normalizeAudioLangPrefs(values: unknown): string[] | null {
+  if (!Array.isArray(values)) return null;
+  const out: string[] = [];
+  for (const raw of values) {
+    if (typeof raw !== "string") continue;
+    const value = raw.trim().toLowerCase();
+    if (value !== "auto" && !AUDIO_LANG_CODE_RE.test(value)) continue;
+    if (!out.includes(value)) out.push(value);
+    if (out.length >= 8) break;
+  }
+  return out.length > 0 ? out : null;
+}
+
+/**
+ * Ordered audio-language preference list (localStorage): ISO codes
+ * and/or "auto" (honor each file's own default track at that
+ * position in the list). Defaults to ["eng", "auto"]. Migrates the
+ * legacy single-value key on first read.
+ */
+export function storedAudioLangPrefs(): string[] {
+  try {
+    const raw = localStorage.getItem(AUDIO_LANG_PREFS_STORAGE_KEY);
+    if (raw != null) {
+      const parsed = normalizeAudioLangPrefs(JSON.parse(raw));
+      if (parsed) return parsed;
+    }
+    const legacy = localStorage.getItem(AUDIO_LANG_LEGACY_STORAGE_KEY);
+    if (legacy != null) {
+      const value = legacy.trim().toLowerCase();
+      if (value === "auto") return ["auto"];
+      if (AUDIO_LANG_CODE_RE.test(value)) return [value, "auto"];
+    }
+  } catch {
+    // Storage unavailable: fall through to the default list.
+  }
+  return ["eng", "auto"];
+}
+
+export function persistAudioLangPrefs(prefs: string[]): void {
+  const normalized = normalizeAudioLangPrefs(prefs) ?? ["eng", "auto"];
+  try {
+    localStorage.setItem(AUDIO_LANG_PREFS_STORAGE_KEY, JSON.stringify(normalized));
+    // Keep the legacy scalar in sync (first choice) so older builds
+    // reading it still respect the top preference.
+    localStorage.setItem(AUDIO_LANG_LEGACY_STORAGE_KEY, normalized[0] ?? "auto");
+  } catch {
+    // Storage unavailable: the preference still applies for this session.
+  }
+}
+
+export interface AudioTrackLike {
+  index: number;
+  language: string | null;
+  title: string | null;
+  default: boolean;
+}
+
+/**
+ * Initial audio track for an ordered language preference list:
+ * entries are tried in order — "auto" resolves to the file default
+ * (marked default track, else first), a code matches by ISO code
+ * first, then language-name/title. Falls back to the file default
+ * when nothing matches. Null when the file has no audio tracks.
+ */
+export function preferredAudioIndex(
+  tracks: AudioTrackLike[],
+  prefs: string[],
+): number | null {
+  if (tracks.length === 0) return null;
+  const fileDefault =
+    tracks.find((track) => track.default)?.index ?? tracks[0].index;
+  for (const raw of prefs) {
+    const want = raw.trim().toLowerCase();
+    if (!want || want === "auto") return fileDefault;
+    const byCode = tracks.find(
+      (track) => track.language?.trim().toLowerCase() === want,
+    );
+    if (byCode) return byCode.index;
+    const byName = tracks.find(
+      (track) =>
+        languageName(track.language)?.toLowerCase() === want ||
+        track.title?.trim().toLowerCase() === want,
+    );
+    if (byName) return byName.index;
+  }
+  return fileDefault;
+}

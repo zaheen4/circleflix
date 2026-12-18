@@ -2,6 +2,7 @@ import { FolderSearch, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import {
+  AudioLanguagePanel,
   LibraryPanel,
   PlayerPanel,
   TmdbPanel,
@@ -256,6 +257,11 @@ export function SettingsPage() {
           <section id="playback" aria-label="Playback settings" className="scroll-mt-6 space-y-3">
             <h2 className="text-base font-semibold text-text">Playback</h2>
             <PlayerPanel />
+          </section>
+
+          <section id="audio-language" aria-label="Audio language preferences" className="scroll-mt-6 space-y-3">
+            <h2 className="text-base font-semibold text-text">Audio language</h2>
+            <AudioLanguagePanel />
           </section>
 
           <section id="library" aria-label="Library settings" className="scroll-mt-6 space-y-3">

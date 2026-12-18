@@ -68,6 +68,46 @@ export async function attachHlsSource(
         // wedges the element in `seeking` in Chromium.
         const hls = new Hls({
           startPosition: video.currentTime > 0 ? video.currentTime : 0,
+          // The server 503s the playlist until the segmenter's first
+          // segment is flushed (slow under CPU load): retry the
+          // manifest/level loads patiently instead of treating the
+          // startup race as fatal and falling back to a full remux.
+          manifestLoadPolicy: {
+            default: {
+              maxTimeToFirstByteMs: 10000,
+              maxLoadTimeMs: 120000,
+              timeoutRetry: {
+                maxNumRetry: 6,
+                retryDelayMs: 300,
+                maxRetryDelayMs: 2000,
+                backoff: "exponential",
+              },
+              errorRetry: {
+                maxNumRetry: 8,
+                retryDelayMs: 300,
+                maxRetryDelayMs: 2000,
+                backoff: "exponential",
+              },
+            },
+          },
+          playlistLoadPolicy: {
+            default: {
+              maxTimeToFirstByteMs: 10000,
+              maxLoadTimeMs: 120000,
+              timeoutRetry: {
+                maxNumRetry: 6,
+                retryDelayMs: 300,
+                maxRetryDelayMs: 2000,
+                backoff: "exponential",
+              },
+              errorRetry: {
+                maxNumRetry: 8,
+                retryDelayMs: 300,
+                maxRetryDelayMs: 2000,
+                backoff: "exponential",
+              },
+            },
+          },
         });
         let destroyed = false;
         let fatalFired = false;

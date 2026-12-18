@@ -198,6 +198,11 @@ type Manager struct {
 	startPTS        map[string]float64
 	startPTSSources map[string]string
 
+	// segmentGrids caches per-source HLS segment boundaries
+	// (seconds, ascending; see SegmentGrid) keyed by
+	// path|mtimeNs|size (guarded by mu).
+	segmentGrids map[string][]float64
+
 	// serveTracks tracks, per HLS prepare name, the furthest
 	// window position the client has actually been served and how
 	// far the background encode has processed. When the encode is
@@ -289,6 +294,7 @@ func NewManager(opts Options) *Manager {
 		frameInflight:   map[string]chan struct{}{},
 		startPTS:        map[string]float64{},
 		startPTSSources: map[string]string{},
+		segmentGrids:    map[string][]float64{},
 		serveTracks:     map[string]*serveTrack{},
 	}
 	m.sweepPartials()
@@ -1350,6 +1356,89 @@ func (m *Manager) ffprobePath() string {
 		return *fp
 	}
 	return ""
+}
+
+// segmentGridIntervalSec is the minimum segment length when
+// deriving HLS segment boundaries from source keyframes.
+const segmentGridIntervalSec = 4.0
+
+// segmentBoundaries derives segment start times from sorted video
+// keyframe PTS values: the first keyframe (clamped ≥0), then the
+// first keyframe at least segmentGridIntervalSec after the
+// previous boundary. Deterministic from the source alone, so
+// segment numbering is stable across sessions and restarts.
+func segmentBoundaries(keyframes []float64) []float64 {
+	if len(keyframes) == 0 {
+		return []float64{0}
+	}
+	bounds := []float64{math.Max(0, keyframes[0])}
+	for _, t := range keyframes[1:] {
+		if t >= bounds[len(bounds)-1]+segmentGridIntervalSec {
+			bounds = append(bounds, t)
+		}
+	}
+	return bounds
+}
+
+// probeKeyframeTimes scans source video packets and returns every
+// keyframe PTS (seconds, ascending as demuxed).
+func probeKeyframeTimes(ffprobe, sourcePath string) ([]float64, error) {
+	probeCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(probeCtx, ffprobe, "-v", "error",
+		"-select_streams", "v:0", "-show_packets",
+		"-show_entries", "packet=pts_time,flags", "-of", "csv=p=0",
+		sourcePath).Output()
+	if err != nil {
+		return nil, err
+	}
+	var times []float64
+	for _, line := range strings.Split(string(out), "\n") {
+		parts := strings.Split(line, ",")
+		if len(parts) != 2 || !strings.HasPrefix(parts[1], "K") {
+			continue
+		}
+		if pts, perr := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64); perr == nil {
+			times = append(times, pts)
+		}
+	}
+	return times, nil
+}
+
+// SegmentGrid returns the cached segment boundary start times for
+// a source file (see segmentBoundaries), probing ffprobe on first
+// use. The cache key includes mtime+size so a replaced file
+// re-derives its grid. Errors mirror probe failures (502-ish
+// caller mapping is left to handlers); an empty keyframe list
+// yields the single-boundary grid [0].
+func (m *Manager) SegmentGrid(sourcePath string) ([]float64, error) {
+	info, err := os.Stat(sourcePath)
+	if err != nil {
+		return nil, err
+	}
+	key := fmt.Sprintf("%s|%d|%d", sourcePath, info.ModTime().UnixNano(), info.Size())
+	m.mu.Lock()
+	if grid, ok := m.segmentGrids[key]; ok {
+		m.mu.Unlock()
+		return grid, nil
+	}
+	m.mu.Unlock()
+	ffprobe := m.ffprobePath()
+	if ffprobe == "" {
+		return nil, httpError(503, "ffprobe is not available on this host")
+	}
+	times, err := probeKeyframeTimes(ffprobe, sourcePath)
+	if err != nil {
+		return nil, err
+	}
+	grid := segmentBoundaries(times)
+	m.mu.Lock()
+	if m.segmentGrids == nil {
+		m.segmentGrids = map[string][]float64{}
+	}
+	m.segmentGrids[key] = grid
+	m.mu.Unlock()
+	return grid, nil
 }
 
 // actualStartPTS resolves the actual media start (seconds) of the

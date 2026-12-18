@@ -85,7 +85,6 @@ import {
   TransportBar,
   UpNextBar,
   formatPlayerTime,
-  languageName,
   trackLabel,
 } from "./player-panels";
 
@@ -100,8 +99,10 @@ import {
   persistPlaybackRate,
   persistVolume,
   playbackQuery,
+  preferredAudioIndex,
   seekNeedsRestart,
   startOverNeedsBucketRestart,
+  storedAudioLangPrefs,
   storedPlaybackRate,
   storedVolume,
   toAbsoluteTime,
@@ -115,8 +116,11 @@ import {
 export {
   activationOffset,
   fullDurationSeconds,
+  persistAudioLangPrefs,
+  preferredAudioIndex,
   seekNeedsRestart,
   startOverNeedsBucketRestart,
+  storedAudioLangPrefs,
   storedPlaybackRate,
   storedVolume,
   toAbsoluteTime,
@@ -336,82 +340,7 @@ const SUBTITLE_SIZE_STORAGE_KEY = "circleflix-player-subtitle-size";
 // SPEED/VOLUME storage keys and the stored/persist helpers now
 // live in playerTimeline.ts (re-exported below the imports).
 
-const AUDIO_LANG_STORAGE_KEY = "circleflix-player-audio-lang";
-
-/**
- * Preferred audio language (localStorage): an ISO language code
- * ("eng") or "auto" (honor each file's own default track). Unset or
- * invalid values fall back to English — most files either carry an
- * English track or fall back to their file default anyway.
- */
-export function storedAudioLangPref(): string {
-  try {
-    const raw = localStorage.getItem(AUDIO_LANG_STORAGE_KEY);
-    if (raw == null) return "eng";
-    const value = raw.trim().toLowerCase();
-    return value === "auto" || /^[a-z]{2,3}(-[a-z0-9]+)*$/.test(value)
-      ? value
-      : "eng";
-  } catch {
-    return "eng";
-  }
-}
-
-export interface AudioTrackLike {
-  index: number;
-  language: string | null;
-  title: string | null;
-  default: boolean;
-}
-
-/**
- * Initial audio track for a language preference: the first track
- * matching the preferred language (ISO code match first, then
- * language-name/title match), else the file default (the track
- * marked default, else the first track). "auto" always honors the
- * file default. Null when the file has no audio tracks.
- */
-export function preferredAudioIndex(
-  tracks: AudioTrackLike[],
-  pref: string,
-): number | null {
-  if (tracks.length === 0) return null;
-  const fileDefault =
-    tracks.find((track) => track.default)?.index ?? tracks[0].index;
-  const want = pref.trim().toLowerCase();
-  if (!want || want === "auto") return fileDefault;
-  const byCode = tracks.find(
-    (track) => track.language?.trim().toLowerCase() === want,
-  );
-  if (byCode) return byCode.index;
-  const byName = tracks.find(
-    (track) =>
-      languageName(track.language)?.toLowerCase() === want ||
-      track.title?.trim().toLowerCase() === want,
-  );
-  return byName?.index ?? fileDefault;
-}
-
-/**
- * Preference-menu options: English and File default first, then any
- * other languages present in this file's audio tracks (deduped by
- * ISO code).
- */
-export function audioLangOptions(
-  tracks: AudioTrackLike[],
-): { value: string; label: string }[] {
-  const seen = new Map<string, string>();
-  for (const track of tracks) {
-    const code = track.language?.trim().toLowerCase();
-    if (!code || code === "eng" || seen.has(code)) continue;
-    seen.set(code, languageName(code) ?? code);
-  }
-  return [
-    { value: "eng", label: "English" },
-    { value: "auto", label: "File default" },
-    ...[...seen].map(([value, label]) => ({ value, label })),
-  ];
-}
+// Audio-language preference helpers now live in playerTimeline.ts.
 
 /**
  * Download filename for a saved frame, grouped for scanning:
@@ -649,10 +578,9 @@ export function PlayerPage() {
 
   const tracks = tracksQuery.data;
   const chapters = tracks?.chapters ?? [];
-  const [audioLangPref, setAudioLangPref] =
-    useState<string>(storedAudioLangPref);
+  const [audioLangPrefs] = useState<string[]>(storedAudioLangPrefs);
   const defaultAudioIndex = tracks
-    ? preferredAudioIndex(tracks.audio, audioLangPref)
+    ? preferredAudioIndex(tracks.audio, audioLangPrefs)
     : null;
 
   // Capture the saved resume position once, before any of our own
@@ -932,7 +860,17 @@ export function PlayerPage() {
     const defaultSub = tracks.subtitles.find(
       (track) => track.default && track.convertible !== false,
     );
-    const subValue = defaultSub ? String(defaultSub.index) : "off";
+    // Preserve a user-enabled subtitle across bucket restarts
+    // (this init re-runs on far seeks): only fall back to the
+    // file default when the current selection is off or gone.
+    const currentSub = selectedSubRef.current;
+    const subValue =
+      currentSub !== "off" &&
+      selectableSubtitles.some((track) => String(track.index) === currentSub)
+        ? currentSub
+        : defaultSub
+          ? String(defaultSub.index)
+          : "off";
     selectedSubRef.current = subValue;
     setSelectedSub(subValue);
     // HLS seek bucket for resuming viewers: segmenting starts at
@@ -1350,6 +1288,25 @@ export function PlayerPage() {
     }
   };
 
+  // Restore-driven play: a restart can outlast the browser's
+  // transient-activation window (slow first segment under load),
+  // leaving the element paused on a black frame with the error
+  // swallowed. Fall back to muted autoplay and unmute as soon as
+  // playback starts — the user sees the picture immediately
+  // instead of a frozen black stage.
+  const playWithMutedFallback = useCallback((video: HTMLVideoElement) => {
+    void video.play().catch(() => {
+      const wasMuted = video.muted;
+      video.muted = true;
+      void video
+        .play()
+        .then(() => {
+          if (!wasMuted) video.muted = false;
+        })
+        .catch(() => {});
+    });
+  }, []);
+
   // Transport state sync: the <video> remounts per stream key, so
   // listeners are (re)registered per key/episode and cleaned up on
   // change/unmount. All reads are guarded (duration is NaN before
@@ -1444,7 +1401,7 @@ export function PlayerPage() {
         pendingRestoreRef.current = null;
         resumeAppliedRef.current = true;
         if (pending.wasPlaying) {
-          void video.play().catch(() => {});
+          playWithMutedFallback(video);
         }
         return;
       }
@@ -1462,7 +1419,7 @@ export function PlayerPage() {
         shouldDeferPendingSeek(pending.target, video.duration)
       ) {
         if (pending.wasPlaying && video.paused) {
-          void video.play().catch(() => {});
+          playWithMutedFallback(video);
         }
         if (retryTimer == null) {
           retryTimer = setTimeout(() => {
@@ -1648,7 +1605,9 @@ export function PlayerPage() {
       1,
       Math.max(0, (event.clientX - rect.left) / rect.width),
     );
-    const abs = hlsOffset + fraction * (displayedDuration - hlsOffset);
+    // The slider spans the full runtime (min 0), so the hover
+    // fraction maps directly onto displayedDuration.
+    const abs = fraction * displayedDuration;
     if (transport.duration <= 0) {
       setStoryboardPreview(null);
       setFramePreview(null);
@@ -1786,7 +1745,7 @@ export function PlayerPage() {
       resumeAppliedRef.current = true;
     }
     if (pending.wasPlaying) {
-      void video.play().catch(() => {});
+      playWithMutedFallback(video);
     }
   };
 
@@ -2003,18 +1962,6 @@ export function PlayerPage() {
     }
   };
 
-  const handleAudioLangPrefChange = (
-    event: ChangeEvent<HTMLSelectElement>,
-  ) => {
-    const value = event.target.value;
-    setAudioLangPref(value);
-    try {
-      localStorage.setItem(AUDIO_LANG_STORAGE_KEY, value);
-    } catch {
-      // Storage unavailable: the preference still applies for this session.
-    }
-  };
-
   const handleRetry = () => {
     reloadStream(currentPosition(), { wasPlaying: false });
   };
@@ -2194,18 +2141,10 @@ export function PlayerPage() {
               {title.name}
             </p>
           ) : null}
-          <h1 className="text-2xl font-semibold break-words text-text sm:text-3xl">
+          <h1 className="text-xl font-semibold break-words text-text sm:text-2xl">
             {code ? <span className="text-muted">{code} · </span> : null}
             {episodeLabel}
           </h1>
-          {episode?.filename ? (
-            <p
-              className="truncate text-xs text-muted"
-              title={episode.filename}
-            >
-              {episode.filename}
-            </p>
-          ) : null}
         </div>
         {backTo ? (
           <Button
@@ -2490,21 +2429,6 @@ export function PlayerPage() {
               {showSettings ? (
                 <SettingsPopover
                   popoverRef={settingsPopoverRef}
-                  audioLangValue={audioLangPref}
-                  audioLangOptions={(() => {
-                    const options = audioLangOptions(tracks.audio);
-                    if (
-                      audioLangPref !== "auto" &&
-                      !options.some((option) => option.value === audioLangPref)
-                    ) {
-                      options.push({
-                        value: audioLangPref,
-                        label: languageName(audioLangPref) ?? audioLangPref,
-                      });
-                    }
-                    return options;
-                  })()}
-                  onAudioLangChange={handleAudioLangPrefChange}
                   audioTracks={tracks.audio}
                   audioValue={
                     renditionAudio ??

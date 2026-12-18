@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, ChevronUp, GripVertical, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { ApiError, type PlayerTestOut } from "../api/client";
@@ -14,6 +14,12 @@ import {
   useUpdateLibrary,
   useUpdatePlayer,
 } from "../api/hooks";
+import {
+  AUDIO_LANGUAGE_CHOICES,
+  audioLangLabel,
+  persistAudioLangPrefs,
+  storedAudioLangPrefs,
+} from "../pages/playerTimeline";
 import { Button } from "./Button";
 import { useToast } from "./Toast";
 
@@ -586,5 +592,188 @@ export function UpdatePanel() {
               </p>
             </div>
           </div>
+  );
+}
+
+/**
+ * Ordered audio-language preference list (browser-local, like the
+ * other player prefs): playback tries entries in order, where
+ * "auto" resolves to each file's own default track at that
+ * position. Takes effect from the next playback start.
+ */
+export function AudioLanguagePanel() {
+  const [prefs, setPrefs] = useState<string[]>(() => storedAudioLangPrefs());
+  const [adding, setAdding] = useState("eng");
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [overIndex, setOverIndex] = useState<number | null>(null);
+
+  const update = (next: string[]) => {
+    setPrefs(next);
+    persistAudioLangPrefs(next);
+  };
+  const move = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= prefs.length) return;
+    const next = [...prefs];
+    [next[index], next[target]] = [next[target], next[index]];
+    update(next);
+  };
+  const removeAt = (index: number) => {
+    update(prefs.filter((_, i) => i !== index));
+  };
+  const moveTo = (from: number | null, to: number | null) => {
+    if (from == null || to == null || from === to) return;
+    const next = [...prefs];
+    const [item] = next.splice(from, 1);
+    next.splice(to, 0, item);
+    update(next);
+  };
+  const add = () => {
+    if (!adding || prefs.includes(adding)) return;
+    update([...prefs, adding]);
+  };
+
+  const addOptions = [
+    ...(prefs.includes("auto")
+      ? []
+      : [{ code: "auto", label: "File default" }]),
+    ...AUDIO_LANGUAGE_CHOICES.filter((c) => !prefs.includes(c.code)),
+  ];
+  const effectiveAdding = addOptions.some((o) => o.code === adding)
+    ? adding
+    : (addOptions[0]?.code ?? "");
+
+  return (
+    <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
+      <p className="text-sm text-muted">
+        Languages are tried in this order when playback starts. “File
+        default” means the track the file itself marks default, at
+        that position in the list. Applies to new playback.
+      </p>
+      {prefs.length === 0 ? (
+        <p className="text-sm text-muted">
+          No preferences — each file&apos;s own default track is used.
+        </p>
+      ) : (
+        <ol className="space-y-2">
+          {prefs.map((code, i) => (
+            <li
+              key={code}
+              draggable={dragIndex === i}
+              onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData("text/plain", code);
+              }}
+              onDragEnd={(event) => {
+                event.currentTarget.draggable = false;
+                setDragIndex(null);
+                setOverIndex(null);
+              }}
+              onDragOver={(event) => {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                setOverIndex(i);
+              }}
+              onDragLeave={() => setOverIndex(null)}
+              onDrop={(event) => {
+                event.preventDefault();
+                moveTo(dragIndex, i);
+                setDragIndex(null);
+                setOverIndex(null);
+              }}
+              className={`flex items-center gap-2 rounded-md border border-border bg-surface2 px-3 py-1.5 ${
+                dragIndex === i ? "opacity-50" : ""
+              } ${overIndex === i && dragIndex !== i ? "ring-2 ring-accent" : ""}`}
+            >
+              <span
+                role="button"
+                tabIndex={-1}
+                aria-label={`Drag to reorder ${audioLangLabel(code)}`}
+                title="Drag to reorder"
+                onPointerDown={(event) => {
+                  // The browser decides draggability at mousedown, so
+                  // flip the row's draggable attribute synchronously
+                  // here (React state alone lands too late for this
+                  // press); dragIndex drives the styling/re-render.
+                  const row = event.currentTarget.closest("li");
+                  if (row) row.draggable = true;
+                  setDragIndex(i);
+                }}
+                className="flex min-h-11 min-w-8 shrink-0 cursor-grab touch-none items-center justify-center text-muted active:cursor-grabbing"
+              >
+                <GripVertical aria-hidden="true" className="size-4 shrink-0" />
+              </span>
+              <span
+                aria-hidden="true"
+                className="w-6 shrink-0 text-center text-xs font-semibold text-muted tabular-nums"
+              >
+                {i + 1}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-sm text-text">
+                {audioLangLabel(code)}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="min-h-11 min-w-11 shrink-0 px-2"
+                icon={<ChevronUp aria-hidden="true" className="size-4 shrink-0" />}
+                aria-label={`Move ${audioLangLabel(code)} up`}
+                disabled={i === 0}
+                onClick={() => move(i, -1)}
+              >
+                <span className="sr-only">Move up</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="min-h-11 min-w-11 shrink-0 px-2"
+                icon={<ChevronDown aria-hidden="true" className="size-4 shrink-0" />}
+                aria-label={`Move ${audioLangLabel(code)} down`}
+                disabled={i === prefs.length - 1}
+                onClick={() => move(i, 1)}
+              >
+                <span className="sr-only">Move down</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="min-h-11 min-w-11 shrink-0 px-2"
+                icon={<X aria-hidden="true" className="size-4 shrink-0" />}
+                aria-label={`Remove ${audioLangLabel(code)} from preferences`}
+                onClick={() => removeAt(i)}
+              >
+                <span className="sr-only">Remove</span>
+              </Button>
+            </li>
+          ))}
+        </ol>
+      )}
+      {addOptions.length > 0 ? (
+        <div className="flex flex-wrap items-end gap-2">
+          <label className={`${labelClass} min-w-44 flex-1 sm:max-w-xs`}>
+            Add language
+            <select
+              className={selectClass}
+              value={effectiveAdding}
+              onChange={(event) => setAdding(event.target.value)}
+              aria-label="Language to add"
+            >
+              {addOptions.map((option) => (
+                <option key={option.code} value={option.code}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button
+            variant="secondary"
+            onClick={add}
+            disabled={!effectiveAdding}
+          >
+            Add
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 }
