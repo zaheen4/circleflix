@@ -68,6 +68,10 @@ export async function attachHlsSource(
         // wedges the element in `seeking` in Chromium.
         const hls = new Hls({
           startPosition: video.currentTime > 0 ? video.currentTime : 0,
+          // Segment boundaries carry sub-second presentation jitter
+          // from trimming; tolerate holes up to 0.5s instead of
+          // stalling into a fatal append error (seen in Firefox).
+          maxBufferHole: 0.5,
           // The server 503s the playlist until the segmenter's first
           // segment is flushed (slow under CPU load): retry the
           // manifest/level loads patiently instead of treating the
@@ -108,6 +112,28 @@ export async function attachHlsSource(
               },
             },
           },
+          // Segments encode on demand server-side (bounded wait,
+          // then 503): a seek to an unencoded region must ride out
+          // retries instead of going fatal mid-playback when the
+          // encode outlasts a short default retry budget.
+          fragLoadPolicy: {
+            default: {
+              maxTimeToFirstByteMs: 15000,
+              maxLoadTimeMs: 120000,
+              timeoutRetry: {
+                maxNumRetry: 8,
+                retryDelayMs: 400,
+                maxRetryDelayMs: 4000,
+                backoff: "exponential",
+              },
+              errorRetry: {
+                maxNumRetry: 10,
+                retryDelayMs: 400,
+                maxRetryDelayMs: 4000,
+                backoff: "exponential",
+              },
+            },
+          },
         });
         let destroyed = false;
         let fatalFired = false;
@@ -142,13 +168,36 @@ export async function attachHlsSource(
           hls.audioTrack = ordinal;
           return true;
         };
+        let recoveredMedia = false;
+        let recoveredNetwork = false;
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (destroyed || fatalFired) return;
-          if (data?.fatal) {
-            fatalFired = true;
-            destroy();
-            callbacks.onFatalError?.();
+          if (!data?.fatal) return;
+          // Recover once before tearing down: media append errors
+          // at segment boundaries (notably Firefox) often clear by
+          // recreating the SourceBuffers, and network fatals after
+          // a seek usually clear by restarting the load. Only a
+          // second fatal of the same class falls through to the
+          // caller's mp4 fallback / error panel.
+          if (
+            data.type === Hls.ErrorTypes?.MEDIA_ERROR &&
+            !recoveredMedia
+          ) {
+            recoveredMedia = true;
+            hls.recoverMediaError();
+            return;
           }
+          if (
+            data.type === Hls.ErrorTypes?.NETWORK_ERROR &&
+            !recoveredNetwork
+          ) {
+            recoveredNetwork = true;
+            hls.startLoad();
+            return;
+          }
+          fatalFired = true;
+          destroy();
+          callbacks.onFatalError?.();
         });
         hls.loadSource(url);
         hls.attachMedia(video);

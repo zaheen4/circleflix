@@ -9,7 +9,9 @@ interface MockHlsInstance {
   loadSource: ReturnType<typeof vi.fn>;
   attachMedia: ReturnType<typeof vi.fn>;
   destroy: ReturnType<typeof vi.fn>;
-  emitError: (fatal: boolean) => void;
+  emitError: (fatal: boolean, type?: string) => void;
+  recoverMediaError: ReturnType<typeof vi.fn>;
+  startLoad: ReturnType<typeof vi.fn>;
   audioTracks: { name: string; lang?: string }[];
   audioTrack: number;
   emitAudioTracks: (tracks: { name: string; lang?: string }[]) => void;
@@ -23,12 +25,18 @@ vi.mock("hls.js", () => {
       AUDIO_TRACKS_UPDATED: "hlsAudioTracksUpdated",
       MANIFEST_PARSED: "hlsManifestParsed",
     };
+    static ErrorTypes = {
+      NETWORK_ERROR: "networkError",
+      MEDIA_ERROR: "mediaError",
+    };
     static isSupported = vi.fn(() => true);
     static instances: MockHls[] = [];
 
     loadSource = vi.fn();
     attachMedia = vi.fn();
     destroy = vi.fn();
+    recoverMediaError = vi.fn();
+    startLoad = vi.fn();
     audioTracks: { name: string; lang?: string }[] = [];
     audioTrack = -1;
     private handlers = new Map<
@@ -45,8 +53,8 @@ vi.mock("hls.js", () => {
       },
     );
 
-    emitError(fatal: boolean) {
-      this.handlers.get(MockHls.Events.ERROR)?.(null, { fatal } as never);
+    emitError(fatal: boolean, type?: string) {
+      this.handlers.get(MockHls.Events.ERROR)?.(null, { fatal, type } as never);
     }
 
     emitAudioTracks(tracks: { name: string; lang?: string }[]) {
@@ -180,6 +188,21 @@ describe("attachHlsSource", () => {
 
     // The returned destroy stays idempotent after a fatal error.
     if (result.kind !== "unsupported") result.destroy();
+    expect(instance.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers once from a fatal media error before firing onFatalError", async () => {
+    const onFatalError = vi.fn();
+    await attachHlsSource(makeVideo(), PLAYLIST_URL, { onFatalError });
+    const instance = MockHls.instances[0];
+
+    instance.emitError(true, "mediaError");
+    expect(instance.recoverMediaError).toHaveBeenCalledTimes(1);
+    expect(onFatalError).not.toHaveBeenCalled();
+    expect(instance.destroy).not.toHaveBeenCalled();
+
+    instance.emitError(true, "mediaError");
+    expect(onFatalError).toHaveBeenCalledTimes(1);
     expect(instance.destroy).toHaveBeenCalledTimes(1);
   });
 

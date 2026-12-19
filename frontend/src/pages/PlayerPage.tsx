@@ -1298,7 +1298,10 @@ export function PlayerPage() {
     const video = videoRef.current;
     if (!video) return;
     if (video.paused || video.ended) {
-      void video.play().catch(() => {});
+      // Same post-seek recovery as the resume gate: a play() issued
+      // while a seek/segment load is in flight rejects AbortError
+      // in Firefox and was silently swallowed here.
+      playFromGate();
     } else {
       video.pause();
     }

@@ -698,7 +698,7 @@ export function SettingsPopover({
         </div>
       </div>
       {showPrevious || showNext || pipAvailable ? (
-        <div className="flex gap-2 sm:hidden">
+        <div className="flex gap-2 lg:hidden">
           {showPrevious ? (
             <Button
               variant="secondary"
@@ -852,7 +852,7 @@ export function TransportBar({
           <Button
             variant="secondary"
             size="sm"
-            className="min-h-11 min-w-11 max-sm:hidden"
+            className="min-h-11 min-w-11 max-lg:hidden"
             onClick={onPrevious}
             icon={<SkipBack aria-hidden="true" className="size-5 shrink-0" />}
             aria-label="Previous episode (Shift+N)"
@@ -865,7 +865,7 @@ export function TransportBar({
         <Button
           variant="secondary"
           size="sm"
-          className="min-h-11 min-w-11 max-sm:order-1"
+          className="min-h-11 min-w-11 max-lg:order-1"
           onClick={onTogglePlayback}
           icon={
             isPaused ? (
@@ -882,32 +882,35 @@ export function TransportBar({
       <Button
         variant="secondary"
         size="sm"
-        className="min-h-11 min-w-11 max-sm:order-2"
+        className="min-h-11 min-w-11 max-lg:order-2"
         onClick={() => onSeekBy(-10)}
         icon={<RotateCcw aria-hidden="true" className="size-5 shrink-0" />}
         aria-label="Back 10 seconds (Left/J)"
         title="Back 10 seconds (Left/J)"
       >
-        <span className="max-sm:sr-only">-10s</span>
+        <span className="max-lg:sr-only">-10s</span>
       </Button>
       <Button
         variant="secondary"
         size="sm"
-        className="min-h-11 min-w-11 max-sm:order-3"
+        className="min-h-11 min-w-11 max-lg:order-3"
         onClick={() => onSeekBy(10)}
         icon={<RotateCw aria-hidden="true" className="size-5 shrink-0" />}
         aria-label="Forward 10 seconds (Right/L)"
         title="Forward 10 seconds (Right/L)"
       >
-        <span className="max-sm:sr-only">+10s</span>
+        <span className="max-lg:sr-only">+10s</span>
       </Button>
+      {/* Forced row break only at phone widths: wider narrow windows
+          fit one row, and an unconditional break stranded a hole
+          after the time chip (user screenshot). */}
       <div aria-hidden="true" className="basis-full sm:hidden max-sm:order-5" />
       {showNext ? (
         <TransportTip label="Next episode (N)">
           <Button
             variant="secondary"
             size="sm"
-            className="min-h-11 min-w-11 max-sm:hidden"
+            className="min-h-11 min-w-11 max-lg:hidden"
             onClick={onNext}
             icon={
               <SkipForward aria-hidden="true" className="size-5 shrink-0" />
@@ -922,7 +925,7 @@ export function TransportBar({
         <Button
           variant="secondary"
           size="sm"
-          className="min-h-11 min-w-11 max-sm:order-6"
+          className="min-h-11 min-w-11 max-lg:order-6"
           onClick={onToggleMute}
           icon={
             muted ? (
@@ -947,11 +950,11 @@ export function TransportBar({
         style={{ "--vol-pct": `${Math.round(volumeValue * 100)}%` } as CSSProperties}
         className="cf-range cf-range-volume hidden h-11 w-24 cursor-pointer lg:block"
       />
-      <span className="cf-numeric order-none rounded bg-black/70 px-2 py-1 text-xs whitespace-nowrap text-text max-sm:order-4">
+      <span className="cf-numeric order-none rounded bg-black/70 px-2 py-1 text-xs whitespace-nowrap text-text max-lg:order-4">
         {formatPlayerTime(currentSeconds)} /{" "}
         {durationSeconds > 0 ? formatPlayerTime(durationSeconds) : "--:--"}
       </span>
-      <div className="ml-auto flex items-center gap-2 max-sm:order-7">
+      <div className="ml-auto flex items-center gap-2 max-lg:order-7">
         <span ref={chaptersTriggerRef} className="flex">
           <TransportTip label="Chapters">
             <Button
@@ -990,7 +993,7 @@ export function TransportBar({
             <Button
               variant="secondary"
               size="sm"
-              className="min-h-11 min-w-11 max-sm:hidden"
+              className="min-h-11 min-w-11 max-lg:hidden"
               onClick={onTogglePip}
               icon={
                 <PictureInPicture2 aria-hidden="true" className="size-5 shrink-0" />
@@ -1140,13 +1143,19 @@ export function Seekbar({
             const base = scrubValue ?? seekValue;
             if (event.key === "ArrowRight" || event.key === "ArrowUp") {
               event.preventDefault();
-              onSeekCommit(Math.min(seekMax, base + 10));
+              const target = Math.min(seekMax, base + 10);
+              // Optimistic scrub value: rapid presses must accumulate
+              // from the last commit, not the lagging element time.
+              setScrubValue(target);
+              onSeekCommit(target);
             } else if (
               event.key === "ArrowLeft" ||
               event.key === "ArrowDown"
             ) {
               event.preventDefault();
-              onSeekCommit(Math.max(seekMin, base - 10));
+              const target = Math.max(seekMin, base - 10);
+              setScrubValue(target);
+              onSeekCommit(target);
             }
           }}
           className="cf-range absolute inset-0 h-full w-full cursor-pointer"
