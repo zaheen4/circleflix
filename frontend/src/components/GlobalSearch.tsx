@@ -161,6 +161,26 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
   const remoteError = search.data?.remote_error ?? null;
   const topContinue = home.data?.continue_watching[0] ?? null;
 
+  // Preselection (critic PL-M2): cmdk seeds nothing after typing, so
+  // the muscle-memory type -> Enter flow silently did nothing until
+  // the first ArrowDown. Seed the controlled value to the first
+  // visible item whenever the result set changes.
+  const firstItemValue = shortQuery
+    ? topContinue
+      ? `resume ${topContinue.title.name}`
+      : `page ${PAGE_ACTIONS[0].label.toLowerCase()}`
+    : library[0]
+      ? `library ${library[0].name} ${library[0].year ?? ""}`
+      : remote[0]
+        ? `circleftp ${remote[0].name ?? remote[0].post_id} ${remote[0].year ?? ""}`
+        : undefined;
+  const [selectedValue, setSelectedValue] = useState<string | undefined>(
+    undefined,
+  );
+  useEffect(() => {
+    if (open) setSelectedValue(firstItemValue);
+  }, [open, firstItemValue]);
+
   const closePalette = (restoreFocus = true) => {
     setOpen(false);
     setQuery("");
@@ -246,6 +266,9 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
         overlayClassName="cf-dialog-overlay z-[var(--z-palette)]"
         contentClassName="cf-dialog-content fixed top-[12vh] left-1/2 z-[var(--z-palette)] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-lg border border-border bg-surface shadow-dialog"
         shouldFilter={false}
+        loop
+        value={selectedValue}
+        onValueChange={setSelectedValue}
       >
         <div className="flex items-center border-b border-border px-3">
           <Search aria-hidden="true" className="size-4 shrink-0 text-muted" />

@@ -270,11 +270,19 @@ describe("audioRenditionOrdinal", () => {
 });
 
 describe("fullDurationSeconds", () => {
-  it("prefers the known runtime over the element duration", () => {
-    expect(fullDurationSeconds(3240, 100)).toBe(3240);
+  it("prefers loaded element metadata over the probe runtime", () => {
+    // P-B2 regression: probe runtime 3600 fabricated a 1:00:00
+    // total over a 3249.9s element; metadata wins when known.
+    expect(fullDurationSeconds(3600, 3249.9)).toBe(3249.9);
+    expect(fullDurationSeconds(3240, 100)).toBe(100);
   });
 
-  it("falls back to the element duration without a runtime", () => {
+  it("falls back to the probe runtime only for an infinite element duration", () => {
+    expect(fullDurationSeconds(540, Infinity)).toBe(540);
+    expect(fullDurationSeconds(null, Infinity)).toBe(0);
+  });
+
+  it("uses the element duration without a runtime", () => {
     expect(fullDurationSeconds(null, 540)).toBe(540);
     expect(fullDurationSeconds(undefined, 30)).toBe(30);
     expect(fullDurationSeconds(0, 540)).toBe(540);

@@ -290,7 +290,7 @@ export function ChaptersPanel({
         transition: { duration: DUR.exit, ease: EASE.exit },
       }}
       transition={SPRING.dialog}
-      className="absolute inset-x-3 bottom-32 z-20 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-xl sm:left-3 sm:right-auto sm:w-80"
+      className="absolute inset-x-3 bottom-32 z-20 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-xl sm:left-3 sm:right-auto sm:w-80 max-sm:fixed max-sm:inset-x-3 max-sm:bottom-20 max-sm:top-auto max-sm:max-h-[70dvh] max-sm:w-auto"
     >
       <ul className="space-y-2">
         {chapters.map((chapter) => (
@@ -425,7 +425,7 @@ export const SUBTITLE_SIZES = [
 ] as const;
 
 const selectClassName =
-  "mt-1 block min-h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent sm:w-auto";
+  "mt-1 block min-h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent";
 
 export function SettingsPopover({
   popoverRef,
@@ -478,7 +478,7 @@ export function SettingsPopover({
         transition: { duration: DUR.exit, ease: EASE.exit },
       }}
       transition={SPRING.dialog}
-      className="absolute inset-x-3 bottom-32 z-20 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-xl sm:left-auto sm:right-3 sm:w-80"
+      className="absolute inset-x-3 bottom-32 z-20 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-xl sm:left-auto sm:right-3 sm:w-80 max-sm:fixed max-sm:inset-x-3 max-sm:bottom-20 max-sm:top-auto max-sm:max-h-[70dvh] max-sm:w-auto"
     >
       {audioTracks.length > 1 ? (
         <label className="block text-xs text-muted">
@@ -721,9 +721,9 @@ export function TransportBar({
         aria-label="Volume"
         className="hidden h-11 w-24 cursor-pointer accent-accent sm:block"
       />
-      <span className="text-xs whitespace-nowrap text-muted tabular-nums">
+      <span className="cf-numeric text-xs whitespace-nowrap text-muted">
         {formatPlayerTime(currentSeconds)} /{" "}
-        {formatPlayerTime(durationSeconds)}
+        {durationSeconds > 0 ? formatPlayerTime(durationSeconds) : "--:--"}
       </span>
       <div className="ml-auto flex items-center gap-2">
         <span ref={chaptersTriggerRef} className="flex">

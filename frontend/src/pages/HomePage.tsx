@@ -36,6 +36,7 @@ import { useToast } from "../components/Toast";
 import {
   backdropUrl,
   episodeCode,
+  episodeCleanName,
   episodeDisplayName,
   formatBytes,
   formatResumeAt,
@@ -251,9 +252,12 @@ function ContinueWatchingBillboard({
     : isDownloaded
       ? "Downloaded — ready to play"
       : "Up next";
-  const episodeLine = code
-    ? `${code} · ${episodeDisplayName(ep)}`
-    : episodeDisplayName(ep);
+  const cleanName = episodeCleanName(ep);
+  const episodeLine = cleanName
+    ? code
+      ? `${code} · ${cleanName}`
+      : cleanName
+    : (code ?? episodeDisplayName(ep));
   const cover = backdropUrl(entry.title);
   // No backdrop: blurred poster fill as the ground (never the crisp poster
   // as a cover). backdropUrl is null unless backdrop_relpath is set.
@@ -272,22 +276,19 @@ function ContinueWatchingBillboard({
   const dlStatus = dlJob ? downloadStatusLine(dlJob) : null;
 
   return (
-    <div className={`group relative min-h-[380px] overflow-hidden rounded-lg border border-border bg-surface sm:min-h-[320px] ${className}`}>
+    <div
+      className={`group relative overflow-hidden rounded-lg border border-border bg-surface ${
+        cover ? "min-h-[380px] sm:min-h-[320px]" : ""
+      } ${className}`}
+    >
       {cover ? (
         <img
           src={cover}
           alt=""
           className="absolute inset-0 h-full w-full object-cover"
         />
-      ) : poster ? (
-        <img
-          src={poster}
-          alt=""
-          aria-hidden="true"
-          className="absolute inset-0 h-full w-full scale-110 object-cover blur-xl brightness-[.35]"
-        />
       ) : null}
-      {cover || poster ? (
+      {cover ? (
         <>
           <div className="absolute inset-0" style={{ background: "var(--scrim-wash)" }} aria-hidden="true" />
           <div className="absolute inset-0" style={{ backgroundImage: "var(--scrim-hero)" }} aria-hidden="true" />
@@ -299,9 +300,13 @@ function ContinueWatchingBillboard({
         aria-label={`View ${entry.title.name}`}
         className="absolute inset-0 z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
       />
-      <div className="pointer-events-none relative z-20 flex min-h-[380px] items-end gap-5 p-5 sm:min-h-[320px] sm:p-6">
+      <div
+        className={`pointer-events-none relative z-20 flex gap-5 p-5 sm:p-6 ${
+          cover ? "min-h-[380px] items-end sm:min-h-[320px]" : "items-center"
+        }`}
+      >
         {!cover ? (
-          <div className="hidden w-20 shrink-0 overflow-hidden rounded-poster sm:block sm:w-28 lg:w-32">
+          <div className="w-20 shrink-0 overflow-hidden rounded-poster sm:w-28 lg:w-32">
             <div className="aspect-[2/3] w-full">
               <PosterArtwork title={entry.title} className="h-full w-full" />
             </div>
@@ -317,17 +322,25 @@ function ContinueWatchingBillboard({
           >
             {entry.title.name}
           </h2>
-          <p className="truncate text-sm text-text/90" title={episodeLine}>
-            {episodeLine}
-          </p>
+          {episodeLine && episodeLine !== code ? (
+            <p className="truncate text-sm text-text/90" title={episodeLine}>
+              {episodeLine}
+            </p>
+          ) : null}
           {dlJob ? (
             <p className="truncate text-xs text-text/80">{dlStatus}</p>
           ) : clampedFraction == null || clampedFraction === 0 ? (
             <p className="truncate text-xs text-text/80">{statusLine}</p>
-          ) : null}
+          ) : (
+            <p className="cf-numeric truncate text-xs text-text/80">
+              Resume at {formatResumeAt(ep.progress_seconds)} ·{" "}
+              {Math.round(clampedFraction * 100)}%
+            </p>
+          )}
           {dlJob ? (
             <ProgressBar
               percent={dlPct}
+              tone="success"
               label={`Download progress for ${entry.title.name}`}
               className="h-1.5 w-full max-w-md"
             />
@@ -346,11 +359,12 @@ function ContinueWatchingBillboard({
           <div className="pointer-events-auto flex flex-wrap gap-2 pt-1">
             {dlJob?.status === "paused" ? (
               <>
-                <Button variant="primary" to={href} className="shrink-0 whitespace-nowrap">
+                <Button variant="secondary" size="lg" to={href} className="shrink-0 whitespace-nowrap">
                   View title
                 </Button>
                 <Button
-                  variant="secondary"
+                  variant="primary"
+                  size="lg"
                   loading={resumeJob.isPending}
                   icon={<Play aria-hidden="true" className="size-4 shrink-0" />}
                   onClick={handleResume}
@@ -362,11 +376,12 @@ function ContinueWatchingBillboard({
               </>
             ) : dlJob ? (
               <>
-                <Button variant="primary" to={href} className="shrink-0 whitespace-nowrap">
+                <Button variant="secondary" size="lg" to={href} className="shrink-0 whitespace-nowrap">
                   View title
                 </Button>
                 <Button
-                  variant="secondary"
+                  variant="primary"
+                  size="lg"
                   loading={pauseJob.isPending}
                   icon={<Pause aria-hidden="true" className="size-4 shrink-0" />}
                   onClick={handlePause}
@@ -379,6 +394,7 @@ function ContinueWatchingBillboard({
             ) : isDownloaded ? (
               <Button
                 variant="primary"
+                size="lg"
                 loading={playing}
                 icon={
                   <Play
@@ -393,7 +409,7 @@ function ContinueWatchingBillboard({
                 {playing ? "Starting…" : "Play"}
               </Button>
             ) : (
-              <Button variant="primary" to={href} className="shrink-0 whitespace-nowrap">
+              <Button variant="primary" size="lg" to={href} className="shrink-0 whitespace-nowrap">
                 View title
               </Button>
             )}
@@ -419,9 +435,12 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
     : isDownloaded
       ? "Downloaded — ready to play"
       : "Up next";
-  const episodeLine = code
-    ? `${code} · ${episodeDisplayName(ep)}`
-    : episodeDisplayName(ep);
+  const cleanName = episodeCleanName(ep);
+  const episodeLine = cleanName
+    ? code
+      ? `${code} · ${cleanName}`
+      : cleanName
+    : (code ?? episodeDisplayName(ep));
 
   const { playing, playError, handlePlay } = usePlayEntry(entry);
   const { dlJob, pauseJob, resumeJob, handlePause, handleResume } =
@@ -466,6 +485,7 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
         {dlJob ? (
           <ProgressBar
             percent={dlPct}
+            tone="success"
             label={`Download progress for ${entry.title.name}`}
             className="h-1"
           />

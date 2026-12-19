@@ -11,6 +11,7 @@ export function SeasonTabs({ seasons, active, onChange, counts }: SeasonTabsProp
   if (seasons.length <= 1) return null;
   return (
     <SegmentedControl
+      ghost
       ariaLabel="Seasons"
       className="flex-wrap"
       value={String(active)}

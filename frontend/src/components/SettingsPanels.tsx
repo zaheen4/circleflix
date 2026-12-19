@@ -67,7 +67,6 @@ export function PlayerPanel() {
   const settingsQuery = useSettings();
   const updatePlayer = useUpdatePlayer();
   const testPlayer = useTestPlayer();
-  const toast = useToast();
   const [synced, setSynced] = useState(false);
   const [mode, setMode] = useState("auto");
   const [playerPath, setPlayerPath] = useState("");
@@ -95,7 +94,6 @@ export function PlayerPanel() {
       {
         onSuccess: () => {
           setPlayerMessage("Player settings saved — restart CircleFlix to apply.");
-          toast.success("Player settings saved");
         },
         onError: (error) => setPlayerError(detailOf(error, "Could not save player settings.")),
       },
@@ -154,6 +152,13 @@ export function PlayerPanel() {
       ? systemDefaultLabel
       : null;
   const playerPathPlaceholder = detected?.binary ?? "Path to player executable";
+  // Dirty-only amber (critic S-B1): a clean panel's Save stays a
+  // quiet secondary; only unsaved edits earn the accent fill.
+  const playerDirty =
+    synced &&
+    settingsQuery.data != null &&
+    (mode !== settingsQuery.data.player_mode ||
+      playerPath.trim() !== (settingsQuery.data.player_path ?? ""));
 
   return (
           <form onSubmit={handleSavePlayer} className="space-y-4">
@@ -246,9 +251,9 @@ export function PlayerPanel() {
             <div className="flex flex-wrap gap-3">
               <Button
                 type="submit"
-                variant="primary"
+                variant={playerDirty || updatePlayer.isPending ? "primary" : "secondary"}
                 loading={updatePlayer.isPending}
-                disabled={updatePlayer.isPending}
+                disabled={updatePlayer.isPending || !playerDirty}
               >
                 {updatePlayer.isPending ? "Saving..." : "Save player"}
               </Button>
@@ -270,7 +275,6 @@ export function LibraryPanel() {
   const settingsQuery = useSettings();
   const updateLibrary = useUpdateLibrary();
   const pickFolder = usePickLibraryFolder();
-  const toast = useToast();
   const [synced, setSynced] = useState(false);
   const [libraryPath, setLibraryPath] = useState("");
   const [libraryMessage, setLibraryMessage] = useState<string | null>(null);
@@ -307,13 +311,16 @@ export function LibraryPanel() {
           setLibraryMessage(
             "Library path saved — restart CircleFlix to apply the new location.",
           );
-          toast.success("Library path saved");
         },
         onError: (error) => setLibraryError(detailOf(error, "Could not save the library path.")),
       },
     );
   };
 
+  const libraryDirty =
+    synced &&
+    settingsQuery.data != null &&
+    libraryPath.trim() !== settingsQuery.data.library_path;
   const libraryInfo = settingsQuery.data?.library_info;
   const freeBytes = libraryInfo?.free_bytes ?? libraryInfo?.free_space_bytes ?? null;
   const writableValue = libraryInfo?.writable ?? libraryInfo?.is_writable;
@@ -377,9 +384,9 @@ export function LibraryPanel() {
             <div className="flex flex-wrap gap-3">
               <Button
                 type="submit"
-                variant="primary"
+                variant={libraryDirty || updateLibrary.isPending ? "primary" : "secondary"}
                 loading={updateLibrary.isPending}
-                disabled={updateLibrary.isPending}
+                disabled={updateLibrary.isPending || !libraryDirty}
               >
                 {updateLibrary.isPending ? "Saving..." : "Save library path"}
               </Button>
@@ -400,7 +407,6 @@ export function LibraryPanel() {
 export function TmdbPanel() {
   const settingsQuery = useSettings();
   const updateTmdb = useTmdbKey();
-  const toast = useToast();
   const [tmdbKey, setTmdbKey] = useState("");
   const [tmdbMessage, setTmdbMessage] = useState<string | null>(null);
   const [tmdbError, setTmdbError] = useState<string | null>(null);
@@ -418,7 +424,6 @@ export function TmdbPanel() {
               ? "TMDB key saved — restart CircleFlix to apply."
               : "TMDB key cleared.",
           );
-          toast.success(result.configured ? "TMDB key saved" : "TMDB key cleared");
         },
         onError: (error) => setTmdbError(detailOf(error, "Could not save the TMDB key.")),
       },
@@ -468,7 +473,7 @@ export function TmdbPanel() {
             <div className="flex flex-wrap gap-3">
               <Button
                 type="submit"
-                variant="primary"
+                variant={tmdbKey.trim() !== "" || updateTmdb.isPending ? "primary" : "secondary"}
                 loading={updateTmdb.isPending}
                 disabled={updateTmdb.isPending || tmdbKey.trim() === ""}
               >

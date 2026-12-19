@@ -17,6 +17,13 @@ export interface SegmentedControlProps<T extends string> {
   onChange: (value: T) => void;
   ariaLabel: string;
   className?: string;
+  /**
+   * Ghost variant for navigation-style controls (e.g. season tabs):
+   * transparent track, no accent fill — the thumb is a quiet
+   * surface2 fill so the control reads as context, not a primary
+   * action (design spec §2.3/§3: season = ghost, filter = filled).
+   */
+  ghost?: boolean;
 }
 
 /**
@@ -29,6 +36,7 @@ export function SegmentedControl<T extends string>({
   onChange,
   ariaLabel,
   className,
+  ghost = false,
 }: SegmentedControlProps<T>) {
   const thumbId = useId();
   return (
@@ -36,7 +44,9 @@ export function SegmentedControl<T extends string>({
       role="group"
       aria-label={ariaLabel}
       className={twMerge(
-        "inline-flex rounded-lg border border-border bg-surface p-1 gap-1",
+        ghost
+          ? "inline-flex rounded-lg border border-transparent bg-transparent p-1 gap-1"
+          : "inline-flex rounded-lg border border-border bg-surface p-1 gap-1",
         className,
       )}
     >
@@ -50,7 +60,9 @@ export function SegmentedControl<T extends string>({
             onClick={() => onChange(option.value)}
             className={`relative inline-flex min-h-11 items-center justify-center rounded-md px-3 text-sm font-medium transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
               active
-                ? "cf-focus-primary font-medium text-bg"
+                ? ghost
+                  ? "font-medium text-text focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-text"
+                  : "cf-focus-primary font-medium text-bg"
                 : "text-muted hover:bg-surface2 hover:text-text focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-text"
             }`}
           >
@@ -58,7 +70,7 @@ export function SegmentedControl<T extends string>({
               <motion.span
                 aria-hidden="true"
                 layoutId={`seg-thumb-${thumbId}`}
-                className="absolute inset-0 rounded-md bg-accent"
+                className={`absolute inset-0 rounded-md ${ghost ? "bg-surface2" : "bg-accent"}`}
                 transition={SPRING.thumb}
                 initial={false}
               />

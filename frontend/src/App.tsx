@@ -354,7 +354,7 @@ function SidebarWideContent({
         </ul>
         <div className="pt-4">
           <Button
-            variant="primary"
+            variant="secondary"
             to="/add"
             icon={<Plus aria-hidden="true" className="size-4" />}
             className="w-full"
@@ -476,7 +476,7 @@ function SidebarRailContent({ onExpand }: { onExpand?: () => void }) {
           active={location.pathname.startsWith("/import")}
         />
         <Button
-          variant="primary"
+          variant="secondary"
           size="sm"
           to="/add"
           aria-label="Add title"

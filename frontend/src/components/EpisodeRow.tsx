@@ -42,6 +42,7 @@ import { useLiveJobs } from "../api/liveJobs";
 import {
   artworkUrl,
   episodeCode,
+  episodeCleanName,
   episodeDisplayName,
   formatBytes,
   formatDuration,
@@ -125,6 +126,7 @@ export function EpisodeRow({
   useDialogHistoryGuard(resumeOpen, () => setResumeOpen(false));
   const [resumeInput, setResumeInput] = useState("");
   const [resumeError, setResumeError] = useState<string | null>(null);
+  const [resumeNotice, setResumeNotice] = useState<string | null>(null);
   const resumeTriggerId = `resume-trigger-${episode.id}`;
   const resumeInputId = `resume-position-${episode.id}`;
 
@@ -140,6 +142,10 @@ export function EpisodeRow({
   const isDownloaded = episode.status === "downloaded";
   const code = kind === "tv" ? episodeCode(episode) : "";
   const label = episodeDisplayName(episode);
+  const cleanName = episodeCleanName(episode);
+  // TV rows headline the clean title (or just the code prefix already
+  // rendered beside it); the raw filename demotes to the meta line.
+  const headlineLabel = cleanName ?? (kind === "tv" ? "" : label);
   const packedSuffix = packedEpisodeSuffix(episode.filename);
   const activeSession = playbackActive.data?.session ?? null;
   const isPlayingThis = activeSession?.episode_id === episode.id;
@@ -147,6 +153,7 @@ export function EpisodeRow({
     activeSession?.player === "vlc" ? "VLC" : activeSession?.player === "mpv" ? "mpv" : null;
 
   const metaParts = [
+    kind === "tv" && !cleanName ? episode.filename : null,
     // Watched rows whose file is gone (e.g. after Delete watched files)
     // read as available + Download: say so in words instead of leaving a
     // bare check + Download button to imply it can be played.
@@ -320,13 +327,21 @@ export function EpisodeRow({
     setResumeOpen(true);
   };
 
+  useEffect(() => {
+    if (!resumeNotice) return;
+    const timer = setTimeout(() => setResumeNotice(null), 2000);
+    return () => clearTimeout(timer);
+  }, [resumeNotice]);
+
   const saveResumeProgress = (progressSeconds: number, cleared: boolean) => {
     setProgress.mutate(
       { episodeId: episode.id, progressSeconds },
       {
         onSuccess: () => {
           setResumeOpen(false);
-          toast.success(
+          // Inline-only feedback (critic MD-M1): the dialog closes
+          // and the row notice confirms; no toast for a local edit.
+          setResumeNotice(
             cleared ? "Resume position cleared" : "Resume position saved",
           );
         },
@@ -404,7 +419,7 @@ export function EpisodeRow({
           <span
             className={`inline-flex size-6 items-center justify-center rounded-full border transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
               watched
-                ? "border-accent bg-accent text-bg"
+                ? "border-success bg-success text-bg"
                 : "border-white/70 bg-black/50 text-white group-hover:border-white"
             }`}
           >
@@ -433,7 +448,7 @@ export function EpisodeRow({
         <span
           className={`inline-flex size-6 items-center justify-center rounded-full border transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
             watched
-              ? "border-accent bg-accent text-bg"
+              ? "border-success bg-success text-bg"
               : "border-muted bg-transparent text-muted group-hover:border-text"
           }`}
         >
@@ -451,8 +466,8 @@ export function EpisodeRow({
           }`}
           title={code ? `${code} · ${label}${packedSuffix}` : `${label}${packedSuffix}`}
         >
-          {code ? <span className="text-muted">{code} · </span> : null}
-          {label}
+          {code ? <span className="text-muted">{code}{headlineLabel ? " · " : ""}</span> : null}
+          {headlineLabel}
           {packedSuffix ? (
             <span className="font-normal text-muted">{packedSuffix}</span>
           ) : null}
@@ -497,6 +512,11 @@ export function EpisodeRow({
             </span>
           ) : null}
         </p>
+        {resumeNotice ? (
+          <p role="status" className="text-xs text-success">
+            {resumeNotice}
+          </p>
+        ) : null}
         {showJobBar ? (
           <div
             role="progressbar"
@@ -512,10 +532,10 @@ export function EpisodeRow({
             <div
               className={
                 jobPct != null
-                  ? "h-full rounded-full bg-accent"
+                  ? "h-full rounded-full bg-success"
                   : isPausedJob
-                    ? "h-full w-full rounded-full bg-accent/40"
-                    : "h-full w-full cf-skeleton rounded-full bg-accent opacity-60 motion-reduce:animate-none"
+                    ? "h-full w-full rounded-full bg-success/40"
+                    : "h-full w-full cf-skeleton rounded-full bg-success opacity-60 motion-reduce:animate-none"
               }
               style={jobPct != null ? { width: `${jobPct}%` } : undefined}
             />
@@ -650,7 +670,7 @@ export function EpisodeRow({
               </DropdownMenuPrimitive.Portal>
             </DropdownMenuPrimitive.Root>
             <Button
-              variant="primary"
+              variant="secondary"
               size="sm"
               loading={playEpisode.isPending}
               icon={

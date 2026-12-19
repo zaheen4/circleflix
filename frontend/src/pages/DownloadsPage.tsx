@@ -78,15 +78,15 @@ const STATUS_LABEL: Record<DownloadJobOut["status"], string> = {
 };
 
 const STATUS_PILL: Record<DownloadJobOut["status"], string> = {
-  active: "border-accent text-accent",
+  active: "border-success text-success",
   queued: "border-border text-muted",
-  paused: "border-border text-muted",
+  paused: "border-accent text-accent",
   complete: "border-success text-success",
   error: "border-danger text-danger",
 };
 
 const STATUS_BAR: Record<DownloadJobOut["status"], string> = {
-  active: "bg-accent",
+  active: "bg-success",
   queued: "bg-muted",
   paused: "bg-muted",
   complete: "bg-success",
@@ -365,6 +365,14 @@ function JobCard({
               </p>
             ) : null}
           </div>
+          {job.status === "complete" ? (
+            <span
+              aria-hidden="true"
+              className="flex size-6 shrink-0 items-center justify-center rounded-full bg-success text-bg shadow-sm ring-1 ring-black/30"
+            >
+              <Check aria-hidden="true" className="size-3.5" strokeWidth={3} />
+            </span>
+          ) : null}
           <span
             className={`shrink-0 rounded-full border bg-surface2 px-2.5 py-1 text-xs font-medium ${STATUS_PILL[job.status]}`}
           >
@@ -510,7 +518,7 @@ function JobCard({
           )}
           {job.status === "complete" && job.episode_id != null && (
             <Button
-              variant="primary"
+              variant="secondary"
               size="sm"
               loading={pendingAction === "play"}
               disabled={busy}
@@ -531,6 +539,7 @@ function JobCard({
               <Button
                 variant="ghost"
                 size="sm"
+                className="min-h-11 min-w-11 px-2"
                 disabled={busy}
                 onClick={() => void handleCopyPath()}
                 aria-label={`Copy file path for ${heading}`}
@@ -558,7 +567,6 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
   const limitsQuery = useDownloadLimits();
   const statsQuery = useLibraryStats();
   const update = useUpdateDownloadLimits();
-  const toast = useToast();
   const [kbps, setKbps] = useState("");
   const [concurrent, setConcurrent] = useState("");
   const [connections, setConnections] = useState("");
@@ -577,6 +585,14 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
   const activePreset = SPEED_PRESETS.some((preset) => preset.value === kbps)
     ? kbps
     : "";
+
+  // Dirty-only amber (critic S-B1/D-M4): clean limits keep Save a
+  // quiet secondary; feedback is the inline message, never a toast.
+  const limitsDirty =
+    limitsQuery.data != null &&
+    (kbps !== String(limitsQuery.data.max_overall_download_limit_kbps) ||
+      concurrent !== String(limitsQuery.data.max_concurrent_downloads) ||
+      connections !== String(limitsQuery.data.connections_per_file));
 
   const handleSave = (event: React.FormEvent) => {
     event.preventDefault();
@@ -615,7 +631,6 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
       {
         onSuccess: () => {
           setSavedMessage("Download limits saved.");
-          toast.success("Download limits saved");
         },
         onError: (error) =>
           onError(
@@ -737,9 +752,9 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
       <div className="flex flex-wrap items-center gap-3">
         <Button
           type="submit"
-          variant="primary"
+          variant={limitsDirty || update.isPending ? "primary" : "secondary"}
           loading={update.isPending}
-          disabled={update.isPending || limitsQuery.isPending}
+          disabled={update.isPending || limitsQuery.isPending || !limitsDirty}
         >
           {update.isPending ? "Saving..." : "Save limits"}
         </Button>

@@ -71,6 +71,7 @@ import {
   artworkUrl,
   backdropUrl,
   episodeCode,
+  episodeCleanName,
   episodeDisplayName,
   formatBytes,
   formatRuntime,
@@ -546,7 +547,14 @@ function UpNextCard({
 
   const code = title.kind === "tv" ? episodeCode(episode) : "";
   const name = episodeDisplayName(episode);
-  const line = code ? `Up next · ${code} ${name}` : `Up next · ${name}`;
+  const cleanName = episodeCleanName(episode);
+  const line = cleanName
+    ? code
+      ? `Up next · ${code} ${cleanName}`
+      : `Up next · ${cleanName}`
+    : code
+      ? `Up next · ${code}`
+      : `Up next · ${name}`;
   const runtimeLabel = formatRuntime(episode.runtime_seconds);
   const thumbSrc =
     artworkUrl(episode.thumb_relpath) ?? posterUrl(title);
@@ -1011,7 +1019,6 @@ export function TitlePage() {
   const seasonSize = summarizeSizes(seasonDownloadable.map((e) => e.size_bytes));
   const missingSize = summarizeSizes(allDownloadable.map((e) => e.size_bytes));
   const backdrop = backdropUrl(data);
-  const heroPoster = posterUrl(data);
   const needsMatch = data.tvmaze_id == null && data.tmdb_id == null;
   // Movies can only match via TMDB; without a configured token the
   // initial panel's search is guaranteed empty, so hide it entirely
@@ -1389,7 +1396,11 @@ export function TitlePage() {
   return (
     <section className="space-y-6">
       {/* Hero */}
-      <div className="relative min-h-[380px] overflow-hidden rounded-lg border border-border bg-surface">
+      <div
+        className={`relative overflow-hidden rounded-lg border border-border bg-surface ${
+          backdrop ? "min-h-[380px]" : ""
+        }`}
+      >
         <div aria-hidden="true" className="absolute inset-0 overflow-hidden rounded-lg">
           {backdrop ? (
             <img
@@ -1397,14 +1408,8 @@ export function TitlePage() {
               alt=""
               className="absolute inset-0 h-full w-full object-cover"
             />
-          ) : heroPoster ? (
-            <img
-              src={heroPoster}
-              alt=""
-              className="absolute inset-0 h-full w-full scale-110 object-cover blur-xl brightness-[.35]"
-            />
           ) : null}
-          {backdrop || heroPoster ? (
+          {backdrop ? (
             <>
               <div className="absolute inset-0" style={{ background: "var(--scrim-wash)" }} />
               <div className="absolute inset-0" style={{ backgroundImage: "var(--scrim-hero)" }} />
@@ -1412,13 +1417,17 @@ export function TitlePage() {
             </>
           ) : null}
         </div>
-        <div className="relative flex min-h-[380px] flex-col justify-end p-5 sm:p-6">
+        <div
+          className={`relative flex flex-col p-5 sm:p-6 ${
+            backdrop ? "min-h-[380px] justify-end" : ""
+          }`}
+        >
         <div className="flex gap-5">
           {!backdrop ? (
             <motion.div
               layoutId={`poster-${data.id}`}
               transition={{ layout: { duration: DUR.shared, ease: EASE.expoOut } }}
-              className="hidden w-32 shrink-0 overflow-hidden rounded-poster sm:block lg:w-36"
+              className="w-20 shrink-0 overflow-hidden rounded-poster sm:w-32 lg:w-36"
             >
               <div className="aspect-[2/3] w-full">
                 <PosterArtwork title={data} className="h-full w-full" />
@@ -1723,7 +1732,12 @@ export function TitlePage() {
         ) : null}
       </div>
 
-      {data.kind === "tv" && upNextEpisode ? (
+      {data.kind === "tv" &&
+      upNextEpisode &&
+      // Duplication rule (critic T-M2): when the hero already offers
+      // Play/Resume for this exact episode, the card would only
+      // repeat it behind a View button — render nothing.
+      playNextEpisode?.id !== upNextEpisode.id ? (
         <UpNextCard
           key={upNextEpisode.id}
           title={data}

@@ -166,6 +166,24 @@ export function playPath(
   return `/play/${episode.id}${suffix}?title=${titleSegment(title)}`;
 }
 
+/**
+ * The episode's own (metadata) name when it reads as a title rather
+ * than a release filename. Provider names for untitled episodes are
+ * often the raw file string ("eps1.0_hellofriend.mov"); those are
+ * filenames, not titles, and must not be promoted to headline copy
+ * (critic H-M1/T-M3) — callers fall back to the episode code and
+ * demote the filename to meta.
+ */
+export function episodeCleanName(
+  episode: Pick<EpisodeOut, "name">,
+): string | null {
+  const name = episode.name?.trim();
+  if (!name) return null;
+  const filenameLike =
+    /\.[a-z0-9]{2,4}$/i.test(name) || name.includes("_") || /\.[^ ]+\./.test(name);
+  return filenameLike ? null : name;
+}
+
 export function episodeDisplayName(
   episode: Pick<EpisodeOut, "name" | "filename">,
 ): string {

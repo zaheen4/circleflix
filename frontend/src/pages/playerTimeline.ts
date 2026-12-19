@@ -1,25 +1,32 @@
 import { PLAYBACK_RATES } from "./playerKeyboard";
 
 /**
- * True total duration for display/seek math: the probe runtime
- * when known, else the element's current duration. The HLS
- * timeline is absolute (full-length VOD playlist), so element
- * time IS source time everywhere and no offset mapping exists.
+ * True total duration for display/seek math: the element's loaded
+ * metadata once known. Probe runtimes proved unreliable as totals
+ * (rounded container values fabricated a 1:00:00 label over a
+ * 54:09 file — critic P-B2), so they are used only when the
+ * element reports Infinity (live-edge HLS, no finite total).
+ * Before metadata loads this returns 0 and callers render no
+ * total rather than an invented one. The HLS timeline is
+ * absolute (full-length VOD playlist), so element time IS
+ * source time everywhere and no offset mapping exists.
  */
 export function fullDurationSeconds(
   runtimeSeconds: number | null | undefined,
   elementDuration: number,
 ): number {
+  if (Number.isFinite(elementDuration) && elementDuration > 0) {
+    return elementDuration;
+  }
   if (
+    elementDuration === Infinity &&
     runtimeSeconds != null &&
     Number.isFinite(runtimeSeconds) &&
     runtimeSeconds > 0
   ) {
     return runtimeSeconds;
   }
-  return Number.isFinite(elementDuration) && elementDuration > 0
-    ? elementDuration
-    : 0;
+  return 0;
 }
 
 const SPEED_STORAGE_KEY = "circleflix-player-speed";

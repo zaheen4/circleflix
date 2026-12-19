@@ -40,6 +40,7 @@ import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
 import { useToast } from "../components/Toast";
 import {
+  episodeCleanName,
   episodeCode,
   episodeDisplayName,
   playPath,
@@ -1928,6 +1929,8 @@ export function PlayerPage() {
   const code =
     episode && title?.kind === "tv" ? episodeCode(episode) : "";
   const episodeLabel = episode ? episodeDisplayName(episode) : "Now playing";
+  const cleanEpisodeName = episode ? episodeCleanName(episode) : null;
+  const headingLabel = cleanEpisodeName ?? (code || title?.name || episodeLabel);
   const resume = resumeRef.current ?? 0;
   const backTo =
     title != null
@@ -1992,9 +1995,9 @@ export function PlayerPage() {
   const chromeHidden = !chromeVisibleEffective;
 
   // The element timeline is absolute (full-length VOD playlist):
-  // display/slider times are element times directly. The total is
-  // the true runtime when known, so the slider does not grow
-  // with the live edge while segments encode on demand.
+  // display/slider times are element times directly. The total
+  // comes from loaded metadata (see fullDurationSeconds), so the
+  // slider span never shows a fabricated container value.
   const displayedCurrentTime = transport.currentTime;
   const displayedDuration = fullDurationSeconds(
     episode?.runtime_seconds,
@@ -2027,13 +2030,13 @@ export function PlayerPage() {
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 space-y-1">
           {title?.name ? (
-            <p className="text-xs font-medium tracking-wide text-accent uppercase">
+            <p className="text-eyebrow truncate font-medium text-accent uppercase">
               {title.name}
+              {code ? ` · ${code}` : ""}
             </p>
           ) : null}
-          <h1 className="text-xl font-semibold break-words text-text sm:text-2xl">
-            {code ? <span className="text-muted">{code} · </span> : null}
-            {episodeLabel}
+          <h1 className="text-title font-semibold break-words text-text">
+            {headingLabel}
           </h1>
         </div>
         {backTo ? (
@@ -2372,6 +2375,15 @@ export function PlayerPage() {
       ) : (
         <LoadingPlayer />
       )}
+
+      {episode?.filename ? (
+        <p
+          className="truncate font-mono text-xs text-muted"
+          title={episode.filename}
+        >
+          {episode.filename}
+        </p>
+      ) : null}
 
       {tracks && streamInitialized && !fatalDetail ? (
         <>
