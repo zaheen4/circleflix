@@ -24,6 +24,7 @@ import {
 } from "../api/hooks";
 import { useLiveJobs } from "../api/liveJobs";
 import { Button } from "../components/Button";
+import { RadixSelect } from "../components/select";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { PosterArtwork, PosterCard } from "../components/PosterCard";
@@ -41,6 +42,7 @@ import {
   posterUrl,
   titlePath,
 } from "../lib/format";
+import { useSpatialGrid } from "../lib/useSpatialGrid";
 
 type KindFilter = "all" | TitleKind;
 
@@ -108,11 +110,19 @@ function DiscoveryRow({
   heading: string;
   titles: TitleOut[];
 }) {
+  const rail = useSpatialGrid<HTMLDivElement>();
   if (titles.length === 0) return null;
   return (
     <section aria-label={heading} className="space-y-3">
       <h2 className="text-lg font-semibold text-text">{heading}</h2>
-      <div className="flex gap-4 overflow-x-auto snap-x px-1 pt-1 pb-2">
+      <div
+        ref={rail.ref}
+        role="group"
+        aria-label={heading}
+        onKeyDown={rail.onKeyDown}
+        onFocus={rail.onFocus}
+        className="flex gap-4 overflow-x-auto snap-x px-1 pt-1 pb-2"
+      >
         {titles.map((title) => (
           <PosterCard
             key={title.id}
@@ -644,6 +654,8 @@ export function HomePage() {
   // search/filter/sort state above).
   const allTitles = useTitles();
 
+  const libraryGrid = useSpatialGrid<HTMLDivElement>();
+
   const recentlyWatched = useMemo(() => {
     const library = allTitles.data ?? [];
     // Titles already surfaced by Continue Watching are not repeated
@@ -868,18 +880,16 @@ export function HomePage() {
 
           <label className="inline-flex shrink-0 items-center gap-2 text-xs text-muted">
             Sort
-            <select
+            <RadixSelect
               value={sort}
-              onChange={(event) => updateSort(event.target.value as TitleSort)}
-              aria-label="Sort library"
-              className="min-h-11 rounded-md border border-border bg-surface px-2 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              {SORT_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+              onValueChange={(value) => updateSort(value as TitleSort)}
+              ariaLabel="Sort library"
+              className="bg-surface"
+              options={SORT_OPTIONS.map((option) => ({
+                value: option.value,
+                label: option.label,
+              }))}
+            />
           </label>
 
           <span
@@ -926,7 +936,14 @@ export function HomePage() {
             message="Try a different search or filter."
           />
         ) : (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+          <div
+            ref={libraryGrid.ref}
+            role="group"
+            aria-label="Library titles"
+            onKeyDown={libraryGrid.onKeyDown}
+            onFocus={libraryGrid.onFocus}
+            className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5"
+          >
             {(titles.data ?? []).map((title) => (
               <PosterCard key={title.id} title={title} />
             ))}

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ApiError, type ImportScanItemOut } from "../api/client";
 import { useImportCommit, useScanImport } from "../api/hooks";
 import { Button } from "../components/Button";
+import { RadixSelect } from "../components/select";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { Skeleton } from "../components/Skeleton";
@@ -217,27 +218,25 @@ function ImportRow({ item }: ImportRowProps) {
         <div className="space-y-3">
           <label className="block text-xs font-medium text-muted">
             Match in library
-            <select
+            <RadixSelect
               value={selection}
-              onChange={(event) => setSelection(event.target.value)}
+              onValueChange={setSelection}
               disabled={commit.isPending}
-              className={inputClass}
-            >
-              <option value="" disabled>
-                {item.suggestions.length > 0
+              ariaLabel="Match in library"
+              placeholder={
+                item.suggestions.length > 0
                   ? "Choose a match…"
-                  : "No match found — choose…"}
-              </option>
-              {item.suggestions.map((suggestion) => (
-                <option
-                  key={suggestion.episode_id}
-                  value={String(suggestion.episode_id)}
-                >
-                  {episodeLabel(suggestion)}
-                </option>
-              ))}
-              <option value={NEW_MOVIE_VALUE}>New movie…</option>
-            </select>
+                  : "No match found — choose…"
+              }
+              className={inputClass}
+              options={[
+                ...item.suggestions.map((suggestion) => ({
+                  value: String(suggestion.episode_id),
+                  label: episodeLabel(suggestion),
+                })),
+                { value: NEW_MOVIE_VALUE, label: "New movie…" },
+              ]}
+            />
           </label>
 
           {isNewMovie ? (

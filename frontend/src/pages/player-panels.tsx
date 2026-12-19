@@ -26,6 +26,7 @@ import {
 
 import type { PlaybackTrackOut } from "../api/client";
 import { Button } from "../components/Button";
+import { RadixSelect } from "../components/select";
 import { ErrorState } from "../components/ErrorState";
 import { formatResumeAt } from "../lib/format";
 import { PLAYBACK_RATES, SHORTCUT_HELP } from "./playerKeyboard";
@@ -323,14 +324,14 @@ export function SettingsPopover({
   popoverRef: RefObject<HTMLDivElement | null>;
   audioTracks: PlaybackTrackOut[];
   audioValue: number;
-  onAudioChange: (event: ChangeEvent<HTMLSelectElement>) => void;
+  onAudioChange: (value: string) => void;
   subtitles: PlaybackTrackOut[];
   selectedSub: string;
-  onSubtitleChange: (event: ChangeEvent<HTMLSelectElement>) => void;
+  onSubtitleChange: (value: string) => void;
   subtitleSize: string;
-  onSubtitleSizeChange: (event: ChangeEvent<HTMLSelectElement>) => void;
+  onSubtitleSizeChange: (value: string) => void;
   currentRate: number;
-  onSpeedChange: (event: ChangeEvent<HTMLSelectElement>) => void;
+  onSpeedChange: (value: string) => void;
   externalPending: boolean;
   onExternalPlay: () => void;
   saveFramePending: boolean;
@@ -348,68 +349,63 @@ export function SettingsPopover({
       {audioTracks.length > 1 ? (
         <label className="block text-xs text-muted">
           Audio
-          <select
-            value={audioValue}
-            onChange={onAudioChange}
+          <RadixSelect
+            value={String(audioValue)}
+            onValueChange={onAudioChange}
+            ariaLabel="Audio"
             className={selectClassName}
-          >
-            {audioTracks.map((track, audioIdx) => (
-              <option key={track.index} value={track.index}>
-                {trackLabel(track, "Audio", audioIdx + 1)}
-                {track.default ? " (default)" : ""}
-              </option>
-            ))}
-          </select>
+            options={audioTracks.map((track, audioIdx) => ({
+              value: String(track.index),
+              label: `${trackLabel(track, "Audio", audioIdx + 1)}${track.default ? " (default)" : ""}`,
+            }))}
+          />
         </label>
       ) : null}
       {subtitles.length > 0 ? (
         <label className="block text-xs text-muted">
           Subtitles
-          <select
+          <RadixSelect
             value={selectedSub}
-            onChange={onSubtitleChange}
+            onValueChange={onSubtitleChange}
+            ariaLabel="Subtitles"
             className={selectClassName}
-          >
-            <option value="off">Off</option>
-            {subtitles.map((track, subtitleIdx) => (
-              <option key={track.index} value={track.index}>
-                {trackLabel(track, "Subtitle", subtitleIdx + 1)}
-                {track.default ? " (default)" : ""}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: "off", label: "Off" },
+              ...subtitles.map((track, subtitleIdx) => ({
+                value: String(track.index),
+                label: `${trackLabel(track, "Subtitle", subtitleIdx + 1)}${track.default ? " (default)" : ""}`,
+              })),
+            ]}
+          />
         </label>
       ) : null}
       {subtitles.length > 0 ? (
         <label className="block text-xs text-muted">
           Subtitle size
-          <select
+          <RadixSelect
             value={subtitleSize}
-            onChange={onSubtitleSizeChange}
+            onValueChange={onSubtitleSizeChange}
+            ariaLabel="Subtitle size"
             className={selectClassName}
-          >
-            {SUBTITLE_SIZES.map((size) => (
-              <option key={size.value} value={size.value}>
-                {size.label}
-              </option>
-            ))}
-          </select>
+            options={SUBTITLE_SIZES.map((size) => ({
+              value: size.value,
+              label: size.label,
+            }))}
+          />
         </label>
       ) : null}
       <label className="block text-xs text-muted">
         Playback speed
-        <select
-          value={currentRate}
-          onChange={onSpeedChange}
-          aria-label="Playback speed"
+        <RadixSelect
+          value={String(currentRate)}
+          onValueChange={onSpeedChange}
+          ariaLabel="Playback speed"
           className={selectClassName}
-        >
-          {PLAYBACK_RATES.map((rate) => (
-            <option key={rate} value={rate}>
-              {`${rate}x`}
-            </option>
-          ))}
-        </select>
+          options={PLAYBACK_RATES.map((rate) => ({
+            value: String(rate),
+            label: `${rate}x`,
+          }))}
+        />
       </label>
       <Button
         variant="secondary"

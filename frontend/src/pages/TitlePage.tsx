@@ -16,10 +16,10 @@ import {
   Search,
   Star,
   Trash2,
-  X,
 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
@@ -57,6 +57,7 @@ import { useLiveJobs } from "../api/liveJobs";
 import { useToast } from "../components/Toast";
 import { Button } from "../components/Button";
 import { DeleteFilesDialog } from "../components/DeleteFilesDialog";
+import { DialogShell } from "../components/dialog";
 import { DownloadButton } from "../components/DownloadButton";
 import { EmptyState } from "../components/EmptyState";
 import { EpisodeRow } from "../components/EpisodeRow";
@@ -77,6 +78,7 @@ import {
   summarizeSizes,
 } from "../lib/format";
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
+import { useSpatialGrid } from "../lib/useSpatialGrid";
 
 function isDownloadable(episode: EpisodeOut): boolean {
   // Bulk season/missing downloads queue only episodes that are both
@@ -397,9 +399,6 @@ function RemoveTitleDialog({
   const { jobs: liveJobs } = useLiveJobs();
   const [deleteFiles, setDeleteFiles] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const removeHeadingId = `remove-title-heading-${title.id}`;
-  const removeDescriptionId = `remove-title-description-${title.id}`;
 
   // Back closes the confirm in place (guard entry) instead of leaving
   // the title page.
@@ -423,33 +422,9 @@ function RemoveTitleDialog({
     0,
   );
 
-  // Native dialog sync (AddPage modal pattern): showModal() traps focus
-  // natively and Esc fires cancel -> close. The close handler returns
-  // focus to the More-actions trigger.
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open) {
-      setDeleteError(null);
-      if (!dialog.open) dialog.showModal();
-    } else if (dialog.open) {
-      dialog.close();
-    }
+  useEffect(() => {
+    if (open) setDeleteError(null);
   }, [open]);
-
-  const handleCloseConfirm = () => {
-    // The dialog "close" handler clears open + refocuses the trigger.
-    if (dialogRef.current?.open) {
-      dialogRef.current.close();
-    } else {
-      onClose();
-    }
-  };
-
-  const handleDialogClose = () => {
-    onClose();
-    document.getElementById(triggerId)?.focus();
-  };
 
   const handleDelete = () => {
     setDeleteError(null);
@@ -479,37 +454,14 @@ function RemoveTitleDialog({
   };
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={removeHeadingId}
-      aria-describedby={removeDescriptionId}
-      onClose={handleDialogClose}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          handleCloseConfirm();
-        }
-      }}
-      className="m-auto w-[calc(100vw-2rem)] max-w-md rounded-lg border border-border bg-surface p-0 text-text shadow-2xl backdrop:bg-bg/80"
+    <DialogShell
+      open={open}
+      onClose={onClose}
+      triggerId={triggerId}
+      title={`Remove ${title.name}?`}
+      description="This removes the title, its episodes and download history from CircleFlix. This cannot be undone."
     >
-      <div className="space-y-4 p-5">
-        <div className="flex items-start justify-between gap-3">
-          <h3 id={removeHeadingId} className="text-base font-semibold text-text">
-            Remove {title.name}?
-          </h3>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleCloseConfirm}
-            aria-label="Close"
-            className="min-w-11 px-2"
-          >
-            <X aria-hidden="true" className="size-4" />
-          </Button>
-        </div>
-        <p id={removeDescriptionId} className="text-sm text-muted">
-          This removes the title, its episodes and download history from
-          CircleFlix. This cannot be undone.
-        </p>
+      <div className="space-y-4">
         {completeJobs.length > 0 ? (
           <label className="flex cursor-pointer items-center gap-3 text-sm text-text">
             <input
@@ -532,7 +484,7 @@ function RemoveTitleDialog({
         ) : null}
         {deleteError ? <InlineAlert message={deleteError} /> : null}
         <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="secondary" onClick={handleCloseConfirm}>
+          <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
           <Button
@@ -545,7 +497,7 @@ function RemoveTitleDialog({
           </Button>
         </div>
       </div>
-    </dialog>
+    </DialogShell>
   );
 }
 
@@ -775,46 +727,14 @@ export function TitlePage() {
   const queryClient = useQueryClient();
   const toast = useToast();
 
-  // Overflow ("More actions") menu for secondary title actions.
-  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
+  // Overflow ("More actions") menu for secondary title actions
+  // (Radix DropdownMenu owns open state, focus, and Esc handling).
   const [showRematch, setShowRematch] = useState(false);
-  const actionsMenuRef = useRef<HTMLDivElement>(null);
   const actionsMenuTriggerId = `title-actions-trigger-${titleId ?? "none"}`;
 
   useEffect(() => {
-    setActionsMenuOpen(false);
     setShowRematch(false);
   }, [titleId]);
-
-  useEffect(() => {
-    if (!actionsMenuOpen) return;
-    const focusTrigger = () =>
-      document.getElementById(actionsMenuTriggerId)?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setActionsMenuOpen(false);
-        focusTrigger();
-      }
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      if (
-        actionsMenuRef.current &&
-        !actionsMenuRef.current.contains(event.target as Node)
-      ) {
-        setActionsMenuOpen(false);
-        // Defer past the pointerdown default focus change, which would
-        // otherwise override the synchronous focusTrigger() and strand
-        // keyboard focus on <body>.
-        requestAnimationFrame(focusTrigger);
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [actionsMenuOpen, actionsMenuTriggerId]);
 
   const requestedSeason = searchParams.get("season");
   const requestedEpisode = searchParams.get("episode");
@@ -834,6 +754,7 @@ export function TitlePage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [viewedEpisodeId, setViewedEpisodeId] = useState<number | null>(null);
+  const episodeGrid = useSpatialGrid<HTMLUListElement>();
 
   // Keep the requested season applied once data arrives. Absent or
   // garbage season params mean the default season (selectedSeason null
@@ -1249,7 +1170,7 @@ export function TitlePage() {
     : "";
   const autoDownloadNext = data.auto_download_next ?? false;
   const menuItemClass =
-    "flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
+    "flex min-h-11 w-full cursor-default items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text outline-none data-[highlighted]:bg-surface2 data-[disabled]:opacity-50 data-[disabled]:pointer-events-none";
   const dangerMenuItemClass = menuItemClass.replace("text-text", "text-danger");
 
   const handleViewUpNext = () => {
@@ -1620,151 +1541,119 @@ export function TitlePage() {
           >
             {setSeasonWatched.isPending ? "Updating watched..." : markWatchedLabel}
           </Button>
-          <div
-            ref={actionsMenuRef}
-            className="relative w-full shrink-0 sm:w-auto"
-          >
-            <Button
-              id={actionsMenuTriggerId}
-              variant="secondary"
-              aria-label={`More actions for ${data.name}`}
-              aria-haspopup="menu"
-              aria-expanded={actionsMenuOpen}
-              onClick={() => setActionsMenuOpen((open) => !open)}
-              className="min-h-11 w-full justify-center px-3 sm:w-auto"
-            >
-              <MoreHorizontal aria-hidden="true" className="size-4 shrink-0" />
-              More
-              <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
-            </Button>
-            {actionsMenuOpen ? (
-              <div
-                role="menu"
-                aria-label={`More actions for ${data.name}`}
-                className="absolute top-full right-0 left-0 z-30 mt-1 w-full rounded-md border border-border bg-surface p-1 shadow-xl sm:left-auto sm:w-64"
-              >
-                {seasonDownloadedSorted.length > 0 ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={playPlaylist.isPending}
-                    onClick={() => {
-                      setActionsMenuOpen(false);
-                      handlePlaySeason();
-                    }}
-                    aria-label={
-                      playlistStartLabel
-                        ? `Play season starting at ${playlistStartLabel}`
-                        : "Play season"
-                    }
-                    className={menuItemClass}
-                  >
-                    <ListVideo aria-hidden="true" className="size-4 shrink-0" />
-                    {playPlaylist.isPending ? "Starting…" : "Play season"}
-                  </button>
-                ) : null}
-                {data.kind !== "movie" ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={
-                      allTitleEpisodes.length === 0 ||
-                      setTitleWatched.isPending ||
-                      setSeasonWatched.isPending
-                    }
-                    onClick={() => {
-                      setActionsMenuOpen(false);
-                      markTitleWatched();
-                    }}
-                    className={menuItemClass}
-                  >
-                    <Check aria-hidden="true" className="size-4 shrink-0" />
-                    {setTitleWatched.isPending
-                      ? "Updating watched..."
-                      : markTitleWatchedLabel}
-                  </button>
-                ) : null}
-                {!data.poster_relpath ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={posterFallback.isPending}
-                    onClick={() => {
-                      setActionsMenuOpen(false);
-                      handleFetchPoster();
-                    }}
-                    className={menuItemClass}
-                  >
-                    <ImageDown aria-hidden="true" className="size-4 shrink-0" />
-                    {posterFallback.isPending
-                      ? "Fetching poster…"
-                      : "Fetch poster from CircleFTP"}
-                  </button>
-                ) : null}
-                {!needsMatch ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setActionsMenuOpen(false);
-                      setShowRematch(true);
-                    }}
-                    className={menuItemClass}
-                  >
-                    <Search aria-hidden="true" className="size-4 shrink-0" />
-                    Re-match metadata
-                  </button>
-                ) : null}
-                <div role="separator" aria-hidden="true" className="my-1 border-t border-border" />
-                {titleWatchedDownloaded.length > 0 ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    aria-label={`Delete watched files in ${data.name} (${titleWatchedDownloaded.length} files · ${titleWatchedSize.label})`}
-                    onClick={() => {
-                      setActionsMenuOpen(false);
-                      deleteFiles.reset();
-                      setDeleteFilesScope("watched");
-                    }}
-                    className={dangerMenuItemClass}
-                  >
-                    <FileX aria-hidden="true" className="size-4 shrink-0" />
-                    Delete watched files in this title (
-                    {titleWatchedDownloaded.length} · {titleWatchedSize.label})
-                  </button>
-                ) : null}
-                {titleUnwatchedDownloaded.length > 0 ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    aria-label={`Delete unwatched files in ${data.name} (${titleUnwatchedDownloaded.length} files · ${titleUnwatchedSize.label})`}
-                    onClick={() => {
-                      setActionsMenuOpen(false);
-                      deleteFiles.reset();
-                      setDeleteFilesScope("unwatched");
-                    }}
-                    className={dangerMenuItemClass}
-                  >
-                    <FileX aria-hidden="true" className="size-4 shrink-0" />
-                    Delete unwatched files in this title (
-                    {titleUnwatchedDownloaded.length} · {titleUnwatchedSize.label})
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  role="menuitem"
-                  aria-label={`Remove ${data.name} from library`}
-                  onClick={() => {
-                    setActionsMenuOpen(false);
-                    setRemoveTitleOpen(true);
-                  }}
-                  className={dangerMenuItemClass}
+          <div className="relative w-full shrink-0 sm:w-auto">
+            <DropdownMenuPrimitive.Root>
+              <DropdownMenuPrimitive.Trigger asChild>
+                <Button
+                  id={actionsMenuTriggerId}
+                  variant="secondary"
+                  aria-label={`More actions for ${data.name}`}
+                  className="min-h-11 w-full justify-center px-3 sm:w-auto"
                 >
-                  <Trash2 aria-hidden="true" className="size-4 shrink-0" />
-                  Remove from library
-                </button>
-              </div>
-            ) : null}
+                  <MoreHorizontal aria-hidden="true" className="size-4 shrink-0" />
+                  More
+                  <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+                </Button>
+              </DropdownMenuPrimitive.Trigger>
+              <DropdownMenuPrimitive.Portal>
+                <DropdownMenuPrimitive.Content
+                  align="end"
+                  sideOffset={6}
+                  aria-label={`More actions for ${data.name}`}
+                  className="cf-menu-content z-[var(--z-menu)] min-w-56 rounded-lg border border-border bg-surface p-1 shadow-menu"
+                >
+                  {seasonDownloadedSorted.length > 0 ? (
+                    <DropdownMenuPrimitive.Item
+                      disabled={playPlaylist.isPending}
+                      onSelect={handlePlaySeason}
+                      aria-label={
+                        playlistStartLabel
+                          ? `Play season starting at ${playlistStartLabel}`
+                          : "Play season"
+                      }
+                      className={menuItemClass}
+                    >
+                      <ListVideo aria-hidden="true" className="size-4 shrink-0" />
+                      {playPlaylist.isPending ? "Starting…" : "Play season"}
+                    </DropdownMenuPrimitive.Item>
+                  ) : null}
+                  {data.kind !== "movie" ? (
+                    <DropdownMenuPrimitive.Item
+                      disabled={
+                        allTitleEpisodes.length === 0 ||
+                        setTitleWatched.isPending ||
+                        setSeasonWatched.isPending
+                      }
+                      onSelect={markTitleWatched}
+                      className={menuItemClass}
+                    >
+                      <Check aria-hidden="true" className="size-4 shrink-0" />
+                      {setTitleWatched.isPending
+                        ? "Updating watched..."
+                        : markTitleWatchedLabel}
+                    </DropdownMenuPrimitive.Item>
+                  ) : null}
+                  {!data.poster_relpath ? (
+                    <DropdownMenuPrimitive.Item
+                      disabled={posterFallback.isPending}
+                      onSelect={handleFetchPoster}
+                      className={menuItemClass}
+                    >
+                      <ImageDown aria-hidden="true" className="size-4 shrink-0" />
+                      {posterFallback.isPending
+                        ? "Fetching poster…"
+                        : "Fetch poster from CircleFTP"}
+                    </DropdownMenuPrimitive.Item>
+                  ) : null}
+                  {!needsMatch ? (
+                    <DropdownMenuPrimitive.Item
+                      onSelect={() => setShowRematch(true)}
+                      className={menuItemClass}
+                    >
+                      <Search aria-hidden="true" className="size-4 shrink-0" />
+                      Re-match metadata
+                    </DropdownMenuPrimitive.Item>
+                  ) : null}
+                  <DropdownMenuPrimitive.Separator className="my-1 border-t border-border" />
+                  {titleWatchedDownloaded.length > 0 ? (
+                    <DropdownMenuPrimitive.Item
+                      aria-label={`Delete watched files in ${data.name} (${titleWatchedDownloaded.length} files · ${titleWatchedSize.label})`}
+                      onSelect={() => {
+                        deleteFiles.reset();
+                        setDeleteFilesScope("watched");
+                      }}
+                      className={dangerMenuItemClass}
+                    >
+                      <FileX aria-hidden="true" className="size-4 shrink-0" />
+                      Delete watched files in this title (
+                      {titleWatchedDownloaded.length} · {titleWatchedSize.label})
+                    </DropdownMenuPrimitive.Item>
+                  ) : null}
+                  {titleUnwatchedDownloaded.length > 0 ? (
+                    <DropdownMenuPrimitive.Item
+                      aria-label={`Delete unwatched files in ${data.name} (${titleUnwatchedDownloaded.length} files · ${titleUnwatchedSize.label})`}
+                      onSelect={() => {
+                        deleteFiles.reset();
+                        setDeleteFilesScope("unwatched");
+                      }}
+                      className={dangerMenuItemClass}
+                    >
+                      <FileX aria-hidden="true" className="size-4 shrink-0" />
+                      Delete unwatched files in this title (
+                      {titleUnwatchedDownloaded.length} · {titleUnwatchedSize.label})
+                    </DropdownMenuPrimitive.Item>
+                  ) : null}
+                  <DropdownMenuPrimitive.Item
+                    aria-label={`Remove ${data.name} from library`}
+                    onSelect={() => setRemoveTitleOpen(true)}
+                    className={dangerMenuItemClass}
+                  >
+                    <Trash2 aria-hidden="true" className="size-4 shrink-0" />
+                    Remove from library
+                  </DropdownMenuPrimitive.Item>
+                </DropdownMenuPrimitive.Content>
+              </DropdownMenuPrimitive.Portal>
+            </DropdownMenuPrimitive.Root>
           </div>
         </div>
         </div>
@@ -1890,7 +1779,12 @@ export function TitlePage() {
                 : "No unwatched episodes in this season."}
             </p>
           ) : (
-            <ul className="space-y-2">
+            <ul
+              ref={episodeGrid.ref}
+              onKeyDown={episodeGrid.onKeyDown}
+              onFocus={episodeGrid.onFocus}
+              className="space-y-2"
+            >
               {displayEpisodes.map((episode) => (
             <EpisodeRow
               key={episode.id}

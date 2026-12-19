@@ -27,6 +27,9 @@ import { useTitle, useUpdateCheck } from "./api/hooks";
 import { LiveJobsProvider, useLiveJobs } from "./api/liveJobs";
 import { Button } from "./components/Button";
 import { GlobalSearch } from "./components/GlobalSearch";
+import { Tooltip as TooltipPrimitive } from "radix-ui";
+
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { ToastProvider } from "./components/Toast";
 
 interface NavItem {
@@ -388,26 +391,38 @@ function SidebarWideContent({
 
 function RailLink({ to, label, icon: Icon, active, badgeCount = 0 }: SidebarLinkProps) {
   return (
-    <Link
-      to={to}
-      aria-label={badgeCount > 0 ? `${label}, ${badgeCount} active` : label}
-      aria-current={active ? "page" : undefined}
-      title={label}
-      className={`relative flex min-h-11 min-w-11 items-center justify-center rounded-md transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-        active ? "bg-surface2 text-accent" : "text-muted hover:bg-surface2 hover:text-text"
-      }`}
-    >
-      <Icon aria-hidden="true" className="size-5" />
-      {badgeCount > 0 ? (
-        <span
-          key={badgeCount}
-          aria-hidden="true"
-          className="cf-badge-in absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-semibold text-bg"
+    <TooltipPrimitive.Root>
+      <TooltipPrimitive.Trigger asChild>
+        <Link
+          to={to}
+          aria-label={badgeCount > 0 ? `${label}, ${badgeCount} active` : label}
+          aria-current={active ? "page" : undefined}
+          className={`relative flex min-h-11 min-w-11 items-center justify-center rounded-md transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+            active ? "bg-surface2 text-accent" : "text-muted hover:bg-surface2 hover:text-text"
+          }`}
         >
-          {badgeCount > 9 ? "9+" : badgeCount}
-        </span>
-      ) : null}
-    </Link>
+          <Icon aria-hidden="true" className="size-5" />
+          {badgeCount > 0 ? (
+            <span
+              key={badgeCount}
+              aria-hidden="true"
+              className="cf-badge-in absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-semibold text-bg"
+            >
+              {badgeCount > 9 ? "9+" : badgeCount}
+            </span>
+          ) : null}
+        </Link>
+      </TooltipPrimitive.Trigger>
+      <TooltipPrimitive.Portal>
+        <TooltipPrimitive.Content
+          side="right"
+          sideOffset={6}
+          className="cf-menu-content z-[var(--z-toast)] rounded-md border border-border bg-surface2 px-2 py-1 text-meta text-text shadow-menu"
+        >
+          {label}
+        </TooltipPrimitive.Content>
+      </TooltipPrimitive.Portal>
+    </TooltipPrimitive.Root>
   );
 }
 
@@ -645,6 +660,8 @@ export function App() {
           history entry; in-page pushes that must not jump (season tab,
           dialog guards, Add preview) opt out with preventScrollReset. */}
       <ScrollRestoration />
+      <ShortcutsDialog />
+      <TooltipPrimitive.Provider delayDuration={400}>
       <LiveJobsProvider>
       <div className="min-h-screen bg-bg text-text">
         {!isMobileNav ? (
@@ -680,16 +697,28 @@ export function App() {
                 </span>
               </Link>
               <GlobalSearch className="ml-auto min-w-0 md:ml-6 md:max-w-md md:flex-1" />
-              <Button
-                variant="ghost"
-                size="sm"
-                to="/settings"
-                aria-label="Settings"
-                aria-current={settingsActive ? "page" : undefined}
-                title="Settings"
-                icon={<Settings aria-hidden="true" className="size-5" />}
-                className={`min-w-11 shrink-0 px-2 ${settingsActive ? "text-accent" : ""}`}
-              />
+              <TooltipPrimitive.Root>
+                <TooltipPrimitive.Trigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    to="/settings"
+                    aria-label="Settings"
+                    aria-current={settingsActive ? "page" : undefined}
+                    icon={<Settings aria-hidden="true" className="size-5" />}
+                    className={`min-w-11 shrink-0 px-2 ${settingsActive ? "text-accent" : ""}`}
+                  />
+                </TooltipPrimitive.Trigger>
+                <TooltipPrimitive.Portal>
+                  <TooltipPrimitive.Content
+                    side="bottom"
+                    sideOffset={6}
+                    className="cf-menu-content z-[var(--z-toast)] rounded-md border border-border bg-surface2 px-2 py-1 text-meta text-text shadow-menu"
+                  >
+                    Settings
+                  </TooltipPrimitive.Content>
+                </TooltipPrimitive.Portal>
+              </TooltipPrimitive.Root>
             </div>
           </header>
         ) : (
@@ -706,6 +735,7 @@ export function App() {
         {isMobileNav ? <MobileBottomNav /> : null}
       </div>
       </LiveJobsProvider>
+      </TooltipPrimitive.Provider>
     </ToastProvider>
   );
 }

@@ -12,15 +12,9 @@ import {
   Pause,
   Play,
   RotateCcw,
-  X,
 } from "lucide-react";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
+import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 
 import {
@@ -57,6 +51,7 @@ import {
 } from "../lib/format";
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 import { Button } from "./Button";
+import { DialogShell } from "./dialog";
 import { DownloadButton } from "./DownloadButton";
 import { ProgressBar } from "./ProgressBar";
 import { useToast } from "./Toast";
@@ -97,6 +92,9 @@ function parseResumePosition(input: string): number | null {
   return values.reduce((total, value) => total * 60 + value, 0);
 }
 
+const episodeMenuItemClass =
+  "flex min-h-11 w-full cursor-default items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text outline-none data-[highlighted]:bg-surface2 data-[disabled]:opacity-50 data-[disabled]:pointer-events-none";
+
 export function EpisodeRow({
   episode,
   kind,
@@ -122,51 +120,8 @@ export function EpisodeRow({
   useDialogHistoryGuard(resumeOpen, () => setResumeOpen(false));
   const [resumeInput, setResumeInput] = useState("");
   const [resumeError, setResumeError] = useState<string | null>(null);
-  const resumeDialogRef = useRef<HTMLDialogElement>(null);
   const resumeTriggerId = `resume-trigger-${episode.id}`;
-  const resumeHeadingId = `resume-heading-${episode.id}`;
-  const resumeDescriptionId = `resume-description-${episode.id}`;
   const resumeInputId = `resume-position-${episode.id}`;
-  const [rowMenuOpen, setRowMenuOpen] = useState(false);
-  const [rowMenuFlipped, setRowMenuFlipped] = useState(false);
-  const rowMenuRef = useRef<HTMLDivElement>(null);
-  const toggleRowMenu = (event: {
-    currentTarget: HTMLButtonElement;
-  }) => {
-    if (!rowMenuOpen) {
-      // Flip upward when the menu would run under the fixed mobile
-      // bottom nav / off the viewport bottom (common for last rows).
-      const rect = event.currentTarget.getBoundingClientRect();
-      setRowMenuFlipped(window.innerHeight - rect.bottom < 220);
-    }
-    setRowMenuOpen((open) => !open);
-  };
-  useEffect(() => {
-    if (!rowMenuOpen) return;
-    const focusTrigger = () =>
-      document.getElementById(resumeTriggerId)?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setRowMenuOpen(false);
-        focusTrigger();
-      }
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      if (
-        rowMenuRef.current &&
-        !rowMenuRef.current.contains(event.target as Node)
-      ) {
-        setRowMenuOpen(false);
-        focusTrigger();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [rowMenuOpen, resumeTriggerId]);
 
   const thumbSrc = artworkUrl(episode.thumb_relpath);
   const [thumbError, setThumbError] = useState(false);
@@ -268,7 +223,6 @@ export function EpisodeRow({
   const handleMakePrimary = () => {
     makePrimary.mutate(episode.id, {
       onSuccess: () => {
-        setRowMenuOpen(false);
         toast.success(`Primary copy updated for ${episodeAriaLabel}`);
       },
       onError: (error) => {
@@ -349,27 +303,7 @@ export function EpisodeRow({
     );
   };
 
-  // Native resume-marker dialog sync (AddPage modal idiom): showModal()
-  // traps focus and Esc fires cancel -> close; the close handler returns
-  // focus to the marker trigger.
-  useLayoutEffect(() => {
-    const dialog = resumeDialogRef.current;
-    if (!dialog) return;
-    if (resumeOpen) {
-      if (!dialog.open) dialog.showModal();
-      document.getElementById(resumeInputId)?.focus();
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [resumeOpen]);
-
-  const closeResumeDialog = () => {
-    if (resumeDialogRef.current?.open) {
-      resumeDialogRef.current.close();
-    } else {
-      setResumeOpen(false);
-    }
-  };
+  const closeResumeDialog = () => setResumeOpen(false);
 
   const openResumeDialog = () => {
     setResumeInput(
@@ -642,75 +576,61 @@ export function EpisodeRow({
           </Button>
         ) : isDownloaded ? (
           <>
-            <div ref={rowMenuRef} className="relative shrink-0">
-              <Button
-                id={resumeTriggerId}
-                variant="secondary"
-                size="sm"
-                onClick={toggleRowMenu}
-                aria-label={`More actions for ${episodeAriaLabel}`}
-                aria-haspopup="menu"
-                aria-expanded={rowMenuOpen}
-                title="More actions"
-                className="min-h-11 min-w-11 px-2 sm:min-h-11"
-              >
-                <MoreHorizontal aria-hidden="true" className="size-3.5 shrink-0" />
-                More
-                <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
-              </Button>
-              {rowMenuOpen ? (
-                <div
-                  role="menu"
+            <DropdownMenuPrimitive.Root>
+              <DropdownMenuPrimitive.Trigger asChild>
+                <Button
+                  id={resumeTriggerId}
+                  variant="secondary"
+                  size="sm"
                   aria-label={`More actions for ${episodeAriaLabel}`}
-                  className={`absolute right-0 z-50 w-56 rounded-md border border-border bg-surface p-1 shadow-xl ${
-                    rowMenuFlipped ? "bottom-full mb-1" : "top-full mt-1"
-                  }`}
+                  title="More actions"
+                  className="min-h-11 min-w-11 px-2 sm:min-h-11"
                 >
-                  <button
-                    type="button"
-                    role="menuitem"
+                  <MoreHorizontal aria-hidden="true" className="size-3.5 shrink-0" />
+                  More
+                  <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+                </Button>
+              </DropdownMenuPrimitive.Trigger>
+              <DropdownMenuPrimitive.Portal>
+                <DropdownMenuPrimitive.Content
+                  align="end"
+                  sideOffset={6}
+                  aria-label={`More actions for ${episodeAriaLabel}`}
+                  className="cf-menu-content z-[var(--z-menu)] min-w-56 rounded-lg border border-border bg-surface p-1 shadow-menu"
+                >
+                  <DropdownMenuPrimitive.Item
                     aria-label={`Set resume position for ${episodeAriaLabel}`}
-                    onClick={() => {
-                      setRowMenuOpen(false);
-                      openResumeDialog();
-                    }}
-                    className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
+                    onSelect={openResumeDialog}
+                    className={episodeMenuItemClass}
                   >
                     <History aria-hidden="true" className="size-4 shrink-0" />
                     Resume at…
-                  </button>
-                  <Link
-                    role="menuitem"
-                    to={playPath(episode, title)}
-                    aria-label={`Play ${episodeAriaLabel} in the browser`}
-                    onClick={() => setRowMenuOpen(false)}
-                    className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
-                  >
-                    <MonitorPlay aria-hidden="true" className="size-4 shrink-0" />
-                    Play in browser
-                  </Link>
-                  <button
-                    type="button"
-                    role="menuitem"
+                  </DropdownMenuPrimitive.Item>
+                  <DropdownMenuPrimitive.Item asChild>
+                    <Link
+                      to={playPath(episode, title)}
+                      aria-label={`Play ${episodeAriaLabel} in the browser`}
+                      className={episodeMenuItemClass}
+                    >
+                      <MonitorPlay aria-hidden="true" className="size-4 shrink-0" />
+                      Play in browser
+                    </Link>
+                  </DropdownMenuPrimitive.Item>
+                  <DropdownMenuPrimitive.Item
                     disabled={playPlaylist.isPending}
                     aria-label={`Play season from here starting at ${episodeAriaLabel}`}
-                    onClick={() => {
-                      setRowMenuOpen(false);
-                      handlePlaySeasonFromHere();
-                    }}
-                    className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+                    onSelect={handlePlaySeasonFromHere}
+                    className={episodeMenuItemClass}
                   >
                     <ListVideo aria-hidden="true" className="size-4 shrink-0" />
                     {playPlaylist.isPending ? "Starting…" : "Play from here"}
-                  </button>
+                  </DropdownMenuPrimitive.Item>
                   {hasDuplicates ? (
-                    <button
-                      type="button"
-                      role="menuitem"
+                    <DropdownMenuPrimitive.Item
                       disabled={makePrimary.isPending}
                       aria-label={`Make ${episodeAriaLabel} the primary copy`}
-                      onClick={handleMakePrimary}
-                      className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+                      onSelect={handleMakePrimary}
+                      className={episodeMenuItemClass}
                     >
                       <Copy aria-hidden="true" className="size-4 shrink-0" />
                       {makePrimary.isPending
@@ -718,11 +638,11 @@ export function EpisodeRow({
                         : episode.host
                           ? `Make primary copy (${episode.host})`
                           : "Make primary copy"}
-                    </button>
+                    </DropdownMenuPrimitive.Item>
                   ) : null}
-                </div>
-              ) : null}
-            </div>
+                </DropdownMenuPrimitive.Content>
+              </DropdownMenuPrimitive.Portal>
+            </DropdownMenuPrimitive.Root>
             <Button
               variant="primary"
               size="sm"
@@ -736,45 +656,26 @@ export function EpisodeRow({
             >
               {playEpisode.isPending ? "Starting…" : "Play"}
             </Button>
-            <dialog
-              ref={resumeDialogRef}
-              aria-labelledby={resumeHeadingId}
-              aria-describedby={resumeDescriptionId}
-              onClose={() => {
-                setResumeOpen(false);
-                document.getElementById(resumeTriggerId)?.focus();
-              }}
-              onClick={(event) => {
-                if (event.target === event.currentTarget) closeResumeDialog();
-              }}
-              className="m-auto w-[calc(100vw-2rem)] max-w-md rounded-lg border border-border bg-surface p-0 text-text shadow-2xl backdrop:bg-bg/80"
-            >
-              <form onSubmit={handleSaveResume} className="space-y-4 p-5">
-                <div className="flex items-start justify-between gap-3">
-                  <h3
-                    id={resumeHeadingId}
-                    className="text-base font-semibold text-text"
-                  >
-                    Resume position
-                  </h3>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={closeResumeDialog}
-                    aria-label="Close"
-                    className="min-w-11 px-2"
-                  >
-                    <X aria-hidden="true" className="size-4" />
-                  </Button>
-                </div>
-                <p id={resumeDescriptionId} className="text-sm text-muted">
+            <DialogShell
+              open={resumeOpen}
+              onClose={closeResumeDialog}
+              triggerId={resumeTriggerId}
+              title="Resume position"
+              description={
+                <>
                   {episode.progress_seconds > 0
                     ? `Current progress: ${formatResumeAt(episode.progress_seconds)}. `
                     : ""}
                   Enter where playback should resume — mm:ss, h:mm:ss, or
                   plain seconds.
-                </p>
+                </>
+              }
+              onOpenAutoFocus={(event) => {
+                event.preventDefault();
+                document.getElementById(resumeInputId)?.focus();
+              }}
+            >
+              <form onSubmit={handleSaveResume} className="space-y-4">
                 <div className="space-y-1.5">
                   <label htmlFor={resumeInputId} className="text-xs text-muted">
                     Resume at
@@ -833,7 +734,7 @@ export function EpisodeRow({
                   </span>
                 </div>
               </form>
-            </dialog>
+            </DialogShell>
           </>
         ) : inProgress ? (
           <Button

@@ -1489,10 +1489,10 @@ export function PlayerPage() {
     persistVolume(video.volume);
   };
 
-  const handleSpeedChange = (event: ChangeEvent<HTMLSelectElement>) => {
+  const handleSpeedChange = (value: string) => {
     const video = videoRef.current;
     if (!video) return;
-    video.playbackRate = Number(event.target.value);
+    video.playbackRate = Number(value);
     persistPlaybackRate(video.playbackRate);
   };
 
@@ -1711,8 +1711,8 @@ export function PlayerPage() {
     setVideoError(videoErrorDetail(mediaError.code, mediaError.message));
   };
 
-  const handleAudioChange = (event: ChangeEvent<HTMLSelectElement>) => {
-    const index = Number(event.target.value);
+  const handleAudioChange = (value: string) => {
+    const index = Number(value);
     if (!Number.isFinite(index)) return;
     if (!episodeIdValid || episodeId == null) return;
     // Rendition fast path: a live MSE attachment of a multi-audio
@@ -1778,12 +1778,11 @@ export function PlayerPage() {
     });
   };
 
-  const handleSubtitleChange = (event: ChangeEvent<HTMLSelectElement>) => {
-    setSelectedSub(event.target.value);
+  const handleSubtitleChange = (value: string) => {
+    setSelectedSub(value);
   };
 
-  const handleSubtitleSizeChange = (event: ChangeEvent<HTMLSelectElement>) => {
-    const value = event.target.value;
+  const handleSubtitleSizeChange = (value: string) => {
     setSubtitleSize(value);
     try {
       localStorage.setItem(SUBTITLE_SIZE_STORAGE_KEY, value);

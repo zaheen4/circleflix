@@ -49,6 +49,7 @@ import {
 } from "../api/hooks";
 import { useLiveJobs } from "../api/liveJobs";
 import { Button } from "../components/Button";
+import { RadixSelect } from "../components/select";
 import { DeleteFilesDialog } from "../components/DeleteFilesDialog";
 import { useToast } from "../components/Toast";
 import { EmptyState } from "../components/EmptyState";
@@ -63,6 +64,7 @@ import {
   posterUrl,
   titlePath,
 } from "../lib/format";
+import { useSpatialGrid } from "../lib/useSpatialGrid";
 
 const STATUS_LABEL: Record<DownloadJobOut["status"], string> = {
   active: "Downloading",
@@ -664,17 +666,16 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
             <label className={labelClass}>
               Concurrent downloads
               <span className="relative mt-1 block">
-                <select
+                <RadixSelect
                   value={concurrent}
-                  onChange={(event) => setConcurrent(event.target.value)}
+                  onValueChange={setConcurrent}
+                  ariaLabel="Concurrent downloads"
                   className={selectClass}
-                >
-                  {[1, 2, 3, 4].map((value) => (
-                    <option key={value} value={value}>
-                      {value}
-                    </option>
-                  ))}
-                </select>
+                  options={[1, 2, 3, 4].map((value) => ({
+                    value: String(value),
+                    label: String(value),
+                  }))}
+                />
                 <ChevronDown
                   aria-hidden="true"
                   className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted"
@@ -684,17 +685,15 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
             <label className={labelClass}>
               Connections per file
               <span className="relative mt-1 block">
-                <select
+                <RadixSelect
                   value={connections}
-                  onChange={(event) => setConnections(event.target.value)}
+                  onValueChange={setConnections}
+                  ariaLabel="Connections per file"
                   className={selectClass}
-                >
-                  {Array.from({ length: 16 }, (_, i) => i + 1).map((value) => (
-                    <option key={value} value={value}>
-                      {value}
-                    </option>
-                  ))}
-                </select>
+                  options={Array.from({ length: 16 }, (_, i) => i + 1).map(
+                    (value) => ({ value: String(value), label: String(value) }),
+                  )}
+                />
                 <ChevronDown
                   aria-hidden="true"
                   className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted"
@@ -914,6 +913,9 @@ export function DownloadsPage() {
   const { jobs: liveJobs, isPending, loadError } = useLiveJobs();
   const statsQuery = useLibraryStats();
   const titlesQuery = useTitles();
+  const downloadingGrid = useSpatialGrid<HTMLUListElement>();
+  const queuedGrid = useSpatialGrid<HTMLUListElement>();
+  const finishedGrid = useSpatialGrid<HTMLUListElement>();
   const [actionError, setActionError] = useState<string | null>(null);
   const pauseJob = usePauseJob();
   const resumeJob = useResumeJob();
@@ -1327,14 +1329,28 @@ export function DownloadsPage() {
                     title="Downloading"
                     count={downloadingJobs.length}
                   />
-                  <ul className="space-y-3">{downloadingJobs.map(renderJob)}</ul>
+                  <ul
+                    ref={downloadingGrid.ref}
+                    onKeyDown={downloadingGrid.onKeyDown}
+                    onFocus={downloadingGrid.onFocus}
+                    className="space-y-3"
+                  >
+                    {downloadingJobs.map(renderJob)}
+                  </ul>
                 </section>
               ) : null}
 
               {queuedJobs.length > 0 ? (
                 <section aria-label="Queued" className="space-y-3">
                   <SectionHeading title="Queued" count={queuedJobs.length} />
-                  <ul className="space-y-3">{queuedJobs.map(renderJob)}</ul>
+                  <ul
+                    ref={queuedGrid.ref}
+                    onKeyDown={queuedGrid.onKeyDown}
+                    onFocus={queuedGrid.onFocus}
+                    className="space-y-3"
+                  >
+                    {queuedJobs.map(renderJob)}
+                  </ul>
                 </section>
               ) : null}
 
@@ -1344,7 +1360,12 @@ export function DownloadsPage() {
                     title="Finished"
                     count={displayedFinishedJobs.length}
                   />
-                  <ul className="space-y-3">
+                  <ul
+                    ref={finishedGrid.ref}
+                    onKeyDown={finishedGrid.onKeyDown}
+                    onFocus={finishedGrid.onFocus}
+                    className="space-y-3"
+                  >
                     {displayedFinishedJobs.map(renderJob)}
                   </ul>
                 </section>

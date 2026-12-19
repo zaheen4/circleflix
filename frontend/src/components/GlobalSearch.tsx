@@ -1,16 +1,22 @@
-import { Film, Image as ImageIcon, Loader2, Search, X } from "lucide-react";
 import {
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+  Download,
+  Film,
+  Image as ImageIcon,
+  Import,
+  LayoutGrid,
+  Loader2,
+  Plus,
+  Search,
+  Settings,
+} from "lucide-react";
+import { Command } from "cmdk";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 
 import type { PostSummaryOut, TitleOut } from "../api/client";
-import { useGlobalSearch } from "../api/hooks";
+import { useGlobalSearch, useHome } from "../api/hooks";
 import { Button } from "./Button";
-import { errorDetail, posterUrl, titlePath } from "../lib/format";
+import { errorDetail, playPath, posterUrl, titlePath } from "../lib/format";
 
 function kindLabel(kind: TitleOut["kind"]): string {
   return kind === "tv" ? "TV" : "Movie";
@@ -114,44 +120,64 @@ function RemoteThumb({ post }: { post: PostSummaryOut }) {
   );
 }
 
+const PAGE_ACTIONS = [
+  { label: "Downloads", to: "/downloads", icon: Download },
+  { label: "Browse archive", to: "/browse", icon: LayoutGrid },
+  { label: "Import", to: "/import", icon: Import },
+  { label: "Settings", to: "/settings", icon: Settings },
+  { label: "Add title", to: "/add", icon: Plus },
+] as const;
+
+const itemClass =
+  "flex cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-sm text-text outline-none data-[selected=true]:bg-surface2 data-[selected=true]:shadow-[inset_0_0_0_1px_var(--color-border-strong)]";
+
+/**
+ * Global search as a Cmd+K command palette (cmdk list/filter inside a
+ * Radix Dialog shell): Continue Watching + page actions on empty
+ * query, library + CircleFTP groups from the existing unified search
+ * backend. The visible trigger stays for casual users; Cmd/Ctrl+K
+ * (and `/` outside inputs) opens it from anywhere except /add, which
+ * has its own search.
+ */
 export function GlobalSearch({ className = "" }: { className?: string }) {
   const location = useLocation();
   const navigate = useNavigate();
-  // On /add the page has its own search: keep the global dropdown closed
-  // there so the two never open in the same frame (input stays usable).
-  const suppressDropdown = location.pathname.startsWith("/add");
+  const suppressPalette = location.pathname.startsWith("/add");
+  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [desktopOpen, setDesktopOpen] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(-1);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const desktopInputRef = useRef<HTMLInputElement | null>(null);
-  const mobileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const search = useGlobalSearch(debouncedQuery);
-  const shortQuery = debouncedQuery.trim().length < 2;
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const home = useHome();
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 400);
+    const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 300);
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  const closeAll = () => {
-    setDesktopOpen(false);
-    setMobileOpen(false);
+  const search = useGlobalSearch(debouncedQuery);
+  const shortQuery = debouncedQuery.trim().length < 2;
+  const library = search.data?.library ?? [];
+  const remote = search.data?.remote ?? [];
+  const remoteError = search.data?.remote_error ?? null;
+  const topContinue = home.data?.continue_watching[0] ?? null;
+
+  const closePalette = (restoreFocus = true) => {
+    setOpen(false);
+    setQuery("");
+    if (restoreFocus) {
+      requestAnimationFrame(() => triggerRef.current?.focus());
+    }
   };
 
-  // "/" focuses search (desktop input, or opens the mobile panel) unless the
-  // user is already typing somewhere; Esc closes either panel.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setDesktopOpen(false);
-        setMobileOpen(false);
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (!suppressPalette) setOpen((value) => !value);
         return;
       }
-      if (event.key !== "/") return;
+      if (event.key !== "/" || suppressPalette) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
       if (
@@ -162,130 +188,150 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
       ) {
         return;
       }
-      if (suppressDropdown) return;
       event.preventDefault();
-      if (window.matchMedia("(max-width: 767px)").matches) {
-        setMobileOpen(true);
-      } else {
-        setDesktopOpen(true);
-        desktopInputRef.current?.focus();
-      }
+      setOpen(true);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [suppressDropdown]);
+  }, [suppressPalette]);
 
   useEffect(() => {
-    if (suppressDropdown) closeAll();
-  }, [suppressDropdown]);
+    if (suppressPalette) setOpen(false);
+  }, [suppressPalette]);
 
-  useEffect(() => {
-    if (mobileOpen) mobileInputRef.current?.focus();
-  }, [mobileOpen]);
+  const go = (to: string, state?: { post: PostSummaryOut }) => {
+    closePalette();
+    navigate(to, state ? { state } : undefined);
+  };
 
-  const anyOpen = desktopOpen || mobileOpen;
-  useEffect(() => {
-    if (!anyOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setDesktopOpen(false);
-        setMobileOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    return () => document.removeEventListener("mousedown", onPointerDown);
-  }, [anyOpen]);
-
-  const library = search.data?.library ?? [];
-  const remote = search.data?.remote ?? [];
-  const remoteError = search.data?.remote_error ?? null;
-  const totalResults = library.length + remote.length;
-
-  useEffect(() => {
-    setActiveIndex(-1);
-  }, [debouncedQuery]);
-
-  useEffect(() => {
-    if (activeIndex >= totalResults) setActiveIndex(-1);
-  }, [activeIndex, totalResults]);
-
-  useEffect(() => {
-    if (activeIndex >= 0) {
-      document
-        .getElementById(`global-search-option-${activeIndex}`)
-        ?.scrollIntoView({ block: "nearest" });
-    }
-  }, [activeIndex]);
-
-  const onInputKeyDown =
-    (closePanel: () => void) =>
-    (event: ReactKeyboardEvent<HTMLInputElement>) => {
-      if (event.key === "Escape") {
-        // Prevent the native type=search clear so Esc only closes.
-        event.preventDefault();
-        closePanel();
-        return;
-      }
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        setActiveIndex(moveActiveIndex(activeIndex, 1, totalResults));
-        return;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        setActiveIndex(moveActiveIndex(activeIndex, -1, totalResults));
-        return;
-      }
-      if (event.key === "Enter") {
-        const target = navTargetAt(activeIndex, library, remote);
-        if (target) {
-          closeAll();
-          navigate(
-            target.to,
-            target.state ? { state: target.state } : undefined,
-          );
-        }
-      }
-    };
-
-  const results = (
-    <>
-      {shortQuery ? (
-        <p className="px-1 py-1 text-xs text-muted">
-          {debouncedQuery.trim().length === 1
-            ? "Type at least 2 characters to search."
-            : "Search your library and CircleFTP."}
-        </p>
-      ) : search.isPending ? (
-        <p
-          role="status"
-          className="flex items-center gap-2 px-1 py-1 text-sm text-muted"
+  return (
+    <div className={`relative ${className}`}>
+      <div className="relative hidden md:block">
+        <Search
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
+        />
+        <button
+          ref={triggerRef}
+          type="button"
+          disabled={suppressPalette}
+          aria-label="Search your library and CircleFTP"
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+          className="min-h-11 w-full rounded-md border border-border bg-surface py-2 pr-14 pl-9 text-left text-sm text-muted transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:border-border-strong hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text disabled:cursor-not-allowed disabled:opacity-50"
         >
-          <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-          Searching…
-        </p>
-      ) : search.isError ? (
-        <p role="alert" className="px-1 py-1 text-xs text-danger">
-          {errorDetail(search.error, "Search unavailable.")}
-        </p>
-      ) : (
-        <>
-          <div className="space-y-1">
-            <h3 className="px-1 text-xs font-medium tracking-wide text-muted uppercase">
-              In your library
-            </h3>
-            {library.length === 0 ? (
-              <p className="px-1 py-1 text-xs text-muted">No library titles match</p>
-            ) : (
-              <ul className="space-y-0.5">
-                {library.map((title, index) => (
-                  <li key={title.id}>
-                    <Link
-                      id={`global-search-option-${index}`}
-                      to={titlePath(title)}
-                      onClick={closeAll}
-                      onMouseEnter={() => setActiveIndex(index)}
-                      className={`flex items-center gap-3 rounded-md px-2 py-1.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent ${index === activeIndex ? "bg-surface2" : ""}`}
+          Search titles…
+          <kbd className="absolute top-1/2 right-3 -translate-y-1/2 rounded border border-border bg-surface2 px-1.5 py-0.5 text-[11px] font-medium text-muted">
+            ⌘K
+          </kbd>
+        </button>
+      </div>
+
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label="Search your library and CircleFTP"
+        disabled={suppressPalette}
+        onClick={() => setOpen(true)}
+        className="min-w-11 px-2 md:hidden"
+        icon={<Search aria-hidden="true" className="size-5" />}
+      />
+
+      <Command.Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closePalette();
+        }}
+        label="Search titles"
+        overlayClassName="cf-dialog-overlay z-[var(--z-palette)]"
+        contentClassName="cf-dialog-content fixed top-[12vh] left-1/2 z-[var(--z-palette)] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-lg border border-border bg-surface shadow-dialog"
+        shouldFilter={false}
+      >
+        <div className="flex items-center border-b border-border px-3">
+          <Search aria-hidden="true" className="size-4 shrink-0 text-muted" />
+          <Command.Input
+            value={query}
+            onValueChange={setQuery}
+            placeholder="Search your library and CircleFTP…"
+            aria-label="Search your library and CircleFTP"
+            className="w-full bg-transparent px-3 py-3.5 text-sm text-text outline-none placeholder:text-muted"
+          />
+          <kbd className="shrink-0 rounded border border-border bg-surface2 px-1.5 py-0.5 text-[11px] font-medium text-muted">
+            ESC
+          </kbd>
+        </div>
+        <Command.List className="max-h-[50vh] overflow-y-auto p-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-wide [&_[cmdk-group-heading]]:text-muted [&_[cmdk-group-heading]]:uppercase [&_[cmdk-separator]]:my-2 [&_[cmdk-separator]]:h-px [&_[cmdk-separator]]:bg-border">
+          {shortQuery ? (
+            <>
+              {topContinue ? (
+                <Command.Group heading="Continue watching">
+                  <Command.Item
+                    value={`resume ${topContinue.title.name}`}
+                    className={itemClass}
+                    onSelect={() =>
+                      go(playPath(topContinue.episode, topContinue.title))
+                    }
+                  >
+                    <LibraryThumb title={topContinue.title} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-text">
+                        {topContinue.title.name}
+                      </span>
+                      <span className="block truncate text-xs text-muted">
+                        Resume {topContinue.episode.season_number ?? 1}·
+                        {topContinue.episode.number ?? 1}
+                      </span>
+                    </span>
+                  </Command.Item>
+                </Command.Group>
+              ) : null}
+              <Command.Group heading="Pages">
+                {PAGE_ACTIONS.map((action) => (
+                  <Command.Item
+                    key={action.to}
+                    value={`page ${action.label.toLowerCase()}`}
+                    className={itemClass}
+                    onSelect={() => go(action.to)}
+                  >
+                    <action.icon
+                      aria-hidden="true"
+                      className="size-4 shrink-0 text-muted"
+                    />
+                    <span className="flex-1">{action.label}</span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+              <p className="px-2 py-2 text-xs text-muted">
+                Type at least 2 characters to search titles and CircleFTP.
+              </p>
+            </>
+          ) : search.isPending ? (
+            <Command.Loading>
+              <p
+                role="status"
+                className="flex items-center gap-2 px-2 py-2 text-sm text-muted"
+              >
+                <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+                Searching…
+              </p>
+            </Command.Loading>
+          ) : search.isError ? (
+            <p role="alert" className="px-2 py-2 text-sm text-danger">
+              {errorDetail(search.error, "Search unavailable.")}
+            </p>
+          ) : (
+            <>
+              <Command.Empty className="px-2 py-2 text-sm text-muted">
+                No results found.
+              </Command.Empty>
+              {library.length > 0 ? (
+                <Command.Group heading="In your library">
+                  {library.map((title) => (
+                    <Command.Item
+                      key={title.id}
+                      value={`library ${title.name} ${title.year ?? ""}`}
+                      className={itemClass}
+                      onSelect={() => go(titlePath(title))}
                     >
                       <LibraryThumb title={title} />
                       <span className="min-w-0 flex-1">
@@ -296,148 +342,43 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
                           {libraryMeta(title)}
                         </span>
                       </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          <div className="space-y-1">
-            <h3 className="px-1 text-xs font-medium tracking-wide text-muted uppercase">
-              On CircleFTP
-            </h3>
-            {remoteError ? (
-              <p className="px-1 py-1 text-xs text-muted">{remoteError}</p>
-            ) : null}
-            {remote.length === 0 ? (
-              remoteError ? null : (
-                <p className="px-1 py-1 text-xs text-muted">No CircleFTP results</p>
-              )
-            ) : (
-              <ul className="space-y-0.5">
-                {remote.map((post, index) => {
-                  const flatIndex = library.length + index;
-                  return (
-                    <li key={post.post_id}>
-                      <Link
-                        id={`global-search-option-${flatIndex}`}
-                        to={`/add?post=${post.post_id}`}
-                        state={{ post }}
-                        onClick={closeAll}
-                        onMouseEnter={() => setActiveIndex(flatIndex)}
-                        className={`flex items-center gap-3 rounded-md px-2 py-1.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent ${flatIndex === activeIndex ? "bg-surface2" : ""}`}
-                      >
-                        <RemoteThumb post={post} />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium text-text">
-                            {post.name || `Post ${post.post_id}`}
-                          </span>
-                          <span className="block text-xs text-muted">
-                            {remoteMeta(post)}
-                          </span>
+                    </Command.Item>
+                  ))}
+                </Command.Group>
+              ) : null}
+              {remote.length > 0 ? (
+                <Command.Group heading="On CircleFTP">
+                  {remote.map((post) => (
+                    <Command.Item
+                      key={post.post_id}
+                      value={`circleftp ${post.name ?? post.post_id} ${post.year ?? ""}`}
+                      className={itemClass}
+                      onSelect={() =>
+                        go(`/add?post=${post.post_id}`, { post })
+                      }
+                    >
+                      <RemoteThumb post={post} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-text">
+                          {post.name || `Post ${post.post_id}`}
                         </span>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        </>
-      )}
-    </>
-  );
-
-  const panelClass =
-    "max-h-[70vh] space-y-4 overflow-y-auto rounded-lg border border-border bg-surface p-3 shadow-xl";
-
-  return (
-    <div ref={rootRef} className={`relative ${className}`}>
-      <div className="relative hidden md:block">
-        <Search
-          aria-hidden="true"
-          className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
-        />
-        <input
-          ref={desktopInputRef}
-          type="search"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            if (!suppressDropdown) setDesktopOpen(true);
-          }}
-          onFocus={() => {
-            if (!suppressDropdown) setDesktopOpen(true);
-          }}
-          onKeyDown={onInputKeyDown(() => setDesktopOpen(false))}
-          placeholder="Search titles…  ( / )"
-          aria-label="Search your library and CircleFTP"
-          aria-expanded={desktopOpen}
-          aria-activedescendant={
-            activeIndex >= 0
-              ? `global-search-option-${activeIndex}`
-              : undefined
-          }
-          className="min-h-11 w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
-        />
-        {desktopOpen ? (
-          <div aria-label="Search results" className="absolute top-full left-0 z-50 mt-2 w-full">
-            <div className={panelClass}>{results}</div>
-          </div>
+                        <span className="block text-xs text-muted">
+                          {remoteMeta(post)}
+                        </span>
+                      </span>
+                    </Command.Item>
+                  ))}
+                </Command.Group>
+              ) : null}
+            </>
+          )}
+        </Command.List>
+        {remoteError ? (
+          <p className="border-t border-border px-3 py-2 text-xs text-danger">
+            {remoteError}
+          </p>
         ) : null}
-      </div>
-
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label="Search your library and CircleFTP"
-        aria-expanded={mobileOpen}
-        onClick={() => {
-          if (!suppressDropdown) setMobileOpen((value) => !value);
-        }}
-        className="min-w-11 px-2 md:hidden"
-        icon={<Search aria-hidden="true" className="size-5" />}
-      />
-
-      {mobileOpen ? (
-        <div className="fixed inset-x-4 top-16 z-50 md:hidden">
-          <div className={panelClass}>
-            <div className="relative">
-              <Search
-                aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
-              />
-              <input
-                ref={mobileInputRef}
-                type="search"
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  if (!suppressDropdown) setMobileOpen(true);
-                }}
-                onKeyDown={onInputKeyDown(() => setMobileOpen(false))}
-                placeholder="Search titles and CircleFTP…"
-                aria-label="Search your library and CircleFTP"
-                aria-activedescendant={
-                  activeIndex >= 0
-                    ? `global-search-option-${activeIndex}`
-                    : undefined
-                }
-                className="min-h-11 w-full rounded-md border border-border bg-surface2 py-2.5 pr-12 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
-              />
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label="Close search"
-                onClick={() => setMobileOpen(false)}
-                className="absolute top-1/2 right-1 min-w-11 -translate-y-1/2 px-2"
-                icon={<X aria-hidden="true" className="size-4" />}
-              />
-            </div>
-            {results}
-          </div>
-        </div>
-      ) : null}
+      </Command.Dialog>
     </div>
   );
 }

@@ -26,6 +26,7 @@ import {
   storedAudioLangPrefs,
 } from "../pages/playerTimeline";
 import { Button } from "./Button";
+import { RadixSelect } from "./select";
 import { useToast } from "./Toast";
 
 const inputClass =
@@ -192,23 +193,19 @@ export function PlayerPanel() {
             <div className="grid gap-4 sm:grid-cols-2">
               <label className={labelClass}>
                 Player mode
-                <span className="relative mt-1 block">
-                  <select
-                    value={mode}
-                    onChange={(event) => setMode(event.target.value)}
-                    className={selectClass}
-                  >
-                    <option value="auto">Auto</option>
-                    <option value="vlc">VLC</option>
-                    <option value="mpv">mpv</option>
-                    <option value="mpc">MPC</option>
-                    <option value="none">None</option>
-                  </select>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted"
-                  />
-                </span>
+                <RadixSelect
+                  value={mode}
+                  onValueChange={setMode}
+                  ariaLabel="Player mode"
+                  className={selectClass}
+                  options={[
+                    { value: "auto", label: "Auto" },
+                    { value: "vlc", label: "VLC" },
+                    { value: "mpv", label: "mpv" },
+                    { value: "mpc", label: "MPC" },
+                    { value: "none", label: "None" },
+                  ]}
+                />
               </label>
               <label className={labelClass}>
                 Player path (optional)
@@ -774,18 +771,16 @@ export function AudioLanguagePanel() {
         <div className="flex flex-wrap items-end gap-2">
           <label className={`${labelClass} min-w-44 flex-1 sm:max-w-xs`}>
             Add language
-            <select
+            <RadixSelect
               className={selectClass}
               value={effectiveAdding}
-              onChange={(event) => setAdding(event.target.value)}
-              aria-label="Language to add"
-            >
-              {addOptions.map((option) => (
-                <option key={option.code} value={option.code}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+              onValueChange={setAdding}
+              ariaLabel="Language to add"
+              options={addOptions.map((option) => ({
+                value: option.code,
+                label: option.label,
+              }))}
+            />
           </label>
           <Button
             variant="secondary"

@@ -294,4 +294,32 @@
   .cf-skeleton {
     animation: cf-skeleton 1200ms ease-in-out infinite;
   }
+
+  /* Radix dialog/palette primitives (design spec §2.6): Presence keeps
+     nodes mounted through exit, so data-state keyframe animations
+     give both enter and exit choreography. */
+  .cf-dialog-overlay {
+    position: fixed;
+    inset: 0;
+    background: var(--color-overlay);
+    backdrop-filter: var(--backdrop-blur) saturate(1.2);
+  }
+  .cf-dialog-overlay[data-state="open"] {
+    animation: cf-backdrop-in var(--dur-hover) var(--ease-expo-out);
+  }
+  .cf-dialog-overlay[data-state="closed"] {
+    animation: cf-backdrop-out var(--dur-exit) var(--ease-exit);
+  }
+  .cf-dialog-content[data-state="open"] {
+    animation: cf-dialog-in var(--dur-enter) var(--ease-expo-out);
+  }
+  .cf-dialog-content[data-state="closed"] {
+    animation: cf-dialog-out var(--dur-exit) var(--ease-exit);
+  }
+  .cf-menu-content[data-state="open"] {
+    animation: cf-dialog-in var(--dur-enter) var(--ease-expo-out);
+  }
+  .cf-menu-content[data-state="closed"] {
+    animation: cf-dialog-out var(--dur-exit) var(--ease-exit);
+  }
 }
