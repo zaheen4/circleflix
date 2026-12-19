@@ -4,7 +4,6 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
-  ChevronRight,
   Copy,
   Film,
   Gauge,
@@ -76,12 +75,17 @@ const STATUS_LABEL: Record<DownloadJobOut["status"], string> = {
   error: "Error",
 };
 
+// Soft-fill status chips (maintainer-approved 2026-12-19, superseding
+// the outline-pill scheme): paused/error get token soft fills with
+// same-hue 600 labels; queued stays neutral. Active/complete render
+// no pill — live speed/bar and the check disc carry those states,
+// with an sr-only status retained for assistive tech.
 const STATUS_PILL: Record<DownloadJobOut["status"], string> = {
-  active: "border-success text-success",
-  queued: "border-border text-muted",
-  paused: "border-accent text-accent",
-  complete: "border-success text-success",
-  error: "border-danger text-danger",
+  active: "",
+  queued: "border-border bg-surface2 font-medium text-muted",
+  paused: "border-transparent bg-accent-soft font-semibold text-accent",
+  complete: "",
+  error: "border-transparent bg-danger-soft font-semibold text-danger",
 };
 
 const STATUS_BAR: Record<DownloadJobOut["status"], string> = {
@@ -295,7 +299,11 @@ function JobCard({
   const queuePosition = job.queue_position ?? null;
   const isReorderable = job.status === "queued" || job.status === "paused";
   const showQueueControls =
-    isReorderable && queuePosition != null && queuePosition > 0;
+    isReorderable &&
+    queuePosition != null &&
+    queuePosition > 0 &&
+    queueTotal != null &&
+    queueTotal > 1;
   const queueText =
     isReorderable && queuePosition != null && queuePosition > 0
       ? `#${queuePosition} in queue`
@@ -303,11 +311,16 @@ function JobCard({
   const moveCode = job.episode_code?.trim() || heading;
   const retryText = retryLabel(job);
 
+  const activeLeadParts =
+    job.status === "active"
+      ? [
+          job.download_speed_bps > 0
+            ? formatSpeed(job.download_speed_bps)
+            : null,
+          eta,
+        ].filter((part): part is string => Boolean(part))
+      : [];
   const metaParts = [
-    job.status === "active" && job.download_speed_bps > 0
-      ? formatSpeed(job.download_speed_bps)
-      : null,
-    eta,
     queueText,
     `${formatBytes(job.bytes_downloaded)}${
       job.total_bytes != null ? ` of ${formatBytes(job.total_bytes)}` : ""
@@ -375,11 +388,17 @@ function JobCard({
               <Check aria-hidden="true" className="size-3.5" strokeWidth={3} />
             </span>
           ) : null}
-          <span
-            className={`shrink-0 rounded-full border bg-surface2 px-2.5 py-1 text-xs font-medium ${STATUS_PILL[job.status]}`}
-          >
-            {STATUS_LABEL[job.status]}
-          </span>
+          {STATUS_PILL[job.status] ? (
+            <span
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-xs ${STATUS_PILL[job.status]}`}
+            >
+              {STATUS_LABEL[job.status]}
+            </span>
+          ) : (
+            <span className="sr-only">
+              Status: {STATUS_LABEL[job.status]}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -414,7 +433,18 @@ function JobCard({
           ) : null}
         </div>
 
-        <p className="truncate text-xs text-muted" title={metaParts.join(" · ")}>
+        <p
+          className="truncate text-xs text-muted"
+          title={[...activeLeadParts, ...metaParts].join(" · ")}
+        >
+          {activeLeadParts.length > 0 ? (
+            <>
+              <span className="cf-numeric font-medium text-text">
+                {activeLeadParts.join(" · ")}
+              </span>
+              {metaParts.length > 0 ? " · " : ""}
+            </>
+          ) : null}
           {metaParts.join(" · ")}
         </p>
 
@@ -428,7 +458,7 @@ function JobCard({
 
       </div>
       </div>
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex gap-2">
           {showQueueControls ? (
             <>
@@ -553,7 +583,9 @@ function JobCard({
                     <Copy aria-hidden="true" className="size-3.5" />
                   )
                 }
-              />
+              >
+                <span className="hidden sm:inline">Copy</span>
+              </Button>
             )}
         </div>
       </div>
@@ -651,11 +683,7 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
   const labelClass = "block text-xs font-medium text-muted";
 
   return (
-    <form
-      onSubmit={handleSave}
-      className="space-y-4 rounded-lg border border-border bg-surface p-4"
-      aria-label="Download limits"
-    >
+    <form onSubmit={handleSave} className="space-y-4" aria-label="Download limits">
       <div className="flex items-center gap-2">
         <Gauge aria-hidden="true" className="size-5 text-accent" />
         <h2 className="text-base font-semibold text-text">Download limits</h2>
@@ -813,10 +841,7 @@ function LibraryStorageCard({
   );
 
   return (
-    <section
-      aria-label="Library storage"
-      className="space-y-3 rounded-lg border border-border bg-surface p-4"
-    >
+    <section aria-label="Library storage" className="space-y-3">
       <div className="flex items-center gap-2">
         <HardDrive aria-hidden="true" className="size-5 text-accent" />
         <h2 className="text-base font-semibold text-text">Library storage</h2>
@@ -896,24 +921,6 @@ function LibraryStorageCard({
   );
 }
 
-function SettingsLinkCard() {
-  return (
-    <Link
-      to="/settings#playback"
-      className="flex min-h-11 items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4 transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-    >
-      <span className="min-w-0">
-        <span className="block text-sm font-medium text-text">
-          Player, library &amp; update settings
-        </span>
-        <span className="mt-0.5 block text-xs text-muted">
-          Playback, library path, TMDB key, and update checks
-        </span>
-      </span>
-      <ChevronRight aria-hidden="true" className="size-5 shrink-0 text-muted" />
-    </Link>
-  );
-}
 
 function SectionHeading({ title, count }: { title: string; count: number }) {
   return (
@@ -941,7 +948,7 @@ function JobCardSkeleton() {
           <Skeleton className="h-3 w-2/3" />
         </div>
       </div>
-      <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-3">
+      <div className="mt-2 flex items-center justify-between gap-2">
         <div className="flex gap-2">
           <Skeleton className="h-9 w-11" />
           <Skeleton className="h-9 w-11" />
@@ -955,15 +962,19 @@ function JobCardSkeleton() {
   );
 }
 
+type DownloadsTab = "all" | "in-progress" | "paused" | "finished";
+
 export function DownloadsPage() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const { jobs: liveJobs, isPending, loadError } = useLiveJobs();
   const statsQuery = useLibraryStats();
   const titlesQuery = useTitles();
-  const downloadingGrid = useSpatialGrid<HTMLUListElement>();
-  const queuedGrid = useSpatialGrid<HTMLUListElement>();
+  const inProgressGrid = useSpatialGrid<HTMLUListElement>();
+  const pausedGrid = useSpatialGrid<HTMLUListElement>();
   const finishedGrid = useSpatialGrid<HTMLUListElement>();
+  const tabGrid = useSpatialGrid<HTMLUListElement>();
+  const [tab, setTab] = useState<DownloadsTab>("all");
   const [actionError, setActionError] = useState<string | null>(null);
   const pauseJob = usePauseJob();
   const resumeJob = useResumeJob();
@@ -1001,22 +1012,26 @@ export function DownloadsPage() {
     return null;
   };
 
-  const downloadingJobs = useMemo(
+  // Truthful state buckets (D1): paused jobs never file under
+  // "Downloading" — they get their own bucket/tab.
+  const inProgressJobs = useMemo(() => {
+    const active = liveJobs
+      .filter((job) => job.status === "active")
+      .sort((a, b) => a.id - b.id);
+    const queued = liveJobs
+      .filter((job) => job.status === "queued")
+      .sort((a, b) => {
+        const pa = a.queue_position ?? Number.MAX_SAFE_INTEGER;
+        const pb = b.queue_position ?? Number.MAX_SAFE_INTEGER;
+        return pa !== pb ? pa - pb : a.id - b.id;
+      });
+    return [...active, ...queued];
+  }, [liveJobs]);
+  const pausedJobs = useMemo(
     () =>
       liveJobs
-        .filter((job) => job.status === "active" || job.status === "paused")
+        .filter((job) => job.status === "paused")
         .sort((a, b) => a.id - b.id),
-    [liveJobs],
-  );
-  const queuedJobs = useMemo(
-    () =>
-      liveJobs
-        .filter((job) => job.status === "queued")
-        .sort((a, b) => {
-          const pa = a.queue_position ?? Number.MAX_SAFE_INTEGER;
-          const pb = b.queue_position ?? Number.MAX_SAFE_INTEGER;
-          return pa !== pb ? pa - pb : a.id - b.id;
-        }),
     [liveJobs],
   );
   const queueTotal = useMemo(
@@ -1253,13 +1268,23 @@ export function DownloadsPage() {
       : deleteFiles.error.message
     : null;
   const isEmpty =
-    downloadingJobs.length === 0 &&
-    queuedJobs.length === 0 &&
+    inProgressJobs.length === 0 &&
+    pausedJobs.length === 0 &&
     finishedJobs.length === 0;
-  const hasPausable = downloadingJobs.length + queuedJobs.length > 0;
-  const hasResumable =
-    downloadingJobs.some((job) => job.status === "paused") ||
-    queuedJobs.length > 0;
+  const hasPausable = inProgressJobs.length > 0;
+  const hasResumable = pausedJobs.length > 0;
+  const tabJobs =
+    tab === "in-progress"
+      ? inProgressJobs
+      : tab === "paused"
+        ? pausedJobs
+        : tab === "finished"
+          ? displayedFinishedJobs
+          : [];
+  const tabHeading =
+    tab === "in-progress" ? "In progress" : tab === "paused" ? "Paused" : "Finished";
+  const totalJobCount =
+    inProgressJobs.length + pausedJobs.length + displayedFinishedJobs.length;
 
   return (
     <section className="space-y-6">
@@ -1334,8 +1359,11 @@ export function DownloadsPage() {
       ) : null}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px] xl:[grid-template-areas:'main_rail'_'main_rail'_'main_rail']">
-        <div className="contents xl:flex xl:flex-col xl:gap-6 xl:[grid-area:rail] xl:sticky xl:top-6 xl:self-start">
-          <div className="order-1 min-w-0 xl:order-none">
+        <div className="order-2 min-w-0 xl:order-none xl:[grid-area:rail] xl:sticky xl:top-6 xl:self-start">
+          <section
+            aria-label="Storage and download limits"
+            className="space-y-5 rounded-lg border border-border bg-surface p-4"
+          >
             <LibraryStorageCard
               stats={stats}
               onDeleteWatched={() => {
@@ -1347,15 +1375,11 @@ export function DownloadsPage() {
                 setDeleteScope("unwatched");
               }}
             />
-          </div>
-          <div className="order-3 min-w-0 xl:order-none">
+            <div aria-hidden="true" className="border-t border-border" />
             <LimitsPanel onError={setActionError} />
-          </div>
-          <div className="order-4 min-w-0 xl:order-none">
-            <SettingsLinkCard />
-          </div>
+          </section>
         </div>
-        <div className="order-2 min-w-0 space-y-6 xl:order-none xl:[grid-area:main]">
+        <div className="order-1 min-w-0 space-y-6 xl:order-none xl:[grid-area:main]">
           {loadError ? (
             <ErrorState
               message={loadError.message || "Could not load downloads."}
@@ -1371,53 +1395,135 @@ export function DownloadsPage() {
             />
           ) : (
             <>
-              {downloadingJobs.length > 0 ? (
-                <section aria-label="Downloading" className="space-y-3">
-                  <SectionHeading
-                    title="Downloading"
-                    count={downloadingJobs.length}
-                  />
-                  <ul
-                    ref={downloadingGrid.ref}
-                    onKeyDown={downloadingGrid.onKeyDown}
-                    onFocus={downloadingGrid.onFocus}
-                    className="space-y-3"
-                  >
-                    <AnimatePresence initial={false}>{downloadingJobs.map(renderJob)}</AnimatePresence>
-                  </ul>
-                </section>
-              ) : null}
+              <SegmentedControl
+                ghost
+                ariaLabel="Filter downloads by state"
+                value={tab}
+                onChange={(value) => setTab(value as DownloadsTab)}
+                options={[
+                  {
+                    value: "all",
+                    label: (
+                      <>
+                        All{" "}
+                        <span className="cf-numeric opacity-70">
+                          · {totalJobCount}
+                        </span>
+                      </>
+                    ),
+                  },
+                  {
+                    value: "in-progress",
+                    label: (
+                      <>
+                        In progress{" "}
+                        <span className="cf-numeric opacity-70">
+                          · {inProgressJobs.length}
+                        </span>
+                      </>
+                    ),
+                  },
+                  {
+                    value: "paused",
+                    label: (
+                      <>
+                        Paused{" "}
+                        <span className="cf-numeric opacity-70">
+                          · {pausedJobs.length}
+                        </span>
+                      </>
+                    ),
+                  },
+                  {
+                    value: "finished",
+                    label: (
+                      <>
+                        Finished{" "}
+                        <span className="cf-numeric opacity-70">
+                          · {displayedFinishedJobs.length}
+                        </span>
+                      </>
+                    ),
+                  },
+                ]}
+              />
+              {tab === "all" ? (
+                <>
+                  {inProgressJobs.length > 0 ? (
+                    <section aria-label="In progress" className="space-y-3">
+                      <SectionHeading
+                        title="In progress"
+                        count={inProgressJobs.length}
+                      />
+                      <ul
+                        ref={inProgressGrid.ref}
+                        onKeyDown={inProgressGrid.onKeyDown}
+                        onFocus={inProgressGrid.onFocus}
+                        className="space-y-3"
+                      >
+                        <AnimatePresence initial={false}>
+                          {inProgressJobs.map(renderJob)}
+                        </AnimatePresence>
+                      </ul>
+                    </section>
+                  ) : null}
 
-              {queuedJobs.length > 0 ? (
-                <section aria-label="Queued" className="space-y-3">
-                  <SectionHeading title="Queued" count={queuedJobs.length} />
-                  <ul
-                    ref={queuedGrid.ref}
-                    onKeyDown={queuedGrid.onKeyDown}
-                    onFocus={queuedGrid.onFocus}
-                    className="space-y-3"
-                  >
-                    <AnimatePresence initial={false}>{queuedJobs.map(renderJob)}</AnimatePresence>
-                  </ul>
-                </section>
-              ) : null}
+                  {pausedJobs.length > 0 ? (
+                    <section aria-label="Paused" className="space-y-3">
+                      <SectionHeading title="Paused" count={pausedJobs.length} />
+                      <ul
+                        ref={pausedGrid.ref}
+                        onKeyDown={pausedGrid.onKeyDown}
+                        onFocus={pausedGrid.onFocus}
+                        className="space-y-3"
+                      >
+                        <AnimatePresence initial={false}>
+                          {pausedJobs.map(renderJob)}
+                        </AnimatePresence>
+                      </ul>
+                    </section>
+                  ) : null}
 
-              {displayedFinishedJobs.length > 0 ? (
-                <section aria-label="Finished" className="space-y-3">
-                  <SectionHeading
-                    title="Finished"
-                    count={displayedFinishedJobs.length}
-                  />
-                  <ul
-                    ref={finishedGrid.ref}
-                    onKeyDown={finishedGrid.onKeyDown}
-                    onFocus={finishedGrid.onFocus}
-                    className="space-y-3"
-                  >
-                    <AnimatePresence initial={false}>{displayedFinishedJobs.map(renderJob)}</AnimatePresence>
-                  </ul>
+                  {displayedFinishedJobs.length > 0 ? (
+                    <section aria-label="Finished" className="space-y-3">
+                      <SectionHeading
+                        title="Finished"
+                        count={displayedFinishedJobs.length}
+                      />
+                      <ul
+                        ref={finishedGrid.ref}
+                        onKeyDown={finishedGrid.onKeyDown}
+                        onFocus={finishedGrid.onFocus}
+                        className="space-y-3"
+                      >
+                        <AnimatePresence initial={false}>
+                          {displayedFinishedJobs.map(renderJob)}
+                        </AnimatePresence>
+                      </ul>
+                    </section>
+                  ) : null}
+                </>
+              ) : (
+                <section aria-label={tabHeading} className="space-y-3">
+                  <SectionHeading title={tabHeading} count={tabJobs.length} />
+                  {tabJobs.length > 0 ? (
+                    <ul
+                      ref={tabGrid.ref}
+                      onKeyDown={tabGrid.onKeyDown}
+                      onFocus={tabGrid.onFocus}
+                      className="space-y-3"
+                    >
+                      <AnimatePresence initial={false}>
+                        {tabJobs.map(renderJob)}
+                      </AnimatePresence>
+                    </ul>
+                  ) : (
+                    <p className="text-sm text-muted">
+                      No {tabHeading.toLowerCase()} downloads.
+                    </p>
+                  )}
                 </section>
-              ) : null}
+              )}
             </>
           )}
         </div>

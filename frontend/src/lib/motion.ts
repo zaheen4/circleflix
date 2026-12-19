@@ -16,6 +16,10 @@ export const DUR = {
   enter: 0.22,
   exit: 0.14,
   shared: 0.38,
+  /** Route crossfade (PageShell only): shorter than general enter/exit
+   * so page swaps settle fast without a perceptible shrink/ghost. */
+  pageEnter: 0.12,
+  pageExit: 0.08,
 } as const;
 
 /** Named springs. `press` has no bounce (tactile), `toast` settles slightly. */

@@ -617,9 +617,9 @@ function PageShell({ children }: { children: ReactNode }) {
       animate={{ opacity: 1 }}
       exit={{
         opacity: 0,
-        transition: { duration: DUR.exit, ease: EASE.exit },
+        transition: { duration: DUR.pageExit, ease: EASE.exit },
       }}
-      transition={{ duration: DUR.enter, ease: EASE.expoOut }}
+      transition={{ duration: DUR.pageEnter, ease: EASE.expoOut }}
       onAnimationComplete={() => {
         // Consuming usePresence makes this component responsible for
         // signaling exit completion; without safeToRemove the shell
