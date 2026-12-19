@@ -679,7 +679,7 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
   const inputClass =
     "mt-1 h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text [appearance:textfield] focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none sm:h-10";
   const selectClass =
-    "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pr-10 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 sm:h-10";
+    "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 sm:h-10";
   const labelClass = "block text-xs font-medium text-muted";
 
   return (

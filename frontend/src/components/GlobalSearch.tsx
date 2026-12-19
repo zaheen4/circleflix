@@ -255,7 +255,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
           className="min-h-11 w-full rounded-md border border-border bg-surface py-2 pr-14 pl-9 text-left text-sm text-muted transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:border-border-strong hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text disabled:cursor-not-allowed disabled:opacity-50"
         >
           Search titles…
-          <kbd className="absolute top-1/2 right-3 -translate-y-1/2 rounded border border-border bg-surface2 px-1.5 py-0.5 text-[11px] font-medium text-muted">
+          <kbd className="absolute top-1/2 right-3 -translate-y-1/2 rounded border border-border bg-surface2 px-2 py-1 text-xs font-medium text-muted">
             ⌘K
           </kbd>
         </button>
@@ -293,7 +293,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
             aria-label="Search your library and CircleFTP"
             className="w-full bg-transparent px-3 py-3.5 text-sm text-text outline-none placeholder:text-muted"
           />
-          <kbd className="max-sm:hidden shrink-0 rounded border border-border bg-surface2 px-1.5 py-0.5 text-[11px] font-medium text-muted">
+          <kbd className="max-sm:hidden shrink-0 rounded border border-border bg-surface2 px-2 py-1 text-xs font-medium text-muted">
             ESC
           </kbd>
         </div>

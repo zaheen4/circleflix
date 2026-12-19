@@ -1489,8 +1489,9 @@ export function TitlePage() {
                 <Button
                   id={actionsMenuTriggerId}
                   variant="secondary"
+                  size="lg"
                   aria-label={`More actions for ${data.name}`}
-                  className="min-h-11 w-full justify-center px-3 sm:w-auto"
+                  className="w-full justify-center sm:w-auto"
                 >
                   More
                   <ChevronDown aria-hidden="true" className="size-4 shrink-0" />

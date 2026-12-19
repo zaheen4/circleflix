@@ -265,6 +265,79 @@ export interface AudioTrackLike {
  * first, then language-name/title. Falls back to the file default
  * when nothing matches. Null when the file has no audio tracks.
  */
+export interface SubtitleTrackLike {
+  index: number;
+  language: string | null;
+  title: string | null;
+  default?: boolean;
+}
+
+/**
+ * Stable identity for a subtitle track across episodes: normalized
+ * "language|title" (language via its display name when known).
+ * Track indexes are per-file and meaningless across episodes, so
+ * the persisted preference stores this key, never an index.
+ */
+export function subtitlePrefKey(track: SubtitleTrackLike): string {
+  const lang = (
+    languageName(track.language) ??
+    track.language ??
+    ""
+  )
+    .trim()
+    .toLowerCase();
+  const title = (track.title ?? "").trim().toLowerCase();
+  return lang || title ? `${lang}|${title}` : "";
+}
+
+const SUBTITLE_PREF_STORAGE_KEY = "circleflix-player-subtitle-pref";
+
+/** Stored subtitle preference key, "off", or null when never set. */
+export function storedSubtitlePref(): string | null {
+  try {
+    return localStorage.getItem(SUBTITLE_PREF_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function persistSubtitlePref(value: string | null): void {
+  try {
+    if (value) {
+      localStorage.setItem(SUBTITLE_PREF_STORAGE_KEY, value);
+    } else {
+      localStorage.removeItem(SUBTITLE_PREF_STORAGE_KEY);
+    }
+  } catch {
+    // Storage unavailable: the selection still applies this session.
+  }
+}
+
+/**
+ * Initial subtitle selection (as a track-index string, or "off")
+ * from a stored preference: exact key match first, then a
+ * language-only match, else the file default. Returns null when
+ * no preference is stored (caller falls back to session/default).
+ */
+export function preferredSubtitleValue(
+  tracks: SubtitleTrackLike[],
+  pref: string | null,
+): string | null {
+  if (pref == null) return null;
+  if (pref === "off") return "off";
+  const exact = tracks.find((track) => subtitlePrefKey(track) === pref);
+  if (exact) return String(exact.index);
+  const lang = pref.split("|")[0];
+  const byLang = tracks.find(
+    (track) =>
+      subtitlePrefKey(track) !== "" &&
+      subtitlePrefKey(track).split("|")[0] === lang,
+  );
+  if (byLang) return String(byLang.index);
+  const fileDefault = tracks.find((track) => track.default);
+  return fileDefault ? String(fileDefault.index) : "off";
+}
+
 export function preferredAudioIndex(
   tracks: AudioTrackLike[],
   prefs: string[],

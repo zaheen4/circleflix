@@ -1,4 +1,5 @@
 import {
+  Check,
   List,
   Loader2,
   Maximize,
@@ -17,11 +18,13 @@ import {
   X,
 } from "lucide-react";
 import {
+  useId,
   useEffect,
   useRef,
   useState,
   type ChangeEvent,
   type PointerEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 
@@ -29,7 +32,6 @@ import { AnimatePresence, motion } from "motion/react";
 
 import type { PlaybackTrackOut } from "../api/client";
 import { Button } from "../components/Button";
-import { RadixSelect } from "../components/select";
 import { ErrorState } from "../components/ErrorState";
 import { formatResumeAt } from "../lib/format";
 import { PLAYBACK_RATES, SHORTCUT_HELP } from "./playerKeyboard";
@@ -429,8 +431,59 @@ export const SUBTITLE_SIZES = [
   { value: "large", label: "Large", cue: "1.3" },
 ] as const;
 
-const selectClassName =
-  "mt-1 block min-h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent";
+// Flat radio rows (YouTube-style settings lists): no nested popup
+// layer inside the panel, so select interactions can never close
+// or be clipped by the panel that hosts them.
+function SettingsRadioRow({
+  label,
+  checked,
+  onSelect,
+}: {
+  label: string;
+  checked: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={checked}
+      onClick={onSelect}
+      className={`flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left text-sm outline-none transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text ${
+        checked
+          ? "bg-surface2 font-medium text-text shadow-[inset_2px_0_0_var(--color-accent)]"
+          : "text-muted hover:bg-surface2 hover:text-text"
+      }`}
+    >
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {checked ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
+    </button>
+  );
+}
+
+function SettingsRadioGroup({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  const headingId = useId();
+  return (
+    <div>
+      <p id={headingId} className="mb-1 text-xs font-medium text-muted">
+        {label}
+      </p>
+      <div
+        role="radiogroup"
+        aria-labelledby={headingId}
+        className="max-h-44 space-y-0.5 overflow-y-auto"
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
 
 export function SettingsPopover({
   popoverRef,
@@ -486,66 +539,56 @@ export function SettingsPopover({
       className="absolute inset-x-3 bottom-32 z-20 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-xl sm:left-auto sm:right-3 sm:w-80 max-sm:fixed max-sm:inset-x-3 max-sm:bottom-20 max-sm:top-auto max-sm:max-h-[70dvh] max-sm:w-auto"
     >
       {audioTracks.length > 1 ? (
-        <label className="block text-xs text-muted">
-          Audio
-          <RadixSelect
-            value={String(audioValue)}
-            onValueChange={onAudioChange}
-            ariaLabel="Audio"
-            className={selectClassName}
-            options={audioTracks.map((track, audioIdx) => ({
-              value: String(track.index),
-              label: `${trackLabel(track, "Audio", audioIdx + 1)}${track.default ? " (default)" : ""}`,
-            }))}
-          />
-        </label>
+        <SettingsRadioGroup label="Audio">
+          {audioTracks.map((track, audioIdx) => (
+            <SettingsRadioRow
+              key={track.index}
+              label={`${trackLabel(track, "Audio", audioIdx + 1)}${track.default ? " (default)" : ""}`}
+              checked={String(audioValue) === String(track.index)}
+              onSelect={() => onAudioChange(String(track.index))}
+            />
+          ))}
+        </SettingsRadioGroup>
       ) : null}
       {subtitles.length > 0 ? (
-        <label className="block text-xs text-muted">
-          Subtitles
-          <RadixSelect
-            value={selectedSub}
-            onValueChange={onSubtitleChange}
-            ariaLabel="Subtitles"
-            className={selectClassName}
-            options={[
-              { value: "off", label: "Off" },
-              ...subtitles.map((track, subtitleIdx) => ({
-                value: String(track.index),
-                label: `${trackLabel(track, "Subtitle", subtitleIdx + 1)}${track.default ? " (default)" : ""}`,
-              })),
-            ]}
+        <SettingsRadioGroup label="Subtitles">
+          <SettingsRadioRow
+            label="Off"
+            checked={selectedSub === "off"}
+            onSelect={() => onSubtitleChange("off")}
           />
-        </label>
+          {subtitles.map((track, subtitleIdx) => (
+            <SettingsRadioRow
+              key={track.index}
+              label={`${trackLabel(track, "Subtitle", subtitleIdx + 1)}${track.default ? " (default)" : ""}`}
+              checked={selectedSub === String(track.index)}
+              onSelect={() => onSubtitleChange(String(track.index))}
+            />
+          ))}
+        </SettingsRadioGroup>
       ) : null}
       {subtitles.length > 0 ? (
-        <label className="block text-xs text-muted">
-          Subtitle size
-          <RadixSelect
-            value={subtitleSize}
-            onValueChange={onSubtitleSizeChange}
-            ariaLabel="Subtitle size"
-            className={selectClassName}
-            options={SUBTITLE_SIZES.map((size) => ({
-              value: size.value,
-              label: size.label,
-            }))}
-          />
-        </label>
+        <SettingsRadioGroup label="Subtitle size">
+          {SUBTITLE_SIZES.map((size) => (
+            <SettingsRadioRow
+              key={size.value}
+              label={size.label}
+              checked={subtitleSize === size.value}
+              onSelect={() => onSubtitleSizeChange(size.value)}
+            />
+          ))}
+        </SettingsRadioGroup>
       ) : null}
-      <label className="block text-xs text-muted">
-        Playback speed
-        <RadixSelect
-          value={String(currentRate)}
-          onValueChange={onSpeedChange}
-          ariaLabel="Playback speed"
-          className={selectClassName}
-          options={PLAYBACK_RATES.map((rate) => ({
-            value: String(rate),
-            label: `${rate}x`,
-          }))}
-        />
-      </label>
+      <SettingsRadioGroup label="Playback speed">
+        {PLAYBACK_RATES.map((rate) => (
+          <SettingsRadioRow
+            key={rate}
+            label={`${rate}x`}
+            checked={String(currentRate) === String(rate)}
+            onSelect={() => onSpeedChange(String(rate))}
+          />
+        ))}
+      </SettingsRadioGroup>
       <Button
         variant="secondary"
         size="sm"

@@ -108,11 +108,16 @@ import {
   type HlsActivation,
   type PendingRestore,
   type PlayerStreamState,
+  persistSubtitlePref,
+  preferredSubtitleValue,
+  storedSubtitlePref,
+  subtitlePrefKey,
   type PrepareRequest,
 } from "./playerTimeline";
 
 export {
   fullDurationSeconds,
+  preferredSubtitleValue,
   persistAudioLangPrefs,
   preferredAudioIndex,
   storedAudioLangPrefs,
@@ -573,6 +578,7 @@ export function PlayerPage() {
   // Element key (episode+stream key) whose transport defaults
   // (persisted volume/rate) were already applied to the element.
   const transportDefaultsAppliedRef = useRef<string | null>(null);
+  const rateAppliedRef = useRef<string | null>(null);
   // Episode whose storyboard fetch was already attempted (once per
   // episode; reset on episode change via the cleanup effect below).
   const storyboardTriedRef = useRef<number | null>(null);
@@ -631,6 +637,7 @@ export function PlayerPage() {
   const chromeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const transportPinnedRef = useRef(false);
   const settingsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const chaptersTriggerRef = useRef<HTMLSpanElement | null>(null);
   const chaptersPanelRef = useRef<HTMLDivElement | null>(null);
   const shortcutsPanelRef = useRef<HTMLDivElement | null>(null);
@@ -738,9 +745,28 @@ export function PlayerPage() {
       event,
     ) => {
       const target = event.target as Node;
-      if (settingsPopoverRef.current?.contains(target)) return;
-      if (settingsTriggerRef.current?.contains(target)) return;
-      setShowSettings(false);
+      // Radix Select popups render in a body portal: pointerdowns
+      // inside them are "outside" the panel DOM, and closing here
+      // killed the panel mid-selection (the finicky settings bug).
+      if (
+        (event.target as Element).closest?.(
+          "[data-radix-popper-content-wrapper]",
+        )
+      ) {
+        return;
+      }
+      if (
+        !settingsPopoverRef.current?.contains(target) &&
+        !settingsTriggerRef.current?.contains(target)
+      ) {
+        setShowSettings(false);
+      }
+      if (
+        !chaptersPanelRef.current?.contains(target) &&
+        !chaptersTriggerRef.current?.contains(target)
+      ) {
+        setShowChapters(false);
+      }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -854,17 +880,22 @@ export function PlayerPage() {
     const defaultSub = tracks.subtitles.find(
       (track) => track.default && track.convertible !== false,
     );
-    // Preserve a user-enabled subtitle across remounts: only fall
-    // back to the file default when the current selection is off
-    // or gone.
+    // Preserve a user-enabled subtitle across remounts/episodes:
+    // a stored preference (matched by language+title, never index)
+    // wins, then the live session selection, then the file default.
     const currentSub = selectedSubRef.current;
+    const prefValue = preferredSubtitleValue(
+      selectableSubtitles,
+      storedSubtitlePref(),
+    );
     const subValue =
-      currentSub !== "off" &&
+      prefValue ??
+      (currentSub !== "off" &&
       selectableSubtitles.some((track) => String(track.index) === currentSub)
         ? currentSub
         : defaultSub
           ? String(defaultSub.index)
-          : "off";
+          : "off");
     selectedSubRef.current = subValue;
     setSelectedSub(subValue);
     // The VOD timeline is absolute: the resume restore seeks the
@@ -1035,8 +1066,13 @@ export function PlayerPage() {
     } catch {
       // Seeking to the restore point is best-effort.
     }
-    void video.play().catch(() => {});
-  }, [episodeId, resumeChoice]);
+    void video.play().catch((error) => {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+      showHint("Couldn't start playback — press play");
+    });
+  }, [episodeId, resumeChoice, showHint]);
 
   // Seek to an absolute source position: the VOD timeline is
   // absolute, so every seek is a plain element seek (the server
@@ -1086,14 +1122,37 @@ export function PlayerPage() {
       // Seeking to the start is best-effort.
     }
     saveProgress(0);
-    void video.play().catch(() => {});
-  }, [episodeId, resumeChoice, saveProgress]);
+    void video.play().catch((error) => {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+      showHint("Couldn't start playback — press play");
+    });
+  }, [episodeId, resumeChoice, saveProgress, showHint]);
+
+  // Persist a user subtitle choice by language+title key (or the
+  // "off" sentinel) so it survives episodes and sessions; tracks
+  // with no language/title clear the preference instead.
+  const persistSubtitleSelection = useCallback(
+    (value: string) => {
+      if (value === "off") {
+        persistSubtitlePref("off");
+        return;
+      }
+      const track = selectableSubtitles.find(
+        (t) => String(t.index) === value,
+      );
+      persistSubtitlePref(track ? subtitlePrefKey(track) || null : null);
+    },
+    [selectableSubtitles],
+  );
 
   // Shared by the keyboard handler and the transport bar buttons.
   const handleToggleCaptions = useCallback(() => {
     if (selectedSub !== "off") {
       savedCaptionsRef.current = selectedSub;
       setSelectedSub("off");
+      persistSubtitleSelection("off");
       showHint("Subtitles off");
     } else {
       const defaultSub = selectableSubtitles.find((track) => track.default);
@@ -1101,17 +1160,23 @@ export function PlayerPage() {
         savedCaptionsRef.current ??
         (defaultSub ? String(defaultSub.index) : "off");
       setSelectedSub(restored);
+      persistSubtitleSelection(restored);
       showHint(restored === "off" ? "Subtitles off" : "Subtitles on");
     }
-  }, [selectableSubtitles, selectedSub, showHint]);
+  }, [persistSubtitleSelection, selectableSubtitles, selectedSub, showHint]);
 
   const handleToggleFullscreen = useCallback(() => {
-    const video = videoRef.current;
-    if (!video) return;
     if (document.fullscreenElement) {
       void Promise.resolve(document.exitFullscreen()).catch(() => {});
-    } else if (video.requestFullscreen) {
-      void Promise.resolve(video.requestFullscreen()).catch(() => {});
+      return;
+    }
+    // Fullscreen the stage container, not the <video> element:
+    // the custom chrome (seekbar, panels, transport) lives in the
+    // stage, and video-only fullscreen leaves it outside the
+    // fullscreen layer entirely (controls "disappear").
+    const target = stageRef.current ?? videoRef.current;
+    if (target?.requestFullscreen) {
+      void Promise.resolve(target.requestFullscreen()).catch(() => {});
     }
   }, []);
 
@@ -1236,6 +1301,14 @@ export function PlayerPage() {
         transportDefaultsAppliedRef.current = elementKey;
         video.playbackRate = transport.playbackRate;
         video.volume = transport.volume;
+      }
+      // Re-apply the stored rate once metadata lands: setting it
+      // before load is reset by the load on some paths, and the
+      // one-shot flag above would otherwise never retry (stored
+      // 1.5x silently reloading as 1x).
+      if (rateAppliedRef.current !== elementKey && video.readyState >= 1) {
+        rateAppliedRef.current = elementKey;
+        video.playbackRate = storedPlaybackRate();
       }
       const duration =
         Number.isFinite(video.duration) && video.duration > 0
@@ -1856,6 +1929,7 @@ export function PlayerPage() {
 
   const handleSubtitleChange = (value: string) => {
     setSelectedSub(value);
+    persistSubtitleSelection(value);
   };
 
   const handleSubtitleSizeChange = (value: string) => {
@@ -2093,6 +2167,7 @@ export function PlayerPage() {
         />
       ) : showPlayer ? (
         <div
+          ref={stageRef}
           className={`relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black lg:mx-auto lg:max-w-5xl${chromeHidden ? " cursor-none" : ""}`}
           style={
             { "--subtitle-size": subtitleSizeCue(subtitleSize) } as CSSProperties
@@ -2317,11 +2392,15 @@ export function PlayerPage() {
                     durationSeconds={displayedDuration}
                     chaptersDisabled={chapters.length === 0}
                     showChapters={showChapters}
-                    onToggleChapters={() => setShowChapters((v) => !v)}
+                    onToggleChapters={() => {
+                      if (!resumeChoice) setShowChapters((v) => !v);
+                    }}
                     settingsTriggerRef={settingsTriggerRef}
                     chaptersTriggerRef={chaptersTriggerRef}
                     showSettings={showSettings}
-                    onToggleSettings={() => setShowSettings((v) => !v)}
+                    onToggleSettings={() => {
+                      if (!resumeChoice) setShowSettings((v) => !v);
+                    }}
                     pipAvailable={pipAvailable}
                     onTogglePip={handleTogglePip}
                     onToggleFullscreen={handleToggleFullscreen}

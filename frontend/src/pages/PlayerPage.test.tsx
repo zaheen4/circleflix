@@ -23,6 +23,7 @@ import {
   storedAudioLangPrefs,
   persistAudioLangPrefs,
   preferredAudioIndex,
+  preferredSubtitleValue,
   frameSaveFilename,
   subtitleSizeCue,
   audioRenditionOrdinal,
@@ -292,6 +293,32 @@ describe("fullDurationSeconds", () => {
   it("treats unusable element durations as 0", () => {
     expect(fullDurationSeconds(null, 0)).toBe(0);
     expect(fullDurationSeconds(null, Number.NaN)).toBe(0);
+  });
+});
+
+describe("preferredSubtitleValue", () => {
+  const subs = [
+    { index: 2, language: "eng", title: null, default: false },
+    { index: 3, language: "eng", title: "SDH", default: false },
+    { index: 4, language: "hin", title: null, default: true },
+  ];
+
+  it("returns null with no stored preference", () => {
+    expect(preferredSubtitleValue(subs, null)).toBeNull();
+  });
+
+  it("honors an explicit off preference over the file default", () => {
+    expect(preferredSubtitleValue(subs, "off")).toBe("off");
+  });
+
+  it("matches by exact language|title key before language", () => {
+    expect(preferredSubtitleValue(subs, "english|sdh")).toBe("3");
+    expect(preferredSubtitleValue(subs, "english|")).toBe("2");
+  });
+
+  it("falls back to language-only, then the file default", () => {
+    expect(preferredSubtitleValue(subs, "english|cc")).toBe("2");
+    expect(preferredSubtitleValue(subs, "french|")).toBe("4");
   });
 });
 
