@@ -12,7 +12,8 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AnimatePresence, motion, usePresence } from "motion/react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import logoUrl from "./assets/logo.png";
 import {
@@ -31,6 +32,7 @@ import { Tooltip as TooltipPrimitive } from "radix-ui";
 
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { ToastProvider } from "./components/Toast";
+import { DUR, EASE } from "./lib/motion";
 
 interface NavItem {
   to: string;
@@ -598,6 +600,44 @@ function DesktopHeaderStrip() {
   );
 }
 
+/**
+ * Route page shell (design spec §4): sync crossfade between pages —
+ * the entering page defines height while the exiting page is taken
+ * out of flow (absolute) so both can be mounted at once, which is
+ * what lets a shared-element poster morph grid -> Title hero.
+ * Exits run at the faster exit tier; deep links with no shared
+ * source simply fade. Reduced motion collapses transforms via the
+ * root MotionConfig.
+ */
+function PageShell({ children }: { children: ReactNode }) {
+  const [isPresent, safeToRemove] = usePresence();
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{
+        opacity: 0,
+        transition: { duration: DUR.exit, ease: EASE.exit },
+      }}
+      transition={{ duration: DUR.enter, ease: EASE.expoOut }}
+      onAnimationComplete={() => {
+        // Consuming usePresence makes this component responsible for
+        // signaling exit completion; without safeToRemove the shell
+        // (and its whole page subtree) leaks forever per navigation.
+        if (!isPresent) safeToRemove();
+      }}
+      style={
+        isPresent
+          ? undefined
+          : { position: "absolute", inset: 0, pointerEvents: "none" }
+      }
+      className="relative"
+    >
+      {children}
+    </motion.div>
+  );
+}
+
 export function App() {
   const location = useLocation();
   // Mount the bottom bar only below the md breakpoint. The single shared
@@ -728,11 +768,12 @@ export function App() {
           <DesktopHeaderStrip />
         )}
         <UpdateBanner />
-        <main
-          key={location.pathname}
-          className="cf-page-enter mx-auto max-w-6xl px-4 pt-6 pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] md:pb-6"
-        >
-          <Outlet />
+        <main className="relative mx-auto max-w-6xl px-4 pt-6 pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] md:pb-6">
+          <AnimatePresence>
+            <PageShell key={location.pathname}>
+              <Outlet />
+            </PageShell>
+          </AnimatePresence>
         </main>
         </div>
         {isMobileNav ? <MobileBottomNav /> : null}

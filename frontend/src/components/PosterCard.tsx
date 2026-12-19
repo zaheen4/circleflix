@@ -45,12 +45,20 @@ export function PosterArtwork({ title, className = "" }: PosterArtworkProps) {
 interface PosterCardProps {
   title: TitleOut;
   to?: string;
+  /**
+   * Enables the shared-element poster transition (design spec §4):
+   * the art wrapper carries layoutId="poster-{id}" so navigation to
+   * the Title hero thumb morphs it. Opt-in per surface because the
+   * same title can be mounted twice on one page (rail + grid) and
+   * duplicate layoutIds are undefined behaviour.
+   */
+  sharedPoster?: boolean;
   /** Extra line under the year/kind line (episode label, started state...). */
   children?: ReactNode;
   className?: string;
 }
 
-export function PosterCard({ title, to, children, className = "" }: PosterCardProps) {
+export function PosterCard({ title, to, children, className = "", sharedPoster = false }: PosterCardProps) {
   const href = to ?? titlePath(title);
   const kindLabel = title.kind === "tv" ? "TV" : "Movie";
   const { jobsByTitle } = useLiveJobs();
@@ -119,7 +127,11 @@ export function PosterCard({ title, to, children, className = "" }: PosterCardPr
       aria-label={ariaLabel}
       className={`group block transition-transform duration-[var(--dur-hover)] ease-[var(--ease-expo-out)] hover:-translate-y-0.5 motion-reduce:transition-none motion-reduce:hover:translate-y-0 focus-visible:outline-none ${className}`}
     >
-      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-poster bg-surface2 transition-[box-shadow,outline-color] duration-[var(--dur-hover)] ease-[var(--ease-expo-out)] outline-1 outline-transparent group-hover:shadow-poster-hover group-hover:outline-accent/55 group-focus-visible:shadow-[var(--focus-ring)]">
+      <motion.div
+        layoutId={sharedPoster ? `poster-${title.id}` : undefined}
+        transition={{ layout: { duration: DUR.shared, ease: EASE.expoOut } }}
+        className="relative aspect-[2/3] w-full overflow-hidden rounded-poster bg-surface2 transition-[box-shadow,outline-color] duration-[var(--dur-hover)] ease-[var(--ease-expo-out)] outline-1 outline-transparent group-hover:shadow-poster-hover group-hover:outline-accent/55 group-focus-visible:shadow-[var(--focus-ring)]"
+      >
         <PosterArtwork
           title={title}
           className="h-full w-full transition-transform duration-[var(--dur-hover)] ease-[var(--ease-expo-out)] group-hover:scale-[1.04] group-focus-visible:scale-[1.02] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
@@ -179,7 +191,7 @@ export function PosterCard({ title, to, children, className = "" }: PosterCardPr
             <ArrowDownToLine aria-hidden="true" className="size-3.5" />
           </span>
         ) : null}
-      </div>
+      </motion.div>
       <div className="px-0.5 pt-2">
         <p className="text-body-strong truncate text-text group-hover:text-accent">
           {title.name}

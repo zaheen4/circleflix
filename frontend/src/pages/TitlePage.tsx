@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
+import { motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
@@ -78,6 +79,7 @@ import {
   summarizeSizes,
 } from "../lib/format";
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
+import { DUR, EASE } from "../lib/motion";
 import { useSpatialGrid } from "../lib/useSpatialGrid";
 
 function isDownloadable(episode: EpisodeOut): boolean {
@@ -1413,11 +1415,15 @@ export function TitlePage() {
         <div className="relative flex min-h-[380px] flex-col justify-end p-5 sm:p-6">
         <div className="flex gap-5">
           {!backdrop ? (
-            <div className="hidden w-32 shrink-0 overflow-hidden rounded-poster sm:block lg:w-36">
+            <motion.div
+              layoutId={`poster-${data.id}`}
+              transition={{ layout: { duration: DUR.shared, ease: EASE.expoOut } }}
+              className="hidden w-32 shrink-0 overflow-hidden rounded-poster sm:block lg:w-36"
+            >
               <div className="aspect-[2/3] w-full">
                 <PosterArtwork title={data} className="h-full w-full" />
               </div>
-            </div>
+            </motion.div>
           ) : null}
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             <p className="order-1 text-eyebrow truncate text-accent uppercase">

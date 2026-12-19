@@ -14,6 +14,7 @@ import {
   SlidersHorizontal,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import {
   useEffect,
@@ -24,12 +25,15 @@ import {
   type RefObject,
 } from "react";
 
+import { AnimatePresence, motion } from "motion/react";
+
 import type { PlaybackTrackOut } from "../api/client";
 import { Button } from "../components/Button";
 import { RadixSelect } from "../components/select";
 import { ErrorState } from "../components/ErrorState";
 import { formatResumeAt } from "../lib/format";
 import { PLAYBACK_RATES, SHORTCUT_HELP } from "./playerKeyboard";
+import { DUR, EASE, SPRING } from "../lib/motion";
 import { languageName } from "./playerTimeline";
 import { previewStyle, type StoryboardCue } from "./trickplay";
 
@@ -132,33 +136,126 @@ export function UpNextBar({
   playNextLabel: string | null;
   onPlayNext: () => void;
 }) {
+  // Dismiss hides the card for the current ended/next pairing; a new
+  // pairing (different labels) resets it. Dismissing while armed
+  // also cancels the auto-advance countdown.
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    setDismissed(false);
+  }, [countdownLabel, playNextLabel]);
+
+  const armed = countdownRemaining != null;
+  const episodeLabel = countdownLabel ?? playNextLabel;
+  const visible =
+    !dismissed && episodeLabel != null && (armed || playNextLabel != null);
+  const dismiss = () => {
+    setDismissed(true);
+    if (armed) onCancelCountdown();
+  };
+
+  // Countdown ring total mirrors useUpNextCountdown's default (10s).
+  const ringR = 9;
+  const ringC = 2 * Math.PI * ringR;
+  const ringFraction = armed
+    ? Math.max(0, Math.min(1, countdownRemaining / 10))
+    : 0;
+
   return (
-    <>
-      {countdownRemaining != null && countdownLabel ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <p className="text-sm text-text">
-            {countdownLabel} · playing in {countdownRemaining}s
-          </p>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="min-h-11"
-            onClick={onCancelCountdown}
-          >
-            Cancel
-          </Button>
-        </div>
-      ) : null}
-      {playNextLabel ? (
-        <Button
-          size="sm"
-          onClick={onPlayNext}
-          className="w-full shrink-0 sm:w-auto"
+    <AnimatePresence>
+      {visible ? (
+        <motion.div
+          key="up-next"
+          role="status"
+          aria-label={`Up next: ${episodeLabel}`}
+          initial={{ opacity: 0, y: 12, scale: 0.97 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{
+            opacity: 0,
+            scale: 0.97,
+            transition: { duration: DUR.exit, ease: EASE.exit },
+          }}
+          transition={SPRING.toast}
+          style={{ transformOrigin: "bottom right" }}
+          className="absolute right-3 bottom-6 z-[var(--z-menu)] w-[min(320px,calc(100vw-2rem))] rounded-lg border border-border bg-surface p-3 shadow-dialog sm:right-4 sm:bottom-full sm:mb-3"
         >
-          {playNextLabel}
-        </Button>
+          <div className="flex items-start gap-3">
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="text-eyebrow text-accent uppercase">Up next</p>
+              <p
+                className="truncate text-sm font-medium text-text"
+                title={episodeLabel}
+              >
+                {episodeLabel}
+              </p>
+              {armed ? (
+                <p className="cf-numeric text-xs text-muted">
+                  Playing in {countdownRemaining}s
+                </p>
+              ) : null}
+            </div>
+            {armed ? (
+              <span aria-hidden="true" className="relative mt-0.5 size-6 shrink-0">
+                <svg viewBox="0 0 24 24" className="size-6 -rotate-90">
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r={ringR}
+                    fill="none"
+                    stroke="var(--color-border-strong)"
+                    strokeWidth="2.5"
+                  />
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r={ringR}
+                    fill="none"
+                    stroke="var(--color-accent)"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeDasharray={ringC}
+                    strokeDashoffset={ringC * (1 - ringFraction)}
+                    className="transition-[stroke-dashoffset] duration-300 ease-linear motion-reduce:transition-none"
+                  />
+                </svg>
+              </span>
+            ) : null}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="min-h-11 min-w-11 shrink-0 px-2"
+              icon={<X aria-hidden="true" className="size-4 shrink-0" />}
+              aria-label="Dismiss up next"
+              onClick={dismiss}
+            >
+              <span className="sr-only">Dismiss</span>
+            </Button>
+          </div>
+          <div className="mt-3 flex items-center gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              className="min-h-11 flex-1"
+              icon={
+                <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
+              }
+              onClick={onPlayNext}
+            >
+              Play next
+            </Button>
+            {armed ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="min-h-11"
+                onClick={dismiss}
+              >
+                Cancel
+              </Button>
+            ) : null}
+          </div>
+        </motion.div>
       ) : null}
-    </>
+    </AnimatePresence>
   );
 }
 
@@ -172,15 +269,27 @@ export function ChaptersPanel({
   chapters,
   onSeek,
   onClose,
+  panelRef,
 }: {
   chapters: PlayerChapter[];
   onSeek: (absoluteSeconds: number) => void;
   onClose: () => void;
+  panelRef?: RefObject<HTMLDivElement | null>;
 }) {
   return (
-    <div
+    <motion.div
+      ref={panelRef}
       role="dialog"
       aria-label="Chapters"
+      style={{ transformOrigin: "bottom left" }}
+      initial={{ opacity: 0, scale: 0.97, y: 4 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      exit={{
+        opacity: 0,
+        scale: 0.97,
+        transition: { duration: DUR.exit, ease: EASE.exit },
+      }}
+      transition={SPRING.dialog}
       className="absolute inset-x-3 bottom-32 z-20 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-xl sm:left-3 sm:right-auto sm:w-80"
     >
       <ul className="space-y-2">
@@ -205,15 +314,31 @@ export function ChaptersPanel({
           Close
         </Button>
       </div>
-    </div>
+    </motion.div>
   );
 }
 
-export function ShortcutsPanel({ onClose }: { onClose: () => void }) {
+export function ShortcutsPanel({
+  onClose,
+  panelRef,
+}: {
+  onClose: () => void;
+  panelRef?: RefObject<HTMLDivElement | null>;
+}) {
   return (
-    <div
+    <motion.div
+      ref={panelRef}
       role="dialog"
       aria-label="Keyboard shortcuts"
+      style={{ transformOrigin: "center" }}
+      initial={{ opacity: 0, scale: 0.97, y: 4 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      exit={{
+        opacity: 0,
+        scale: 0.97,
+        transition: { duration: DUR.exit, ease: EASE.exit },
+      }}
+      transition={SPRING.dialog}
       className="space-y-3 rounded-xl border border-border bg-surface p-4"
     >
       <ul className="space-y-2">
@@ -234,7 +359,7 @@ export function ShortcutsPanel({ onClose }: { onClose: () => void }) {
           Close
         </Button>
       </div>
-    </div>
+    </motion.div>
   );
 }
 
@@ -340,10 +465,19 @@ export function SettingsPopover({
   onToggleShortcuts: () => void;
 }) {
   return (
-    <div
+    <motion.div
       ref={popoverRef}
       role="dialog"
       aria-label="Player settings"
+      style={{ transformOrigin: "bottom right" }}
+      initial={{ opacity: 0, scale: 0.97, y: 4 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      exit={{
+        opacity: 0,
+        scale: 0.97,
+        transition: { duration: DUR.exit, ease: EASE.exit },
+      }}
+      transition={SPRING.dialog}
       className="absolute inset-x-3 bottom-32 z-20 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-xl sm:left-auto sm:right-3 sm:w-80"
     >
       {audioTracks.length > 1 ? (
@@ -438,7 +572,7 @@ export function SettingsPopover({
       >
         Shortcuts
       </Button>
-    </div>
+    </motion.div>
   );
 }
 
@@ -459,6 +593,7 @@ export function TransportBar({
   chaptersDisabled,
   showChapters,
   onToggleChapters,
+  chaptersTriggerRef,
   settingsTriggerRef,
   showSettings,
   onToggleSettings,
@@ -480,6 +615,7 @@ export function TransportBar({
   currentSeconds: number;
   durationSeconds: number;
   chaptersDisabled: boolean;
+  chaptersTriggerRef?: RefObject<HTMLSpanElement | null>;
   showChapters: boolean;
   onToggleChapters: () => void;
   settingsTriggerRef: RefObject<HTMLSpanElement | null>;
@@ -590,19 +726,21 @@ export function TransportBar({
         {formatPlayerTime(durationSeconds)}
       </span>
       <div className="ml-auto flex items-center gap-2">
-        <Button
-          variant="secondary"
-          size="sm"
-          className="min-h-11 min-w-11"
-          onClick={onToggleChapters}
-          icon={<List aria-hidden="true" className="size-4 shrink-0" />}
-          aria-label="Chapters"
-          title="Chapters"
-          aria-expanded={showChapters}
-          disabled={chaptersDisabled}
-        >
-          <span className="sr-only">Chapters</span>
-        </Button>
+        <span ref={chaptersTriggerRef} className="flex">
+          <Button
+            variant="secondary"
+            size="sm"
+            className="min-h-11 min-w-11"
+            onClick={onToggleChapters}
+            icon={<List aria-hidden="true" className="size-4 shrink-0" />}
+            aria-label="Chapters"
+            title="Chapters"
+            aria-expanded={showChapters}
+            disabled={chaptersDisabled}
+          >
+            <span className="sr-only">Chapters</span>
+          </Button>
+        </span>
         <span ref={settingsTriggerRef} className="flex">
           <Button
             variant="secondary"

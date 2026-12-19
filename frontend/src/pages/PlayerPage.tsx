@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import {
   ArrowLeft,
   Captions,
@@ -629,6 +630,9 @@ export function PlayerPage() {
   const chromeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const transportPinnedRef = useRef(false);
   const settingsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const chaptersTriggerRef = useRef<HTMLSpanElement | null>(null);
+  const chaptersPanelRef = useRef<HTMLDivElement | null>(null);
+  const shortcutsPanelRef = useRef<HTMLDivElement | null>(null);
   const settingsTriggerRef = useRef<HTMLSpanElement | null>(null);
   const [storyboardCues, setStoryboardCues] = useState<StoryboardCue[] | null>(
     null,
@@ -722,10 +726,13 @@ export function PlayerPage() {
     }
   };
 
-  // Settings popover: outside pointerdown / Escape closes (local
-  // handlers; the keyboard map has no Esc binding to conflict).
+  // Player panels (settings/chapters/shortcuts): Escape closes the
+  // topmost open panel (local handler; the keyboard map has no Esc
+  // binding to conflict — this fixes the Chapters Esc defect where
+  // the panel could only be dismissed by re-clicking its trigger).
+  // Outside pointerdown closes the settings popover as before.
   useEffect(() => {
-    if (!showSettings) return;
+    if (!showSettings && !showChapters && !showShortcuts) return;
     const onPointerDown: (event: globalThis.PointerEvent) => void = (
       event,
     ) => {
@@ -735,7 +742,10 @@ export function PlayerPage() {
       setShowSettings(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setShowSettings(false);
+      if (event.key !== "Escape") return;
+      if (showShortcuts) setShowShortcuts(false);
+      else if (showChapters) setShowChapters(false);
+      else setShowSettings(false);
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -743,7 +753,59 @@ export function PlayerPage() {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [showSettings]);
+  }, [showSettings, showChapters, showShortcuts]);
+
+  // Panel focus contract: on open, remember the invoking element and
+  // move focus to the panel's first control; on close (any path),
+  // return focus to the invoker, falling back to the trigger buttons
+  // when the invoker unmounted (e.g. settings -> shortcuts handoff).
+  const openPanelKey = showShortcuts
+    ? "shortcuts"
+    : showChapters
+      ? "chapters"
+      : showSettings
+        ? "settings"
+        : null;
+  const prevOpenPanelKeyRef = useRef<string | null>(null);
+  const panelReturnFocusRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (openPanelKey && prevOpenPanelKeyRef.current !== openPanelKey) {
+      if (!prevOpenPanelKeyRef.current) {
+        panelReturnFocusRef.current =
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null;
+      }
+      const root =
+        openPanelKey === "shortcuts"
+          ? shortcutsPanelRef.current
+          : openPanelKey === "chapters"
+            ? chaptersPanelRef.current
+            : settingsPopoverRef.current;
+      root
+        ?.querySelector<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        )
+        ?.focus({ preventScroll: true });
+    }
+    if (!openPanelKey && prevOpenPanelKeyRef.current) {
+      const stored = panelReturnFocusRef.current;
+      const triggerFor = (key: string | null) =>
+        (key === "chapters"
+          ? chaptersTriggerRef.current
+          : settingsTriggerRef.current
+        )?.querySelector<HTMLElement>("button");
+      const fallbackButton = triggerFor(prevOpenPanelKeyRef.current);
+      // body is never a valid return target (programmatic opens
+      // capture it); fall through to the boolean trigger button.
+      const target =
+        stored && stored !== document.body && stored.isConnected
+          ? stored
+          : fallbackButton;
+      target?.focus({ preventScroll: true });
+    }
+    prevOpenPanelKeyRef.current = openPanelKey;
+  }, [openPanelKey]);
 
   // Auto-advance to the next episode when the title opted in via
   // auto_download_next; replay (handlePlay) clears isEnded below,
@@ -993,6 +1055,19 @@ export function PlayerPage() {
         video.currentTime = target;
       } catch {
         // Seeking is best-effort.
+      }
+      // Seek-away-from-end: leaving the last seconds clears the
+      // ended state, which hides the Up Next card and stops its
+      // countdown (the hook is enabled by isEnded). Seeks landing
+      // near the end keep the ended state.
+      if (
+        endedRef.current &&
+        Number.isFinite(dur) &&
+        dur > 0 &&
+        target < dur - 15
+      ) {
+        endedRef.current = false;
+        setIsEnded(false);
       }
     },
     [resumeChoice],
@@ -2233,6 +2308,7 @@ export function PlayerPage() {
                     showChapters={showChapters}
                     onToggleChapters={() => setShowChapters((v) => !v)}
                     settingsTriggerRef={settingsTriggerRef}
+                    chaptersTriggerRef={chaptersTriggerRef}
                     showSettings={showSettings}
                     onToggleSettings={() => setShowSettings((v) => !v)}
                     pipAvailable={pipAvailable}
@@ -2241,8 +2317,10 @@ export function PlayerPage() {
                   />
                 </div>
               </div>
+              <AnimatePresence>
               {showSettings ? (
                 <SettingsPopover
+                  key="player-settings"
                   popoverRef={settingsPopoverRef}
                   audioTracks={tracks.audio}
                   audioValue={
@@ -2270,13 +2348,18 @@ export function PlayerPage() {
                   }}
                 />
               ) : null}
+              </AnimatePresence>
+              <AnimatePresence>
               {showChapters && chapters.length > 0 ? (
                 <ChaptersPanel
+                  key="player-chapters"
+                  panelRef={chaptersPanelRef}
                   chapters={chapters}
                   onSeek={seekToAbsolute}
                   onClose={() => setShowChapters(false)}
                 />
               ) : null}
+              </AnimatePresence>
             </>
           ) : null}
         </div>
@@ -2292,9 +2375,15 @@ export function PlayerPage() {
 
       {tracks && streamInitialized && !fatalDetail ? (
         <>
+        <AnimatePresence>
         {showShortcuts ? (
-          <ShortcutsPanel onClose={() => setShowShortcuts(false)} />
+          <ShortcutsPanel
+            key="player-shortcuts"
+            panelRef={shortcutsPanelRef}
+            onClose={() => setShowShortcuts(false)}
+          />
         ) : null}
+        </AnimatePresence>
         </>
       ) : null}
 

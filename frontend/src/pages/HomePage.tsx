@@ -943,7 +943,7 @@ export function HomePage() {
                 layout={(titles.data?.length ?? 0) <= 60}
                 transition={SPRING.layout}
               >
-                <PosterCard title={title} />
+                <PosterCard title={title} sharedPoster />
               </motion.div>
             ))}
           </div>
