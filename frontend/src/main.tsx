@@ -5,8 +5,8 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router-dom";
 
 import { router } from "./router";
-import "@fontsource-variable/fraunces";
 import "@fontsource-variable/ibm-plex-sans";
+import "@fontsource-variable/newsreader";
 import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "./theme.css";

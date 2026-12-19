@@ -9,8 +9,10 @@ import {
 } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
 
 import { subscribeDownloads, type DownloadJobOut } from "./client";
+import { useToast } from "../components/Toast";
 import { homeQueryKey, libraryStatsQueryKey, useDownloads } from "./hooks";
 
 export interface LiveJobsValue {
@@ -52,6 +54,8 @@ function isNewer(candidate: DownloadJobOut, current: DownloadJobOut): boolean {
 export function LiveJobsProvider({ children }: { children: ReactNode }) {
   const seedQuery = useDownloads();
   const queryClient = useQueryClient();
+  const toast = useToast();
+  const navigate = useNavigate();
   const [liveJobs, setLiveJobs] = useState<DownloadJobOut[] | null>(null);
   // Date.now() at each SSE snapshot — same epoch clock as react-query's
   // dataUpdatedAt, so the two timestamps are directly comparable.
@@ -85,10 +89,25 @@ export function LiveJobsProvider({ children }: { children: ReactNode }) {
           void queryClient.invalidateQueries({ queryKey: ["titles"] });
           void queryClient.invalidateQueries({ queryKey: libraryStatsQueryKey });
         }
+        // Completion toast (design spec §2.4/§3): a job that was already
+        // tracked in the previous snapshot and just reached "complete"
+        // announces itself with a View action. Pre-existing completes in
+        // the first snapshot never fire (before === undefined), and the
+        // transition rides SSE only — no polling added.
+        for (const job of jobs) {
+          const before = prevById.get(job.id);
+          if (before !== undefined && before !== "complete" && job.status === "complete") {
+            const name = job.title_name ?? "Title";
+            toast.success(`Downloaded ${name}`, {
+              label: "View",
+              onClick: () => navigate(`/title/${job.title_id}`),
+            });
+          }
+        }
       }
     });
     return unsubscribe;
-  }, [queryClient]);
+  }, [queryClient, toast, navigate]);
 
   const jobs: DownloadJobOut[] =
     seedQuery.data != null &&

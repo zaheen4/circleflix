@@ -1,5 +1,6 @@
 import { Pause, Play, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { motion } from "motion/react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import {
@@ -42,6 +43,7 @@ import {
   posterUrl,
   titlePath,
 } from "../lib/format";
+import { SPRING } from "../lib/motion";
 import { useSpatialGrid } from "../lib/useSpatialGrid";
 
 type KindFilter = "all" | TitleKind;
@@ -270,7 +272,7 @@ function ContinueWatchingBillboard({
   const dlStatus = dlJob ? downloadStatusLine(dlJob) : null;
 
   return (
-    <div className={`group relative overflow-hidden rounded-xl border border-border bg-surface ${className}`}>
+    <div className={`group relative min-h-[380px] overflow-hidden rounded-lg border border-border bg-surface sm:min-h-[320px] ${className}`}>
       {cover ? (
         <img
           src={cover}
@@ -286,26 +288,35 @@ function ContinueWatchingBillboard({
         />
       ) : null}
       {cover || poster ? (
-        <div className="absolute inset-0 bg-black/55" aria-hidden="true" />
+        <>
+          <div className="absolute inset-0" style={{ background: "var(--scrim-wash)" }} aria-hidden="true" />
+          <div className="absolute inset-0" style={{ backgroundImage: "var(--scrim-hero)" }} aria-hidden="true" />
+          <div className="absolute inset-0" style={{ backgroundImage: "var(--scrim-left)" }} aria-hidden="true" />
+        </>
       ) : null}
       <Link
         to={href}
         aria-label={`View ${entry.title.name}`}
         className="absolute inset-0 z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
       />
-      <div className="pointer-events-none relative z-20 flex items-center gap-5 p-5 sm:p-6">
-        <div className="hidden w-20 shrink-0 overflow-hidden rounded-md sm:block sm:w-28 lg:w-32">
-          <div className="aspect-[2/3] w-full">
-            <PosterArtwork title={entry.title} className="h-full w-full" />
+      <div className="pointer-events-none relative z-20 flex min-h-[380px] items-end gap-5 p-5 sm:min-h-[320px] sm:p-6">
+        {!cover ? (
+          <div className="hidden w-20 shrink-0 overflow-hidden rounded-poster sm:block sm:w-28 lg:w-32">
+            <div className="aspect-[2/3] w-full">
+              <PosterArtwork title={entry.title} className="h-full w-full" />
+            </div>
           </div>
-        </div>
+        ) : null}
         <div className="min-w-0 flex-1 space-y-2">
-          <p
-            className="truncate text-3xl font-bold tracking-tight text-text transition-colors group-hover:text-accent sm:text-5xl"
+          <p className="text-eyebrow truncate text-accent uppercase">
+            Continue watching{code ? ` · ${code}` : ""}
+          </p>
+          <h2
+            className="cf-display line-clamp-2 text-[length:var(--text-display)] leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text transition-colors group-hover:text-accent"
             title={entry.title.name}
           >
             {entry.title.name}
-          </p>
+          </h2>
           <p className="truncate text-sm text-text/90" title={episodeLine}>
             {episodeLine}
           </p>
@@ -538,29 +549,16 @@ export function HomePage() {
     sortFromParam(searchParams.get("sort")),
   );
 
-  // Continue Watching rotation: first three entries rotate every 8s while
-  // the billboard is neither hovered nor focused, the document is visible,
-  // and reduced motion is off. Manual dot selection resets the timer via
-  // the activeIndex effect dependency.
+  // Continue Watching highlights (first three entries): manual dot
+  // selection only. No auto-advance — nothing moves unprompted at idle
+  // (design spec §4 idle invariant); the entry changes when the user
+  // picks a dot, and the hero settles with a fade/rise on switch.
   const rotatingEntries = (home.data?.continue_watching ?? []).slice(0, 3);
   const rotatingIdsKey = rotatingEntries.map((entry) => entry.episode.id).join(",");
   const [activeIndex, setActiveIndex] = useState(0);
-  const [billboardHovered, setBillboardHovered] = useState(false);
-  const [billboardFocused, setBillboardFocused] = useState(false);
   useEffect(() => {
     setActiveIndex(0);
   }, [rotatingIdsKey]);
-  const billboardPaused = billboardHovered || billboardFocused;
-  useEffect(() => {
-    if (rotatingEntries.length <= 1 || billboardPaused) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      setActiveIndex((index) => (index + 1) % rotatingEntries.length);
-    }, 8000);
-    return () => window.clearInterval(timer);
-  }, [activeIndex, billboardPaused, rotatingIdsKey]);
 
   // Mirror view state into the URL with replace-mode writes (never one
   // history entry per keystroke or filter click). Defaults delete the
@@ -765,12 +763,7 @@ export function HomePage() {
       {homeData && homeData.continue_watching.length > 0 && activeEntry ? (
         <div className="space-y-4">
           <h1 className="text-lg font-semibold text-text">Continue watching</h1>
-          <div
-            onMouseEnter={() => setBillboardHovered(true)}
-            onMouseLeave={() => setBillboardHovered(false)}
-            onFocus={() => setBillboardFocused(true)}
-            onBlur={() => setBillboardFocused(false)}
-          >
+          <div>
             <ContinueWatchingBillboard
               key={activeEntry.episode.id}
               entry={activeEntry}
@@ -945,7 +938,13 @@ export function HomePage() {
             className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5"
           >
             {(titles.data ?? []).map((title) => (
-              <PosterCard key={title.id} title={title} />
+              <motion.div
+                key={title.id}
+                layout={(titles.data?.length ?? 0) <= 60}
+                transition={SPRING.layout}
+              >
+                <PosterCard title={title} />
+              </motion.div>
             ))}
           </div>
         )}

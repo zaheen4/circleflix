@@ -57,12 +57,12 @@ export function ProgressBar({
       )}
     >
       <div
-        className={`${fillTones[tone]} h-full rounded-full ${
+        className={`${fillTones[tone]} h-full w-full origin-left rounded-full ${
           indeterminate
-            ? "w-full cf-skeleton opacity-60 motion-reduce:animate-none"
-            : "transition-[width] motion-reduce:transition-none"
+            ? "cf-skeleton opacity-60 motion-reduce:animate-none"
+            : "transition-transform duration-200 ease-linear motion-reduce:transition-none"
         }`}
-        style={indeterminate ? undefined : { width: `${pct}%` }}
+        style={indeterminate ? undefined : { transform: `scaleX(${clamped})` }}
       />
     </div>
   );

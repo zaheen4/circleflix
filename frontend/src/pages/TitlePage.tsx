@@ -1387,42 +1387,44 @@ export function TitlePage() {
   return (
     <section className="space-y-6">
       {/* Hero */}
-      <div className="relative rounded-xl border border-border bg-surface">
-        <div aria-hidden="true" className="absolute inset-0 overflow-hidden rounded-xl">
+      <div className="relative min-h-[380px] overflow-hidden rounded-lg border border-border bg-surface">
+        <div aria-hidden="true" className="absolute inset-0 overflow-hidden rounded-lg">
           {backdrop ? (
-            <>
-              <img
-                src={backdrop}
-                alt=""
-                className="absolute inset-0 h-full w-full rounded-xl object-cover"
-              />
-              <div className="absolute inset-0 rounded-xl bg-bg/70 sm:bg-bg/60" />
-            </>
+            <img
+              src={backdrop}
+              alt=""
+              className="absolute inset-0 h-full w-full object-cover"
+            />
           ) : heroPoster ? (
+            <img
+              src={heroPoster}
+              alt=""
+              className="absolute inset-0 h-full w-full scale-110 object-cover blur-xl brightness-[.35]"
+            />
+          ) : null}
+          {backdrop || heroPoster ? (
             <>
-              <img
-                src={heroPoster}
-                alt=""
-                className="absolute inset-0 h-full w-full scale-110 rounded-xl object-cover blur-xl brightness-[.35]"
-              />
-              <div className="absolute inset-0 rounded-xl bg-black/55" />
+              <div className="absolute inset-0" style={{ background: "var(--scrim-wash)" }} />
+              <div className="absolute inset-0" style={{ backgroundImage: "var(--scrim-hero)" }} />
+              <div className="absolute inset-0" style={{ backgroundImage: "var(--scrim-left)" }} />
             </>
           ) : null}
-          <div className="absolute inset-x-0 bottom-0 h-[55%] rounded-b-xl bg-gradient-to-t from-bg to-transparent" />
         </div>
-        <div className="relative p-5 sm:p-6">
+        <div className="relative flex min-h-[380px] flex-col justify-end p-5 sm:p-6">
         <div className="flex gap-5">
-          <div className="w-16 shrink-0 overflow-hidden rounded-md sm:w-32 lg:w-36">
-            <div className="aspect-[2/3] w-full">
-              <PosterArtwork title={data} className="h-full w-full" />
+          {!backdrop ? (
+            <div className="hidden w-32 shrink-0 overflow-hidden rounded-poster sm:block lg:w-36">
+              <div className="aspect-[2/3] w-full">
+                <PosterArtwork title={data} className="h-full w-full" />
+              </div>
             </div>
-          </div>
+          ) : null}
           <div className="min-w-0 space-y-2">
-            <p className="text-xs font-medium tracking-wide text-accent uppercase">
+            <p className="text-eyebrow truncate text-accent uppercase">
               {data.kind === "tv" ? "TV series" : "Movie"}
               {data.year ? ` · ${data.year}` : ""}
             </p>
-            <h1 className="text-2xl font-semibold text-text sm:text-3xl">
+            <h1 className="cf-display line-clamp-2 text-[length:var(--text-display)] leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text">
               {data.name}
             </h1>
             {data.synopsis ? (
@@ -1493,7 +1495,7 @@ export function TitlePage() {
               {playEpisode.isPending ? "Starting…" : playNextLabel}
             </Button>
           ) : null}
-          {seasonDownloadable.length === 0 ? (
+          {seasonDownloadable.length === 0 && allDownloadable.length === 0 ? (
             seasonStatusText ? (
               <p className="flex min-h-11 items-center gap-1.5 text-sm text-muted">
                 <Check aria-hidden="true" className="size-4 shrink-0" />
@@ -1502,8 +1504,8 @@ export function TitlePage() {
             ) : null
           ) : (
             <DownloadButton
-              label={seasonButtonLabel}
-              episodeIds={seasonDownloadable.map((e) => e.id)}
+              label={seasonDownloadable.length > 0 ? seasonButtonLabel : missingButtonLabel}
+              episodeIds={(seasonDownloadable.length > 0 ? seasonDownloadable : allDownloadable).map((e) => e.id)}
               className="w-full justify-center sm:w-auto"
               variant={playNextEpisode ? "secondary" : "primary"}
               onError={(detail) => {
@@ -1513,34 +1515,6 @@ export function TitlePage() {
               onSuccess={handleDownloadSuccess}
             />
           )}
-          {data.kind !== "movie" && allDownloadable.length > 0 ? (
-            <DownloadButton
-              label={missingButtonLabel}
-              episodeIds={allDownloadable.map((e) => e.id)}
-              className="w-full justify-center sm:w-auto"
-              onError={(detail) => {
-                setActionMessage(null);
-                setActionError(detail);
-              }}
-              onSuccess={handleDownloadSuccess}
-            />
-          ) : null}
-          <Button
-            variant="secondary"
-            onClick={markSeasonWatched}
-            loading={setSeasonWatched.isPending}
-            disabled={seasonEpisodes.length === 0 || setSeasonWatched.isPending}
-            icon={
-              allSeasonWatched ? (
-                <EyeOff aria-hidden="true" className="size-4 shrink-0" />
-              ) : (
-                <Check aria-hidden="true" className="size-4 shrink-0" />
-              )
-            }
-            className="w-full justify-center sm:w-auto"
-          >
-            {setSeasonWatched.isPending ? "Updating watched..." : markWatchedLabel}
-          </Button>
           <div className="relative w-full shrink-0 sm:w-auto">
             <DropdownMenuPrimitive.Root>
               <DropdownMenuPrimitive.Trigger asChild>
@@ -1577,6 +1551,18 @@ export function TitlePage() {
                       {playPlaylist.isPending ? "Starting…" : "Play season"}
                     </DropdownMenuPrimitive.Item>
                   ) : null}
+                  <DropdownMenuPrimitive.Item
+                    disabled={seasonEpisodes.length === 0 || setSeasonWatched.isPending}
+                    onSelect={markSeasonWatched}
+                    className={menuItemClass}
+                  >
+                    {allSeasonWatched ? (
+                      <EyeOff aria-hidden="true" className="size-4 shrink-0" />
+                    ) : (
+                      <Check aria-hidden="true" className="size-4 shrink-0" />
+                    )}
+                    {setSeasonWatched.isPending ? "Updating watched..." : markWatchedLabel}
+                  </DropdownMenuPrimitive.Item>
                   {data.kind !== "movie" ? (
                     <DropdownMenuPrimitive.Item
                       disabled={
@@ -1783,11 +1769,12 @@ export function TitlePage() {
               ref={episodeGrid.ref}
               onKeyDown={episodeGrid.onKeyDown}
               onFocus={episodeGrid.onFocus}
-              className="space-y-2"
+              className="divide-y divide-border"
             >
-              {displayEpisodes.map((episode) => (
+              {displayEpisodes.map((episode, episodeIndex) => (
             <EpisodeRow
               key={episode.id}
+              staggerIndex={episodeIndex}
               episode={episode}
               kind={data.kind}
               title={data}

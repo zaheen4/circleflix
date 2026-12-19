@@ -13,7 +13,7 @@ interface PosterArtworkProps {
   className?: string;
 }
 
-/** Poster image, or an editorial placeholder: oversized serif initial
+/** Poster image, or an editorial placeholder: oversized initial
  * bottom-left on surface2 (no stock icon). */
 export function PosterArtwork({ title, className = "" }: PosterArtworkProps) {
   const src = posterUrl(title);

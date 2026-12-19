@@ -80,7 +80,7 @@ function MobileBottomNav() {
                 className={({ isActive }) => {
                   const active =
                     item.to === "/"
-                      ? isActive || location.pathname.startsWith("/title/")
+                      ? isActive
                       : isActive;
                   return `relative flex h-full min-w-0 flex-col items-center justify-center gap-0.5 px-1 transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
                     active ? "text-accent" : "text-muted hover:text-text"
@@ -90,7 +90,7 @@ function MobileBottomNav() {
                 {({ isActive }) => {
                   const active =
                     item.to === "/"
-                      ? isActive || location.pathname.startsWith("/title/")
+                      ? isActive
                       : isActive;
                   if (isAdd) {
                     return (
@@ -247,10 +247,13 @@ function useLibraryViewActive() {
   const filter = new URLSearchParams(location.search).get("filter");
   const onHome = location.pathname === "/";
   return {
-    // Home stays active on title pages (the mobile bar does the same);
-    // the Library smart-views own the plain home routes by filter param.
-    home: location.pathname.startsWith("/title/"),
-    all: onHome && (filter === null || filter === "" || filter === "all"),
+    // Title pages belong to the Library section (design spec §3):
+    // "All titles" carries the active state there, never Home. The
+    // plain home route is owned by the Library smart-views by filter.
+    home: onHome && filter === "home",
+    all:
+      (onHome && (filter === null || filter === "" || filter === "all")) ||
+      location.pathname.startsWith("/title/"),
     downloaded: onHome && filter === "downloaded",
     unwatched: onHome && filter === "unwatched",
   };

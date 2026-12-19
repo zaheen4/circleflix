@@ -13,6 +13,7 @@ import {
   Play,
   RotateCcw,
 } from "lucide-react";
+import { motion } from "motion/react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
@@ -49,6 +50,7 @@ import {
   formatSpeed,
   playPath,
 } from "../lib/format";
+import { DUR, EASE, staggerDelay } from "../lib/motion";
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 import { Button } from "./Button";
 import { DialogShell } from "./dialog";
@@ -63,6 +65,8 @@ interface EpisodeRowProps {
   highlighted?: boolean;
   /** True when another visible copy of this episode/movie exists. */
   hasDuplicates?: boolean;
+  /** Mount-stagger position (season switch); capped at 210ms total. */
+  staggerIndex?: number;
   onActionError?: (detail: string) => void;
 }
 
@@ -101,6 +105,7 @@ export function EpisodeRow({
   title,
   highlighted = false,
   hasDuplicates = false,
+  staggerIndex = 0,
   onActionError,
 }: EpisodeRowProps) {
   const setWatched = useSetWatched();
@@ -349,13 +354,14 @@ export function EpisodeRow({
   };
 
   return (
-    <li
+    <motion.li
       id={`episode-${episode.id}`}
       data-episode-id={episode.id}
-      className={`grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3 rounded-md border px-3 py-3 sm:grid-cols-[auto_auto_minmax(0,1fr)_auto] sm:gap-3 ${
-        highlighted
-          ? "border-accent bg-surface2"
-          : "border-border bg-surface"
+      initial={{ opacity: 0, y: 4 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: DUR.enter, ease: EASE.expoOut, delay: staggerDelay(staggerIndex) }}
+      className={`grid min-h-[72px] grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3 px-1 py-3 sm:grid-cols-[auto_auto_minmax(0,1fr)_auto] sm:gap-3 ${
+        highlighted ? "bg-surface2" : ""
       }`}
     >
       <div className="relative col-1 row-1 aspect-video w-20 shrink-0 self-center sm:w-24">
@@ -452,7 +458,7 @@ export function EpisodeRow({
           ) : null}
         </p>
         <p
-          className="truncate text-xs text-muted"
+          className="cf-numeric truncate text-xs text-muted"
           title={metaTitle || undefined}
         >
           {hasLiveJob && jobMeta ? (
@@ -758,6 +764,6 @@ export function EpisodeRow({
           />
         ) : null}
       </div>
-    </li>
+    </motion.li>
   );
 }
