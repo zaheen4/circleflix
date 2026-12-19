@@ -125,6 +125,13 @@ func TestSampleTrimLongGOP(t *testing.T) {
 	if n < 80 || n > 120 {
 		t.Errorf("video packets = %d, want ~98 for 9.75s at 10fps", n)
 	}
+	// tfdt must start at the grid timeline (0 here): parse the
+	// first fragment's video tfdt from the trimmed segment.
+	if frags := fragmentStarts(segBytes, 1); len(frags) == 0 {
+		t.Errorf("no fragments in trimmed segment")
+	} else if frags[0].tfdt > 16000 {
+		t.Errorf("first fragment tfdt=%d ticks, want near 0 for grid start 0", frags[0].tfdt)
+	}
 	// The trimmed file must actually decode (sample-heavy trun
 	// rewrite could corrupt sample layout silently).
 	ffmpegPath := ffmpeg
@@ -141,7 +148,7 @@ func TestTrimSegmentToWindowPresentationBound(t *testing.T) {
 	// reorder delta; presentation diff trails the grid by ~63ms,
 	// inside the trim tolerance).
 	seg := append(append(testFragment(0, 1344), testFragment(75750, 2346)...), testFragment(150000, 1344)...)
-	out, found, err := trimSegmentToWindow(seg, testInitSegment(), 4.797)
+	out, found, err := trimSegmentToWindow(seg, testInitSegment(), 4.797, 100)
 	if !found {
 		t.Error("trim(4.797) found = false, want true (boundary fragment present)")
 	}
@@ -152,7 +159,7 @@ func TestTrimSegmentToWindowPresentationBound(t *testing.T) {
 		t.Errorf("trimmed length = %d, want first fragment only (%d)", len(out), len(testFragment(0, 1344)))
 	}
 	// A window covering frag2 keeps it, drops frag3.
-	out, found, err = trimSegmentToWindow(seg, testInitSegment(), 9.0)
+	out, found, err = trimSegmentToWindow(seg, testInitSegment(), 9.0, 100)
 	if !found {
 		t.Error("trim(9.0) found = false, want true")
 	}
@@ -164,7 +171,7 @@ func TestTrimSegmentToWindowPresentationBound(t *testing.T) {
 		t.Errorf("trimmed(9s) length = %d, want %d", len(out), want)
 	}
 	// Window beyond all fragments: unchanged, found=false.
-	out, found, err = trimSegmentToWindow(seg, testInitSegment(), 60)
+	out, found, err = trimSegmentToWindow(seg, testInitSegment(), 60, 100)
 	if found {
 		t.Error("trim(60) found = true, want false (no boundary fragment)")
 	}

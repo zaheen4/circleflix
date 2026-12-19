@@ -187,9 +187,13 @@ func segmentIndexForTime(grid []float64, t float64) int {
 }
 
 // buildVODPlaylist renders the full-length VOD media playlist:
-// every grid segment listed with its grid-window EXTINF and its own
-// init MAP (DISCONTINUITY before each MAP after the first, since
-// each segment is an independent encode with tfdt starting at 0).
+// every grid segment listed with its grid-window EXTINF under one
+// shared init MAP. Per-segment inits are byte-identical within a
+// session (same source/encode parameters), and trimming rewrites
+// tfdt onto the absolute grid timeline, so the media stream is
+// continuous: no DISCONTINUITY/init resets for MSE to choke on
+// (Firefox's SourceBuffer rejects the reset dance with
+// bufferAppendNoProgress -> fatal -> remux fallback).
 // ENDLIST is always present: the full timeline is known upfront.
 func buildVODPlaylist(grid []float64, durationSec float64) []byte {
 	if len(grid) == 0 {
@@ -215,12 +219,8 @@ func buildVODPlaylist(grid []float64, durationSec float64) []byte {
 	b.WriteString("#EXTM3U\n#EXT-X-VERSION:7\n")
 	fmt.Fprintf(&b, "#EXT-X-TARGETDURATION:%d\n", int(math.Ceil(maxDur)))
 	b.WriteString("#EXT-X-PLAYLIST-TYPE:VOD\n")
+	b.WriteString("#EXT-X-MAP:URI=\"init-seg00000.mp4\"\n")
 	for i := range grid {
-		if i == 0 {
-			fmt.Fprintf(&b, "#EXT-X-MAP:URI=\"init-seg%05d.mp4\"\n", i)
-		} else {
-			fmt.Fprintf(&b, "#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"init-seg%05d.mp4\"\n", i)
-		}
 		fmt.Fprintf(&b, "#EXTINF:%.6f,\nseg-%05d.m4s\n", durAt(i), i)
 	}
 	b.WriteString("#EXT-X-ENDLIST\n")
@@ -830,7 +830,7 @@ func (m *Manager) encodeVODSegmentLocked(s *vodSession, segIdx int, dest, initDe
 		appliedSampleTrim = true
 	} else {
 		m.log().Warn("could not align segment keyframes for sample trim", "name", s.name, "seg", segIdx)
-		if _, terr := trimSegmentFile(tmpSeg, tmpInit, dur); terr != nil {
+		if _, terr := trimSegmentFile(tmpSeg, tmpInit, dur, grid[segIdx]); terr != nil {
 			m.log().Warn("could not trim vod segment", "name", s.name, "seg", segIdx, "error", terr)
 			return httpError(503, "Could not encode HLS segment")
 		}

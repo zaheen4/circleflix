@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,19 +44,16 @@ func TestBuildVODPlaylist(t *testing.T) {
 		`#EXT-X-MAP:URI="init-seg00000.mp4"`,
 		"#EXTINF:4.500000,",
 		"seg-00000.m4s",
-		"#EXT-X-DISCONTINUITY",
-		`#EXT-X-MAP:URI="init-seg00001.mp4"`,
 		"#EXTINF:5.500000,",
 		"seg-00001.m4s",
-		"#EXT-X-DISCONTINUITY",
-		`#EXT-X-MAP:URI="init-seg00002.mp4"`,
 		"#EXTINF:5.000000,",
 		"seg-00002.m4s",
-		"#EXT-X-DISCONTINUITY",
-		`#EXT-X-MAP:URI="init-seg00003.mp4"`,
 		"#EXTINF:5.000000,",
 		"seg-00003.m4s",
 		"#EXT-X-ENDLIST",
+	}
+	if strings.Contains(out, "#EXT-X-DISCONTINUITY") || strings.Count(out, "#EXT-X-MAP") != 1 {
+		t.Errorf("playlist must use a single shared init MAP with no discontinuities:\n%s", out)
 	}
 	pos := 0
 	for _, want := range wantLines {
@@ -129,11 +127,24 @@ func TestVODSegmentRealFFmpeg(t *testing.T) {
 		}
 	}
 	_ = f.Close()
-	out, perr := exec.Command(ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", concat).Output()
+	// Packet presentation span (last-first): segment timestamps now
+	// sit on the absolute grid timeline, so format=duration would
+	// read the absolute end time instead of the window length.
+	out, perr := exec.Command(ffprobe, "-v", "error", "-select_streams", "v:0", "-show_packets", "-show_entries", "packet=pts_time", "-of", "csv=p=0", concat).Output()
 	if perr != nil {
 		t.Fatalf("ffprobe segment: %v", perr)
 	}
-	gotDur, _ := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
+	var ptsList []float64
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if v, perr := strconv.ParseFloat(strings.TrimSpace(line), 64); perr == nil {
+			ptsList = append(ptsList, v)
+		}
+	}
+	if len(ptsList) < 2 {
+		t.Fatalf("segment 2 packets = %d, want many", len(ptsList))
+	}
+	sort.Float64s(ptsList)
+	gotDur := ptsList[len(ptsList)-1] - ptsList[0]
 	wantDur := grid[3] - grid[2]
 	if gotDur < wantDur-0.6 || gotDur > wantDur+0.6 {
 		t.Errorf("segment 2 media duration = %v, want ~%v (grid window)", gotDur, wantDur)
@@ -148,8 +159,11 @@ func TestVODSegmentRealFFmpeg(t *testing.T) {
 	if !strings.Contains(text, "#EXT-X-ENDLIST") {
 		t.Errorf("playlist missing ENDLIST:\n%s", text)
 	}
-	if maps := strings.Count(text, "#EXT-X-MAP:"); maps != len(grid) {
-		t.Errorf("playlist MAP count = %d, want %d (one per segment)", maps, len(grid))
+	if maps := strings.Count(text, "#EXT-X-MAP:"); maps != 1 {
+		t.Errorf("playlist MAP count = %d, want 1 (single shared init)", maps)
+	}
+	if strings.Contains(text, "#EXT-X-DISCONTINUITY") {
+		t.Errorf("playlist must not contain discontinuities:\n%s", text)
 	}
 	var sum float64
 	for _, line := range strings.Split(text, "\n") {

@@ -26,6 +26,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type CSSProperties,
   type PointerEvent,
   type ReactNode,
   type RefObject,
@@ -943,7 +944,8 @@ export function TransportBar({
         value={volumeValue}
         onChange={onVolumeInput}
         aria-label="Volume"
-        className="hidden h-11 w-24 cursor-pointer accent-text sm:block"
+        style={{ "--vol-pct": `${Math.round(volumeValue * 100)}%` } as CSSProperties}
+        className="cf-range cf-range-volume hidden h-11 w-24 cursor-pointer lg:block"
       />
       <span className="cf-numeric order-none rounded bg-black/70 px-2 py-1 text-xs whitespace-nowrap text-text max-sm:order-4">
         {formatPlayerTime(currentSeconds)} /{" "}
@@ -1130,7 +1132,24 @@ export function Seekbar({
           aria-label="Seek"
           aria-valuetext={scrubValue != null ? formatPlayerTime(scrubValue) : seekValueText}
           onInput={(event) => setScrubValue(Number(event.currentTarget.value))}
-          className="absolute inset-0 h-full w-full cursor-pointer accent-accent"
+          onKeyDown={(event) => {
+            // A focused seek slider must seek like the rest of the
+            // player (±10s), not the native 1s step: the global key
+            // map deliberately yields arrows on ranges, so handle
+            // them here instead of letting the native step run.
+            const base = scrubValue ?? seekValue;
+            if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+              event.preventDefault();
+              onSeekCommit(Math.min(seekMax, base + 10));
+            } else if (
+              event.key === "ArrowLeft" ||
+              event.key === "ArrowDown"
+            ) {
+              event.preventDefault();
+              onSeekCommit(Math.max(seekMin, base - 10));
+            }
+          }}
+          className="cf-range absolute inset-0 h-full w-full cursor-pointer"
         />
         {storyboardPreview ? (
           <div

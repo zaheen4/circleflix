@@ -1231,8 +1231,14 @@ func (m *Manager) runPrepare(ctx context.Context, task *prepareTask, name string
 // episode/audio/source has one key per format and both share the
 // ep<id>-a<idx>-<mtime>-<size> identity (source changes re-key
 // both). The full-timeline VOD session for a source is unique.
+// hlsCacheVersion bumps whenever the segment format changes in a
+// way cached segments cannot satisfy (e.g. absolute-timeline tfdt
+// + single-init playlist): old segments stay valid files but the
+// wrong timeline, so the session dir name must change with it.
+const hlsCacheVersion = "v2"
+
 func HLSName(episodeID int64, audioIndex *int64, modTimeNs int64, size int64) string {
-	return strings.TrimSuffix(CacheName(episodeID, audioIndex, modTimeNs, size), ".mp4") + ".hls"
+	return strings.TrimSuffix(CacheName(episodeID, audioIndex, modTimeNs, size), ".mp4") + "-" + hlsCacheVersion + ".hls"
 }
 
 func (m *Manager) ffprobePath() string {

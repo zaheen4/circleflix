@@ -266,6 +266,112 @@ type trafLayout struct {
 	tfdtBox   []byte
 }
 
+// shiftedTfdtBox returns the tfdt box with its base media decode
+// time replaced by newTfdt (absolute grid timeline). Version 0
+// boxes upgrade to version 1 when the value no longer fits.
+func shiftedTfdtBox(orig []byte, newTfdt uint64) []byte {
+	if len(orig) < 12 {
+		return orig
+	}
+	ver := orig[8]
+	var cur uint64
+	if ver == 1 {
+		if len(orig) < 20 {
+			return orig
+		}
+		cur = binary.BigEndian.Uint64(orig[12:20])
+	} else {
+		if len(orig) < 16 {
+			return orig
+		}
+		cur = uint64(binary.BigEndian.Uint32(orig[12:16]))
+	}
+	if cur == newTfdt {
+		return orig
+	}
+	payload := make([]byte, 4)
+	copy(payload, orig[8:12])
+	if ver == 1 || newTfdt > 0xffffffff {
+		payload[0] = 1
+		var vb [8]byte
+		binary.BigEndian.PutUint64(vb[:], newTfdt)
+		payload = append(payload, vb[:]...)
+	} else {
+		var vb [4]byte
+		binary.BigEndian.PutUint32(vb[:], uint32(newTfdt))
+		payload = append(payload, vb[:]...)
+	}
+	return makeBox("tfdt", payload)
+}
+
+// shiftAllTfdt rewrites every tfdt in a segment buffer by
+// deltaSec * track timescale (in-place sizing for v1 boxes;
+// v0 boxes are rebuilt only when the value changes length class
+// via shiftedTfdtBox on the whole buffer copy). Used by the
+// fragment-trim fallback path.
+func shiftAllTfdt(data []byte, tracks []trakInfo, deltaSec float64) []byte {
+	if deltaSec == 0 {
+		return data
+	}
+	tsOf := map[uint32]uint32{}
+	for _, t := range tracks {
+		tsOf[t.trackID] = t.timescale
+	}
+	out := append([]byte(nil), data...)
+	for _, top := range scanBoxes(out, 0, int64(len(out))) {
+		if top.typ != "moof" {
+			continue
+		}
+		s0, e0 := boxContentRange(out, top)
+		for _, traf := range scanBoxes(out, s0, e0) {
+			if traf.typ != "traf" {
+				continue
+			}
+			ts, te := boxContentRange(out, traf)
+			var trackID uint32
+			var tfdtOff int64 = -1
+			var tfdtVal uint64
+			var tfdtVer byte
+			for _, tc := range scanBoxes(out, ts, te) {
+				cs, ce := boxContentRange(out, tc)
+				switch tc.typ {
+				case "tfhd":
+					if ce-cs >= 8 {
+						trackID = binary.BigEndian.Uint32(out[cs+4 : cs+8])
+					}
+				case "tfdt":
+					tfdtOff = tc.offset
+					tfdtVer = out[cs]
+					if tfdtVer == 1 && ce-cs >= 12 {
+						tfdtVal = binary.BigEndian.Uint64(out[cs+4 : cs+12])
+					} else if ce-cs >= 8 {
+						tfdtVal = uint64(binary.BigEndian.Uint32(out[cs+4 : cs+8]))
+					}
+				}
+			}
+			ts2 := tsOf[trackID]
+			if tfdtOff < 0 || ts2 == 0 {
+				continue
+			}
+			delta := int64(deltaSec*float64(ts2) + 0.5)
+			if float64(deltaSec) < 0 {
+				delta = int64(deltaSec*float64(ts2) - 0.5)
+			}
+			nv := int64(tfdtVal) + delta
+			if nv < 0 {
+				nv = 0
+			}
+			// In-place patch (v1 always; v0 only when it still fits).
+			if tfdtVer == 1 {
+				binary.BigEndian.PutUint64(out[tfdtOff+12:tfdtOff+20], uint64(nv))
+			} else if nv <= 0xffffffff {
+				binary.BigEndian.PutUint32(out[tfdtOff+12:tfdtOff+16], uint32(nv))
+			}
+		}
+	}
+	return out
+}
+
 // parseTrafSamples extracts samples (file offsets and presentation
 // times) from one traf's tfhd/tfdt/trun boxes. Presentation times
 // come from presTicks[trackID] (ffprobe packet pts in decode
@@ -503,16 +609,56 @@ func sampleTrimSegment(segData, initData []byte, startSec, endSec, offsetSec flo
 			fr := frags[fragIdx]
 			fragIdx++
 			type keptTraf struct {
-				tl   *trafLayout
-				kept []segSample
+				tl      *trafLayout
+				kept    []segSample
+				tfdtBox []byte
 			}
 			var keptTrafs []keptTraf
 			for _, tl := range fr.trafs {
 				lo, hi := boundsOf(tl)
 				var kept []segSample
+				var firstDecodeOff int64
+				var cumDur int64
+				foundKept := false
 				for _, sm := range tl.samples {
 					if sm.pres >= lo && sm.pres < hi {
+						if !foundKept {
+							firstDecodeOff = cumDur
+							foundKept = true
+						}
 						kept = append(kept, sm)
+					}
+					d := int64(tl.defDur)
+					if sm.durPresent {
+						d = int64(sm.dur)
+					}
+					cumDur += d
+				}
+				// Absolute-timeline tfdt: presentation in the output
+				// must land on the source grid timeline, not restart
+				// at the encode-relative zero. Chrome's MSE tolerates
+				// per-segment restarts via timestampOffset; Firefox's
+				// does not (bufferAppendNoProgress -> fatal -> remux
+				// fallback with a black frame). Shift by the first
+				// kept sample's decode offset minus the file-to-source
+				// offsetSec translation for this track's timescale.
+				tfdtBox := tl.tfdtBox
+				if len(kept) > 0 && tl.tfdtBox != nil {
+					ts := tl.timescale
+					if ts == 0 {
+						ts = 16000
+					}
+					delta := int64(-offsetSec*float64(ts) + 0.5)
+					if offsetSec > 0 {
+						delta = int64(-offsetSec*float64(ts) - 0.5)
+					}
+					nv := int64(tl.tfdt) + firstDecodeOff + delta
+					if nv < 0 {
+						nv = 0
+					}
+					tfdtBox = shiftedTfdtBox(tl.tfdtBox, uint64(nv))
+					if !bytes.Equal(tfdtBox, tl.tfdtBox) {
+						changed = true
 					}
 				}
 				// len(kept)==0: fragment lies entirely past the
@@ -521,7 +667,7 @@ func sampleTrimSegment(segData, initData []byte, startSec, endSec, offsetSec flo
 				if len(kept) < len(tl.samples) {
 					changed = true
 				}
-				keptTrafs = append(keptTrafs, keptTraf{tl: tl, kept: kept})
+				keptTrafs = append(keptTrafs, keptTraf{tl: tl, kept: kept, tfdtBox: tfdtBox})
 			}
 			var mdatPayload bytes.Buffer
 			for _, kt := range keptTrafs {
@@ -543,8 +689,8 @@ func sampleTrimSegment(segData, initData []byte, startSec, endSec, offsetSec flo
 					}
 					var trafPayload bytes.Buffer
 					trafPayload.Write(kt.tl.tfhdBox)
-					if kt.tl.tfdtBox != nil {
-						trafPayload.Write(kt.tl.tfdtBox)
+					if kt.tfdtBox != nil {
+						trafPayload.Write(kt.tfdtBox)
 					}
 					trafPayload.Write(buildTrunBox(kt.tl, kt.kept, offsets[ti]))
 					moofPayload.Write(makeBox("traf", trafPayload.Bytes()))
@@ -613,7 +759,7 @@ func sampleTrimFile(segPath, initPath string, startSec, endSec, offsetSec float6
 // When no fragment starts at/after the bound (EOF segment, or the
 // encode stopped short), data is returned unchanged with
 // found=false so callers can retry with a larger encode bound.
-func trimSegmentToWindow(segData, initData []byte, durSec float64) ([]byte, bool, error) {
+func trimSegmentToWindow(segData, initData []byte, durSec, gridStartSec float64) ([]byte, bool, error) {
 	tracks, err := parseInitTracks(initData)
 	if err != nil {
 		return nil, false, err
@@ -641,19 +787,24 @@ func trimSegmentToWindow(segData, initData []byte, durSec float64) ([]byte, bool
 		durTicks = 0
 	}
 	bound := frags[0].tfdt + durTicks
+	// Shift every tfdt onto the absolute grid timeline (see
+	// sampleTrimSegment): the fallback path keeps whole fragments,
+	// so only the constant delta applies.
+	deltaSec := gridStartSec - float64(frags[0].tfdt)/float64(vt.timescale)
+	shifted := shiftAllTfdt(segData, tracks, deltaSec)
 	// Keep fragments starting before the bound.
 	for i, f := range frags {
 		if f.tfdt+1 >= bound && i > 0 {
-			return segData[:f.offset], true, nil
+			return shifted[:f.offset], true, nil
 		}
 	}
-	return segData, false, nil
+	return shifted, false, nil
 }
 
 // trimSegmentFile trims the segment file at path in place using the
 // init file's track layout. It reports whether a boundary fragment
 // was found (false means the file was left unchanged).
-func trimSegmentFile(segPath, initPath string, durSec float64) (bool, error) {
+func trimSegmentFile(segPath, initPath string, durSec, gridStartSec float64) (bool, error) {
 	initData, err := os.ReadFile(initPath)
 	if err != nil {
 		return false, err
@@ -662,7 +813,7 @@ func trimSegmentFile(segPath, initPath string, durSec float64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	trimmed, found, err := trimSegmentToWindow(segData, initData, durSec)
+	trimmed, found, err := trimSegmentToWindow(segData, initData, durSec, gridStartSec)
 	if err != nil {
 		return false, err
 	}

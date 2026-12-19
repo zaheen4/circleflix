@@ -1063,6 +1063,42 @@ export function PlayerPage() {
     };
   }, [episodeId]);
 
+  // Post-seek play with recovery: Firefox rejects the play() issued
+  // right after a seek with AbortError ("interrupted by a call to
+  // load()"), and swallowing it left Start Over/Resume paused at
+  // the target with the gate gone — reading as a crash. Retry once
+  // when the seek lands (canplay) or after a short delay, then hint.
+  const playFromGate = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    let retried = false;
+    const cleanup = () => {
+      video.removeEventListener("canplay", retry);
+      window.clearTimeout(timer);
+    };
+    const retry = () => {
+      if (retried) return;
+      retried = true;
+      cleanup();
+      if (!video.paused) return;
+      video.play().catch(() => {
+        showHint("Couldn't start playback — press play");
+      });
+    };
+    const timer = window.setTimeout(retry, 1200);
+    video.addEventListener("canplay", retry);
+    video.play().then(
+      () => cleanup(),
+      (error) => {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          return; // retry above drives recovery
+        }
+        cleanup();
+        showHint("Couldn't start playback — press play");
+      },
+    );
+  }, [showHint]);
+
   const handleResumeChoice = useCallback(() => {
     const video = videoRef.current;
     if (!video || !resumeChoice) return;
@@ -1078,13 +1114,8 @@ export function PlayerPage() {
     } catch {
       // Seeking to the restore point is best-effort.
     }
-    void video.play().catch((error) => {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        return;
-      }
-      showHint("Couldn't start playback — press play");
-    });
-  }, [episodeId, resumeChoice, showHint]);
+    playFromGate();
+  }, [episodeId, resumeChoice, playFromGate]);
 
   // Seek to an absolute source position: the VOD timeline is
   // absolute, so every seek is a plain element seek (the server
@@ -1134,13 +1165,8 @@ export function PlayerPage() {
       // Seeking to the start is best-effort.
     }
     saveProgress(0);
-    void video.play().catch((error) => {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        return;
-      }
-      showHint("Couldn't start playback — press play");
-    });
-  }, [episodeId, resumeChoice, saveProgress, showHint]);
+    playFromGate();
+  }, [episodeId, resumeChoice, saveProgress, playFromGate]);
 
   // Persist a user subtitle choice by language+title key (or the
   // "off" sentinel) so it survives episodes and sessions; tracks

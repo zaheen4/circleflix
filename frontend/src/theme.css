@@ -328,3 +328,58 @@
   border: 0;
   border-radius: 0;
 }
+
+/* Custom range inputs (seek/volume): kill native track rendering
+   (Firefox paints an opaque white track over the custom track div)
+   and give the thumb a real affordance in both engines. */
+.cf-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+}
+.cf-range::-webkit-slider-runnable-track {
+  height: 6px;
+  background: transparent;
+}
+.cf-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -4px;
+  border-radius: 9999px;
+  border: none;
+  background: var(--color-accent);
+  cursor: pointer;
+}
+.cf-range::-moz-range-track {
+  height: 6px;
+  background: transparent;
+}
+.cf-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  border: none;
+  background: var(--color-accent);
+  cursor: pointer;
+}
+.cf-range-volume::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--color-accent) var(--vol-pct, 100%),
+    var(--color-surface2) var(--vol-pct, 100%)
+  );
+}
+.cf-range-volume::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--color-surface2);
+}
+.cf-range-volume::-moz-range-progress {
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--color-accent);
+}
