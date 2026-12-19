@@ -66,27 +66,36 @@ describe("titlePath", () => {
 describe("playPath", () => {
   const title = { id: 1, name: "Mr. Robot", year: 2015 };
 
-  it("suffixes the lowercase episode code and slugged title segment", () => {
+  it("slugs title + episode code into the path", () => {
     expect(
-      playPath({ id: 10, season_number: 1, number: 10 }, title),
-    ).toBe("/play/10-s01e10?title=1-mr-robot-2015");
+      playPath({ id: 10, season_number: 1, number: 10, name: null }, title),
+    ).toBe("/play/10-mr-robot-s01e10");
   });
 
   it("suffixes season-only and number-only codes", () => {
     expect(
-      playPath({ id: 11, season_number: 2, number: null }, title),
-    ).toBe("/play/11-season-2?title=1-mr-robot-2015");
+      playPath({ id: 11, season_number: 2, number: null, name: null }, title),
+    ).toBe("/play/11-mr-robot-season-2");
     expect(
-      playPath({ id: 12, season_number: null, number: 3 }, title),
-    ).toBe("/play/12-e03?title=1-mr-robot-2015");
+      playPath({ id: 12, season_number: null, number: 3, name: null }, title),
+    ).toBe("/play/12-mr-robot-e03");
   });
 
-  it("adds no suffix when the episode has no code", () => {
+  it("includes a clean episode name when one exists", () => {
     expect(
       playPath(
-        { id: 13, season_number: null, number: null },
+        { id: 14, season_number: 1, number: 2, name: "The Second Episode" },
+        title,
+      ),
+    ).toBe("/play/14-mr-robot-s01e02-the-second-episode");
+  });
+
+  it("falls back to the title slug alone for movies", () => {
+    expect(
+      playPath(
+        { id: 13, season_number: null, number: null, name: null },
         { id: 2, name: "Amélie", year: null },
       ),
-    ).toBe("/play/13?title=2-amelie");
+    ).toBe("/play/13-amelie");
   });
 });

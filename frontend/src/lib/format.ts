@@ -157,13 +157,22 @@ export function titlePath(
   return `/title/${titleSegment(title)}`;
 }
 
+/**
+ * Player URL with a descriptive slug mirroring titlePath:
+ * /play/{episodeId}-{title-slug}-{code-or-clean-name}. The numeric
+ * prefix is authoritative (PlayerPage prefix-parses it), bare
+ * numeric and legacy ?title= forms still resolve. The ?title=
+ * query is no longer generated: direct loads resolve the title
+ * through the episode's own title_id.
+ */
 export function playPath(
-  episode: Pick<EpisodeOut, "id" | "season_number" | "number">,
+  episode: Pick<EpisodeOut, "id" | "season_number" | "number" | "name">,
   title: Pick<TitleOut, "id" | "name" | "year">,
 ): string {
   const code = episodeCode(episode);
-  const suffix = code ? `-${code.toLowerCase().replace(/\s+/g, "-")}` : "";
-  return `/play/${episode.id}${suffix}?title=${titleSegment(title)}`;
+  const clean = episodeCleanName(episode);
+  const slug = slugify([title.name, code, clean ?? ""].filter(Boolean).join(" "));
+  return slug ? `/play/${episode.id}-${slug}` : `/play/${episode.id}`;
 }
 
 /**

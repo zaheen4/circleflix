@@ -633,9 +633,19 @@ export function PlayerPage() {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showChapters, setShowChapters] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  useEffect(() => {
+    const onFullscreenChange = () =>
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    onFullscreenChange();
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () =>
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, []);
   const [chromeVisible, setChromeVisible] = useState(true);
   const chromeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const transportPinnedRef = useRef(false);
+  const panelDismissedAtRef = useRef(0);
   const settingsPopoverRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const chaptersTriggerRef = useRef<HTMLSpanElement | null>(null);
@@ -755,18 +765,20 @@ export function PlayerPage() {
       ) {
         return;
       }
-      if (
+      const closesSettings =
         !settingsPopoverRef.current?.contains(target) &&
-        !settingsTriggerRef.current?.contains(target)
-      ) {
-        setShowSettings(false);
-      }
-      if (
+        !settingsTriggerRef.current?.contains(target);
+      const closesChapters =
         !chaptersPanelRef.current?.contains(target) &&
-        !chaptersTriggerRef.current?.contains(target)
+        !chaptersTriggerRef.current?.contains(target);
+      if (
+        (showSettings && closesSettings) ||
+        (showChapters && closesChapters)
       ) {
-        setShowChapters(false);
+        panelDismissedAtRef.current = Date.now();
       }
+      if (closesSettings) setShowSettings(false);
+      if (closesChapters) setShowChapters(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -2168,7 +2180,7 @@ export function PlayerPage() {
       ) : showPlayer ? (
         <div
           ref={stageRef}
-          className={`relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black lg:mx-auto lg:max-w-5xl${chromeHidden ? " cursor-none" : ""}`}
+          className={`player-stage relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black lg:mx-auto lg:max-w-5xl${chromeHidden ? " cursor-none" : ""}`}
           style={
             { "--subtitle-size": subtitleSizeCue(subtitleSize) } as CSSProperties
           }
@@ -2192,6 +2204,11 @@ export function PlayerPage() {
                 '[data-player-chrome], button, [role="dialog"]',
               )
             ) {
+              return;
+            }
+            // The click that just dismissed a settings/chapters
+            // panel must not also toggle playback.
+            if (Date.now() - panelDismissedAtRef.current < 350) {
               return;
             }
             togglePlayback();
@@ -2246,49 +2263,6 @@ export function PlayerPage() {
             />
           ) : isPaused ? (
             <CenterPlayButton isEnded={isEnded} onClick={togglePlayback} />
-          ) : null}
-          {isPreparing ? (
-            <div
-              role="status"
-              aria-busy="true"
-              className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/60 text-white"
-            >
-              <Loader2
-                aria-hidden="true"
-                className="size-8 animate-spin text-accent motion-reduce:animate-none"
-              />
-              <p className="text-sm font-medium">Preparing playback…</p>
-              <p className="max-w-sm text-center text-xs text-white/80">
-                First play prepares a browser-friendly copy of this file.
-                Long episodes can take a moment.
-              </p>
-              <PrepareProgress percent={preparePercent} eta={prepareEta} />
-              {prepareRequest || streamState.format === "hls" ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="pointer-events-auto"
-                  onClick={handleCancelPrepare}
-                >
-                  Cancel
-                </Button>
-              ) : null}
-            </div>
-          ) : isPaused ? (
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-hidden="true"
-              onClick={togglePlayback}
-              aria-label={isEnded ? "Replay" : "Play"}
-              className="absolute top-1/2 left-1/2 flex size-16 min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white transition hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              {isEnded ? (
-                <RotateCcw aria-hidden="true" className="size-8" />
-              ) : (
-                <Play aria-hidden="true" className="size-8 fill-current" />
-              )}
-            </button>
           ) : null}
           {resumeChoice ? (
             <ResumePrompt
@@ -2404,6 +2378,7 @@ export function PlayerPage() {
                     pipAvailable={pipAvailable}
                     onTogglePip={handleTogglePip}
                     onToggleFullscreen={handleToggleFullscreen}
+                    isFullscreen={isFullscreen}
                   />
                 </div>
               </div>
@@ -2436,6 +2411,19 @@ export function PlayerPage() {
                     setShowShortcuts((value) => !value);
                     setShowSettings(false);
                   }}
+                  onClose={() => setShowSettings(false)}
+                  showPrevious={Boolean(prevEpisode && title)}
+                  onPrevious={() => {
+                    if (prevEpisode && title)
+                      navigate(playPath(prevEpisode, title));
+                  }}
+                  showNext={Boolean(nextEpisode && !isEnded && title)}
+                  onNext={() => {
+                    if (nextEpisode && title)
+                      navigate(playPath(nextEpisode, title));
+                  }}
+                  pipAvailable={pipAvailable}
+                  onTogglePip={handleTogglePip}
                 />
               ) : null}
               </AnimatePresence>
@@ -2445,8 +2433,18 @@ export function PlayerPage() {
                   key="player-chapters"
                   panelRef={chaptersPanelRef}
                   chapters={chapters}
+                  currentSeconds={displayedCurrentTime}
                   onSeek={seekToAbsolute}
                   onClose={() => setShowChapters(false)}
+                />
+              ) : null}
+              </AnimatePresence>
+              <AnimatePresence>
+              {showShortcuts ? (
+                <ShortcutsPanel
+                  key="player-shortcuts"
+                  panelRef={shortcutsPanelRef}
+                  onClose={() => setShowShortcuts(false)}
                 />
               ) : null}
               </AnimatePresence>
@@ -2470,20 +2468,6 @@ export function PlayerPage() {
         >
           {episode.filename}
         </p>
-      ) : null}
-
-      {tracks && streamInitialized && !fatalDetail ? (
-        <>
-        <AnimatePresence>
-        {showShortcuts ? (
-          <ShortcutsPanel
-            key="player-shortcuts"
-            panelRef={shortcutsPanelRef}
-            onClose={() => setShowShortcuts(false)}
-          />
-        ) : null}
-        </AnimatePresence>
-        </>
       ) : null}
 
       {actionError && !fatalDetail && !missingTool ? (

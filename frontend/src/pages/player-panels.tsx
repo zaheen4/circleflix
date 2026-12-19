@@ -1,8 +1,11 @@
 import {
   Check,
+  Minus,
+  Plus,
   List,
   Loader2,
   Maximize,
+  Minimize,
   Camera,
   MonitorPlay,
   Pause,
@@ -29,6 +32,7 @@ import {
 } from "react";
 
 import { AnimatePresence, motion } from "motion/react";
+import { Tooltip as TooltipPrimitive } from "radix-ui";
 
 import type { PlaybackTrackOut } from "../api/client";
 import { Button } from "../components/Button";
@@ -272,12 +276,21 @@ export function ChaptersPanel({
   onSeek,
   onClose,
   panelRef,
+  currentSeconds,
 }: {
   chapters: PlayerChapter[];
   onSeek: (absoluteSeconds: number) => void;
   onClose: () => void;
   panelRef?: RefObject<HTMLDivElement | null>;
+  currentSeconds?: number;
 }) {
+  const currentChapterIndex = chapters.reduce(
+    (found, chapter, idx) =>
+      currentSeconds != null && chapter.start_seconds <= currentSeconds
+        ? idx
+        : found,
+    -1,
+  );
   return (
     <motion.div
       ref={panelRef}
@@ -292,7 +305,7 @@ export function ChaptersPanel({
         transition: { duration: DUR.exit, ease: EASE.exit },
       }}
       transition={SPRING.dialog}
-      className="absolute inset-x-3 bottom-32 z-20 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-xl sm:left-3 sm:right-auto sm:w-80 max-sm:fixed max-sm:inset-x-3 max-sm:bottom-20 max-sm:top-auto max-sm:max-h-[70dvh] max-sm:w-auto"
+      className="absolute inset-x-3 bottom-24 z-30 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-lg border border-border bg-surface p-4 shadow-dialog sm:left-3 sm:right-auto sm:w-80 max-sm:fixed max-sm:inset-x-3 max-sm:bottom-24 max-sm:top-auto max-sm:max-h-[70dvh] max-sm:w-auto"
     >
       <ul className="space-y-2">
         {chapters.map((chapter, chapterPos) => (
@@ -300,7 +313,11 @@ export function ChaptersPanel({
             <Button
               variant="ghost"
               size="sm"
-              className="min-h-11 w-full justify-start"
+              className={`min-h-11 w-full justify-start ${
+                chapterPos === currentChapterIndex
+                  ? "bg-accent-soft font-medium text-text hover:bg-accent-soft"
+                  : ""
+              }`}
               onClick={() => onSeek(chapter.start_seconds)}
             >
               <span className="cf-numeric">
@@ -312,6 +329,9 @@ export function ChaptersPanel({
                   ? chapter.title
                   : `Chapter ${chapterPos + 1}`}
               </span>
+              {chapterPos === currentChapterIndex ? (
+                <Check aria-hidden="true" className="ml-auto size-4 shrink-0" />
+              ) : null}
             </Button>
           </li>
         ))}
@@ -333,40 +353,59 @@ export function ShortcutsPanel({
   panelRef?: RefObject<HTMLDivElement | null>;
 }) {
   return (
-    <motion.div
-      ref={panelRef}
-      role="dialog"
-      aria-label="Keyboard shortcuts"
-      style={{ transformOrigin: "center" }}
-      initial={{ opacity: 0, scale: 0.97, y: 4 }}
-      animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{
-        opacity: 0,
-        scale: 0.97,
-        transition: { duration: DUR.exit, ease: EASE.exit },
-      }}
-      transition={SPRING.dialog}
-      className="space-y-3 rounded-xl border border-border bg-surface p-4"
-    >
-      <ul className="space-y-2">
-        {SHORTCUT_HELP.map((row) => (
-          <li
-            key={row.keys}
-            className="flex flex-wrap items-center gap-2 text-sm text-text"
+    <div className="absolute inset-0 z-30 flex items-center justify-center p-3">
+      <div
+        aria-hidden="true"
+        className="absolute inset-0"
+        onPointerDown={(event) => {
+          event.stopPropagation();
+          onClose();
+        }}
+        onClick={(event) => event.stopPropagation()}
+      />
+      <motion.div
+        ref={panelRef}
+        role="dialog"
+        aria-label="Keyboard shortcuts"
+        style={{ transformOrigin: "center" }}
+        initial={{ opacity: 0, scale: 0.97, y: 4 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{
+          opacity: 0,
+          scale: 0.97,
+          transition: { duration: DUR.exit, ease: EASE.exit },
+        }}
+        transition={SPRING.dialog}
+        className="relative max-h-full w-full max-w-xl space-y-3 overflow-y-auto rounded-lg border border-border bg-surface p-4 shadow-dialog"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-text">Keyboard shortcuts</h2>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="min-h-11 min-w-11 px-2"
+            onClick={onClose}
+            aria-label="Close keyboard shortcuts"
+            icon={<X aria-hidden="true" className="size-5 shrink-0" />}
           >
-            <kbd className="rounded border border-border bg-surface2 px-1.5 py-0.5 font-mono text-xs text-text">
-              {row.keys}
-            </kbd>
-            <span>{row.action}</span>
-          </li>
-        ))}
-      </ul>
-      <div className="flex justify-end">
-        <Button variant="secondary" size="sm" className="min-h-11" onClick={onClose}>
-          Close
-        </Button>
-      </div>
-    </motion.div>
+            <span className="sr-only">Close</span>
+          </Button>
+        </div>
+        <ul className="space-y-2">
+          {SHORTCUT_HELP.map((row) => (
+            <li
+              key={row.keys}
+              className="flex flex-wrap items-center gap-2 text-sm text-text"
+            >
+              <kbd className="rounded border border-border bg-surface2 px-1.5 py-0.5 font-mono text-xs text-text">
+                {row.keys}
+              </kbd>
+              <span>{row.action}</span>
+            </li>
+          ))}
+        </ul>
+      </motion.div>
+    </div>
   );
 }
 
@@ -434,52 +473,61 @@ export const SUBTITLE_SIZES = [
 // Flat radio rows (YouTube-style settings lists): no nested popup
 // layer inside the panel, so select interactions can never close
 // or be clipped by the panel that hosts them.
-function SettingsRadioRow({
-  label,
-  checked,
-  onSelect,
-}: {
-  label: string;
-  checked: boolean;
-  onSelect: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={checked}
-      onClick={onSelect}
-      className={`flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left text-sm outline-none transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text ${
-        checked
-          ? "bg-surface2 font-medium text-text shadow-[inset_2px_0_0_var(--color-accent)]"
-          : "text-muted hover:bg-surface2 hover:text-text"
-      }`}
-    >
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {checked ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
-    </button>
-  );
+function subtitleShortLabel(track: PlaybackTrackOut, ordinal: number): string {
+  const base = track.language?.trim()
+    ? track.language.trim().toUpperCase()
+    : track.title?.trim() || `CC${ordinal}`;
+  return track.title && /sdh/i.test(track.title) && !/sdh/i.test(base)
+    ? `${base} SDH`
+    : base;
 }
 
-function SettingsRadioGroup({
+/**
+ * Compact in-panel segmented control: label left, options right.
+ * Single-level by design — no nested popups or submenus, so the
+ * panel height never changes and no layering can misfire.
+ */
+function SettingsSegmentedRow({
   label,
-  children,
+  ariaLabel,
+  options,
+  value,
+  onChange,
 }: {
   label: string;
-  children: ReactNode;
+  ariaLabel: string;
+  options: { value: string; label: string; ariaLabel?: string }[];
+  value: string;
+  onChange: (value: string) => void;
 }) {
-  const headingId = useId();
   return (
-    <div>
-      <p id={headingId} className="mb-1 text-xs font-medium text-muted">
-        {label}
-      </p>
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-sm text-text">{label}</span>
       <div
         role="radiogroup"
-        aria-labelledby={headingId}
-        className="max-h-44 space-y-0.5 overflow-y-auto"
+        aria-label={ariaLabel}
+        className="flex max-w-[62%] overflow-x-auto rounded-md bg-surface2 p-0.5"
       >
-        {children}
+        {options.map((option) => {
+          const checked = value === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role="radio"
+              aria-checked={checked}
+              aria-label={option.ariaLabel ?? option.label}
+              onClick={() => onChange(option.value)}
+              className={`min-h-11 min-w-11 shrink-0 cursor-pointer rounded px-2.5 text-xs outline-none transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text ${
+                checked
+                  ? "bg-accent-soft font-semibold text-text shadow-[inset_0_0_0_1px_var(--color-accent)]"
+                  : "text-muted hover:text-text"
+              }`}
+            >
+              {option.label}
+            </button>
+          );
+        })}
       </div>
     </div>
   );
@@ -503,6 +551,13 @@ export function SettingsPopover({
   onSaveFrame,
   shortcutsExpanded,
   onToggleShortcuts,
+  onClose,
+  showPrevious = false,
+  onPrevious,
+  showNext = false,
+  onNext,
+  pipAvailable = false,
+  onTogglePip,
 }: {
   popoverRef: RefObject<HTMLDivElement | null>;
   audioTracks: PlaybackTrackOut[];
@@ -521,7 +576,22 @@ export function SettingsPopover({
   onSaveFrame: () => void;
   shortcutsExpanded: boolean;
   onToggleShortcuts: () => void;
+  onClose: () => void;
+  showPrevious?: boolean;
+  onPrevious?: () => void;
+  showNext?: boolean;
+  onNext?: () => void;
+  pipAvailable?: boolean;
+  onTogglePip?: () => void;
 }) {
+  const speedIndex = PLAYBACK_RATES.indexOf(currentRate);
+  const cycleSpeed = (direction: 1 | -1) => {
+    const next =
+      PLAYBACK_RATES[
+        Math.min(Math.max(speedIndex + direction, 0), PLAYBACK_RATES.length - 1)
+      ];
+    if (next !== undefined) onSpeedChange(String(next));
+  };
   return (
     <motion.div
       ref={popoverRef}
@@ -536,59 +606,135 @@ export function SettingsPopover({
         transition: { duration: DUR.exit, ease: EASE.exit },
       }}
       transition={SPRING.dialog}
-      className="absolute inset-x-3 bottom-32 z-20 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-xl sm:left-auto sm:right-3 sm:w-80 max-sm:fixed max-sm:inset-x-3 max-sm:bottom-20 max-sm:top-auto max-sm:max-h-[70dvh] max-sm:w-auto"
+      className="absolute inset-x-3 bottom-24 z-30 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-lg border border-border bg-surface p-4 shadow-dialog sm:left-auto sm:right-3 sm:w-80 max-sm:fixed max-sm:inset-x-3 max-sm:bottom-24 max-sm:top-auto max-sm:max-h-[70dvh] max-sm:w-auto"
     >
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold text-text">Player settings</h2>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="min-h-11 min-w-11 px-2"
+          onClick={onClose}
+          aria-label="Close player settings"
+          icon={<X aria-hidden="true" className="size-5 shrink-0" />}
+        >
+          <span className="sr-only">Close</span>
+        </Button>
+      </div>
       {audioTracks.length > 1 ? (
-        <SettingsRadioGroup label="Audio">
-          {audioTracks.map((track, audioIdx) => (
-            <SettingsRadioRow
-              key={track.index}
-              label={`${trackLabel(track, "Audio", audioIdx + 1)}${track.default ? " (default)" : ""}`}
-              checked={String(audioValue) === String(track.index)}
-              onSelect={() => onAudioChange(String(track.index))}
-            />
-          ))}
-        </SettingsRadioGroup>
+        <SettingsSegmentedRow
+          label="Audio"
+          ariaLabel="Audio"
+          value={String(audioValue)}
+          onChange={onAudioChange}
+          options={audioTracks.map((track, audioIdx) => ({
+            value: String(track.index),
+            label:
+              languageName(track.language) ??
+              track.title ??
+              `Audio ${audioIdx + 1}`,
+            ariaLabel: `${trackLabel(track, "Audio", audioIdx + 1)}${track.default ? " (default)" : ""}`,
+          }))}
+        />
       ) : null}
       {subtitles.length > 0 ? (
-        <SettingsRadioGroup label="Subtitles">
-          <SettingsRadioRow
-            label="Off"
-            checked={selectedSub === "off"}
-            onSelect={() => onSubtitleChange("off")}
-          />
-          {subtitles.map((track, subtitleIdx) => (
-            <SettingsRadioRow
-              key={track.index}
-              label={`${trackLabel(track, "Subtitle", subtitleIdx + 1)}${track.default ? " (default)" : ""}`}
-              checked={selectedSub === String(track.index)}
-              onSelect={() => onSubtitleChange(String(track.index))}
-            />
-          ))}
-        </SettingsRadioGroup>
+        <SettingsSegmentedRow
+          label="Subtitles"
+          ariaLabel="Subtitles"
+          value={selectedSub}
+          onChange={onSubtitleChange}
+          options={[
+            { value: "off", label: "Off" },
+            ...subtitles.map((track, subtitleIdx) => ({
+              value: String(track.index),
+              label: subtitleShortLabel(track, subtitleIdx + 1),
+              ariaLabel: `${trackLabel(track, "Subtitle", subtitleIdx + 1)}${track.default ? " (default)" : ""}`,
+            })),
+          ]}
+        />
       ) : null}
       {subtitles.length > 0 ? (
-        <SettingsRadioGroup label="Subtitle size">
-          {SUBTITLE_SIZES.map((size) => (
-            <SettingsRadioRow
-              key={size.value}
-              label={size.label}
-              checked={subtitleSize === size.value}
-              onSelect={() => onSubtitleSizeChange(size.value)}
-            />
-          ))}
-        </SettingsRadioGroup>
+        <SettingsSegmentedRow
+          label="Subtitle size"
+          ariaLabel="Subtitle size"
+          value={subtitleSize}
+          onChange={onSubtitleSizeChange}
+          options={SUBTITLE_SIZES.map((size) => ({
+            value: size.value,
+            label: size.label,
+            ariaLabel: size.label,
+          }))}
+        />
       ) : null}
-      <SettingsRadioGroup label="Playback speed">
-        {PLAYBACK_RATES.map((rate) => (
-          <SettingsRadioRow
-            key={rate}
-            label={`${rate}x`}
-            checked={String(currentRate) === String(rate)}
-            onSelect={() => onSpeedChange(String(rate))}
-          />
-        ))}
-      </SettingsRadioGroup>
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-sm text-text">Playback speed</span>
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="min-h-11 min-w-11 px-2"
+            icon={<Minus aria-hidden="true" className="size-5 shrink-0" />}
+            aria-label="Decrease playback speed"
+            disabled={speedIndex <= 0}
+            onClick={() => cycleSpeed(-1)}
+          >
+            <span className="sr-only">Decrease playback speed</span>
+          </Button>
+          <span className="cf-numeric w-12 text-center text-sm font-medium text-text">
+            {currentRate}x
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="min-h-11 min-w-11 px-2"
+            icon={<Plus aria-hidden="true" className="size-5 shrink-0" />}
+            aria-label="Increase playback speed"
+            disabled={speedIndex >= PLAYBACK_RATES.length - 1}
+            onClick={() => cycleSpeed(1)}
+          >
+            <span className="sr-only">Increase playback speed</span>
+          </Button>
+        </div>
+      </div>
+      {showPrevious || showNext || pipAvailable ? (
+        <div className="flex gap-2 sm:hidden">
+          {showPrevious ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="flex-1"
+              onClick={onPrevious}
+              icon={<SkipBack aria-hidden="true" className="size-4 shrink-0" />}
+            >
+              Previous
+            </Button>
+          ) : null}
+          {showNext ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="flex-1"
+              onClick={onNext}
+              icon={<SkipForward aria-hidden="true" className="size-4 shrink-0" />}
+            >
+              Next
+            </Button>
+          ) : null}
+          {pipAvailable ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="flex-1"
+              onClick={onTogglePip}
+              icon={
+                <PictureInPicture2 aria-hidden="true" className="size-4 shrink-0" />
+              }
+            >
+              PiP
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       <Button
         variant="secondary"
         size="sm"
@@ -624,6 +770,29 @@ export function SettingsPopover({
   );
 }
 
+function TransportTip({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <TooltipPrimitive.Root>
+      <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
+      <TooltipPrimitive.Portal>
+        <TooltipPrimitive.Content
+          side="top"
+          sideOffset={6}
+          className="cf-menu-content z-[var(--z-toast)] rounded-md border border-border bg-surface2 px-2 py-1 text-meta text-text shadow-menu"
+        >
+          {label}
+        </TooltipPrimitive.Content>
+      </TooltipPrimitive.Portal>
+    </TooltipPrimitive.Root>
+  );
+}
+
 export function TransportBar({
   showPrevious,
   onPrevious,
@@ -648,6 +817,7 @@ export function TransportBar({
   pipAvailable,
   onTogglePip,
   onToggleFullscreen,
+  isFullscreen = false,
 }: {
   showPrevious: boolean;
   onPrevious: () => void;
@@ -672,93 +842,99 @@ export function TransportBar({
   pipAvailable: boolean;
   onTogglePip: () => void;
   onToggleFullscreen: () => void;
+  isFullscreen?: boolean;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       {showPrevious ? (
+        <TransportTip label="Previous episode (Shift+N)">
+          <Button
+            variant="secondary"
+            size="sm"
+            className="min-h-11 min-w-11 max-sm:hidden"
+            onClick={onPrevious}
+            icon={<SkipBack aria-hidden="true" className="size-5 shrink-0" />}
+            aria-label="Previous episode (Shift+N)"
+          >
+            <span className="sr-only">Previous episode (Shift+N)</span>
+          </Button>
+        </TransportTip>
+      ) : null}
+      <TransportTip label={isPaused ? "Play (Space)" : "Pause (Space)"}>
         <Button
           variant="secondary"
           size="sm"
-          className="min-h-11 min-w-11"
-          onClick={onPrevious}
-          icon={<SkipBack aria-hidden="true" className="size-4 shrink-0" />}
-          aria-label="Previous episode (Shift+N)"
-          title="Previous episode (Shift+N)"
+          className="min-h-11 min-w-11 max-sm:order-1"
+          onClick={onTogglePlayback}
+          icon={
+            isPaused ? (
+              <Play aria-hidden="true" className="size-5 shrink-0 fill-current" />
+            ) : (
+              <Pause aria-hidden="true" className="size-5 shrink-0" />
+            )
+          }
+          aria-label={isPaused ? "Play" : "Pause"}
         >
-          <span className="sr-only">Previous episode (Shift+N)</span>
+          <span className="sr-only">{isPaused ? "Play" : "Pause"}</span>
         </Button>
-      ) : null}
+      </TransportTip>
       <Button
         variant="secondary"
         size="sm"
-        className="min-h-11 min-w-11"
-        onClick={onTogglePlayback}
-        icon={
-          isPaused ? (
-            <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
-          ) : (
-            <Pause aria-hidden="true" className="size-4 shrink-0" />
-          )
-        }
-        aria-label={isPaused ? "Play" : "Pause"}
-        title="Play/Pause (Space)"
-      >
-        <span className="sr-only">{isPaused ? "Play" : "Pause"}</span>
-      </Button>
-      <Button
-        variant="secondary"
-        size="sm"
-        className="min-h-11 min-w-11"
+        className="min-h-11 min-w-11 max-sm:order-2"
         onClick={() => onSeekBy(-10)}
-        icon={<RotateCcw aria-hidden="true" className="size-4 shrink-0" />}
+        icon={<RotateCcw aria-hidden="true" className="size-5 shrink-0" />}
         aria-label="Back 10 seconds (Left/J)"
         title="Back 10 seconds (Left/J)"
       >
-        -10s
+        <span className="max-sm:sr-only">-10s</span>
       </Button>
       <Button
         variant="secondary"
         size="sm"
-        className="min-h-11 min-w-11"
+        className="min-h-11 min-w-11 max-sm:order-3"
         onClick={() => onSeekBy(10)}
-        icon={<RotateCw aria-hidden="true" className="size-4 shrink-0" />}
+        icon={<RotateCw aria-hidden="true" className="size-5 shrink-0" />}
         aria-label="Forward 10 seconds (Right/L)"
         title="Forward 10 seconds (Right/L)"
       >
-        +10s
+        <span className="max-sm:sr-only">+10s</span>
       </Button>
+      <div aria-hidden="true" className="basis-full sm:hidden max-sm:order-5" />
       {showNext ? (
+        <TransportTip label="Next episode (N)">
+          <Button
+            variant="secondary"
+            size="sm"
+            className="min-h-11 min-w-11 max-sm:hidden"
+            onClick={onNext}
+            icon={
+              <SkipForward aria-hidden="true" className="size-5 shrink-0" />
+            }
+            aria-label="Next episode (N)"
+          >
+            <span className="sr-only">Next episode (N)</span>
+          </Button>
+        </TransportTip>
+      ) : null}
+      <TransportTip label={muted ? "Unmute (M)" : "Mute (M)"}>
         <Button
           variant="secondary"
           size="sm"
-          className="min-h-11 min-w-11"
-          onClick={onNext}
+          className="min-h-11 min-w-11 max-sm:order-6"
+          onClick={onToggleMute}
           icon={
-            <SkipForward aria-hidden="true" className="size-4 shrink-0" />
+            muted ? (
+              <VolumeX aria-hidden="true" className="size-5 shrink-0" />
+            ) : (
+              <Volume2 aria-hidden="true" className="size-5 shrink-0" />
+            )
           }
-          aria-label="Next episode (N)"
-          title="Next episode (N)"
+          aria-label={muted ? "Unmute (M)" : "Mute (M)"}
         >
-          <span className="sr-only">Next episode (N)</span>
+          <span className="sr-only">{muted ? "Unmute (M)" : "Mute (M)"}</span>
         </Button>
-      ) : null}
-      <Button
-        variant="secondary"
-        size="sm"
-        className="min-h-11 min-w-11"
-        onClick={onToggleMute}
-        icon={
-          muted ? (
-            <VolumeX aria-hidden="true" className="size-4 shrink-0" />
-          ) : (
-            <Volume2 aria-hidden="true" className="size-4 shrink-0" />
-          )
-        }
-        aria-label={muted ? "Unmute (M)" : "Mute (M)"}
-        title={muted ? "Unmute (M)" : "Mute (M)"}
-      >
-        <span className="sr-only">{muted ? "Unmute (M)" : "Mute (M)"}</span>
-      </Button>
+      </TransportTip>
       <input
         type="range"
         min={0}
@@ -767,70 +943,84 @@ export function TransportBar({
         value={volumeValue}
         onChange={onVolumeInput}
         aria-label="Volume"
-        className="hidden h-11 w-24 cursor-pointer accent-accent sm:block"
+        className="hidden h-11 w-24 cursor-pointer accent-text sm:block"
       />
-      <span className="cf-numeric text-xs whitespace-nowrap text-muted">
+      <span className="cf-numeric order-none rounded bg-black/70 px-2 py-1 text-xs whitespace-nowrap text-text max-sm:order-4">
         {formatPlayerTime(currentSeconds)} /{" "}
         {durationSeconds > 0 ? formatPlayerTime(durationSeconds) : "--:--"}
       </span>
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex items-center gap-2 max-sm:order-7">
         <span ref={chaptersTriggerRef} className="flex">
-          <Button
-            variant="secondary"
-            size="sm"
-            className="min-h-11 min-w-11"
-            onClick={onToggleChapters}
-            icon={<List aria-hidden="true" className="size-4 shrink-0" />}
-            aria-label="Chapters"
-            title="Chapters"
-            aria-expanded={showChapters}
-            disabled={chaptersDisabled}
-          >
-            <span className="sr-only">Chapters</span>
-          </Button>
+          <TransportTip label="Chapters">
+            <Button
+              variant="secondary"
+              size="sm"
+              className="min-h-11 min-w-11"
+              onClick={onToggleChapters}
+              icon={<List aria-hidden="true" className="size-5 shrink-0" />}
+              aria-label="Chapters"
+              aria-expanded={showChapters}
+              disabled={chaptersDisabled}
+            >
+              <span className="sr-only">Chapters</span>
+            </Button>
+          </TransportTip>
         </span>
         <span ref={settingsTriggerRef} className="flex">
-          <Button
-            variant="secondary"
-            size="sm"
-            className="min-h-11 min-w-11"
-            onClick={onToggleSettings}
-            icon={
-              <SlidersHorizontal aria-hidden="true" className="size-4 shrink-0" />
-            }
-            aria-label="Player settings"
-            title="Player settings"
-            aria-expanded={showSettings}
-          >
-            <span className="sr-only">Player settings</span>
-          </Button>
+          <TransportTip label="Player settings">
+            <Button
+              variant="secondary"
+              size="sm"
+              className="min-h-11 min-w-11"
+              onClick={onToggleSettings}
+              icon={
+                <SlidersHorizontal aria-hidden="true" className="size-5 shrink-0" />
+              }
+              aria-label="Player settings"
+              aria-expanded={showSettings}
+            >
+              <span className="sr-only">Player settings</span>
+            </Button>
+          </TransportTip>
         </span>
         {pipAvailable ? (
+          <TransportTip label="Picture in picture (I)">
+            <Button
+              variant="secondary"
+              size="sm"
+              className="min-h-11 min-w-11 max-sm:hidden"
+              onClick={onTogglePip}
+              icon={
+                <PictureInPicture2 aria-hidden="true" className="size-5 shrink-0" />
+              }
+              aria-label="Picture in picture (I)"
+            >
+              <span className="sr-only">Picture in picture (I)</span>
+            </Button>
+          </TransportTip>
+        ) : null}
+        <TransportTip
+          label={isFullscreen ? "Exit fullscreen (Esc)" : "Fullscreen (F)"}
+        >
           <Button
             variant="secondary"
             size="sm"
             className="min-h-11 min-w-11"
-            onClick={onTogglePip}
+            onClick={onToggleFullscreen}
             icon={
-              <PictureInPicture2 aria-hidden="true" className="size-4 shrink-0" />
+              isFullscreen ? (
+                <Minimize aria-hidden="true" className="size-5 shrink-0" />
+              ) : (
+                <Maximize aria-hidden="true" className="size-5 shrink-0" />
+              )
             }
-            aria-label="Picture in picture (I)"
-            title="Picture in picture (I)"
+            aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen (F)"}
           >
-            <span className="sr-only">Picture in picture (I)</span>
+            <span className="sr-only">
+              {isFullscreen ? "Exit fullscreen" : "Fullscreen (F)"}
+            </span>
           </Button>
-        ) : null}
-        <Button
-          variant="secondary"
-          size="sm"
-          className="min-h-11 min-w-11"
-          onClick={onToggleFullscreen}
-          icon={<Maximize aria-hidden="true" className="size-4 shrink-0" />}
-          aria-label="Fullscreen (F)"
-          title="Fullscreen (F)"
-        >
-          <span className="sr-only">Fullscreen (F)</span>
-        </Button>
+        </TransportTip>
       </div>
     </div>
   );
@@ -915,7 +1105,7 @@ export function Seekbar({
       >
         <div className="absolute left-0 h-1.5 w-full overflow-hidden rounded-full bg-surface2">
           <div
-            className="absolute h-full bg-muted/40"
+            className="absolute h-full bg-text/40"
             style={{
               left: `${bufferedSegment.leftPct}%`,
               width: `${bufferedSegment.widthPct}%`,
@@ -926,7 +1116,7 @@ export function Seekbar({
           <div
             key={marker.index}
             aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 h-3 w-px -translate-y-1/2 bg-text/60"
+            className="pointer-events-none absolute top-1/2 h-3 w-[2px] -translate-y-1/2 bg-text/80"
             style={{ left: `${marker.pct}%` }}
           />
         ))}
@@ -951,7 +1141,7 @@ export function Seekbar({
             }}
           >
             <div
-              className="overflow-hidden rounded-md border border-border bg-surface"
+              className="overflow-hidden rounded-md shadow-menu ring-1 ring-white/10"
               style={{
                 width: 160,
                 height: Math.round(
@@ -964,7 +1154,7 @@ export function Seekbar({
                 style={previewStyle(storyboardPreview.cue)}
               />
             </div>
-            <p className="mt-1 text-center text-xs text-muted tabular-nums">
+            <p className="cf-numeric mx-auto mt-1 w-fit rounded bg-black/70 px-2 py-0.5 text-center text-xs text-text">
               {formatPlayerTime(storyboardPreview.abs)}
             </p>
           </div>
@@ -978,7 +1168,7 @@ export function Seekbar({
             }}
           >
             <div
-              className="overflow-hidden rounded-md border border-border bg-surface"
+              className="overflow-hidden rounded-md shadow-menu ring-1 ring-white/10"
               style={{ width: 160, height: 90 }}
             >
               <img
@@ -987,7 +1177,7 @@ export function Seekbar({
                 className="h-full w-full object-cover"
               />
             </div>
-            <p className="mt-1 text-center text-xs text-muted tabular-nums">
+            <p className="cf-numeric mx-auto mt-1 w-fit rounded bg-black/70 px-2 py-0.5 text-center text-xs text-text">
               {formatPlayerTime(framePreview.abs)}
             </p>
           </div>
@@ -1008,6 +1198,11 @@ export function PreparingChip({
   showCancel: boolean;
   onCancel: () => void;
 }) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setElapsed((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
   return (
     <div
       role="status"
@@ -1024,6 +1219,9 @@ export function PreparingChip({
         Long episodes can take a moment.
       </p>
       <PrepareProgress percent={percent} eta={eta} />
+      <p className="cf-numeric text-xs text-white/70">
+        Elapsed {formatPlayerTime(elapsed)}
+      </p>
       {showCancel ? (
         <Button
           variant="secondary"
@@ -1048,11 +1246,9 @@ export function CenterPlayButton({
   return (
     <button
       type="button"
-      tabIndex={-1}
-      aria-hidden="true"
       onClick={onClick}
       aria-label={isEnded ? "Replay" : "Play"}
-      className="absolute top-1/2 left-1/2 flex size-16 min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white transition hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-accent"
+      className="absolute top-1/2 left-1/2 flex size-16 min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white transition hover:bg-black/75 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
     >
       {isEnded ? (
         <RotateCcw aria-hidden="true" className="size-8" />

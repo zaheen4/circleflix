@@ -323,3 +323,8 @@
     animation: cf-dialog-out var(--dur-exit) var(--ease-exit);
   }
 }
+
+.player-stage:fullscreen {
+  border: 0;
+  border-radius: 0;
+}
