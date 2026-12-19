@@ -26,6 +26,7 @@ import {
 
 import { useTitle, useUpdateCheck } from "./api/hooks";
 import { LiveJobsProvider, useLiveJobs } from "./api/liveJobs";
+import { PlaybackLiveProvider } from "./api/livePlayback";
 import { Button } from "./components/Button";
 import { GlobalSearch } from "./components/GlobalSearch";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
@@ -706,6 +707,7 @@ export function App() {
       <ShortcutsDialog />
       <TooltipPrimitive.Provider delayDuration={400}>
       <LiveJobsProvider>
+      <PlaybackLiveProvider>
       <div className="min-h-screen bg-bg text-text">
         {!isMobileNav ? (
           <Sidebar
@@ -778,6 +780,7 @@ export function App() {
         </div>
         {isMobileNav ? <MobileBottomNav /> : null}
       </div>
+      </PlaybackLiveProvider>
       </LiveJobsProvider>
       </TooltipPrimitive.Provider>
     </ToastProvider>

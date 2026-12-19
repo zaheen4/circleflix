@@ -270,6 +270,56 @@ func TestServicePlayVLCResumePersistFinalizeHook(t *testing.T) {
 	}
 }
 
+func TestServiceBroadcastsActiveSnapshots(t *testing.T) {
+	t.Parallel()
+	env := newSessionEnv(t, "vlc")
+	ep := env.seedEpisode(t, "Show", 1, 0, 1000)
+	svc := env.service(Options{
+		VLCStatus: func(ctx context.Context, s *Session) (Position, error) {
+			return Position{Position: f64p(200), Duration: i64p(1000), KeyString: strp2("/media/ep1.mkv")}, nil
+		},
+	})
+	defer func() { _ = svc.Shutdown(context.Background()) }()
+	sub := svc.Subscribe()
+	defer svc.Unsubscribe(sub)
+
+	if _, err := svc.Play(context.Background(), ep.ID, "/media/ep1.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	proc := env.spawn.last()
+	if proc == nil {
+		t.Fatal("no process spawned")
+	}
+	collect := func(what string, match func(*SessionSnapshot) bool) {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case snap := <-sub.Ch:
+				if match(snap) {
+					return
+				}
+			case <-sub.Dropped:
+				t.Fatalf("subscriber dropped while waiting for %s", what)
+			case <-deadline:
+				t.Fatalf("timed out waiting for %s snapshot", what)
+			}
+		}
+	}
+	// Start snapshot, then a persisted-progress snapshot.
+	collect("start", func(snap *SessionSnapshot) bool {
+		return snap != nil && snap.EpisodeID == ep.ID && snap.Player == "vlc"
+	})
+	collect("persisted progress", func(snap *SessionSnapshot) bool {
+		return snap != nil && snap.PositionSeconds != nil && *snap.PositionSeconds == 200
+	})
+	proc.finish()
+	collect("end", func(snap *SessionSnapshot) bool { return snap == nil })
+	if svc.Active() != nil {
+		t.Fatal("active session still registered after exit")
+	}
+}
+
 func TestServicePlayFallback(t *testing.T) {
 	t.Parallel()
 	env := newSessionEnv(t, "none")

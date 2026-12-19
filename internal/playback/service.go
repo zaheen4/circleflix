@@ -339,6 +339,13 @@ type Service struct {
 
 	mu      sync.Mutex
 	session atomic.Pointer[Session]
+
+	// SSE subscribers for /api/playback/stream (mirrors the downloads
+	// worker fan-out): snapshots broadcast on session start, persisted
+	// progress, playlist advance, and session end. No idle traffic.
+	subsMu      sync.Mutex
+	subs        map[*ActiveSubscriber]bool
+	broadcastMu sync.Mutex
 }
 
 func NewService(cfg *config.Config, q *sqlc.Queries, opts Options) *Service {
@@ -357,7 +364,10 @@ func NewService(cfg *config.Config, q *sqlc.Queries, opts Options) *Service {
 	if opts.LaunchFallback == nil {
 		opts.LaunchFallback = defaultLaunchFallback
 	}
-	return &Service{cfg: cfg, queries: q, db: opts.DB, opts: opts}
+	return &Service{
+		cfg: cfg, queries: q, db: opts.DB, opts: opts,
+		subs: map[*ActiveSubscriber]bool{},
+	}
 }
 
 func (s *Service) logger() *slog.Logger { return s.opts.Logger }
@@ -385,6 +395,72 @@ func (s *Service) withTx(ctx context.Context, fn func(q *sqlc.Queries) error) er
 // ActiveSession returns the live session (diagnostics/tests).
 func (s *Service) ActiveSession() *Session {
 	return s.session.Load()
+}
+
+// ActiveSubscriber is one /api/playback/stream SSE subscription.
+type ActiveSubscriber struct {
+	Ch      chan *SessionSnapshot
+	Dropped chan struct{}
+}
+
+const activeSubscriberQueueMaxSize = 64
+
+// Subscribe registers an active-session snapshot subscriber.
+func (s *Service) Subscribe() *ActiveSubscriber {
+	sub := &ActiveSubscriber{
+		Ch:      make(chan *SessionSnapshot, activeSubscriberQueueMaxSize),
+		Dropped: make(chan struct{}),
+	}
+	s.subsMu.Lock()
+	if s.subs == nil {
+		s.subs = map[*ActiveSubscriber]bool{}
+	}
+	s.subs[sub] = true
+	s.subsMu.Unlock()
+	return sub
+}
+
+// Unsubscribe removes a subscriber.
+func (s *Service) Unsubscribe(sub *ActiveSubscriber) {
+	s.subsMu.Lock()
+	delete(s.subs, sub)
+	s.subsMu.Unlock()
+}
+
+func (s *Service) dropActiveSubscriber(sub *ActiveSubscriber) {
+	s.subsMu.Lock()
+	if _, ok := s.subs[sub]; ok {
+		delete(s.subs, sub)
+		close(sub.Dropped)
+	}
+	s.subsMu.Unlock()
+}
+
+// broadcastActive delivers the current session snapshot (possibly nil)
+// to every subscriber, serialized so a stale snapshot can never land
+// after a fresher one. Slow subscribers are dropped.
+func (s *Service) broadcastActive() {
+	s.broadcastMu.Lock()
+	defer s.broadcastMu.Unlock()
+	s.subsMu.Lock()
+	if len(s.subs) == 0 {
+		s.subsMu.Unlock()
+		return
+	}
+	subs := make([]*ActiveSubscriber, 0, len(s.subs))
+	for sub := range s.subs {
+		subs = append(subs, sub)
+	}
+	s.subsMu.Unlock()
+
+	snap := s.Active()
+	for _, sub := range subs {
+		select {
+		case sub.Ch <- snap:
+		default:
+			s.dropActiveSubscriber(sub)
+		}
+	}
 }
 
 // Active mirrors PlaybackService.active().
@@ -452,6 +528,7 @@ func (s *Service) startSession(sess *Session) {
 		close(waitDone)
 	}()
 	go s.pollLoop(ctx, sess)
+	s.broadcastActive()
 }
 
 func (s *Service) stopSessionLocked(ctx context.Context, session *Session) {
@@ -482,7 +559,11 @@ func (s *Service) stopSessionLocked(ctx context.Context, session *Session) {
 	if session.SocketPath != "" && !strings.HasPrefix(session.SocketPath, mpvPipePrefix) {
 		_ = os.Remove(session.SocketPath)
 	}
-	s.session.CompareAndSwap(session, nil)
+	// Broadcast after finalize so listeners refetching title/home
+	// observe the final persisted progress/watched state.
+	if s.session.CompareAndSwap(session, nil) {
+		s.broadcastActive()
+	}
 }
 
 // Shutdown stops the tracked session, if any. Never raises in Python;

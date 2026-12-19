@@ -1372,7 +1372,7 @@ export function SeekFeedback({
               feedback.side === "left" ? "left-[7%]" : "right-[7%]"
             }`}
           >
-            <div className="flex size-20 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/25 sm:size-24">
+            <div className="flex size-20 items-center justify-center rounded-full bg-black/45 ring-1 ring-white/35 sm:size-24">
               {feedback.side === "left" ? (
                 <ChevronsLeft className="size-9 text-white drop-shadow" />
               ) : (

@@ -11,17 +11,16 @@ import (
 	"testing"
 )
 
-func TestVLCArgvStartMinimizedOff(t *testing.T) {
+func TestVLCArgvNoStartMinimizedFlag(t *testing.T) {
 	t.Parallel()
+	// Regression: --qt-start-minimized=0 is rejected as an unknown
+	// option by this VLC build (spawn exits instantly, no window,
+	// no audio). The vlcrc default is already not-minimized.
 	argv := VLCArgv("/usr/bin/vlc", 4321, "secret", 0, "/media/a.mkv")
-	found := false
 	for _, a := range argv {
 		if a == "--qt-start-minimized=0" {
-			found = true
+			t.Errorf("argv %v must not contain --qt-start-minimized=0 (rejected by vlc)", argv)
 		}
-	}
-	if !found {
-		t.Errorf("argv %v missing --qt-start-minimized=0", argv)
 	}
 }
 

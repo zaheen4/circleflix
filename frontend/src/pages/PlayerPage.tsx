@@ -570,7 +570,7 @@ export function PlayerPage() {
   const hlsPlayingRef = useRef(false);
   // Progress saving (incl. the resumeAppliedRef suppression latch
   // the init/seeked/canplay code flips) lives in useProgressSaver.
-  const { resumeAppliedRef, saveProgress, maybeSaveProgress } =
+  const { resumeAppliedRef, saveProgress, maybeSaveProgress, trackPosition } =
     useProgressSaver({
       episodeId,
       episodeIdValid,
@@ -613,6 +613,29 @@ export function PlayerPage() {
     null,
   );
   const edgeTapSuppressUntilRef = useRef(0);
+  // Long-press 2x (YouTube pattern) + fullscreen vertical-swipe
+  // volume: one pointer-session record shared by both gestures.
+  const longPressRef = useRef<{
+    tracking: boolean;
+    timer: ReturnType<typeof setTimeout> | null;
+    active: boolean;
+    prevRate: number;
+    element: HTMLVideoElement | null;
+    startX: number;
+    startY: number;
+    startVolume: number;
+    swipeActive: boolean;
+  }>({
+    tracking: false,
+    timer: null,
+    active: false,
+    prevRate: 1,
+    element: null,
+    startX: 0,
+    startY: 0,
+    startVolume: 1,
+    swipeActive: false,
+  });
 
   const [streamState, setStreamState] = useState<PlayerStreamState>({
     audio: null,
@@ -647,6 +670,7 @@ export function PlayerPage() {
     null,
   );
   const [isBuffering, setIsBuffering] = useState(false);
+  const [longPressSpeed, setLongPressSpeed] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showChapters, setShowChapters] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -737,6 +761,36 @@ export function PlayerPage() {
     edgeTapSuppressUntilRef.current = 0;
   }, []);
 
+  // End a long-press/swipe pointer session: restore the pre-hold
+  // rate on the same element, persist a swiped volume, and keep the
+  // click that follows the release from toggling playback.
+  const finishLongPress = useCallback(
+    (restore: boolean) => {
+      const lp = longPressRef.current;
+      if (lp.timer != null) {
+        clearTimeout(lp.timer);
+        lp.timer = null;
+      }
+      lp.tracking = false;
+      if (lp.active) {
+        lp.active = false;
+        setLongPressSpeed(false);
+        if (restore && lp.element && videoRef.current === lp.element) {
+          lp.element.playbackRate = lp.prevRate;
+        }
+        edgeTapSuppressUntilRef.current = performance.now() + 400;
+      }
+      if (lp.swipeActive) {
+        lp.swipeActive = false;
+        const video = videoRef.current;
+        if (restore && video) persistVolume(video.volume);
+        edgeTapSuppressUntilRef.current = performance.now() + 400;
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refs stable
+    [],
+  );
+
   useEffect(() => {
     return () => {
       if (keyHintTimeoutRef.current != null) {
@@ -750,6 +804,10 @@ export function PlayerPage() {
       if (pendingEdgeTapTimerRef.current != null) {
         clearTimeout(pendingEdgeTapTimerRef.current);
         pendingEdgeTapTimerRef.current = null;
+      }
+      if (longPressRef.current.timer != null) {
+        clearTimeout(longPressRef.current.timer);
+        longPressRef.current.timer = null;
       }
     };
   }, []);
@@ -792,10 +850,39 @@ export function PlayerPage() {
     };
   }, [armChromeAutoHide, chromePinnedByState]);
 
-  const handleStagePointerMove = () => {
+  const handleStagePointerMove = (event: PointerEvent<HTMLDivElement>) => {
     setChromeVisible(true);
     if (!chromePinnedByState && !transportPinnedRef.current) {
       armChromeAutoHide();
+    }
+    const lp = longPressRef.current;
+    if (!lp.tracking || lp.active) return;
+    const dx = event.clientX - lp.startX;
+    const dy = event.clientY - lp.startY;
+    if (!lp.swipeActive && Math.hypot(dx, dy) >= 12) {
+      // Movement abandons tap/long-press; in fullscreen a mostly
+      // vertical touch drag becomes swipe-volume (inline, the same
+      // drag must keep scrolling the page, so it stays inert).
+      if (lp.timer != null) {
+        clearTimeout(lp.timer);
+        lp.timer = null;
+      }
+      if (
+        isFullscreen &&
+        event.pointerType !== "mouse" &&
+        Math.abs(dy) >= 12 &&
+        Math.abs(dy) > Math.abs(dx)
+      ) {
+        lp.swipeActive = true;
+      }
+    }
+    if (lp.swipeActive) {
+      const video = videoRef.current;
+      if (!video) return;
+      const volume = Math.min(1, Math.max(0, lp.startVolume - dy / 180));
+      video.volume = volume;
+      if (volume > 0) video.muted = false;
+      showHint(`Volume ${Math.round(volume * 100)}%`);
     }
   };
 
@@ -1589,9 +1676,47 @@ export function PlayerPage() {
       y: event.clientY,
       timeMs: performance.now(),
     };
+    // Arm long-press 2x + fullscreen swipe-volume tracking, and
+    // capture the pointer so move/up keep arriving on the stage.
+    const lp = longPressRef.current;
+    const video = videoRef.current;
+    lp.tracking = true;
+    lp.active = false;
+    lp.swipeActive = false;
+    lp.element = video;
+    lp.startX = event.clientX;
+    lp.startY = event.clientY;
+    lp.startVolume = video?.volume ?? 1;
+    if (lp.timer != null) {
+      clearTimeout(lp.timer);
+      lp.timer = null;
+    }
+    if (event.pointerType !== "mouse" && video && !video.paused && !resumeChoice) {
+      lp.prevRate = video.playbackRate;
+      lp.timer = setTimeout(() => {
+        lp.timer = null;
+        const current = videoRef.current;
+        if (!current || current !== lp.element || current.paused) return;
+        lp.active = true;
+        current.playbackRate = 2;
+        setLongPressSpeed(true);
+      }, 400);
+    }
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Capture is best-effort; tap handling works without it.
+    }
+  };
+
+  const handleVideoPointerCancel = () => {
+    tapDownRef.current = null;
+    cancelPendingEdgeTap();
+    finishLongPress(true);
   };
 
   const handleVideoPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    finishLongPress(true);
     const down = tapDownRef.current;
     tapDownRef.current = null;
     if (!down) return;
@@ -1868,6 +1993,8 @@ export function PlayerPage() {
   };
 
   const handleSeeked = () => {
+    const video = videoRef.current;
+    if (video) trackPosition(video.currentTime);
     markRestoreAppliedIfLanded();
   };
 
@@ -1894,6 +2021,7 @@ export function PlayerPage() {
   const handleTimeUpdate = () => {
     const video = videoRef.current;
     if (!video) return;
+    trackPosition(video.currentTime);
     maybeSaveProgress(video.currentTime);
     const remaining = video.duration - video.currentTime;
     if (
@@ -2305,6 +2433,7 @@ export function PlayerPage() {
           }
           onPointerDown={handleVideoPointerDown}
           onPointerUp={handleVideoPointerUp}
+          onPointerCancel={handleVideoPointerCancel}
           onPointerMove={handleStagePointerMove}
           onPointerLeave={() => {
             if (!chromePinnedByState && !transportPinnedRef.current) {
@@ -2379,6 +2508,14 @@ export function PlayerPage() {
             </div>
           ) : null}
           <SeekFeedback feedback={seekFeedback} />
+          {longPressSpeed ? (
+            <div
+              aria-hidden="true"
+              className="cf-badge-in pointer-events-none absolute top-3 left-1/2 z-20 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-sm font-semibold text-white ring-1 ring-white/25"
+            >
+              2x
+            </div>
+          ) : null}
           {isBuffering && !isPreparing && !isPaused ? (
             <div
               aria-hidden="true"

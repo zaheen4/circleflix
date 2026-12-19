@@ -596,3 +596,39 @@ export function subscribeDownloads(
     source.close();
   };
 }
+
+/**
+ * Subscribe to tracked external playback (VLC/mpv) over SSE.
+ *
+ * Backend shape (GET /api/playback/stream): each `data:` line is an
+ * ActiveOut object (`{session: {...} | null}`), sent initially and
+ * then on session start, each persisted progress write (the backend
+ * polls the player every 5s while a session is live), playlist
+ * advance, and session end. No heartbeat; idle means silent.
+ *
+ * Returns an unsubscribe function that closes the EventSource.
+ */
+export function subscribePlaybackActive(
+  onSnapshot: (data: PlaybackActiveOut) => void,
+): () => void {
+  const source = new EventSource("/api/playback/stream");
+
+  source.addEventListener("message", (event: MessageEvent<string>) => {
+    try {
+      const parsed: unknown = JSON.parse(event.data);
+      if (
+        parsed != null &&
+        typeof parsed === "object" &&
+        "session" in parsed
+      ) {
+        onSnapshot(parsed as PlaybackActiveOut);
+      }
+    } catch {
+      // Ignore malformed payloads; the next snapshot will resync.
+    }
+  });
+
+  return () => {
+    source.close();
+  };
+}

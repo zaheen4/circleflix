@@ -52,7 +52,7 @@ func VLCArgv(binary string, port int, password string, resume int, paths ...stri
 	if resume != 0 {
 		argv = append(argv, "--start-time", strconv.Itoa(resume))
 	}
-	argv = append(argv, "--qt-continue=0", "--qt-start-minimized=0", "--no-one-instance", "--")
+	argv = append(argv, "--qt-continue=0", "--no-one-instance", "--")
 	argv = append(argv, paths...)
 	return argv
 }

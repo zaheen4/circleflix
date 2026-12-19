@@ -207,6 +207,7 @@ func (s *Server) Handler(webFS fs.FS) http.Handler {
 	}
 	if s.deps.Playback != nil {
 		registerPlayback(humaAPI, s)
+		mux.HandleFunc("/api/playback/stream", s.playbackStreamHandler)
 	}
 	if s.deps.StreamCache != nil {
 		registerStreamingTracks(humaAPI, s)

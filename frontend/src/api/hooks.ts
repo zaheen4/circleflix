@@ -542,9 +542,9 @@ export function usePlayEpisode() {
 
 /**
  * Currently tracked playback session (GET /api/playback/active), or null
- * when nothing is playing. Shared cache across every row; no
- * polling interval — freshness comes from mount/focus refetch and
- * invalidation after own-tab play launches.
+ * when nothing is playing. Shared cache across every row; freshness
+ * comes from the /api/playback/stream SSE provider (livePlayback.tsx)
+ * plus mount/focus refetch — no polling interval.
  */
 export function usePlaybackActive() {
   return useQuery<PlaybackActiveOut>({

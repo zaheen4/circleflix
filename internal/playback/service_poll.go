@@ -40,10 +40,11 @@ func vlcBaseURL(port int) string {
 // its own goroutine (abandoned on exit; transports honor ctx), a final
 // attributed fetch runs on natural exit, then the session finalizes.
 func (s *Service) pollLoop(ctx context.Context, session *Session) {
-	defer func() {
-		s.session.CompareAndSwap(session, nil)
-		close(session.pollDone)
-	}()
+	// The session slot is cleared explicitly on both exit paths
+	// (natural: after finalize below; stopped: stopSessionLocked
+	// after its finalize) so the nil broadcast never precedes the
+	// final progress write.
+	defer close(session.pollDone)
 	attributed := false
 loop:
 	for !session.procExited.Load() || !attributed {
@@ -113,6 +114,9 @@ loop:
 		s.logger().Warn("playback process exited before first successful poll", "episode_id", session.episodeID())
 	}
 	s.finalizeSession(context.Background(), session)
+	if s.session.CompareAndSwap(session, nil) {
+		s.broadcastActive()
+	}
 }
 
 func (s *Service) pollOnce(ctx context.Context, session *Session) bool {
@@ -132,10 +136,16 @@ func (s *Service) pollOnce(ctx context.Context, session *Session) bool {
 		s.logger().Debug("playback position fetch failed", "episode_id", session.episodeID(), "error", err)
 		return false
 	}
+	beforeEpisode := session.episodeID()
 	if !s.applyPoll(session, pos, false) {
 		return false
 	}
 	s.persistIfChanged(context.Background(), session, pos)
+	if session.episodeID() != beforeEpisode {
+		// Playlist advance: notify even if this poll's persist was a
+		// no-op, so listeners move the playing indicator/progress.
+		s.broadcastActive()
+	}
 	return true
 }
 
@@ -318,39 +328,46 @@ func (s *Service) advanceToIndexLocked(ctx context.Context, session *Session, ne
 }
 
 func (s *Service) persistIfChanged(ctx context.Context, session *Session, pos Position) {
-	session.mu.Lock()
-	defer session.mu.Unlock()
-	positionChanged := pos.Position != nil && (session.lastDBPosition == nil ||
-		absFloat(*pos.Position-*session.lastDBPosition) >= persistMinDeltaSeconds)
-	runtimeNew := pos.Duration != nil && *pos.Duration > 0 && (session.lastDBRuntime == nil || *pos.Duration != *session.lastDBRuntime)
-	if !positionChanged && !runtimeNew {
-		return
+	persisted := func() bool {
+		session.mu.Lock()
+		defer session.mu.Unlock()
+		positionChanged := pos.Position != nil && (session.lastDBPosition == nil ||
+			absFloat(*pos.Position-*session.lastDBPosition) >= persistMinDeltaSeconds)
+		runtimeNew := pos.Duration != nil && *pos.Duration > 0 && (session.lastDBRuntime == nil || *pos.Duration != *session.lastDBRuntime)
+		if !positionChanged && !runtimeNew {
+			return false
+		}
+		ep, err := s.queries.GetEpisode(ctx, session.EpisodeID)
+		if err != nil {
+			s.logger().Warn("playback progress persist failed", "error", err)
+			return false
+		}
+		var progressParam int64
+		if session.LastPosition != nil {
+			progressParam = int64(*session.LastPosition)
+		} else {
+			progressParam = ep.ProgressSeconds
+		}
+		var runtimeParam sql.NullInt64
+		if session.RuntimeSeconds != nil && *session.RuntimeSeconds > 0 {
+			runtimeParam = sql.NullInt64{Int64: *session.RuntimeSeconds, Valid: true}
+		}
+		if err := s.queries.UpdateEpisodeProgressAndRuntime(ctx, sqlc.UpdateEpisodeProgressAndRuntimeParams{
+			ProgressSeconds: progressParam,
+			RuntimeSeconds:  runtimeParam,
+			ID:              ep.ID,
+		}); err != nil {
+			s.logger().Warn("playback progress persist failed", "error", err)
+			return false
+		}
+		session.lastDBPosition = session.LastPosition
+		session.lastDBRuntime = session.RuntimeSeconds
+		return true
+	}()
+	if persisted {
+		// Broadcast outside session.mu (Active re-locks it).
+		s.broadcastActive()
 	}
-	ep, err := s.queries.GetEpisode(ctx, session.EpisodeID)
-	if err != nil {
-		s.logger().Warn("playback progress persist failed", "error", err)
-		return
-	}
-	var progressParam int64
-	if session.LastPosition != nil {
-		progressParam = int64(*session.LastPosition)
-	} else {
-		progressParam = ep.ProgressSeconds
-	}
-	var runtimeParam sql.NullInt64
-	if session.RuntimeSeconds != nil && *session.RuntimeSeconds > 0 {
-		runtimeParam = sql.NullInt64{Int64: *session.RuntimeSeconds, Valid: true}
-	}
-	if err := s.queries.UpdateEpisodeProgressAndRuntime(ctx, sqlc.UpdateEpisodeProgressAndRuntimeParams{
-		ProgressSeconds: progressParam,
-		RuntimeSeconds:  runtimeParam,
-		ID:              ep.ID,
-	}); err != nil {
-		s.logger().Warn("playback progress persist failed", "error", err)
-		return
-	}
-	session.lastDBPosition = session.LastPosition
-	session.lastDBRuntime = session.RuntimeSeconds
 }
 
 func (s *Service) finalizeSession(ctx context.Context, session *Session) {

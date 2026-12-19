@@ -30,6 +30,11 @@ export function useProgressSaver({
   const resumeAppliedRef = useRef(false);
   const lastSavedRef = useRef(-1);
   const lastSaveAtRef = useRef(0);
+  // Last position reported by timeupdate/seeked. The leave-time save
+  // falls back to this when the element ref is already detached
+  // (SPA unmount): reading `videoRef.current?.currentTime ?? 0`
+  // there saved 0 and wiped the resume marker on Back navigation.
+  const lastPositionRef = useRef(-1);
   const setProgress = useSetProgress();
 
   const saveProgress = useCallback(
@@ -39,6 +44,7 @@ export function useProgressSaver({
       if (!Number.isFinite(position)) return;
       const rounded = Math.floor(position);
       if (!Number.isFinite(rounded) || rounded < 0) return;
+      lastPositionRef.current = rounded;
       if (rounded === lastSavedRef.current) return;
       lastSavedRef.current = rounded;
       lastSaveAtRef.current = performance.now();
@@ -54,6 +60,12 @@ export function useProgressSaver({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refs are stable
     [episodeId, episodeIdValid, setProgress],
   );
+
+  /** Record the latest landed position for the leave-time fallback. */
+  const trackPosition = useCallback((position: number) => {
+    if (!Number.isFinite(position) || position < 0) return;
+    lastPositionRef.current = Math.floor(position);
+  }, []);
 
   /** Autosave gate used by timeupdate: save at most once per AUTO_SAVE_MS. */
   const maybeSaveProgress = useCallback(
@@ -74,7 +86,10 @@ export function useProgressSaver({
     const save = () => {
       if (episodeId == null || endedRef.current) return;
       if (!resumeAppliedRef.current) return;
-      const position = Math.floor(videoRef.current?.currentTime ?? 0);
+      const live = videoRef.current?.currentTime;
+      // No element and nothing tracked: never invent position 0.
+      if (live == null && lastPositionRef.current < 0) return;
+      const position = Math.floor(live ?? lastPositionRef.current);
       if (!Number.isFinite(position) || position < 0) return;
       if (position === lastSavedRef.current) return;
       lastSavedRef.current = position;
@@ -96,5 +111,5 @@ export function useProgressSaver({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refs are stable
   }, [episodeId, episodeIdValid]);
 
-  return { resumeAppliedRef, saveProgress, maybeSaveProgress };
+  return { resumeAppliedRef, saveProgress, maybeSaveProgress, trackPosition };
 }

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -212,6 +213,52 @@ func episodeOrderKey(ep sqlc.Episode) (season int64, numberNull bool, number int
 		numberNull = true
 	}
 	return season, numberNull, number, ep.ID
+}
+
+// playbackStreamHandler serves GET /api/playback/stream (SSE, runtime
+// only like /api/downloads/stream): an initial ActiveOut snapshot,
+// then a fresh one on session start, persisted progress, playlist
+// advance, and session end. No heartbeat, no idle traffic.
+func (s *Server) playbackStreamHandler(w http.ResponseWriter, r *http.Request) {
+	svc := s.deps.Playback
+	if svc == nil {
+		notFoundStdlib(w, r)
+		return
+	}
+	sub := svc.Subscribe()
+	defer svc.Unsubscribe(sub)
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+
+	writeSnap := func(session *playback.SessionSnapshot) bool {
+		data, err := json.Marshal(ActiveOut{Session: session})
+		if err != nil {
+			return false
+		}
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+			return false
+		}
+		return rc.Flush() == nil
+	}
+	if !writeSnap(svc.Active()) {
+		return
+	}
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-sub.Dropped:
+			return
+		case snap := <-sub.Ch:
+			if !writeSnap(snap) {
+				return
+			}
+		}
+	}
 }
 
 func registerPlayback(api huma.API, s *Server) {
