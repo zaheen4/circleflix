@@ -371,7 +371,7 @@ function JobCard({
             <div
               className={`h-full rounded-full ${STATUS_BAR[job.status]} ${
                 percent == null
-                  ? "w-full animate-pulse opacity-60 motion-reduce:animate-none"
+                  ? "w-full cf-skeleton opacity-60 motion-reduce:animate-none"
                   : "transition-[width]"
               }`}
               style={percent == null ? undefined : { width: `${percent}%` }}
@@ -853,7 +853,7 @@ function SettingsLinkCard() {
   return (
     <Link
       to="/settings#playback"
-      className="flex min-h-11 items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4 transition duration-200 ease-out hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      className="flex min-h-11 items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4 transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
     >
       <span className="min-w-0">
         <span className="block text-sm font-medium text-text">

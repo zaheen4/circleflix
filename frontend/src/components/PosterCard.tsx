@@ -1,9 +1,11 @@
-import { ArrowDownToLine, Check, Film } from "lucide-react";
+import { ArrowDownToLine, Check } from "lucide-react";
+import { motion } from "motion/react";
 import { Link } from "react-router-dom";
 import { useMemo, type ReactNode } from "react";
 
 import type { TitleOut } from "../api/client";
 import { useLiveJobs } from "../api/liveJobs";
+import { DUR, EASE } from "../lib/motion";
 import { posterUrl, titlePath } from "../lib/format";
 
 interface PosterArtworkProps {
@@ -11,16 +13,19 @@ interface PosterArtworkProps {
   className?: string;
 }
 
-/** Poster image, or a token-surface placeholder with Film icon + initial. */
+/** Poster image, or an editorial placeholder: oversized serif initial
+ * bottom-left on surface2 (no stock icon). */
 export function PosterArtwork({ title, className = "" }: PosterArtworkProps) {
   const src = posterUrl(title);
   const initial = title.name.trim().charAt(0).toUpperCase() || "?";
   if (src) {
     return (
-      <img
+      <motion.img
         src={src}
         alt=""
         loading="lazy"
+        layout="position"
+        transition={{ layout: { duration: DUR.shared, ease: EASE.expoOut } }}
         className={`object-cover ${className}`}
       />
     );
@@ -28,10 +33,11 @@ export function PosterArtwork({ title, className = "" }: PosterArtworkProps) {
   return (
     <div
       aria-hidden="true"
-      className={`flex flex-col items-center justify-center gap-2 bg-surface2 text-muted ${className}`}
+      className={`relative overflow-hidden bg-surface2 ${className}`}
     >
-      <Film className="size-8" />
-      <span className="text-2xl font-semibold text-text">{initial}</span>
+      <span className="cf-display absolute bottom-2 left-3 text-[var(--text-display)] leading-none font-semibold text-text/40">
+        {initial}
+      </span>
     </div>
   );
 }
@@ -111,17 +117,17 @@ export function PosterCard({ title, to, children, className = "" }: PosterCardPr
     <Link
       to={href}
       aria-label={ariaLabel}
-      className={`group block rounded-lg border border-border bg-surface p-2 transition-[border-color,background-color,box-shadow,transform] duration-200 ease-out hover:-translate-y-0.5 hover:border-accent/60 hover:bg-surface2 hover:ring-1 hover:ring-accent/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none motion-reduce:hover:translate-y-0 ${className}`}
+      className={`group block transition-transform duration-[var(--dur-hover)] ease-[var(--ease-expo-out)] hover:-translate-y-0.5 motion-reduce:transition-none motion-reduce:hover:translate-y-0 focus-visible:outline-none ${className}`}
     >
-      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md">
+      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-poster bg-surface2 transition-[box-shadow,outline-color] duration-[var(--dur-hover)] ease-[var(--ease-expo-out)] outline-1 outline-transparent group-hover:shadow-poster-hover group-hover:outline-accent/55 group-focus-visible:shadow-[var(--focus-ring)]">
         <PosterArtwork
           title={title}
-          className="h-full w-full transition-transform duration-200 ease-out group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
+          className="h-full w-full transition-transform duration-[var(--dur-hover)] ease-[var(--ease-expo-out)] group-hover:scale-[1.04] group-focus-visible:scale-[1.02] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
         />
         {showWatchStrip ? (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-black/45"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-strip-track"
           >
             <div
               className="h-full bg-accent"
@@ -132,15 +138,15 @@ export function PosterCard({ title, to, children, className = "" }: PosterCardPr
         {downloadProgress ? (
           <div
             aria-hidden="true"
-            className={`pointer-events-none absolute inset-x-0 h-1 bg-black/40 ${
-              showWatchStrip ? "bottom-1" : "bottom-0"
+            className={`pointer-events-none absolute inset-x-0 h-[3px] bg-strip-track ${
+              showWatchStrip ? "bottom-[3px]" : "bottom-0"
             }`}
           >
             <div
               className={
                 downloadProgress.fraction == null
-                  ? "h-full w-full bg-accent/40"
-                  : "h-full bg-accent"
+                  ? "h-full w-full bg-success/40"
+                  : "h-full bg-success"
               }
               style={
                 downloadProgress.fraction == null
@@ -153,14 +159,14 @@ export function PosterCard({ title, to, children, className = "" }: PosterCardPr
         {showWatchedCheck ? (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute top-2 right-2 flex size-6 items-center justify-center rounded-full bg-success text-bg shadow"
+            className="pointer-events-none absolute top-2 right-2 flex size-6 items-center justify-center rounded-full bg-success text-bg shadow-sm ring-1 ring-black/30"
           >
             <Check aria-hidden="true" className="size-3.5" strokeWidth={3} />
           </span>
         ) : showUnwatchedPill ? (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute top-2 right-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-semibold text-bg"
+            className="cf-numeric pointer-events-none absolute top-2 right-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-semibold text-bg"
           >
             {unwatched > 99 ? "99+" : unwatched}
           </span>
@@ -168,17 +174,17 @@ export function PosterCard({ title, to, children, className = "" }: PosterCardPr
         {showDownloadedDisc ? (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute top-2 left-2 flex size-5 items-center justify-center rounded-full bg-black/60 text-accent"
+            className="pointer-events-none absolute top-2 left-2 flex size-5 items-center justify-center rounded-full bg-black/60 text-accent ring-1 ring-white/15"
           >
             <ArrowDownToLine aria-hidden="true" className="size-3.5" />
           </span>
         ) : null}
       </div>
-      <div className="space-y-1 px-1 pt-2 pb-1">
-        <p className="truncate text-sm font-medium text-text group-hover:text-accent">
+      <div className="px-0.5 pt-2">
+        <p className="text-body-strong truncate text-text group-hover:text-accent">
           {title.name}
         </p>
-        <p className="truncate text-xs text-muted">
+        <p className="text-meta truncate text-muted">
           {kindLabel}
           {title.year ? ` · ${title.year}` : ""}
         </p>

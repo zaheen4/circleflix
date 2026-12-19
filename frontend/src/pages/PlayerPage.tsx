@@ -2149,7 +2149,7 @@ export function PlayerPage() {
             <>
               <div
                 data-player-chrome=""
-                className={`absolute inset-x-0 bottom-0 transition-opacity duration-200 motion-safe:motion-reduce-none ${chromeVisibleEffective ? "opacity-100" : "pointer-events-none translate-y-1 opacity-0"}`}
+                className={`absolute inset-x-0 bottom-0 transition-opacity duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] motion-safe:motion-reduce-none ${chromeVisibleEffective ? "opacity-100" : "pointer-events-none translate-y-1 opacity-0"}`}
                 onFocus={() => {
                   transportPinnedRef.current = true;
                   setChromeVisible(true);

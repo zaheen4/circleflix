@@ -79,7 +79,7 @@ function MobileBottomNav() {
                     item.to === "/"
                       ? isActive || location.pathname.startsWith("/title/")
                       : isActive;
-                  return `relative flex h-full min-w-0 flex-col items-center justify-center gap-0.5 px-1 transition duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                  return `relative flex h-full min-w-0 flex-col items-center justify-center gap-0.5 px-1 transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
                     active ? "text-accent" : "text-muted hover:text-text"
                   }`;
                 }}
@@ -220,7 +220,7 @@ function SidebarLink({
       aria-label={badgeCount > 0 ? `${label}, ${badgeCount} active` : label}
       aria-current={active ? "page" : undefined}
       title={label}
-      className={`flex min-h-11 items-center gap-3 rounded-md px-3 font-medium transition duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+      className={`flex min-h-11 items-center gap-3 rounded-md px-3 font-medium transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
         sub ? "pl-4 text-[13px]" : "text-sm"
       } ${active ? "bg-surface2 text-accent" : "text-muted hover:bg-surface2 hover:text-text"}`}
     >
@@ -370,7 +370,7 @@ function SidebarWideContent({
           icon={
             <span
               aria-hidden="true"
-              className={`inline-flex transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)] ${
+              className={`inline-flex transition-transform duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] ${
                 collapsed ? "rotate-180" : ""
               }`}
             >
@@ -393,7 +393,7 @@ function RailLink({ to, label, icon: Icon, active, badgeCount = 0 }: SidebarLink
       aria-label={badgeCount > 0 ? `${label}, ${badgeCount} active` : label}
       aria-current={active ? "page" : undefined}
       title={label}
-      className={`relative flex min-h-11 min-w-11 items-center justify-center rounded-md transition duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+      className={`relative flex min-h-11 min-w-11 items-center justify-center rounded-md transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
         active ? "bg-surface2 text-accent" : "text-muted hover:bg-surface2 hover:text-text"
       }`}
     >
@@ -483,7 +483,7 @@ function SidebarRailContent({ onExpand }: { onExpand?: () => void }) {
             icon={
               <span
                 aria-hidden="true"
-                className="inline-flex rotate-180 transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)]"
+                className="inline-flex rotate-180 transition-transform duration-[var(--dur-enter)] ease-[var(--ease-expo-out)]"
               >
                 <PanelLeft aria-hidden="true" className="size-5 shrink-0" />
               </span>
@@ -510,8 +510,8 @@ function Sidebar({
   return (
     <aside
       data-collapsed={String(rail)}
-      className={`fixed inset-y-0 left-0 z-40 flex flex-col overflow-hidden border-r border-border bg-surface transition-[width] ease-[cubic-bezier(0.2,0,0,1)] ${
-        rail ? "w-[72px] duration-200" : "w-[240px] duration-[250ms]"
+      className={`fixed inset-y-0 left-0 z-40 flex flex-col overflow-hidden border-r border-border bg-surface transition-[width] duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] ${
+        rail ? "w-[72px]" : "w-[240px]"
       }`}
     >
       <div
@@ -655,8 +655,8 @@ export function App() {
           />
         ) : null}
         <div
-          className={`transition-[padding] ease-[cubic-bezier(0.2,0,0,1)] ${
-            sidebarRailMode ? "duration-200" : "duration-[250ms]"
+          className={`transition-[padding] duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] ${
+            ""
           } ${
             isWide
               ? sidebarCollapsed

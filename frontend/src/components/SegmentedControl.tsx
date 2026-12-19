@@ -1,5 +1,8 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
+import { motion } from "motion/react";
 import { twMerge } from "tailwind-merge";
+
+import { SPRING } from "../lib/motion";
 
 /** One selectable option in a {@link SegmentedControl}. */
 export interface SegmentedControlOption<T extends string> {
@@ -17,8 +20,8 @@ export interface SegmentedControlProps<T extends string> {
 }
 
 /**
- * Segmented control: a single options track where the active option is
- * accent-filled (`aria-pressed` on every option button).
+ * Segmented control: a single options track where the active option
+ * carries a sliding accent thumb (`aria-pressed` on every option).
  */
 export function SegmentedControl<T extends string>({
   options,
@@ -27,6 +30,7 @@ export function SegmentedControl<T extends string>({
   ariaLabel,
   className,
 }: SegmentedControlProps<T>) {
+  const thumbId = useId();
   return (
     <div
       role="group"
@@ -44,13 +48,22 @@ export function SegmentedControl<T extends string>({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(option.value)}
-            className={`inline-flex min-h-11 sm:min-h-9 items-center justify-center rounded-md px-3 text-sm font-medium transition duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+            className={`relative inline-flex min-h-11 items-center justify-center rounded-md px-3 text-sm font-medium transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
               active
-                ? "bg-accent text-bg hover:opacity-90"
-                : "text-muted hover:text-text hover:bg-surface2"
+                ? "cf-focus-primary font-medium text-bg"
+                : "text-muted hover:bg-surface2 hover:text-text focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-text"
             }`}
           >
-            {option.label}
+            {active ? (
+              <motion.span
+                aria-hidden="true"
+                layoutId={`seg-thumb-${thumbId}`}
+                className="absolute inset-0 rounded-md bg-accent"
+                transition={SPRING.thumb}
+                initial={false}
+              />
+            ) : null}
+            <span className="relative z-10">{option.label}</span>
           </button>
         );
       })}

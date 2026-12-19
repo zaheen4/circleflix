@@ -681,7 +681,7 @@ function UpNextCard({
           <p className="flex items-center gap-1.5 text-[11px] text-muted">
             <span
               aria-hidden="true"
-              className="size-1.5 shrink-0 rounded-full bg-accent animate-pulse motion-reduce:animate-none"
+              className="size-1.5 shrink-0 rounded-full bg-accent cf-skeleton motion-reduce:animate-none"
             />
             <span className="text-text">Playing in {playingPlayerLabel}</span>
           </p>
@@ -1806,14 +1806,14 @@ export function TitlePage() {
           >
             <span
               aria-hidden="true"
-              className={`inline-flex h-6 w-11 items-center rounded-full border px-0.5 transition duration-200 ease-out motion-reduce:transition-none ${
+              className={`inline-flex h-6 w-11 items-center rounded-full border px-0.5 transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] motion-reduce:transition-none ${
                 autoDownloadNext
                   ? "border-accent bg-accent"
                   : "border-border bg-surface2"
               }`}
             >
               <span
-                className={`size-5 rounded-full transition-transform duration-200 ease-out motion-reduce:transition-none ${
+                className={`size-5 rounded-full transition-transform duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] motion-reduce:transition-none ${
                   autoDownloadNext
                     ? "translate-x-5 bg-bg"
                     : "translate-x-0 bg-muted"

@@ -462,7 +462,7 @@ export function EpisodeRow({
           className="group absolute top-0 left-0 z-10 min-h-11 min-w-11 p-2 hover:bg-transparent sm:hidden"
         >
           <span
-            className={`inline-flex size-6 items-center justify-center rounded-full border transition duration-200 ease-out ${
+            className={`inline-flex size-6 items-center justify-center rounded-full border transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
               watched
                 ? "border-accent bg-accent text-bg"
                 : "border-white/70 bg-black/50 text-white group-hover:border-white"
@@ -491,7 +491,7 @@ export function EpisodeRow({
         className="group hidden min-h-11 min-w-11 shrink-0 justify-self-center self-center p-0 sm:col-2 sm:row-1 sm:inline-flex sm:min-h-9 sm:min-w-9"
       >
         <span
-          className={`inline-flex size-6 items-center justify-center rounded-full border transition duration-200 ease-out ${
+          className={`inline-flex size-6 items-center justify-center rounded-full border transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
             watched
               ? "border-accent bg-accent text-bg"
               : "border-muted bg-transparent text-muted group-hover:border-text"
@@ -551,7 +551,7 @@ export function EpisodeRow({
             <span className="ml-2 inline-flex items-center gap-1 align-middle text-[11px] text-text">
               <span
                 aria-hidden="true"
-                className="size-1.5 shrink-0 rounded-full bg-accent animate-pulse motion-reduce:animate-none"
+                className="size-1.5 shrink-0 rounded-full bg-accent cf-skeleton motion-reduce:animate-none"
               />
               Playing in {playingPlayerLabel}
             </span>
@@ -575,7 +575,7 @@ export function EpisodeRow({
                   ? "h-full rounded-full bg-accent"
                   : isPausedJob
                     ? "h-full w-full rounded-full bg-accent/40"
-                    : "h-full w-full animate-pulse rounded-full bg-accent opacity-60 motion-reduce:animate-none"
+                    : "h-full w-full cf-skeleton rounded-full bg-accent opacity-60 motion-reduce:animate-none"
               }
               style={jobPct != null ? { width: `${jobPct}%` } : undefined}
             />
@@ -841,7 +841,7 @@ export function EpisodeRow({
             size="sm"
             disabled
             icon={
-              <Download aria-hidden="true" className="size-4 shrink-0 animate-pulse" />
+              <Download aria-hidden="true" className="size-4 shrink-0 cf-skeleton" />
             }
             className="flex-1 whitespace-nowrap sm:flex-none sm:shrink-0"
           >

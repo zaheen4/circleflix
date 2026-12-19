@@ -416,7 +416,7 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
       : null;
 
   return (
-    <li className="group flex items-center gap-4 rounded-lg border border-border bg-surface p-3 transition-[border-color,background-color,transform] duration-200 ease-out hover:-translate-y-0.5 hover:border-accent/60 hover:bg-surface2 motion-reduce:transition-none motion-reduce:hover:translate-y-0">
+    <li className="group flex items-center gap-4 rounded-lg border border-border bg-surface p-3 transition-[border-color,background-color,transform] duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] hover:-translate-y-0.5 hover:border-accent/60 hover:bg-surface2 motion-reduce:transition-none motion-reduce:hover:translate-y-0">
       <Link
         to={href}
         aria-label={`View ${entry.title.name}`}
@@ -425,7 +425,7 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
         <div className="aspect-[2/3] h-28 overflow-hidden rounded-md">
           <PosterArtwork
             title={entry.title}
-            className="h-full w-full transition-transform duration-200 ease-out group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
+            className="h-full w-full transition-transform duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
           />
         </div>
       </Link>

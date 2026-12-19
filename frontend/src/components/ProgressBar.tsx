@@ -59,7 +59,7 @@ export function ProgressBar({
       <div
         className={`${fillTones[tone]} h-full rounded-full ${
           indeterminate
-            ? "w-full animate-pulse opacity-60 motion-reduce:animate-none"
+            ? "w-full cf-skeleton opacity-60 motion-reduce:animate-none"
             : "transition-[width] motion-reduce:transition-none"
         }`}
         style={indeterminate ? undefined : { width: `${pct}%` }}

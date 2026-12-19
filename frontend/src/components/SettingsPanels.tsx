@@ -544,12 +544,12 @@ export function UpdatePanel() {
               >
                 <span
                   aria-hidden="true"
-                  className={`inline-flex h-6 w-11 items-center rounded-full border px-0.5 transition duration-200 ease-out motion-reduce:transition-none ${
+                  className={`inline-flex h-6 w-11 items-center rounded-full border px-0.5 transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] motion-reduce:transition-none ${
                     updateEnabled ? "border-accent bg-accent" : "border-border bg-surface2"
                   }`}
                 >
                   <span
-                    className={`size-5 rounded-full transition-transform duration-200 ease-out motion-reduce:transition-none ${
+                    className={`size-5 rounded-full transition-transform duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] motion-reduce:transition-none ${
                       updateEnabled ? "translate-x-5 bg-bg" : "translate-x-0 bg-muted"
                     }`}
                   />

@@ -6,8 +6,8 @@ import { twMerge } from "tailwind-merge";
 /** Visual variant of {@link Button}. */
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 
-/** Size of {@link Button}; `sm` is dense on desktop but 44px tall on small screens. */
-export type ButtonSize = "sm" | "md";
+/** Size of {@link Button}; all sizes floor at 44px tall (design spec §2.2). */
+export type ButtonSize = "sm" | "md" | "lg";
 
 /**
  * Props for {@link Button}: standard button attributes plus variant/size/loading/icon/`to`.
@@ -28,19 +28,26 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   rel?: string;
 }
 
+const focusClasses =
+  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text";
+
 const baseClasses =
-  "inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium transition duration-200 ease-out active:translate-y-px motion-safe:active:scale-[0.98] motion-reduce:active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium transition-[transform,background-color,color,border-color,box-shadow,filter] duration-[var(--dur-press)] ease-[var(--ease-expo-out)] active:translate-y-px motion-safe:active:scale-[0.97] motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50";
 
 const variantClasses: Record<ButtonVariant, string> = {
-  primary: "bg-accent text-bg hover:opacity-90",
-  secondary: "border border-border bg-surface2 text-text hover:bg-surface",
-  ghost: "text-muted hover:bg-surface2 hover:text-text",
-  danger: "border border-danger/60 text-danger hover:bg-danger/10",
+  // Primary focus uses the two-layer ring (never accent-on-accent);
+  // hover is luminance via brightness, never opacity (reads disabled).
+  primary:
+    "cf-focus-primary bg-accent text-bg hover:brightness-105 hover:shadow-[0_4px_14px_rgb(232_163_61/0.25)]",
+  secondary: `border border-border bg-surface2 text-text hover:bg-surface ${focusClasses}`,
+  ghost: `text-muted hover:bg-surface2 hover:text-text ${focusClasses}`,
+  danger: `border border-danger/60 text-danger hover:bg-danger/10 ${focusClasses}`,
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
+  lg: "min-h-12 px-6 py-2.5 text-[15px]",
   md: "min-h-11 px-4 py-2",
-  sm: "min-h-11 px-3 py-1.5 text-[13px] sm:min-h-9",
+  sm: "min-h-11 px-3 py-1.5 text-[13px]",
 };
 
 /**
@@ -93,7 +100,7 @@ export function Button({
         href={href}
         target={target}
         rel={rel}
-        className={classes}
+        className={twMerge(classes, "motion-safe:active:scale-[0.97]")}
         aria-label={ariaLabel}
         aria-busy={loading ? true : ariaBusy}
         aria-current={ariaCurrent}
@@ -109,7 +116,7 @@ export function Button({
     return (
       <Link
         to={to}
-        className={classes}
+        className={twMerge(classes, "motion-safe:active:scale-[0.97]")}
         aria-label={ariaLabel}
         aria-busy={loading ? true : ariaBusy}
         aria-current={ariaCurrent}
