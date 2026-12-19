@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, GripVertical, X } from "lucide-react";
+import { GripVertical, X } from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -156,7 +156,7 @@ export function PlayerPanel() {
   const playerPathPlaceholder = detected?.binary ?? "Path to player executable";
 
   return (
-          <form onSubmit={handleSavePlayer} className="space-y-4 rounded-lg border border-border bg-surface p-4">
+          <form onSubmit={handleSavePlayer} className="space-y-4">
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm text-text">{detectedLabel}</p>
               <span
@@ -336,7 +336,7 @@ export function LibraryPanel() {
   return (
           <form
             onSubmit={handleSaveLibrary}
-            className="space-y-4 rounded-lg border border-border bg-surface p-4"
+            className="space-y-4"
           >
             <div>
               <p className="text-xs text-muted">Current library path</p>
@@ -431,7 +431,7 @@ export function TmdbPanel() {
               event.preventDefault();
               handleSaveTmdb(false);
             }}
-            className="space-y-4 rounded-lg border border-border bg-surface p-4"
+            className="space-y-4"
           >
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm text-text">TMDB key</p>
@@ -525,7 +525,7 @@ export function UpdatePanel() {
   const updateEnabled = updateQuery.data?.enabled ?? false;
 
   return (
-          <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
+          <div className="space-y-4">
             <div className="flex items-center gap-3">
               <Button
                 variant="ghost"
@@ -688,11 +688,12 @@ export function AudioLanguagePanel() {
     : (addOptions[0]?.code ?? "");
 
   return (
-    <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
-      <p className="text-sm text-muted">
+    <div className="space-y-4">
+      <p className="text-meta text-text/80">
         Languages are tried in this order when playback starts. “File
         default” means the track the file itself marks default, at
-        that position in the list. Applies to new playback.
+        that position in the list. Applies to new playback. Drag the
+        handle, or focus it and use the arrow keys.
       </p>
       {prefs.length === 0 ? (
         <p className="text-sm text-muted">
@@ -714,10 +715,19 @@ export function AudioLanguagePanel() {
             >
               <span
                 role="button"
-                tabIndex={-1}
-                aria-label={`Drag to reorder ${audioLangLabel(code)}`}
-                title="Drag to reorder"
+                tabIndex={0}
+                aria-label={`Reorder ${audioLangLabel(code)}: drag, or use arrow keys`}
+                title="Drag or use arrow keys to reorder"
                 onPointerDown={(event) => startPointerDrag(event, i)}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowUp") {
+                    event.preventDefault();
+                    move(i, -1);
+                  } else if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    move(i, 1);
+                  }
+                }}
                 className="flex min-h-11 min-w-8 shrink-0 cursor-grab touch-none items-center justify-center text-muted active:cursor-grabbing"
               >
                 <GripVertical aria-hidden="true" className="size-4 shrink-0" />
@@ -731,28 +741,6 @@ export function AudioLanguagePanel() {
               <span className="min-w-0 flex-1 truncate text-sm text-text">
                 {audioLangLabel(code)}
               </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="min-h-11 min-w-11 shrink-0 px-2"
-                icon={<ChevronUp aria-hidden="true" className="size-4 shrink-0" />}
-                aria-label={`Move ${audioLangLabel(code)} up`}
-                disabled={i === 0}
-                onClick={() => move(i, -1)}
-              >
-                <span className="sr-only">Move up</span>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="min-h-11 min-w-11 shrink-0 px-2"
-                icon={<ChevronDown aria-hidden="true" className="size-4 shrink-0" />}
-                aria-label={`Move ${audioLangLabel(code)} down`}
-                disabled={i === prefs.length - 1}
-                onClick={() => move(i, 1)}
-              >
-                <span className="sr-only">Move down</span>
-              </Button>
               <Button
                 variant="ghost"
                 size="sm"

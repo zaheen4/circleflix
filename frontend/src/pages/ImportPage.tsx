@@ -177,7 +177,7 @@ function ImportRow({ item }: ImportRowProps) {
     "mt-1 min-h-11 w-full rounded-md border border-border bg-surface2 px-2.5 py-2 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
 
   return (
-    <li className="space-y-3 rounded-lg border border-border bg-surface p-4">
+    <li className="space-y-3 py-4 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1 space-y-1">
           <p className="truncate text-sm font-medium text-text" title={basename(item.path)}>
@@ -202,7 +202,7 @@ function ImportRow({ item }: ImportRowProps) {
               ) : null}
             </p>
           ) : null}
-          <p className="truncate text-xs text-muted" title={item.path}>
+          <p className="cf-numeric truncate text-xs text-muted" title={item.path}>
             {basename(item.path)} · {item.parent_name} · {formatBytes(item.size_bytes)}
           </p>
         </div>
@@ -327,7 +327,7 @@ export function ImportPage() {
   return (
     <section className="space-y-6">
       <div className="space-y-1">
-        <h1 className="text-xl font-semibold text-text">Import existing files</h1>
+        <h1 className="text-title font-semibold text-text">Import existing files</h1>
         <p className="text-sm text-muted">
           Scan a folder on this machine for video files you already have, match
           them to library episodes (or create a new movie), and move them into
@@ -335,7 +335,7 @@ export function ImportPage() {
         </p>
       </div>
 
-      <div className="space-y-5 rounded-lg border border-border bg-surface p-4">
+      <div className="space-y-5">
       <form onSubmit={handleScan} className="space-y-2">
         <div className="flex flex-wrap gap-3">
           <label className="min-w-0 flex-1 basis-72">
@@ -358,7 +358,7 @@ export function ImportPage() {
             {scan.isPending ? "Scanning…" : "Scan"}
           </Button>
         </div>
-        <p className="text-xs text-muted">
+        <p className="font-mono text-xs text-muted">
           {resolvedPath
             ? `Scanned ${resolvedPath.replace(/^\/home\/[^/]+/, "~")}`
             : "Default: ~/Downloads/Videos (paths must stay inside your home folder)"}
@@ -368,7 +368,7 @@ export function ImportPage() {
       {!scan.isPending && items == null && !scanError ? (
         <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
           <FolderSearch aria-hidden="true" className="size-10 text-muted" />
-          <h2 className="text-lg font-semibold text-text">
+          <h2 className="text-section font-semibold text-text">
             No folder scanned yet
           </h2>
           <p className="max-w-md text-sm text-muted">
@@ -401,7 +401,7 @@ export function ImportPage() {
       ) : null}
 
       {items && items.length > 0 ? (
-        <ul className="space-y-3">
+        <ul className="divide-y divide-border">
           {items.map((item) => (
             <ImportRow key={item.path} item={item} />
           ))}

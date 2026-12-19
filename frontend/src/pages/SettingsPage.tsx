@@ -1,5 +1,5 @@
 import { FolderSearch, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   AudioLanguagePanel,
@@ -18,6 +18,17 @@ import { formatBytes } from "../lib/format";
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 
 const REPO_URL = "https://github.com/zaheen4/circleflix";
+
+const SETTINGS_SECTIONS = [
+  { id: "playback", label: "Playback" },
+  { id: "audio-language", label: "Audio language" },
+  { id: "library", label: "Library" },
+  { id: "library-files", label: "Library files" },
+  { id: "metadata", label: "Metadata" },
+  { id: "updates", label: "Updates" },
+  { id: "downloads", label: "Downloads" },
+  { id: "about", label: "About" },
+] as const;
 const INSTALL_GUIDE_URL = `${REPO_URL}/blob/main/INSTALL.md`;
 const SECURITY_ADVISORY_URL = `${REPO_URL}/security/advisories/new`;
 
@@ -142,7 +153,7 @@ function OrphanFilesPanel() {
   };
 
   return (
-    <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
+    <div className="space-y-4">
       <p className="text-sm text-muted">
         Files in your library folder that CircleFlix isn&apos;t tracking —
         for example, files kept when a title was removed without deleting
@@ -295,9 +306,28 @@ export function SettingsPage() {
   }`;
   const limits = limitsQuery.data;
 
+  // Scrollspy for the section rail: the section crossing the upper
+  // third of the viewport carries the active state.
+  const [activeSection, setActiveSection] = useState<string>("playback");
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) setActiveSection(entry.target.id);
+        }
+      },
+      { rootMargin: "-30% 0px -60% 0px" },
+    );
+    for (const { id } of SETTINGS_SECTIONS) {
+      const el = document.getElementById(id);
+      if (el) observer.observe(el);
+    }
+    return () => observer.disconnect();
+  }, [settingsQuery.isPending]);
+
   return (
-    <div className="max-w-2xl space-y-6">
-      <h1 className="text-lg font-semibold text-text">Settings</h1>
+    <div className="space-y-6">
+      <h1 className="text-title font-semibold text-text">Settings</h1>
 
       {settingsQuery.isPending ? (
         <Skeleton className="h-64 w-full" />
@@ -309,39 +339,67 @@ export function SettingsPage() {
         />
       ) : (
         <>
-          <section id="playback" aria-label="Playback settings" className="scroll-mt-6 space-y-3">
-            <h2 className="text-base font-semibold text-text">Playback</h2>
+        <div className="lg:flex lg:items-start lg:gap-10">
+          <nav
+            aria-label="Settings sections"
+            className="sticky top-[57px] z-10 -mx-4 mb-6 overflow-x-auto bg-bg px-4 py-2 lg:top-24 lg:mx-0 lg:mb-0 lg:w-56 lg:shrink-0 lg:overflow-visible lg:bg-transparent lg:px-0 lg:py-0"
+          >
+            <ul className="flex gap-1 lg:flex-col">
+              {SETTINGS_SECTIONS.map((section) => {
+                const active = activeSection === section.id;
+                return (
+                  <li key={section.id} className="shrink-0">
+                    <a
+                      href={`#${section.id}`}
+                      aria-current={active ? "true" : undefined}
+                      onClick={() => setActiveSection(section.id)}
+                      className={`flex min-h-11 items-center rounded-full px-3 text-sm whitespace-nowrap transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text lg:rounded-none lg:border-l-2 lg:pl-3 ${
+                        active
+                          ? "bg-surface2 font-medium text-accent lg:border-accent lg:bg-transparent"
+                          : "text-muted hover:text-text lg:border-transparent"
+                      }`}
+                    >
+                      {section.label}
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+          <div className="min-w-0 max-w-[720px] flex-1 space-y-10">
+          <section id="playback" aria-label="Playback settings" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+            <h2 className="text-section font-semibold text-text">Playback</h2>
             <PlayerPanel />
           </section>
 
-          <section id="audio-language" aria-label="Audio language preferences" className="scroll-mt-6 space-y-3">
-            <h2 className="text-base font-semibold text-text">Audio language</h2>
+          <section id="audio-language" aria-label="Audio language preferences" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+            <h2 className="text-section font-semibold text-text">Audio language</h2>
             <AudioLanguagePanel />
           </section>
 
-          <section id="library" aria-label="Library settings" className="scroll-mt-6 space-y-3">
-            <h2 className="text-base font-semibold text-text">Library</h2>
+          <section id="library" aria-label="Library settings" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+            <h2 className="text-section font-semibold text-text">Library</h2>
             <LibraryPanel />
           </section>
 
-          <section id="library-files" aria-label="Library files" className="scroll-mt-6 space-y-3">
-            <h2 className="text-base font-semibold text-text">Library files</h2>
+          <section id="library-files" aria-label="Library files" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+            <h2 className="text-section font-semibold text-text">Library files</h2>
             <OrphanFilesPanel />
           </section>
 
-          <section id="metadata" aria-label="Metadata settings" className="scroll-mt-6 space-y-3">
-            <h2 className="text-base font-semibold text-text">Metadata</h2>
+          <section id="metadata" aria-label="Metadata settings" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+            <h2 className="text-section font-semibold text-text">Metadata</h2>
             <TmdbPanel />
           </section>
 
-          <section id="updates" aria-label="Update settings" className="scroll-mt-6 space-y-3">
-            <h2 className="text-base font-semibold text-text">Updates</h2>
+          <section id="updates" aria-label="Update settings" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+            <h2 className="text-section font-semibold text-text">Updates</h2>
             <UpdatePanel />
           </section>
 
-          <section id="downloads" aria-label="Download settings summary" className="scroll-mt-6 space-y-3">
-            <h2 className="text-base font-semibold text-text">Downloads</h2>
-            <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
+          <section id="downloads" aria-label="Download settings summary" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+            <h2 className="text-section font-semibold text-text">Downloads</h2>
+            <div className="space-y-4">
               {limitsQuery.isPending ? (
                 <Skeleton className="h-16 w-full" />
               ) : limitsQuery.isError ? (
@@ -386,9 +444,9 @@ export function SettingsPage() {
             </div>
           </section>
 
-          <section id="about" aria-label="About CircleFlix" className="scroll-mt-6 space-y-3">
-            <h2 className="text-base font-semibold text-text">About</h2>
-            <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
+          <section id="about" aria-label="About CircleFlix" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+            <h2 className="text-section font-semibold text-text">About</h2>
+            <div className="space-y-4">
               <dl className="space-y-2">
                 <AboutRow label="Version" value={version} />
                 <AboutRow label="Platform" value={settings?.platform ?? "—"} />
@@ -440,6 +498,8 @@ export function SettingsPage() {
               </a>
             </div>
           </section>
+          </div>
+        </div>
         </>
       )}
     </div>

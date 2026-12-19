@@ -1419,68 +1419,15 @@ export function TitlePage() {
               </div>
             </div>
           ) : null}
-          <div className="min-w-0 space-y-2">
-            <p className="text-eyebrow truncate text-accent uppercase">
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <p className="order-1 text-eyebrow truncate text-accent uppercase">
               {data.kind === "tv" ? "TV series" : "Movie"}
               {data.year ? ` · ${data.year}` : ""}
             </p>
-            <h1 className="cf-display line-clamp-2 text-[length:var(--text-display)] leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text">
+            <h1 className="order-2 cf-display line-clamp-2 text-[length:var(--text-display)] leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text">
               {data.name}
             </h1>
-            {data.synopsis ? (
-              <p className="max-w-2xl text-sm text-text/90">{data.synopsis}</p>
-            ) : null}
-            {heroMetaLine ? (
-              <p className="text-sm text-muted">{heroMetaLine}</p>
-            ) : null}
-            {data.rating != null || heroGenres.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {data.rating != null ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface2 px-2 py-0.5 text-xs font-medium text-text">
-                    <Star
-                      aria-hidden="true"
-                      className="size-3.5 fill-accent text-accent"
-                    />
-                    {data.rating.toFixed(1)}
-                  </span>
-                ) : null}
-                {heroGenres.slice(0, 3).map((genre) => (
-                  <span
-                    key={genre}
-                    className="inline-flex items-center rounded-full border border-border bg-surface2 px-2 py-0.5 text-xs text-muted"
-                  >
-                    {genre}
-                  </span>
-                ))}
-                {heroGenres.length > 3 ? (
-                  <span className="inline-flex items-center rounded-full border border-border bg-surface2 px-2 py-0.5 text-xs text-muted">
-                    +{heroGenres.length - 3}
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
-            {sourceLine ? (
-              <p className="truncate text-xs text-muted" title={sourceLine}>
-                {sourceLine}
-              </p>
-            ) : null}
-            {data.kind === "movie" &&
-            matchedEpisodes[0]?.watched_at != null &&
-            matchedEpisodes[0]?.status !== "downloaded" ? (
-              <p className="text-xs text-muted">
-                Watched, but the file isn&apos;t in your library yet —{" "}
-                <Link
-                  to="/import"
-                  className="text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent"
-                >
-                  import it from Downloads/Videos
-                </Link>
-                .
-              </p>
-            ) : null}
-          </div>
-          </div>
-        <div className="mt-5 flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="order-3 mt-1 flex flex-col items-stretch gap-3 sm:order-10 sm:mt-3 sm:flex-row sm:flex-wrap sm:items-center">
           {playNextEpisode ? (
             <Button
               variant="primary"
@@ -1641,7 +1588,60 @@ export function TitlePage() {
               </DropdownMenuPrimitive.Portal>
             </DropdownMenuPrimitive.Root>
           </div>
-        </div>
+            </div>
+            {data.synopsis ? (
+              <p className="order-4 max-w-2xl text-sm text-text/90">{data.synopsis}</p>
+            ) : null}
+            {heroMetaLine ? (
+              <p className="order-5 text-sm text-muted">{heroMetaLine}</p>
+            ) : null}
+            {data.rating != null || heroGenres.length > 0 ? (
+              <div className="order-6 flex flex-wrap items-center gap-1.5">
+                {data.rating != null ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface2 px-2 py-0.5 text-xs font-medium text-text">
+                    <Star
+                      aria-hidden="true"
+                      className="size-3.5 fill-accent text-accent"
+                    />
+                    {data.rating.toFixed(1)}
+                  </span>
+                ) : null}
+                {heroGenres.slice(0, 3).map((genre) => (
+                  <span
+                    key={genre}
+                    className="inline-flex items-center rounded-full border border-border bg-surface2 px-2 py-0.5 text-xs text-muted"
+                  >
+                    {genre}
+                  </span>
+                ))}
+                {heroGenres.length > 3 ? (
+                  <span className="inline-flex items-center rounded-full border border-border bg-surface2 px-2 py-0.5 text-xs text-muted">
+                    +{heroGenres.length - 3}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+            {sourceLine ? (
+              <p className="order-7 truncate text-xs text-muted" title={sourceLine}>
+                {sourceLine}
+              </p>
+            ) : null}
+            {data.kind === "movie" &&
+            matchedEpisodes[0]?.watched_at != null &&
+            matchedEpisodes[0]?.status !== "downloaded" ? (
+              <p className="order-8 text-xs text-muted">
+                Watched, but the file isn&apos;t in your library yet —{" "}
+                <Link
+                  to="/import"
+                  className="text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  import it from Downloads/Videos
+                </Link>
+                .
+              </p>
+            ) : null}
+          </div>
+          </div>
         </div>
       </div>
 

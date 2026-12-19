@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   Folder,
   FolderOpen,
   Image as ImageIcon,
@@ -106,11 +107,64 @@ function QualityRadio({
   );
 }
 
+const RESOLVE_STEPS = ["Contacting CircleFTP", "Loading folder", "Reading posts"] as const;
+
+/**
+ * Staged resolve-wait storytelling (design spec §3 Add): the resolve
+ * request is a single opaque fetch, so steps advance on elapsed time
+ * while pending (mounted only for the request's lifetime — the
+ * interval never runs at idle). Completed steps check off, the
+ * current step spins, upcoming steps stay muted; a 30% hairline
+ * pulses until the server reports real sizes in the preview.
+ */
+function ResolveSteps() {
+  const [step, setStep] = useState(0);
+  useEffect(() => {
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      const elapsed = Date.now() - started;
+      setStep(elapsed < 700 ? 0 : elapsed < 1800 ? 1 : 2);
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <div className="space-y-2">
+      <ol className="space-y-1" aria-label="Resolve progress">
+        {RESOLVE_STEPS.map((label, index) => (
+          <li
+            key={label}
+            className={`flex items-center gap-2 text-sm ${
+              index <= step ? "text-text" : "text-muted"
+            }`}
+          >
+            {index < step ? (
+              <Check aria-hidden="true" className="size-4 shrink-0 text-success" />
+            ) : index === step ? (
+              <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin" />
+            ) : (
+              <span aria-hidden="true" className="size-4 shrink-0 text-center">·</span>
+            )}
+            {label}
+          </li>
+        ))}
+      </ol>
+      <span role="status" className="sr-only">
+        {RESOLVE_STEPS[step]}…
+      </span>
+      <div aria-hidden="true" className="h-0.5 w-full overflow-hidden rounded-full bg-surface2">
+        <div className="cf-skeleton h-full w-[30%] rounded-full bg-accent motion-reduce:animate-none" />
+      </div>
+    </div>
+  );
+}
+
 function SearchResultRow({
   post,
+  selected = false,
   onPick,
 }: {
   post: PostSummaryOut;
+  selected?: boolean;
   onPick: (post: PostSummaryOut) => void;
 }) {
   return (
@@ -120,14 +174,19 @@ function SearchResultRow({
         variant="ghost"
         size="sm"
         onClick={() => onPick(post)}
-        className="w-full justify-start gap-3 border border-border bg-surface py-2 text-left hover:bg-surface2"
+        aria-current={selected ? "true" : undefined}
+        className={`w-full justify-start gap-3 py-2 text-left hover:bg-surface2 ${
+          selected
+            ? "bg-surface2 shadow-[inset_0_0_0_1px_var(--color-border-strong)]"
+            : ""
+        }`}
       >
         <ThumbImage post={post} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium text-text">
             {post.name || `Post ${post.post_id}`}
           </span>
-          <span className="block text-xs text-muted">
+          <span className="cf-numeric block text-xs text-muted">
             {[post.year, typeLabel(post.type)].filter(Boolean).join(" · ") ||
               "Unknown"}
           </span>
@@ -237,6 +296,7 @@ export function AddPage() {
   const postSearch = usePostSearch(debouncedQuery);
   const statsQuery = useLibraryStats();
   const [url, setUrl] = useState(initialUrl);
+  const [urlCopied, setUrlCopied] = useState(false);
   const [preview, setPreview] = useState<ResolveOut | null>(null);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
@@ -560,6 +620,15 @@ export function AddPage() {
     );
   };
 
+  const urlDecomposition = (() => {
+    try {
+      const parsed = new URL(url.trim());
+      return `${parsed.host}${decodeURIComponent(parsed.pathname)}`;
+    } catch {
+      return null;
+    }
+  })();
+
   const collectionOnly =
     preview != null &&
     preview.episode_count === 0 &&
@@ -632,11 +701,12 @@ export function AddPage() {
           ) : null}
           {postSearch.data && allResults.length > 0 ? (
             <>
-              <ul className="space-y-2">
+              <ul className="divide-y divide-border">
                 {visibleResults.map((post) => (
                   <SearchResultRow
                     key={post.post_id}
                     post={post}
+                    selected={selectedPost?.post_id === post.post_id}
                     onPick={handlePickResult}
                   />
                 ))}
@@ -676,9 +746,44 @@ export function AddPage() {
             onChange={(event) => setUrl(event.target.value)}
             placeholder="https://…/FILE/…"
             required
-            className="w-full rounded-md border border-border bg-surface px-3 py-2.5 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+            className="w-full rounded-md border border-border bg-surface px-3 py-2.5 font-mono text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
           />
         </label>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={url.trim() === ""}
+          aria-label="Copy source URL"
+          title="Copy source URL"
+          icon={
+            urlCopied ? (
+              <Check aria-hidden="true" className="size-4 shrink-0 text-success" />
+            ) : (
+              <Copy aria-hidden="true" className="size-4 shrink-0" />
+            )
+          }
+          onClick={() => {
+            void navigator.clipboard
+              .writeText(url.trim())
+              .then(() => {
+                setUrlCopied(true);
+                window.setTimeout(() => setUrlCopied(false), 2000);
+              })
+              .catch(() => toast.error("Could not copy the URL."));
+          }}
+          className="min-h-11 min-w-11 shrink-0 px-2"
+        >
+          <span className="sr-only">{urlCopied ? "Copied" : "Copy URL"}</span>
+        </Button>
+        {urlDecomposition ? (
+          <p
+            className="basis-full truncate font-mono text-xs text-muted"
+            title={urlDecomposition}
+          >
+            {urlDecomposition}
+          </p>
+        ) : null}
         <Button
           type="submit"
           variant="primary"
@@ -694,10 +799,7 @@ export function AddPage() {
       <div ref={previewRef} className="scroll-mt-4 space-y-5">
         {tab === "url" && resolveSource.isPending ? (
           <div aria-busy="true" aria-label="Resolving source" className="space-y-3">
-            <p role="status" className="flex items-center gap-2 text-sm text-muted">
-              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-              Resolving…
-            </p>
+            <ResolveSteps />
             <Skeleton className="h-24 w-full" />
             <Skeleton className="h-16 w-full" />
             <Skeleton className="h-16 w-full" />
@@ -709,7 +811,7 @@ export function AddPage() {
         ) : null}
 
       {tab === "url" && preview && !resolveSource.isPending ? (
-        <div className="space-y-5 rounded-lg border border-border bg-surface p-4 sm:p-5">
+        <div className="cf-page-enter space-y-5 rounded-lg border border-border bg-surface p-4 sm:p-5">
           <div className="space-y-2">
             <h2 className="text-base font-semibold text-text">Preview</h2>
             <p className="text-sm text-muted">
@@ -977,14 +1079,9 @@ export function AddPage() {
                   aria-label="Resolving source"
                   className="space-y-3"
                 >
-                  <p
-                    id="search-preview-summary"
-                    role="status"
-                    className="flex items-center gap-2 text-sm text-muted"
-                  >
-                    <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin" />
-                    Resolving… fetching folders &amp; sizes from CircleFTP
-                  </p>
+                  <div id="search-preview-summary">
+                    <ResolveSteps />
+                  </div>
                   <Skeleton className="h-16 w-full" />
                   <Skeleton className="h-24 w-full" />
                   <Skeleton className="h-16 w-full" />
@@ -1195,10 +1292,9 @@ export function AddPage() {
                   ) : null}
                 </div>
               ) : (
-                <p id="search-preview-summary" role="status" className="flex items-center gap-2 text-sm text-muted">
-                  <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin" />
-                  Resolving… fetching folders &amp; sizes from CircleFTP
-                </p>
+                <div id="search-preview-summary">
+                  <ResolveSteps />
+                </div>
               )}
             </div>
 

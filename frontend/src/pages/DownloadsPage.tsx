@@ -16,7 +16,10 @@ import {
   FileX,
   X,
 } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
+
+import { DUR, EASE, SPRING } from "../lib/motion";
 import { Link } from "react-router-dom";
 
 import {
@@ -314,7 +317,18 @@ function JobCard({
   ].filter(Boolean);
 
   return (
-    <li className="rounded-lg border border-border bg-surface p-3 sm:p-4">
+    <motion.li
+      layout
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, scale: 0.98, transition: { duration: DUR.exit, ease: EASE.exit } }}
+      transition={{
+        layout: SPRING.layout,
+        duration: DUR.enter,
+        ease: EASE.expoOut,
+      }}
+      className="rounded-lg border border-border bg-surface p-3 sm:p-4"
+    >
       <div className="flex gap-3 sm:gap-4">
       <div
         aria-hidden="true"
@@ -371,12 +385,16 @@ function JobCard({
             className="h-2 flex-1 overflow-hidden rounded-full bg-surface2"
           >
             <div
-              className={`h-full rounded-full ${STATUS_BAR[job.status]} ${
+              className={`h-full w-full origin-left rounded-full ${STATUS_BAR[job.status]} ${
                 percent == null
-                  ? "w-full cf-skeleton opacity-60 motion-reduce:animate-none"
-                  : "transition-[width]"
+                  ? "cf-skeleton opacity-60 motion-reduce:animate-none"
+                  : "transition-transform duration-200 ease-linear motion-reduce:transition-none"
               }`}
-              style={percent == null ? undefined : { width: `${percent}%` }}
+              style={
+                percent == null
+                  ? undefined
+                  : { transform: `scaleX(${Math.max(0, Math.min(1, percent / 100))})` }
+              }
             />
           </div>
           {percent != null ? (
@@ -528,7 +546,7 @@ function JobCard({
             )}
         </div>
       </div>
-    </li>
+    </motion.li>
   );
 }
 
@@ -1335,7 +1353,7 @@ export function DownloadsPage() {
                     onFocus={downloadingGrid.onFocus}
                     className="space-y-3"
                   >
-                    {downloadingJobs.map(renderJob)}
+                    <AnimatePresence initial={false}>{downloadingJobs.map(renderJob)}</AnimatePresence>
                   </ul>
                 </section>
               ) : null}
@@ -1349,7 +1367,7 @@ export function DownloadsPage() {
                     onFocus={queuedGrid.onFocus}
                     className="space-y-3"
                   >
-                    {queuedJobs.map(renderJob)}
+                    <AnimatePresence initial={false}>{queuedJobs.map(renderJob)}</AnimatePresence>
                   </ul>
                 </section>
               ) : null}
@@ -1366,7 +1384,7 @@ export function DownloadsPage() {
                     onFocus={finishedGrid.onFocus}
                     className="space-y-3"
                   >
-                    {displayedFinishedJobs.map(renderJob)}
+                    <AnimatePresence initial={false}>{displayedFinishedJobs.map(renderJob)}</AnimatePresence>
                   </ul>
                 </section>
               ) : null}

@@ -373,7 +373,7 @@ export function BrowsePage() {
                   <Link
                     to={browseHref(entry.url)}
                     style={{ paddingLeft: `${rowIndentPx}px` }}
-                    className="flex min-h-11 items-center gap-3 px-3 py-2.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent sm:min-h-0"
+                    className="flex min-h-11 items-center gap-3 px-3 py-2.5 transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
                   >
                     <Folder aria-hidden="true" className="size-4 shrink-0 text-accent" />
                     <span className="min-w-0 flex-1 truncate text-sm text-text" title={entry.name}>
@@ -410,7 +410,7 @@ export function BrowsePage() {
   return (
     <section className="space-y-6">
       <div className="space-y-1">
-        <h1 className="text-xl font-semibold text-text">Browse CircleFTP</h1>
+        <h1 className="text-title font-semibold text-text">Browse CircleFTP</h1>
         <p className="text-sm text-muted">
           Pick a root folder, drill down to a series or movie folder, then add
           it to your library. TV series live under the TV Series roots —
@@ -447,7 +447,7 @@ export function BrowsePage() {
       ) : (
         groupedRoots.map(([group, roots]) => (
           <div key={group} className="space-y-2">
-            <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
+            <h2 className="text-eyebrow font-semibold text-muted uppercase">
               {group}
             </h2>
             <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
@@ -457,7 +457,7 @@ export function BrowsePage() {
                   <li key={root.url}>
                     <Link
                       to={browseHref(root.url)}
-                      className="flex min-h-11 items-center gap-3 px-3 py-2.5 transition-colors hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent sm:min-h-0"
+                      className="flex min-h-11 items-center gap-3 px-3 py-2.5 transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-surface2 text-accent">
                         <GroupIcon aria-hidden="true" className="size-4" />
@@ -465,7 +465,7 @@ export function BrowsePage() {
                       <span className="min-w-0 flex-1 text-sm text-text line-clamp-2" title={root.name}>
                         {root.name}
                       </span>
-                      <span className="hidden shrink-0 text-xs text-muted sm:block">{hostOf(root.url)}</span>
+                      <span className="hidden shrink-0 font-mono text-xs text-muted sm:block">{hostOf(root.url)}</span>
                     </Link>
                   </li>
                 );
