@@ -8,7 +8,6 @@ import {
   History,
   ListVideo,
   MonitorPlay,
-  MoreHorizontal,
   Pause,
   Play,
   RotateCcw,
@@ -154,11 +153,12 @@ export function EpisodeRow({
 
   const metaParts = [
     kind === "tv" && !cleanName ? episode.filename : null,
+    hasDuplicates && episode.host ? episode.host : null,
     // Watched rows whose file is gone (e.g. after Delete watched files)
     // read as available + Download: say so in words instead of leaving a
     // bare check + Download button to imply it can be played.
     watched && episode.status === "available"
-      ? "Watched · not downloaded — download to rewatch"
+      ? "Watched · not downloaded"
       : null,
     episode.quality,
     formatBytes(episode.size_bytes),
@@ -420,12 +420,12 @@ export function EpisodeRow({
             className={`inline-flex size-6 items-center justify-center rounded-full border transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
               watched
                 ? "border-success bg-success text-bg"
-                : "border-white/70 bg-black/50 text-white group-hover:border-white"
+                : "border-white/50 bg-black/70 text-white/80 group-hover:border-white"
             }`}
           >
             <Check
               aria-hidden="true"
-              className={`size-3.5 ${watched ? "opacity-100" : "opacity-0"}`}
+              className={`size-3.5 ${watched ? "opacity-100" : "opacity-40"}`}
             />
           </span>
         </Button>
@@ -473,7 +473,7 @@ export function EpisodeRow({
           ) : null}
         </p>
         <p
-          className="cf-numeric truncate text-xs text-muted"
+          className="cf-numeric line-clamp-2 text-xs text-muted sm:truncate"
           title={metaTitle || undefined}
         >
           {hasLiveJob && jobMeta ? (
@@ -560,7 +560,7 @@ export function EpisodeRow({
             onClick={handlePause}
             aria-label={`Pause download of ${episodeAriaLabel}`}
             icon={<Pause aria-hidden="true" className="size-4 shrink-0" />}
-            className="flex-1 whitespace-nowrap sm:flex-none sm:shrink-0"
+            className="whitespace-nowrap sm:flex-none sm:shrink-0"
           >
             Pause
           </Button>
@@ -570,7 +570,7 @@ export function EpisodeRow({
             size="sm"
             disabled
             icon={<Clock aria-hidden="true" className="size-4 shrink-0" />}
-            className="flex-1 whitespace-nowrap sm:flex-none sm:shrink-0"
+            className="whitespace-nowrap sm:flex-none sm:shrink-0"
           >
             Queued
           </Button>
@@ -583,7 +583,7 @@ export function EpisodeRow({
             onClick={handleResume}
             aria-label={`Resume download of ${episodeAriaLabel}`}
             icon={<Play aria-hidden="true" className="size-4 shrink-0" />}
-            className="flex-1 whitespace-nowrap sm:flex-none sm:shrink-0"
+            className="whitespace-nowrap sm:flex-none sm:shrink-0"
           >
             Resume
           </Button>
@@ -596,7 +596,7 @@ export function EpisodeRow({
             onClick={handleRetry}
             aria-label={`Retry download of ${episodeAriaLabel}`}
             icon={<RotateCcw aria-hidden="true" className="size-4 shrink-0" />}
-            className="flex-1 whitespace-nowrap sm:flex-none sm:shrink-0"
+            className="whitespace-nowrap sm:flex-none sm:shrink-0"
           >
             Retry
           </Button>
@@ -612,7 +612,6 @@ export function EpisodeRow({
                   title="More actions"
                   className="min-h-11 min-w-11 px-2 sm:min-h-11"
                 >
-                  <MoreHorizontal aria-hidden="true" className="size-3.5 shrink-0" />
                   More
                   <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
                 </Button>
@@ -678,7 +677,7 @@ export function EpisodeRow({
               }
               onClick={handlePlay}
               aria-label={`Play ${episodeAriaLabel} in your player`}
-              className="order-first flex-1 whitespace-nowrap sm:order-none sm:flex-none sm:shrink-0"
+              className="order-first whitespace-nowrap sm:order-none sm:flex-none sm:shrink-0"
             >
               {playEpisode.isPending ? "Starting…" : "Play"}
             </Button>
@@ -770,7 +769,7 @@ export function EpisodeRow({
             icon={
               <Download aria-hidden="true" className="size-4 shrink-0 cf-skeleton" />
             }
-            className="flex-1 whitespace-nowrap sm:flex-none sm:shrink-0"
+            className="whitespace-nowrap sm:flex-none sm:shrink-0"
           >
             {episode.status === "downloading" ? "Downloading" : "Queued"}
           </Button>
@@ -780,7 +779,7 @@ export function EpisodeRow({
             episodeIds={[episode.id]}
             onError={onActionError}
             compact
-            className="flex-1 justify-center sm:flex-none sm:shrink-0 sm:justify-start"
+            className="sm:flex-none sm:shrink-0"
           />
         ) : null}
       </div>

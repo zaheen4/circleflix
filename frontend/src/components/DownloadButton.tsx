@@ -16,6 +16,8 @@ interface DownloadButtonProps {
   variant?: "primary" | "secondary";
   /** Smaller padding/text/gap for dense rows. */
   compact?: boolean;
+  /** Button size when not compact (hero actions use lg). */
+  size?: "md" | "lg";
   className?: string;
 }
 
@@ -27,6 +29,7 @@ export function DownloadButton({
   onSuccess,
   variant = "secondary",
   compact = false,
+  size = "md",
   className = "",
 }: DownloadButtonProps) {
   const enqueue = useEnqueueDownloads();
@@ -56,7 +59,7 @@ export function DownloadButton({
   return (
     <Button
       variant={variant}
-      size={compact ? "sm" : "md"}
+      size={compact ? "sm" : size}
       loading={enqueue.isPending}
       onClick={handleClick}
       disabled={isDisabled}

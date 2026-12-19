@@ -13,7 +13,7 @@ import { DialogShell } from "../components/dialog";
 import { ErrorState } from "../components/ErrorState";
 import { Skeleton } from "../components/Skeleton";
 import { api, apiErrorDetail } from "../api/client";
-import { useDownloadLimits, useSettings, useUpdateCheck } from "../api/hooks";
+import { useSettings, useUpdateCheck } from "../api/hooks";
 import { formatBytes } from "../lib/format";
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 
@@ -25,8 +25,8 @@ const SETTINGS_SECTIONS = [
   { id: "library", label: "Library" },
   { id: "library-files", label: "Library files" },
   { id: "metadata", label: "Metadata" },
-  { id: "updates", label: "Updates" },
   { id: "downloads", label: "Downloads" },
+  { id: "updates", label: "Updates" },
   { id: "about", label: "About" },
 ] as const;
 const INSTALL_GUIDE_URL = `${REPO_URL}/blob/main/INSTALL.md`;
@@ -59,8 +59,10 @@ function AboutRow({
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
       <dt className="text-xs font-medium text-muted">{label}</dt>
       <dd
-        className={`min-w-0 text-sm text-text ${
-          mono ? "font-mono text-xs [overflow-wrap:anywhere]" : "truncate"
+        className={`min-w-0 ${
+          mono
+            ? "font-mono text-xs break-all text-muted"
+            : "truncate text-sm text-text"
         }`}
       >
         {href ? (
@@ -276,7 +278,6 @@ function OrphanFilesPanel() {
 
 export function SettingsPage() {
   const settingsQuery = useSettings();
-  const limitsQuery = useDownloadLimits();
   const updateQuery = useUpdateCheck();
   const settings = settingsQuery.data;
 
@@ -304,19 +305,30 @@ export function SettingsPage() {
   const reportIssueUrl = `${REPO_URL}/issues/new?template=bug_report.yml${
     reportParams.length ? `&${reportParams.join("&")}` : ""
   }`;
-  const limits = limitsQuery.data;
 
   // Scrollspy for the section rail: the section crossing the upper
-  // third of the viewport carries the active state.
+  // band of the viewport carries the active state. The band starts
+  // high (-15%) so the highlight tracks the section actually at the
+  // top instead of lagging one section behind (critic S-m1).
   const [activeSection, setActiveSection] = useState<string>("playback");
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting) setActiveSection(entry.target.id);
+          if (entry.isIntersecting) {
+            setActiveSection(entry.target.id);
+            // Keep the active mobile chip in view (S-n2).
+            if (window.innerWidth < 1024) {
+              document
+                .querySelector(
+                  `nav[aria-label="Settings sections"] a[href="#${entry.target.id}"]`,
+                )
+                ?.scrollIntoView({ block: "nearest", inline: "center" });
+            }
+          }
         }
       },
-      { rootMargin: "-30% 0px -60% 0px" },
+      { rootMargin: "-15% 0px -70% 0px" },
     );
     for (const { id } of SETTINGS_SECTIONS) {
       const el = document.getElementById(id);
@@ -392,56 +404,22 @@ export function SettingsPage() {
             <TmdbPanel />
           </section>
 
-          <section id="updates" aria-label="Update settings" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
-            <h2 className="text-section font-semibold text-text">Updates</h2>
-            <UpdatePanel />
-          </section>
-
           <section id="downloads" aria-label="Download settings summary" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Downloads</h2>
-            <div className="space-y-4">
-              {limitsQuery.isPending ? (
-                <Skeleton className="h-16 w-full" />
-              ) : limitsQuery.isError ? (
-                <ErrorState
-                  message={limitsQuery.error.message || "Could not load download limits."}
-                  detail={apiErrorDetail(limitsQuery.error)}
-                  onRetry={() => void limitsQuery.refetch()}
-                />
-              ) : limits ? (
-                <dl className="space-y-2">
-                  <AboutRow
-                    label="Overall speed limit"
-                    value={
-                      limits.max_overall_download_limit_kbps === 0
-                        ? "Unlimited"
-                        : `${limits.max_overall_download_limit_kbps} KB/s`
-                    }
-                  />
-                  <AboutRow
-                    label="Concurrent downloads"
-                    value={String(limits.max_concurrent_downloads)}
-                  />
-                  <AboutRow
-                    label="Connections per file"
-                    value={String(limits.connections_per_file)}
-                  />
-                  <AboutRow
-                    label="Queue"
-                    value={
-                      limits.queue_paused === undefined
-                        ? "—"
-                        : limits.queue_paused
-                          ? "Paused"
-                          : "Running"
-                    }
-                  />
-                </dl>
-              ) : null}
+            <div className="space-y-3">
+              <p className="text-meta text-text/80">
+                Speed limit, concurrency, connections and queue controls
+                live on the Downloads page, next to the jobs they govern.
+              </p>
               <Button variant="secondary" to="/downloads">
                 Open download settings
               </Button>
             </div>
+          </section>
+
+          <section id="updates" aria-label="Update settings" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+            <h2 className="text-section font-semibold text-text">Updates</h2>
+            <UpdatePanel />
           </section>
 
           <section id="about" aria-label="About CircleFlix" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
@@ -492,7 +470,7 @@ export function SettingsPage() {
                 href={SECURITY_ADVISORY_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-11 items-center text-xs font-medium text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-9"
+                className="inline-flex min-h-11 items-center text-xs font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-9"
               >
                 Report a vulnerability privately
               </a>

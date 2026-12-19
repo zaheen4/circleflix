@@ -44,6 +44,7 @@ export function DialogShell({
   onOpenAutoFocus,
 }: DialogShellProps) {
   const lastFocusedRef = useRef<Element | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (open) lastFocusedRef.current = document.activeElement;
@@ -63,7 +64,24 @@ export function DialogShell({
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="cf-dialog-overlay z-[var(--z-dialog)]" />
         <DialogPrimitive.Content
-          onOpenAutoFocus={onOpenAutoFocus}
+          ref={contentRef}
+          onOpenAutoFocus={(event) => {
+            if (onOpenAutoFocus) {
+              onOpenAutoFocus(event);
+              return;
+            }
+            // Safe default for confirms (critic MD-m1): focus the
+            // Cancel action instead of the header Close button, so
+            // an errant Enter cancels rather than confirms.
+            const cancel = [...(contentRef.current?.querySelectorAll("button") ?? [])].find(
+              (button) =>
+                !button.disabled && button.textContent?.trim() === "Cancel",
+            );
+            if (cancel) {
+              event.preventDefault();
+              cancel.focus();
+            }
+          }}
           onEscapeKeyDown={(event) => {
             if (pending) event.preventDefault();
           }}
@@ -83,7 +101,7 @@ export function DialogShell({
             className,
           )}
         >
-          <div className="space-y-4 p-5">
+          <div className="max-h-[85dvh] space-y-4 overflow-y-auto p-5">
             <div className="flex items-start justify-between gap-3">
               <DialogPrimitive.Title className="text-base font-semibold text-text">
                 {title}

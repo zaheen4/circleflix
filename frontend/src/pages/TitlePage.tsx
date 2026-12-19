@@ -10,7 +10,6 @@ import {
   Gauge,
   ImageDown,
   ListVideo,
-  MoreHorizontal,
   Pause,
   Play,
   Search,
@@ -484,7 +483,12 @@ function RemoveTitleDialog({
               ? `Deletes ${formatBytes(completeBytes)} of downloaded files from your library folder.`
               : "If left unchecked, downloaded files stay in your library folder, untracked by CircleFlix. Review or clean them anytime under Settings → Library files."}
           </p>
-        ) : null}
+        ) : (
+          <p className="text-xs text-muted">
+            Downloaded files for this title stay in your library folder,
+            untracked by CircleFlix.
+          </p>
+        )}
         {deleteError ? <InlineAlert message={deleteError} /> : null}
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>
@@ -1446,6 +1450,7 @@ export function TitlePage() {
           {playNextEpisode ? (
             <Button
               variant="primary"
+              size="lg"
               loading={playEpisode.isPending}
               onClick={handlePlayNext}
               icon={
@@ -1466,6 +1471,7 @@ export function TitlePage() {
             ) : null
           ) : (
             <DownloadButton
+              size="lg"
               label={seasonDownloadable.length > 0 ? seasonButtonLabel : missingButtonLabel}
               episodeIds={(seasonDownloadable.length > 0 ? seasonDownloadable : allDownloadable).map((e) => e.id)}
               className="w-full justify-center sm:w-auto"
@@ -1486,7 +1492,6 @@ export function TitlePage() {
                   aria-label={`More actions for ${data.name}`}
                   className="min-h-11 w-full justify-center px-3 sm:w-auto"
                 >
-                  <MoreHorizontal aria-hidden="true" className="size-4 shrink-0" />
                   More
                   <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
                 </Button>
@@ -1608,12 +1613,14 @@ export function TitlePage() {
               <p className="order-4 max-w-2xl text-sm text-text/90">{data.synopsis}</p>
             ) : null}
             {heroMetaLine ? (
-              <p className="order-5 text-sm text-muted">{heroMetaLine}</p>
+              <p className="cf-numeric order-5 text-meta text-muted">
+                {heroMetaLine}
+              </p>
             ) : null}
             {data.rating != null || heroGenres.length > 0 ? (
-              <div className="order-6 flex flex-wrap items-center gap-1.5">
+              <p className="cf-numeric order-6 flex flex-wrap items-center gap-x-1.5 text-meta text-muted">
                 {data.rating != null ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface2 px-2 py-0.5 text-xs font-medium text-text">
+                  <span className="inline-flex items-center gap-1 font-medium text-text">
                     <Star
                       aria-hidden="true"
                       className="size-3.5 fill-accent text-accent"
@@ -1621,20 +1628,16 @@ export function TitlePage() {
                     {data.rating.toFixed(1)}
                   </span>
                 ) : null}
-                {heroGenres.slice(0, 3).map((genre) => (
-                  <span
-                    key={genre}
-                    className="inline-flex items-center rounded-full border border-border bg-surface2 px-2 py-0.5 text-xs text-muted"
-                  >
-                    {genre}
-                  </span>
-                ))}
-                {heroGenres.length > 3 ? (
-                  <span className="inline-flex items-center rounded-full border border-border bg-surface2 px-2 py-0.5 text-xs text-muted">
-                    +{heroGenres.length - 3}
+                {heroGenres.length > 0 ? (
+                  <span>
+                    {data.rating != null ? "· " : ""}
+                    {heroGenres.slice(0, 3).join(" · ")}
+                    {heroGenres.length > 3
+                      ? ` · +${heroGenres.length - 3} more`
+                      : ""}
                   </span>
                 ) : null}
-              </div>
+              </p>
             ) : null}
             {sourceLine ? (
               <p className="order-7 truncate text-xs text-muted" title={sourceLine}>

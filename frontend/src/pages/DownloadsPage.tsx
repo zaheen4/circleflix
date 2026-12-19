@@ -4,7 +4,6 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
-  ChevronDown,
   ChevronRight,
   Copy,
   Film,
@@ -360,7 +359,10 @@ function JobCard({
               {heading}
             </Link>
             {showFilename ? (
-              <p className="truncate text-xs text-muted" title={job.dest_path}>
+              <p
+                className="hidden truncate text-xs text-muted sm:block"
+                title={job.dest_path}
+              >
                 {destBase}
               </p>
             ) : null}
@@ -643,7 +645,7 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
   };
 
   const inputClass =
-    "mt-1 h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 sm:h-10";
+    "mt-1 h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text [appearance:textfield] focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none sm:h-10";
   const selectClass =
     "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pr-10 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 sm:h-10";
   const labelClass = "block text-xs font-medium text-muted";
@@ -709,10 +711,6 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
                     label: String(value),
                   }))}
                 />
-                <ChevronDown
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted"
-                />
               </span>
             </label>
             <label className={labelClass}>
@@ -726,10 +724,6 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
                   options={Array.from({ length: 16 }, (_, i) => i + 1).map(
                     (value) => ({ value: String(value), label: String(value) }),
                   )}
-                />
-                <ChevronDown
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted"
                 />
               </span>
               <span className="mt-1 block font-normal">Range 1–16.</span>
@@ -840,6 +834,30 @@ function LibraryStorageCard({
             <div className="h-full bg-accent" style={{ width: `${watchedPct}%` }} />
             <div className="h-full bg-success" style={{ width: `${unwatchedPct}%` }} />
           </div>
+          {watchedPct > 0 || unwatchedPct > 0 ? (
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+              {watchedPct > 0 ? (
+                <span className="flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="size-2.5 rounded-sm bg-accent"
+                  />
+                  Watched ·{" "}
+                  <span className="cf-numeric">{Math.round(watchedPct)}%</span>
+                </span>
+              ) : null}
+              {unwatchedPct > 0 ? (
+                <span className="flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="size-2.5 rounded-sm bg-success"
+                  />
+                  Unwatched ·{" "}
+                  <span className="cf-numeric">{Math.round(unwatchedPct)}%</span>
+                </span>
+              ) : null}
+            </div>
+          ) : null}
           <div className="space-y-3">
             {watchedCount > 0
               ? storageRow(
@@ -861,11 +879,8 @@ function LibraryStorageCard({
               : null}
           </div>
           {(stats.stream_cache_bytes ?? 0) > 0 ? (
-            <p className="text-xs text-muted tabular-nums">
-              Browser player cache: {formatBytes(stats.stream_cache_bytes ?? 0)}
-              {(stats.stream_cache_max_bytes ?? 0) > 0
-                ? ` of ${formatBytes(stats.stream_cache_max_bytes ?? 0)}`
-                : ""}{" "}
+            <p className="cf-numeric text-xs text-muted">
+              Browser player cache: {formatBytes(stats.stream_cache_bytes ?? 0)}{" "}
               · unused files are cleaned up automatically
             </p>
           ) : null}

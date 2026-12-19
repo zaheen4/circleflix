@@ -2226,6 +2226,14 @@ export function PlayerPage() {
             <>
               <div
                 data-player-chrome=""
+                onPointerLeave={() => {
+                  // Pointer leaving the transport ends the focus pin
+                  // (clicking Play focused it): re-arm auto-hide so
+                  // the mouse path reaches the pure-video state.
+                  // Keyboard users keep the pin until focus leaves.
+                  transportPinnedRef.current = false;
+                  if (!chromePinnedByState) armChromeAutoHide();
+                }}
                 className={`absolute inset-x-0 bottom-0 transition-opacity duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] motion-safe:motion-reduce-none ${chromeVisibleEffective ? "opacity-100" : "pointer-events-none translate-y-1 opacity-0"}`}
                 onFocus={() => {
                   transportPinnedRef.current = true;

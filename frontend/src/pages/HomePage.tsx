@@ -1,4 +1,4 @@
-import { Pause, Play, Plus, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pause, Play, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -775,8 +775,10 @@ export function HomePage() {
     recentlyWatched.every((title) =>
       titles.data?.some((gridTitle) => gridTitle.id === title.id),
     );
+  // Below ~4 titles the rail is a dead zone beside the grid that
+  // already shows the same cards (critic H-M4) — suppress it.
   const showRecentlyWatched =
-    recentlyWatched.length > 0 && !recentlyDuplicatesGrid;
+    recentlyWatched.length >= 4 && !recentlyDuplicatesGrid;
 
   return (
     <section className="space-y-10">
@@ -791,33 +793,41 @@ export function HomePage() {
               overlay={
                 rotatingEntries.length > 1 ? (
                   <div
-                    className="pointer-events-none absolute right-3 bottom-3 z-30 flex items-center gap-1 rounded-full bg-black/50 px-1"
+                    className="pointer-events-none absolute right-3 bottom-3 z-30 flex items-center gap-0.5 rounded-full bg-black/60 px-1 text-white"
                     role="group"
                     aria-label="Continue watching highlights"
                   >
-                    {rotatingEntries.map((entry, index) => {
-                      const code = episodeCode(entry.episode);
-                      const episodeLine = code
-                        ? `${code} · ${episodeDisplayName(entry.episode)}`
-                        : episodeDisplayName(entry.episode);
-                      return (
-                        <button
-                          key={entry.episode.id}
-                          type="button"
-                          onClick={() => setActiveIndex(index)}
-                          aria-label={`Show ${entry.title.name} ${episodeLine}`}
-                          aria-current={index === activeRotatingIndex ? "page" : undefined}
-                          className="pointer-events-auto flex min-h-11 min-w-11 items-center justify-center rounded-full px-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={`size-2 rounded-full ${
-                              index === activeRotatingIndex ? "bg-accent" : "bg-muted/60"
-                            }`}
-                          />
-                        </button>
-                      );
-                    })}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveIndex(
+                          (activeRotatingIndex - 1 + rotatingEntries.length) %
+                            rotatingEntries.length,
+                        )
+                      }
+                      aria-label="Previous continue watching highlight"
+                      className="pointer-events-auto flex min-h-11 min-w-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white"
+                    >
+                      <ChevronLeft aria-hidden="true" className="size-5" />
+                    </button>
+                    <span
+                      aria-hidden="true"
+                      className="cf-numeric px-0.5 text-xs font-medium"
+                    >
+                      {activeRotatingIndex + 1}/{rotatingEntries.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveIndex(
+                          (activeRotatingIndex + 1) % rotatingEntries.length,
+                        )
+                      }
+                      aria-label="Next continue watching highlight"
+                      className="pointer-events-auto flex min-h-11 min-w-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white"
+                    >
+                      <ChevronRight aria-hidden="true" className="size-5" />
+                    </button>
                   </div>
                 ) : undefined
               }
@@ -842,7 +852,7 @@ export function HomePage() {
 
         {stats.data ? (
           <div className="space-y-1.5">
-            <p className="text-xs text-muted">
+            <p className="cf-numeric text-xs text-muted">
               {stats.data.title_count}{" "}
               {stats.data.title_count === 1 ? "title" : "titles"} ·{" "}
               {formatBytes(stats.data.library_bytes)} in library · {diskPctLabel}% of
@@ -853,7 +863,7 @@ export function HomePage() {
               className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-surface2"
             >
               <div
-                className="h-full rounded-full bg-accent"
+                className="h-full rounded-full bg-muted"
                 style={{ width: `${diskPct}%` }}
               />
             </div>
@@ -861,7 +871,7 @@ export function HomePage() {
         ) : null}
 
         {!libraryTotallyEmpty ? (
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           <div className="relative min-w-0 flex-1 basis-full sm:basis-64">
             <Search
               aria-hidden="true"
@@ -877,27 +887,29 @@ export function HomePage() {
             />
           </div>
 
-          <span
-            aria-hidden="true"
-            className="text-[11px] tracking-wide text-muted uppercase"
-          >
-            Show
-          </span>
-          <SegmentedControl
-            options={LIBRARY_FILTER_OPTIONS}
-            value={libraryFilter}
-            onChange={(value) => updateLibraryFilter(value)}
-            ariaLabel="Filter library"
-            className="shrink-0"
-          />
+          <div className="flex flex-col gap-1.5 sm:contents">
+            <span
+              aria-hidden="true"
+              className="text-eyebrow text-muted uppercase"
+            >
+              Show
+            </span>
+            <SegmentedControl
+              options={LIBRARY_FILTER_OPTIONS}
+              value={libraryFilter}
+              onChange={(value) => updateLibraryFilter(value)}
+              ariaLabel="Filter library"
+              className="max-sm:flex max-sm:w-full max-sm:[&>button]:flex-1 sm:shrink-0"
+            />
+          </div>
 
-          <label className="inline-flex shrink-0 items-center gap-2 text-xs text-muted">
-            Sort
+          <label className="flex flex-col gap-1.5 text-xs text-muted sm:inline-flex sm:shrink-0 sm:flex-row sm:items-center sm:gap-2">
+            <span className="text-eyebrow uppercase">Sort</span>
             <RadixSelect
               value={sort}
               onValueChange={(value) => updateSort(value as TitleSort)}
               ariaLabel="Sort library"
-              className="bg-surface"
+              className="bg-surface max-sm:w-full"
               options={SORT_OPTIONS.map((option) => ({
                 value: option.value,
                 label: option.label,
@@ -905,19 +917,21 @@ export function HomePage() {
             />
           </label>
 
-          <span
-            aria-hidden="true"
-            className="text-[11px] tracking-wide text-muted uppercase"
-          >
-            Type
-          </span>
-          <SegmentedControl
-            options={KIND_OPTIONS}
-            value={kindFilter}
-            onChange={(value) => updateKindFilter(value)}
-            ariaLabel="Filter by kind"
-            className="ml-auto shrink-0"
-          />
+          <div className="flex flex-col gap-1.5 sm:contents">
+            <span
+              aria-hidden="true"
+              className="text-eyebrow text-muted uppercase"
+            >
+              Type
+            </span>
+            <SegmentedControl
+              options={KIND_OPTIONS}
+              value={kindFilter}
+              onChange={(value) => updateKindFilter(value)}
+              ariaLabel="Filter by kind"
+              className="max-sm:flex max-sm:w-full max-sm:[&>button]:flex-1 sm:ml-auto sm:shrink-0"
+            />
+          </div>
         </div>
         ) : null}
 

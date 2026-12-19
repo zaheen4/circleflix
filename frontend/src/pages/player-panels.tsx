@@ -293,18 +293,23 @@ export function ChaptersPanel({
       className="absolute inset-x-3 bottom-32 z-20 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-xl sm:left-3 sm:right-auto sm:w-80 max-sm:fixed max-sm:inset-x-3 max-sm:bottom-20 max-sm:top-auto max-sm:max-h-[70dvh] max-sm:w-auto"
     >
       <ul className="space-y-2">
-        {chapters.map((chapter) => (
+        {chapters.map((chapter, chapterPos) => (
           <li key={chapter.index}>
             <Button
-              variant="secondary"
+              variant="ghost"
               size="sm"
               className="min-h-11 w-full justify-start"
               onClick={() => onSeek(chapter.start_seconds)}
             >
-              <span className="tabular-nums">
+              <span className="cf-numeric">
                 {formatPlayerTime(chapter.start_seconds)}
               </span>
-              <span>{chapter.title ?? `Chapter ${chapter.index + 1}`}</span>
+              <span>
+                {chapter.title &&
+                !/^\d{1,2}:\d{2}(:\d{2})?(\.\d+)?$/.test(chapter.title.trim())
+                  ? chapter.title
+                  : `Chapter ${chapterPos + 1}`}
+              </span>
             </Button>
           </li>
         ))}

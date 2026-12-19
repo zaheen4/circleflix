@@ -193,7 +193,7 @@ export function PosterCard({ title, to, children, className = "", sharedPoster =
         ) : null}
       </motion.div>
       <div className="px-0.5 pt-2">
-        <p className="text-body-strong truncate text-text group-hover:text-accent">
+        <p className="text-body-strong truncate text-text">
           {title.name}
         </p>
         <p className="text-meta truncate text-muted">

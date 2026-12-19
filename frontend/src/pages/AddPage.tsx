@@ -186,27 +186,23 @@ function SearchResultRow({
           <span className="block truncate text-sm font-medium text-text">
             {post.name || `Post ${post.post_id}`}
           </span>
-          <span className="cf-numeric block text-xs text-muted">
-            {[post.year, typeLabel(post.type)].filter(Boolean).join(" · ") ||
-              "Unknown"}
+          <span
+            className="cf-numeric block truncate text-xs text-muted"
+            title={[
+              post.year,
+              post.quality,
+              typeLabel(post.type),
+              post.categories.length > 0
+                ? `Categories: ${post.categories.join(", ")}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          >
+            {[post.year, post.quality, typeLabel(post.type)]
+              .filter(Boolean)
+              .join(" · ") || "Unknown"}
           </span>
-          {/* Quality on its own line: near-identical duplicates (e.g. two
-              "Dark" posts) often differ only inside the quality string
-              ("1080p TV Series" vs "... Eng Dubbed"), which was buried
-              at the end of a combined meta line. */}
-          {post.quality ? (
-            <span className="block truncate text-xs text-text/80">
-              {post.quality}
-            </span>
-          ) : null}
-          {post.categories.length > 0 ? (
-            <span
-              className="block truncate text-xs text-muted"
-              title={post.categories.join(", ")}
-            >
-              {post.categories.join(", ")}
-            </span>
-          ) : null}
         </span>
       </Button>
     </li>
@@ -232,7 +228,7 @@ function SpacePreflightWarning({
   return (
     <div
       role="alert"
-      className="flex items-start gap-2 rounded-md border border-accent/60 bg-surface2 px-3 py-2 text-sm text-text"
+      className="flex items-start gap-2 rounded-md border border-accent bg-surface2 px-3 py-2 text-sm text-text"
     >
       <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent" />
       <span>
@@ -641,7 +637,7 @@ export function AddPage() {
         <p className="text-sm text-muted">
           Search CircleFTP or paste a folder URL, preview what will be
           imported, then add it to your library. Metadata matching happens
-          on the title page afterwards (skipping it is fine).
+          on the title page afterwards.
         </p>
       </div>
 
@@ -649,6 +645,7 @@ export function AddPage() {
         ariaLabel="Add source"
         value={tab}
         onChange={handleTabChange}
+        className="max-sm:flex max-sm:w-full max-sm:[&>button]:flex-1"
         options={[
           { value: "search", label: "Search CircleFTP" },
           { value: "url", label: "Paste URL" },
@@ -841,7 +838,7 @@ export function AddPage() {
           {preview.possible_duplicate ? (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text"
+              className="flex items-start gap-2 text-sm text-text"
             >
               <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted" />
               <span>
@@ -890,10 +887,7 @@ export function AddPage() {
                     />
                     <span className="truncate" title={folder.base_url}>
                       {[
-                        idx === 0 ||
-                        folder.host !== preview.folders[idx - 1]?.host
-                          ? folder.host
-                          : null,
+                        folder.host,
                         folder.season_number != null
                           ? `Season ${folder.season_number}`
                           : null,
@@ -943,7 +937,13 @@ export function AddPage() {
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium text-text">Quality</legend>
             <div className="space-y-2">
-              <label className="flex cursor-pointer items-center gap-3 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text">
+              <label
+                className={`flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm text-text ${
+                  qualityIndex === -1
+                    ? "border-border-strong bg-surface2 shadow-[inset_2px_0_0_var(--color-accent)]"
+                    : "border-border bg-transparent"
+                }`}
+              >
                 <QualityRadio
                   name="quality"
                   checked={qualityIndex === -1}
@@ -958,7 +958,11 @@ export function AddPage() {
               {preview.qualities.map((quality, index) => (
                 <label
                   key={`${quality.quality ?? "unknown"}-${index}`}
-                  className="flex cursor-pointer items-center gap-3 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text"
+                  className={`flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm text-text ${
+                    qualityIndex === index
+                      ? "border-border-strong bg-surface2 shadow-[inset_2px_0_0_var(--color-accent)]"
+                      : "border-border bg-transparent"
+                  }`}
                 >
                   <QualityRadio
                     name="quality"
@@ -1113,7 +1117,7 @@ export function AddPage() {
                   {preview.possible_duplicate ? (
                     <div
                       role="alert"
-                      className="flex items-start gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text"
+                      className="flex items-start gap-2 text-sm text-text"
                     >
                       <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted" />
                       <span>
@@ -1176,7 +1180,13 @@ export function AddPage() {
                   <fieldset className="space-y-2">
                     <legend className="text-sm font-medium text-text">Quality</legend>
                     <div className="space-y-2">
-                      <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text">
+                      <label
+                        className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm text-text ${
+                          qualityIndex === -1
+                            ? "border-border-strong bg-surface2 shadow-[inset_2px_0_0_var(--color-accent)]"
+                            : "border-border bg-transparent"
+                        }`}
+                      >
                         <QualityRadio
                           name="search-quality"
                           checked={qualityIndex === -1}
@@ -1191,7 +1201,11 @@ export function AddPage() {
                       {preview.qualities.map((quality, index) => (
                         <label
                           key={`${quality.quality ?? "unknown"}-${index}`}
-                          className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text"
+                          className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm text-text ${
+                            qualityIndex === index
+                              ? "border-border-strong bg-surface2 shadow-[inset_2px_0_0_var(--color-accent)]"
+                              : "border-border bg-transparent"
+                          }`}
                         >
                           <QualityRadio
                             name="search-quality"
@@ -1229,10 +1243,7 @@ export function AddPage() {
                             />
                             <span className="truncate" title={folder.base_url}>
                               {[
-                                idx === 0 ||
-                                folder.host !== preview.folders[idx - 1]?.host
-                                  ? folder.host
-                                  : null,
+                                folder.host,
                                 folder.season_number != null
                                   ? `Season ${folder.season_number}`
                                   : null,
@@ -1327,7 +1338,11 @@ export function AddPage() {
                 }
                 icon={<Check aria-hidden="true" className="size-4" />}
               >
-                {addTitle.isPending ? "Adding…" : "Add to library"}
+                {modalResolving
+                  ? "Resolving…"
+                  : addTitle.isPending
+                    ? "Adding…"
+                    : "Add to library"}
               </Button>
             </div>
           </div>

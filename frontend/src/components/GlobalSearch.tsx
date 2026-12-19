@@ -16,7 +16,14 @@ import { useLocation, useNavigate } from "react-router-dom";
 import type { PostSummaryOut, TitleOut } from "../api/client";
 import { useGlobalSearch, useHome } from "../api/hooks";
 import { Button } from "./Button";
-import { errorDetail, playPath, posterUrl, titlePath } from "../lib/format";
+import {
+  episodeCleanName,
+  episodeCode,
+  errorDetail,
+  playPath,
+  posterUrl,
+  titlePath,
+} from "../lib/format";
 
 function kindLabel(kind: TitleOut["kind"]): string {
   return kind === "tv" ? "TV" : "Movie";
@@ -160,6 +167,13 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
   const remote = search.data?.remote ?? [];
   const remoteError = search.data?.remote_error ?? null;
   const topContinue = home.data?.continue_watching[0] ?? null;
+  const topContinueCode = topContinue ? episodeCode(topContinue.episode) : "";
+  const topContinueClean = topContinue
+    ? episodeCleanName(topContinue.episode)
+    : null;
+  const topContinueMeta = topContinueCode
+    ? `Resume · ${topContinueCode}${topContinueClean ? ` ${topContinueClean}` : ""}`
+    : "Resume";
 
   // Preselection (critic PL-M2): cmdk seeds nothing after typing, so
   // the muscle-memory type -> Enter flow silently did nothing until
@@ -279,7 +293,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
             aria-label="Search your library and CircleFTP"
             className="w-full bg-transparent px-3 py-3.5 text-sm text-text outline-none placeholder:text-muted"
           />
-          <kbd className="shrink-0 rounded border border-border bg-surface2 px-1.5 py-0.5 text-[11px] font-medium text-muted">
+          <kbd className="max-sm:hidden shrink-0 rounded border border-border bg-surface2 px-1.5 py-0.5 text-[11px] font-medium text-muted">
             ESC
           </kbd>
         </div>
@@ -301,8 +315,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
                         {topContinue.title.name}
                       </span>
                       <span className="block truncate text-xs text-muted">
-                        Resume {topContinue.episode.season_number ?? 1}·
-                        {topContinue.episode.number ?? 1}
+                        {topContinueMeta}
                       </span>
                     </span>
                   </Command.Item>

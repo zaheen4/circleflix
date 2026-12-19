@@ -346,9 +346,9 @@ export function LibraryPanel() {
             className="space-y-4"
           >
             <div>
-              <p className="text-xs text-muted">Current library path</p>
+              <p className="text-xs text-muted">Library folder</p>
               <p
-                className="mt-1 truncate font-mono text-sm text-text"
+                className="mt-1 truncate font-mono text-xs text-muted"
                 title={settingsQuery.data?.library_path}
               >
                 {settingsQuery.data?.library_path}
