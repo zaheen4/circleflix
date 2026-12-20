@@ -10,6 +10,7 @@ import {
   Maximize,
   Minimize,
   Camera,
+  Keyboard,
   MonitorPlay,
   Pause,
   PictureInPicture2,
@@ -88,11 +89,18 @@ export function PrepareOverlay({
   percent,
   eta,
   onCancel,
+  detail = "First play prepares a browser-friendly copy of this file. Long episodes can take a moment.",
 }: {
   percent: number | null;
   eta: string | null;
   onCancel: () => void;
+  detail?: string;
 }) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setElapsed((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
   return (
     <div
       role="status"
@@ -104,11 +112,11 @@ export function PrepareOverlay({
         className="size-8 animate-spin text-accent motion-reduce:animate-none"
       />
       <h2 className="text-sm font-medium text-text">Preparing playback…</h2>
-      <p className="max-w-sm text-center text-xs">
-        First play prepares a browser-friendly copy of this file. Long
-        episodes can take a moment.
-      </p>
+      <p className="max-w-sm text-center text-xs">{detail}</p>
       <PrepareProgress percent={percent} eta={eta} />
+      <p className="cf-numeric text-xs text-muted">
+        Elapsed {formatPlayerTime(elapsed)}
+      </p>
       <Button variant="secondary" size="sm" onClick={onCancel}>
         Cancel
       </Button>
@@ -191,7 +199,7 @@ export function UpNextBar({
             <div className="min-w-0 flex-1 space-y-1">
               <p className="text-eyebrow text-accent uppercase">Up next</p>
               <p
-                className="truncate text-sm font-medium text-text"
+                className="text-sm font-medium break-words text-text line-clamp-2"
                 title={episodeLabel}
               >
                 {episodeLabel}
@@ -310,6 +318,19 @@ export function ChaptersPanel({
       transition={SPRING.dialog}
       className="absolute inset-x-3 bottom-24 z-30 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-lg border border-border bg-surface p-4 shadow-dialog sm:left-3 sm:right-auto sm:w-80 max-sm:fixed max-sm:inset-x-3 max-sm:bottom-24 max-sm:top-auto max-sm:max-h-[70dvh] max-sm:w-auto"
     >
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold text-text">Chapters</h2>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="min-h-11 min-w-11 px-2"
+          onClick={onClose}
+          aria-label="Close chapters"
+          icon={<X aria-hidden="true" className="size-5 shrink-0" />}
+        >
+          <span className="sr-only">Close</span>
+        </Button>
+      </div>
       <ul className="space-y-2">
         {chapters.map((chapter, chapterPos) => (
           <li key={chapter.index}>
@@ -339,11 +360,6 @@ export function ChaptersPanel({
           </li>
         ))}
       </ul>
-      <div className="flex justify-end">
-        <Button variant="secondary" size="sm" className="min-h-11" onClick={onClose}>
-          Close
-        </Button>
-      </div>
     </motion.div>
   );
 }
@@ -575,7 +591,7 @@ function SettingsSegmentedRow({
             className={`min-h-11 min-w-11 shrink-0 cursor-pointer rounded px-2.5 text-xs outline-none transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text ${
               checked
                 ? "bg-accent-soft font-semibold text-text shadow-[inset_0_0_0_1px_var(--color-accent)]"
-                : "text-muted hover:text-text"
+                : "text-text"
             }`}
           >
             {option.label}
@@ -721,7 +737,14 @@ export function SettingsPopover({
             })),
           ]}
         />
-      ) : null}
+      ) : (
+        <div>
+          <span className="text-eyebrow text-muted uppercase">Subtitles</span>
+          <p className="mt-1.5 flex min-h-11 items-center text-sm text-muted">
+            None in this file
+          </p>
+        </div>
+      )}
       {subtitles.length > 0 ? (
         <SettingsSegmentedRow
           label="Subtitle size"
@@ -818,37 +841,45 @@ export function SettingsPopover({
           ) : null}
         </div>
       ) : null}
-      <Button
-        variant="secondary"
-        size="sm"
-        loading={externalPending}
-        onClick={onExternalPlay}
-        icon={<MonitorPlay aria-hidden="true" className="size-4 shrink-0" />}
-        className="w-full"
-        aria-label="Play in your player (external player)"
-      >
-        {externalPending ? "Starting…" : "External player"}
-      </Button>
-      <Button
-        variant="secondary"
-        size="sm"
-        loading={saveFramePending}
-        onClick={onSaveFrame}
-        icon={<Camera aria-hidden="true" className="size-4 shrink-0" />}
-        className="w-full"
-        aria-label="Save frame as image"
-      >
-        {saveFramePending ? "Saving…" : "Save frame"}
-      </Button>
-      <Button
-        variant="secondary"
-        size="sm"
-        onClick={onToggleShortcuts}
-        aria-expanded={shortcutsExpanded}
-        className="w-full"
-      >
-        Shortcuts
-      </Button>
+      <div className="flex gap-1">
+        <Button
+          variant="ghost"
+          size="sm"
+          loading={externalPending}
+          onClick={onExternalPlay}
+          icon={<MonitorPlay aria-hidden="true" className="size-4 shrink-0" />}
+          className="min-h-11 flex-1 px-2 text-text"
+          aria-label="Play in your player (external player)"
+        >
+          <span className="truncate">
+            {externalPending ? "Starting…" : "External"}
+          </span>
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          loading={saveFramePending}
+          onClick={onSaveFrame}
+          icon={<Camera aria-hidden="true" className="size-4 shrink-0" />}
+          className="min-h-11 flex-1 px-2 text-text"
+          aria-label="Save frame as image"
+        >
+          <span className="truncate">
+            {saveFramePending ? "Saving…" : "Save frame"}
+          </span>
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onToggleShortcuts}
+          aria-expanded={shortcutsExpanded}
+          icon={<Keyboard aria-hidden="true" className="size-4 shrink-0" />}
+          className="min-h-11 flex-1 px-2 text-text"
+          aria-label="Keyboard shortcuts"
+        >
+          <span className="truncate">Shortcuts</span>
+        </Button>
+      </div>
     </motion.div>
   );
 }
@@ -866,7 +897,7 @@ function TransportTip({
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content
           side="top"
-          sideOffset={6}
+          sideOffset={12}
           className="cf-menu-content z-[var(--z-toast)] rounded-md border border-border bg-surface2 px-2 py-1 text-meta text-text shadow-menu"
         >
           {label}
@@ -999,7 +1030,7 @@ export function TransportBar({
   onToggleSubtitles?: () => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-1 sm:gap-2">
       {showPrevious ? (
         <TransportTip label="Previous episode (Shift+N)">
           <Button
@@ -1032,32 +1063,6 @@ export function TransportBar({
           <span className="sr-only">{isPaused ? "Play" : "Pause"}</span>
         </Button>
       </TransportTip>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="min-h-11 min-w-11 text-text max-lg:order-2"
-        onClick={() => onSeekBy(-10)}
-        icon={<SeekBack10Icon className="size-6 shrink-0" />}
-        aria-label="Back 10 seconds (Left/J)"
-        title="Back 10 seconds (Left/J)"
-      >
-        <span className="sr-only">Back 10 seconds</span>
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="min-h-11 min-w-11 text-text max-lg:order-3"
-        onClick={() => onSeekBy(10)}
-        icon={<SeekForward10Icon className="size-6 shrink-0" />}
-        aria-label="Forward 10 seconds (Right/L)"
-        title="Forward 10 seconds (Right/L)"
-      >
-        <span className="sr-only">Forward 10 seconds</span>
-      </Button>
-      {/* Forced row break only at phone widths: wider narrow windows
-          fit one row, and an unconditional break stranded a hole
-          after the time chip (user screenshot). */}
-      <div aria-hidden="true" className="basis-full sm:hidden max-sm:order-5" />
       {showNext ? (
         <TransportTip label="Next episode (N)">
           <Button
@@ -1074,6 +1079,30 @@ export function TransportBar({
           </Button>
         </TransportTip>
       ) : null}
+      <TransportTip label="Back 10 seconds (Left/J)">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="min-h-11 min-w-11 text-text max-lg:order-2 max-sm:hidden"
+          onClick={() => onSeekBy(-10)}
+          icon={<SeekBack10Icon className="size-6 shrink-0" />}
+          aria-label="Back 10 seconds (Left/J)"
+        >
+          <span className="sr-only">Back 10 seconds</span>
+        </Button>
+      </TransportTip>
+      <TransportTip label="Forward 10 seconds (Right/L)">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="min-h-11 min-w-11 text-text max-lg:order-3 max-sm:hidden"
+          onClick={() => onSeekBy(10)}
+          icon={<SeekForward10Icon className="size-6 shrink-0" />}
+          aria-label="Forward 10 seconds (Right/L)"
+        >
+          <span className="sr-only">Forward 10 seconds</span>
+        </Button>
+      </TransportTip>
       <TransportTip label={muted ? "Unmute (M)" : "Mute (M)"}>
         <Button
           variant="ghost"
@@ -1103,11 +1132,7 @@ export function TransportBar({
         style={{ "--vol-pct": `${Math.round(volumeValue * 100)}%` } as CSSProperties}
         className="cf-range cf-range-volume hidden h-11 w-24 cursor-pointer lg:block"
       />
-      <span className="cf-numeric order-none rounded bg-black/70 px-2 py-1 text-xs whitespace-nowrap text-text max-lg:order-4">
-        {formatPlayerTime(currentSeconds)} /{" "}
-        {durationSeconds > 0 ? formatPlayerTime(durationSeconds) : "--:--"}
-      </span>
-      <div className="ml-auto flex items-center gap-2 max-lg:order-7">
+      <div className="ml-auto flex items-center gap-1 max-lg:order-7 sm:gap-2">
         {showSubtitlesToggle ? (
           <TransportTip label="Subtitles (C)">
             <Button
@@ -1125,22 +1150,23 @@ export function TransportBar({
             </Button>
           </TransportTip>
         ) : null}
-        <span ref={chaptersTriggerRef} className="flex">
-          <TransportTip label="Chapters">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="min-h-11 min-w-11 text-text"
-              onClick={onToggleChapters}
-              icon={<List aria-hidden="true" className="size-5 shrink-0" />}
-              aria-label="Chapters"
-              aria-expanded={showChapters}
-              disabled={chaptersDisabled}
-            >
-              <span className="sr-only">Chapters</span>
-            </Button>
-          </TransportTip>
-        </span>
+        {!chaptersDisabled ? (
+          <span ref={chaptersTriggerRef} className="flex">
+            <TransportTip label="Chapters">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="min-h-11 min-w-11 text-text"
+                onClick={onToggleChapters}
+                icon={<List aria-hidden="true" className="size-5 shrink-0" />}
+                aria-label="Chapters"
+                aria-expanded={showChapters}
+              >
+                <span className="sr-only">Chapters</span>
+              </Button>
+            </TransportTip>
+          </span>
+        ) : null}
         <span ref={settingsTriggerRef} className="flex">
           <TransportTip label="Player settings">
             <Button
@@ -1272,7 +1298,13 @@ export function Seekbar({
     return () => clearTimeout(timer);
   }, [scrubValue, seekValue]);
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex items-center gap-2 sm:gap-3">
+      <span
+        aria-hidden="true"
+        className="cf-numeric w-11 shrink-0 text-[11px] text-text/90 sm:w-14 sm:text-[13px]"
+      >
+        {formatPlayerTime(scrubValue ?? seekValue)}
+      </span>
       <div
         className="relative flex h-11 flex-1 items-center"
         onPointerMove={onPointerMove}
@@ -1397,6 +1429,12 @@ export function Seekbar({
           </div>
         ) : null}
       </div>
+      <span
+        aria-hidden="true"
+        className="cf-numeric w-11 shrink-0 text-right text-[11px] text-text/90 sm:w-14 sm:text-[13px]"
+      >
+        {seekMax > 0 ? formatPlayerTime(seekMax) : "--:--"}
+      </span>
     </div>
   );
 }

@@ -43,6 +43,7 @@ import {
   episodeCleanName,
   episodeCode,
   episodeDisplayName,
+  formatResumeAt,
   playPath,
   titlePath,
 } from "../lib/format";
@@ -1359,6 +1360,10 @@ export function PlayerPage() {
 
   // Shared by the keyboard handler and the transport bar buttons.
   const handleToggleCaptions = useCallback(() => {
+    if (selectableSubtitles.length === 0) {
+      showHint("No subtitles in this file");
+      return;
+    }
     if (selectedSub !== "off") {
       savedCaptionsRef.current = selectedSub;
       setSelectedSub("off");
@@ -2239,6 +2244,7 @@ export function PlayerPage() {
   const handleSubtitleChange = (value: string) => {
     setSelectedSub(value);
     persistSubtitleSelection(value);
+    showHint(value === "off" ? "Subtitles off" : "Subtitles on");
   };
 
   const handleSubtitleSizeChange = (value: string) => {
@@ -2323,7 +2329,14 @@ export function PlayerPage() {
     episode && title?.kind === "tv" ? episodeCode(episode) : "";
   const episodeLabel = episode ? episodeDisplayName(episode) : "Now playing";
   const cleanEpisodeName = episode ? episodeCleanName(episode) : null;
-  const headingLabel = cleanEpisodeName ?? (code || title?.name || episodeLabel);
+  // Stable across load phases (episode-object derived only): clean
+  // name when available, else code + display name with the file
+  // extension stripped. Eyebrow carries the show title alone.
+  const headingLabel =
+    cleanEpisodeName ??
+    (code && episodeLabel !== code
+      ? `${code} · ${episodeLabel.replace(/\.[a-z0-9]{2,4}$/i, "")}`
+      : code || title?.name || episodeLabel);
   const resume = resumeRef.current ?? 0;
   const backTo =
     title != null
@@ -2425,7 +2438,6 @@ export function PlayerPage() {
           {title?.name ? (
             <p className="text-eyebrow truncate font-medium text-accent uppercase">
               {title.name}
-              {code ? ` · ${code}` : ""}
             </p>
           ) : null}
           <h1 className="text-title font-semibold break-words text-text">
@@ -2800,19 +2812,15 @@ export function PlayerPage() {
           percent={preparePercent}
           eta={prepareEta}
           onCancel={handleCancelPrepare}
+          detail={
+            resume > 0
+              ? `Getting this file ready to play from ${formatResumeAt(resume)}.`
+              : undefined
+          }
         />
       ) : (
         <LoadingPlayer />
       )}
-
-      {episode?.filename ? (
-        <p
-          className="truncate font-mono text-xs text-muted"
-          title={episode.filename}
-        >
-          {episode.filename}
-        </p>
-      ) : null}
 
       {actionError && !fatalDetail && !missingTool ? (
         <p role="alert" className="text-xs text-danger">
