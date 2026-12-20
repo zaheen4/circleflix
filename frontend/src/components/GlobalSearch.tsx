@@ -239,6 +239,16 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
     if (suppressPalette) setOpen(false);
   }, [suppressPalette]);
 
+  // Anything (404 recovery, shortcuts, menus) can open the palette
+  // without simulating the keyboard shortcut.
+  useEffect(() => {
+    const onOpen = () => {
+      if (!suppressPalette) setOpen(true);
+    };
+    window.addEventListener("circleflix:palette", onOpen);
+    return () => window.removeEventListener("circleflix:palette", onOpen);
+  }, [suppressPalette]);
+
   const go = (to: string, state?: { post: PostSummaryOut }) => {
     closePalette();
     navigate(to, state ? { state } : undefined);

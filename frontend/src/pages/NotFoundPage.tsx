@@ -1,3 +1,6 @@
+import { Compass } from "lucide-react";
+import { useLocation } from "react-router-dom";
+
 import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
 
@@ -8,15 +11,28 @@ import { EmptyState } from "../components/EmptyState";
  * /title/abc) keep their in-page handling on the Title route.
  */
 export function NotFoundPage() {
+  const location = useLocation();
+  const attempted = `${location.pathname}${location.search}`;
   return (
     <section className="space-y-4">
       <EmptyState
-        title="Page not found"
-        message="That page doesn't exist in CircleFlix. The link may be mistyped or outdated."
+        icon={Compass}
+        title={`No page at ${attempted}`}
+        message="The link may be mistyped or outdated."
         action={
-          <Button variant="primary" to="/">
-            Back to your library
-          </Button>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button variant="primary" to="/">
+              Back to Home
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() =>
+                window.dispatchEvent(new Event("circleflix:palette"))
+              }
+            >
+              Search titles (⌘K)
+            </Button>
+          </div>
         }
       />
     </section>

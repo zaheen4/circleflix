@@ -442,7 +442,7 @@ export function BrowsePage() {
   return (
     <section className="space-y-6">
       <div className="space-y-1">
-        <h1 className="text-title font-semibold text-text">Browse CircleFTP</h1>
+        <h1 className="text-title font-semibold text-text">Browse archive</h1>
         <p className="text-sm text-muted">
           Choose any mirror — all hold the same folders.
         </p>

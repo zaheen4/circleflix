@@ -4,7 +4,6 @@ import {
   FolderOpen,
   HardDriveDownload,
   Home,
-  LayoutGrid,
   PanelLeft,
   Plus,
   Settings,
@@ -45,14 +44,18 @@ interface NavItem {
 
 const BOTTOM_ITEMS: NavItem[] = [
   { to: "/", label: "Home", icon: Home, end: true },
-  { to: "/browse", label: "Browse", icon: FolderOpen },
+  { to: "/browse", label: "Browse archive", icon: FolderOpen },
   { to: "/add", label: "Add", icon: Plus },
   { to: "/downloads", label: "Downloads", icon: Download },
-  { to: "/import", label: "Import", icon: Upload },
+  { to: "/settings", label: "Settings", icon: Settings },
 ];
 
 function MobileBottomNav() {
   const location = useLocation();
+  // Title pages belong to the library section: Home carries the accent
+  // there (mirrors the desktop sidebar rule; audit G13).
+  const inLibrary =
+    location.pathname === "/" || location.pathname.startsWith("/title/");
   const { activeCount } = useLiveJobs();
   const badgeLabel = activeCount > 9 ? "9+" : String(activeCount);
 
@@ -83,9 +86,7 @@ function MobileBottomNav() {
                 title={item.label}
                 className={({ isActive }) => {
                   const active =
-                    item.to === "/"
-                      ? isActive
-                      : isActive;
+                    item.to === "/" ? inLibrary : isActive;
                   return `relative flex h-full min-w-0 flex-col items-center justify-center gap-0.5 px-1 transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
                     active ? "text-accent" : "text-muted hover:text-text"
                   }`;
@@ -93,9 +94,7 @@ function MobileBottomNav() {
               >
                 {({ isActive }) => {
                   const active =
-                    item.to === "/"
-                      ? isActive
-                      : isActive;
+                    item.to === "/" ? inLibrary : isActive;
                   if (isAdd) {
                     return (
                       <>
@@ -176,8 +175,8 @@ function UpdateBanner() {
   return (
     <div className="border-b border-border bg-surface2">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-2">
-        <p className="min-w-0 flex-1 text-sm break-words text-text sm:truncate">
-          CircleFlix {latest} is available{" "}
+        <p className="min-w-0 flex-1 truncate text-sm text-text">
+          CircleFlix {latest} available{" "}
           <span className="text-muted">(you have {data.current_version})</span>
         </p>
         {data.release_url ? (
@@ -187,7 +186,7 @@ function UpdateBanner() {
             href={data.release_url}
             target="_blank"
             rel="noopener noreferrer"
-            className="shrink-0 text-accent hover:text-accent"
+            className="shrink-0 text-accent hover:bg-accent/10 hover:text-accent"
           >
             View release
           </Button>
@@ -198,7 +197,7 @@ function UpdateBanner() {
           onClick={handleDismiss}
           aria-label="Dismiss update notification"
           className="min-w-11 shrink-0 px-2"
-          icon={<X aria-hidden="true" className="size-4" />}
+          icon={<X aria-hidden="true" className="size-5" />}
         />
       </div>
     </div>
@@ -302,7 +301,6 @@ function SidebarWideContent({
             </p>
           </li>
           <li>
-            <SidebarLink to="/" label="All titles" icon={LayoutGrid} active={view.all} sub />
           </li>
           <li>
             <SidebarLink
@@ -412,7 +410,7 @@ function RailLink({ to, label, icon: Icon, active, badgeCount = 0 }: SidebarLink
             <span
               key={badgeCount}
               aria-hidden="true"
-              className="cf-badge-in absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-semibold text-bg"
+              className="cf-badge-in absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[11px] leading-none font-semibold text-bg"
             >
               {badgeCount > 9 ? "9+" : badgeCount}
             </span>
@@ -449,7 +447,6 @@ function SidebarRailContent({ onExpand }: { onExpand?: () => void }) {
       </Link>
       <nav aria-label="Primary" className="flex w-full flex-col items-center gap-1">
         <RailLink to="/" label="Home" icon={Home} active={view.home} />
-        <RailLink to="/" label="All titles" icon={LayoutGrid} active={view.all} />
         <RailLink
           to="/?filter=downloaded"
           label="Downloaded"
@@ -555,36 +552,61 @@ function Sidebar({
 
 // Slim desktop strip: contextual page label left, the single GlobalSearch
 // right. Label is plain text (the page H1 stays the heading).
+/** One page-name map for every shell (desktop strip, mobile header). */
+function pageLabel(
+  pathname: string,
+  search: string,
+  titleName: string | null,
+): string {
+  if (/^\/title\/\d+/.test(pathname)) return titleName ?? "Title";
+  if (pathname === "/") {
+    const filter = new URLSearchParams(search).get("filter");
+    return filter === "downloaded"
+      ? "Library · Downloaded"
+      : filter === "unwatched"
+        ? "Library · Unwatched"
+        : "Home";
+  }
+  if (pathname.startsWith("/downloads")) return "Downloads";
+  if (pathname.startsWith("/browse")) return "Browse archive";
+  if (pathname.startsWith("/import")) return "Import";
+  if (pathname.startsWith("/add")) return "Add title";
+  if (pathname.startsWith("/settings")) return "Settings";
+  if (pathname.startsWith("/play/")) return "Now playing";
+  return "Not found";
+}
+
+/** Mobile header page label: same map as the desktop strip. */
+function MobilePageLabel() {
+  const location = useLocation();
+  const match = location.pathname.match(/^\/title\/(\d+)/);
+  const titleQuery = useTitle(match ? Number(match[1]) : null);
+  const label = pageLabel(
+    location.pathname,
+    location.search,
+    titleQuery.data?.name ?? null,
+  );
+  if (label === "Home") return null;
+  return (
+    <span
+      className="min-w-0 truncate text-xs text-muted"
+      title={label}
+    >
+      · {label}
+    </span>
+  );
+}
+
 function DesktopHeaderStrip() {
   const location = useLocation();
   const titleMatch = location.pathname.match(/^\/title\/(\d+)/);
   const titleId = titleMatch ? Number(titleMatch[1]) : null;
   const titleQuery = useTitle(titleId);
-
-  let label = "Not found";
-  if (titleMatch) {
-    label = titleQuery.data?.name ?? "Title";
-  } else if (location.pathname === "/") {
-    const filter = new URLSearchParams(location.search).get("filter");
-    label =
-      filter === "downloaded"
-        ? "Library · Downloaded"
-        : filter === "unwatched"
-          ? "Library · Unwatched"
-          : "Home";
-  } else if (location.pathname.startsWith("/downloads")) {
-    label = "Downloads";
-  } else if (location.pathname.startsWith("/browse")) {
-    label = "Browse archive";
-  } else if (location.pathname.startsWith("/import")) {
-    label = "Import";
-  } else if (location.pathname.startsWith("/add")) {
-    label = "Add title";
-  } else if (location.pathname.startsWith("/settings")) {
-    label = "Settings";
-  } else if (location.pathname.startsWith("/play/")) {
-    label = "Now playing";
-  }
+  const label = pageLabel(
+    location.pathname,
+    location.search,
+    titleQuery.data?.name ?? null,
+  );
 
   return (
     <div className="sticky top-0 z-30 flex h-14 items-center gap-4 border-b border-border bg-surface px-4">
@@ -719,7 +741,7 @@ export function App() {
           dialog guards, Add preview) opt out with preventScrollReset. */}
       <ScrollRestoration />
       <ShortcutsDialog />
-      <TooltipPrimitive.Provider delayDuration={400}>
+      <TooltipPrimitive.Provider delayDuration={150}>
       <LiveJobsProvider>
       <PlaybackLiveProvider>
       <div className="min-h-screen bg-bg text-text">
@@ -751,9 +773,10 @@ export function App() {
                 className="flex items-center gap-2 text-base font-semibold tracking-tight text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
                 <img src={logoUrl} alt="" className="size-6 shrink-0 rounded-md" />
-                <span>
+                <span className="shrink-0">
                   Circle<span className="text-accent">Flix</span>
                 </span>
+                <MobilePageLabel />
               </Link>
               <GlobalSearch className="ml-auto min-w-0 md:ml-6 md:max-w-md md:flex-1" />
               <TooltipPrimitive.Root>
