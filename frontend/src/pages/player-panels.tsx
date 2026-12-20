@@ -931,7 +931,7 @@ function SeekBack10Icon({ className }: { className?: string }) {
         y="12.5"
         textAnchor="middle"
         dominantBaseline="central"
-        fontSize="6.5"
+        fontSize="7.5"
         fontWeight="700"
         fill="currentColor"
         stroke="none"
@@ -961,7 +961,7 @@ function SeekForward10Icon({ className }: { className?: string }) {
         y="12.5"
         textAnchor="middle"
         dominantBaseline="central"
-        fontSize="6.5"
+        fontSize="7.5"
         fontWeight="700"
         fill="currentColor"
         stroke="none"
@@ -1085,7 +1085,7 @@ export function TransportBar({
           size="sm"
           className="min-h-11 min-w-11 text-text max-lg:order-2 max-sm:hidden"
           onClick={() => onSeekBy(-10)}
-          icon={<SeekBack10Icon className="size-6 shrink-0" />}
+          icon={<SeekBack10Icon className="size-7 shrink-0" />}
           aria-label="Back 10 seconds (Left/J)"
         >
           <span className="sr-only">Back 10 seconds</span>
@@ -1097,7 +1097,7 @@ export function TransportBar({
           size="sm"
           className="min-h-11 min-w-11 text-text max-lg:order-3 max-sm:hidden"
           onClick={() => onSeekBy(10)}
-          icon={<SeekForward10Icon className="size-6 shrink-0" />}
+          icon={<SeekForward10Icon className="size-7 shrink-0" />}
           aria-label="Forward 10 seconds (Right/L)"
         >
           <span className="sr-only">Forward 10 seconds</span>
@@ -1270,6 +1270,7 @@ export function Seekbar({
   // segment encode for every intermediate drag position.
   const seekInputRef = useRef<HTMLInputElement | null>(null);
   const [scrubValue, setScrubValue] = useState<number | null>(null);
+  const [hoverPct, setHoverPct] = useState<number | null>(null);
   useEffect(() => {
     const input = seekInputRef.current;
     if (!input) return;
@@ -1307,8 +1308,22 @@ export function Seekbar({
       </span>
       <div
         className="relative flex h-11 flex-1 items-center"
-        onPointerMove={onPointerMove}
-        onPointerLeave={onPointerLeave}
+        onPointerMove={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          if (rect.width > 0) {
+            setHoverPct(
+              Math.min(
+                1,
+                Math.max(0, (event.clientX - rect.left) / rect.width),
+              ),
+            );
+          }
+          onPointerMove(event);
+        }}
+        onPointerLeave={() => {
+          setHoverPct(null);
+          onPointerLeave();
+        }}
       >
         <div className="absolute left-0 h-1.5 w-full overflow-hidden rounded-full bg-surface2">
           <div
@@ -1378,6 +1393,19 @@ export function Seekbar({
           }}
           className="cf-range absolute inset-0 h-full w-full cursor-pointer"
         />
+        {hoverPct != null && !storyboardPreview && !framePreview ? (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-9 z-10 -translate-x-1/2"
+            style={{
+              left: `clamp(28px, ${hoverPct * 100}%, calc(100% - 28px))`,
+            }}
+          >
+            <p className="cf-numeric rounded bg-black/70 px-2 py-0.5 text-center text-xs text-white">
+              {formatPlayerTime(seekMax * hoverPct)}
+            </p>
+          </div>
+        ) : null}
         {storyboardPreview ? (
           <div
             aria-hidden="true"
@@ -1531,7 +1559,7 @@ export function SeekFeedback({
               feedback.side === "left" ? "left-[7%]" : "right-[7%]"
             }`}
           >
-            <div className="flex size-20 items-center justify-center rounded-full bg-black/45 ring-1 ring-white/35 sm:size-24">
+            <div className="flex size-20 items-center justify-center rounded-full bg-black/65 ring-1 ring-white/60 sm:size-24">
               {feedback.side === "left" ? (
                 <ChevronsLeft className="size-9 text-white drop-shadow" />
               ) : (

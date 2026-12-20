@@ -10,6 +10,7 @@ import {
   UpdatePanel,
 } from "../components/SettingsPanels";
 import { Button } from "../components/Button";
+import { LimitsPanel } from "./DownloadsPage";
 import { DialogShell } from "../components/dialog";
 import { ErrorState } from "../components/ErrorState";
 import { Skeleton } from "../components/Skeleton";
@@ -338,6 +339,7 @@ function OrphanFilesPanel() {
 
 export function SettingsPage() {
   const settingsQuery = useSettings();
+  const [limitsError, setLimitsError] = useState<string | null>(null);
   const updateQuery = useUpdateCheck();
   const settings = settingsQuery.data;
 
@@ -429,7 +431,7 @@ export function SettingsPage() {
               the sticky desktop strip is 57px incl. border (md+). */}
           <nav
             aria-label="Settings sections"
-            className="sticky top-0 z-10 -mx-4 mb-6 overflow-x-auto bg-bg px-4 py-2 md:top-[57px] lg:top-24 lg:mx-0 lg:mb-0 lg:w-56 lg:shrink-0 lg:overflow-visible lg:bg-transparent lg:px-0 lg:py-0"
+            className="sticky top-0 z-10 -mx-4 mb-6 overflow-x-auto bg-bg px-4 py-2 max-lg:[mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)] md:top-[57px] lg:top-24 lg:mx-0 lg:mb-0 lg:w-56 lg:shrink-0 lg:overflow-visible lg:bg-transparent lg:px-0 lg:py-0"
           >
             <ul className="flex gap-1 lg:flex-col">
               {SETTINGS_SECTIONS.map((section) => {
@@ -452,7 +454,7 @@ export function SettingsPage() {
                           });
                         window.history.pushState(null, "", `#${section.id}`);
                       }}
-                      className={`flex min-h-11 items-center rounded-full px-3 text-sm whitespace-nowrap transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text lg:rounded-none lg:border-l-2 lg:pl-3 ${
+                      className={`flex min-h-11 items-center rounded-full px-2.5 text-sm whitespace-nowrap transition-colors sm:px-3 duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text lg:rounded-none lg:border-l-2 lg:pl-3 ${
                         active
                           ? "bg-surface2 font-medium text-accent lg:border-accent lg:bg-transparent"
                           : "text-muted hover:text-text lg:border-transparent"
@@ -496,17 +498,14 @@ export function SettingsPage() {
             <TmdbPanel />
           </section>
 
-          <section id="downloads" aria-label="Download settings summary" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+          <section id="downloads" aria-label="Download limits" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Downloads</h2>
-            <div className="space-y-3">
-              <p className="text-meta text-text/80">
-                Speed limit, concurrency, connections and queue controls
-                live on the Downloads page, next to the jobs they govern.
+            {limitsError ? (
+              <p role="alert" className="text-sm text-danger">
+                {limitsError}
               </p>
-              <Button variant="secondary" to="/downloads">
-                Open download settings
-              </Button>
-            </div>
+            ) : null}
+            <LimitsPanel onError={setLimitsError} />
           </section>
 
           <section id="updates" aria-label="Update settings" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">

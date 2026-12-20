@@ -1,9 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
-  ArrowDown,
-  ArrowUp,
   Check,
+  ChevronDown,
   Copy,
   Film,
   Gauge,
@@ -110,10 +109,16 @@ const STATUS_BAR: Record<DownloadJobOut["status"], string> = {
  * clear the highlight with no separate state. */
 const SPEED_PRESETS = [
   { value: "0", label: "Unlimited" },
-  { value: "2048", label: "2 MB/s" },
-  { value: "5120", label: "5 MB/s" },
-  { value: "10240", label: "10 MB/s" },
+  { value: "2", label: "2 MB/s" },
+  { value: "5", label: "5 MB/s" },
+  { value: "10", label: "10 MB/s" },
 ] as const;
+
+/** Server KB/s -> MB/s display string (0 = unlimited). */
+function kbpsToMbps(kbps: number): string {
+  if (kbps <= 0) return "0";
+  return (kbps / 1024).toFixed(3).replace(/\.?0+$/, "");
+}
 
 function basename(path: string | null | undefined): string {
   if (!path) return "";
@@ -302,32 +307,13 @@ function JobCard({
 
   const percent = job.status === "complete" ? 100 : jobPercent(job);
   const eta = job.status === "active" ? jobEta(job) : null;
-  const destBase = basename(job.dest_path);
   const destFolder = folderBasename(job.dest_path);
-  // Suppress the muted filename line when it only repeats the heading:
-  // dest stem matches the episode name (lowercased, extension stripped),
-  // or the heading already ends with the dest stem.
-  const destStem = normalizedStem(destBase);
-  const episodeNameNorm = (job.episode_name ?? "").trim().toLowerCase();
-  const filenameRedundant =
-    destStem !== "" &&
-    (destStem === episodeNameNorm ||
-      destStem === normalizedStem(job.episode_name) ||
-      heading.trim().toLowerCase().endsWith(destStem));
-  const showFilename =
-    hasLabels && destBase !== "" && destBase !== heading && !filenameRedundant;
   // "Season 01" folder meta is redundant with the S01.. episode code.
   const showDestFolder =
     destFolder !== "" && !/^Season \d+$/i.test(destFolder.trim());
 
   const queuePosition = job.queue_position ?? null;
   const isReorderable = job.status === "queued" || job.status === "paused";
-  const showQueueControls =
-    isReorderable &&
-    queuePosition != null &&
-    queuePosition > 0 &&
-    queueTotal != null &&
-    queueTotal > 1;
   const queueText =
     isReorderable && queuePosition != null && queuePosition > 0
       ? `#${queuePosition} in queue`
@@ -338,6 +324,7 @@ function JobCard({
   const activeLeadParts =
     job.status === "active"
       ? [
+          "Downloading",
           job.download_speed_bps > 0
             ? formatSpeed(job.download_speed_bps)
             : null,
@@ -345,6 +332,7 @@ function JobCard({
         ].filter((part): part is string => Boolean(part))
       : [];
   const metaParts = [
+    job.status === "complete" ? "Complete" : null,
     queueText,
     `${formatBytes(job.bytes_downloaded)}${
       job.total_bytes != null ? ` of ${formatBytes(job.total_bytes)}` : ""
@@ -360,8 +348,24 @@ function JobCard({
       {showGrip ? (
         <button
           type="button"
-          aria-label={`Drag to reorder ${moveCode}`}
-          title="Drag to reorder"
+          aria-label={`Drag to reorder ${moveCode}, or use arrow keys`}
+          title="Drag or use arrow keys to reorder"
+          disabled={busy || priorityDirection != null}
+          onKeyDown={(event) => {
+            if (busy || priorityDirection != null) return;
+            if (event.key === "ArrowUp" && queuePosition != null && queuePosition > 1) {
+              event.preventDefault();
+              onPriority(job, "up");
+            } else if (
+              event.key === "ArrowDown" &&
+              queuePosition != null &&
+              queueTotal != null &&
+              queuePosition < queueTotal
+            ) {
+              event.preventDefault();
+              onPriority(job, "down");
+            }
+          }}
           onPointerDown={(event) => {
             event.preventDefault();
             onDragStart?.();
@@ -401,14 +405,6 @@ function JobCard({
             >
               {heading}
             </Link>
-            {showFilename ? (
-              <p
-                className="hidden truncate text-xs text-muted sm:block"
-                title={job.dest_path}
-              >
-                {destBase}
-              </p>
-            ) : null}
           </div>
           {job.status === "complete" ? (
             <span
@@ -488,45 +484,7 @@ function JobCard({
 
       </div>
       </div>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex gap-2">
-          {showQueueControls ? (
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                loading={priorityDirection === "up"}
-                disabled={
-                  busy ||
-                  priorityDirection != null ||
-                  queuePosition === 1 ||
-                  queueTotal == null
-                }
-                onClick={() => onPriority(job, "up")}
-                aria-label={`Move ${moveCode} up in queue`}
-                title="Move up in queue"
-                icon={<ArrowUp aria-hidden="true" className="size-3.5" />}
-                className="min-w-11 px-2"
-              />
-              <Button
-                variant="ghost"
-                size="sm"
-                loading={priorityDirection === "down"}
-                disabled={
-                  busy ||
-                  priorityDirection != null ||
-                  queueTotal == null ||
-                  queuePosition >= queueTotal
-                }
-                onClick={() => onPriority(job, "down")}
-                aria-label={`Move ${moveCode} down in queue`}
-                title="Move down in queue"
-                icon={<ArrowDown aria-hidden="true" className="size-3.5" />}
-                className="min-w-11 px-2"
-              />
-            </>
-          ) : null}
-        </div>
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         <div className="flex gap-2">
           {job.status === "active" && (
             <Button
@@ -552,6 +510,12 @@ function JobCard({
               Resume
             </Button>
           )}
+          {job.status === "active" || job.status === "paused" ? (
+            <span
+              aria-hidden="true"
+              className="mx-1 h-6 w-px shrink-0 bg-border"
+            />
+          ) : null}
           {(job.status === "queued" ||
             job.status === "active" ||
             job.status === "paused") && (
@@ -727,11 +691,10 @@ interface LimitsPanelProps {
   onError: (detail: string | null) => void;
 }
 
-function LimitsPanel({ onError }: LimitsPanelProps) {
+export function LimitsPanel({ onError }: LimitsPanelProps) {
   const limitsQuery = useDownloadLimits();
-  const statsQuery = useLibraryStats();
   const update = useUpdateDownloadLimits();
-  const [kbps, setKbps] = useState("");
+  const [mbps, setMbps] = useState("");
   const [concurrent, setConcurrent] = useState("");
   const [connections, setConnections] = useState("");
   const [validation, setValidation] = useState<string | null>(null);
@@ -739,22 +702,22 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
 
   useEffect(() => {
     if (limitsQuery.data) {
-      setKbps(String(limitsQuery.data.max_overall_download_limit_kbps));
+      setMbps(kbpsToMbps(limitsQuery.data.max_overall_download_limit_kbps));
       setConcurrent(String(limitsQuery.data.max_concurrent_downloads));
       setConnections(String(limitsQuery.data.connections_per_file));
     }
   }, [limitsQuery.data]);
 
   // Derived active preset: highlights only while the field exactly matches.
-  const activePreset = SPEED_PRESETS.some((preset) => preset.value === kbps)
-    ? kbps
+  const activePreset = SPEED_PRESETS.some((preset) => preset.value === mbps)
+    ? mbps
     : "";
 
   // Dirty-only amber (critic S-B1/D-M4): clean limits keep Save a
   // quiet secondary; feedback is the inline message, never a toast.
   const limitsDirty =
     limitsQuery.data != null &&
-    (kbps !== String(limitsQuery.data.max_overall_download_limit_kbps) ||
+    (mbps !== kbpsToMbps(limitsQuery.data.max_overall_download_limit_kbps) ||
       concurrent !== String(limitsQuery.data.max_concurrent_downloads) ||
       connections !== String(limitsQuery.data.connections_per_file));
 
@@ -763,11 +726,12 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
     setValidation(null);
     setSavedMessage(null);
     onError(null);
-    const kbpsValue = Number(kbps);
+    const mbpsValue = Number(mbps);
+    const kbpsValue = Math.round(mbpsValue * 1024);
     const concurrentValue = Number(concurrent);
     const connectionsValue = Number(connections);
-    if (kbps.trim() === "" || !Number.isInteger(kbpsValue) || kbpsValue < 0) {
-      setValidation("Overall speed limit must be 0 or a positive number (KB/s).");
+    if (mbps.trim() === "" || !Number.isFinite(mbpsValue) || mbpsValue < 0) {
+      setValidation("Overall speed limit must be 0 or a positive number (MB/s).");
       return;
     }
     if (
@@ -836,20 +800,21 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
             <SegmentedControl
               options={[...SPEED_PRESETS]}
               value={activePreset}
-              onChange={(value) => setKbps(value)}
+              onChange={(value) => setMbps(value)}
               ariaLabel="Speed limit presets"
               className="grid w-full grid-cols-2 gap-1 sm:grid-cols-4 xl:grid-cols-2"
             />
           </div>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-2">
             <label className={`${labelClass} col-span-2 sm:col-span-1 xl:col-span-2`}>
-              Overall speed limit (KB/s)
+              Overall speed limit (MB/s)
               <input
                 type="number"
                 min={0}
-                step={1}
-                value={kbps}
-                onChange={(event) => setKbps(event.target.value)}
+                step="any"
+                inputMode="decimal"
+                value={mbps}
+                onChange={(event) => setMbps(event.target.value)}
                 className={inputClass}
               />
               <span className="mt-1 block font-normal">
@@ -910,11 +875,6 @@ function LimitsPanel({ onError }: LimitsPanelProps) {
         >
           {update.isPending ? "Saving..." : "Save limits"}
         </Button>
-        {statsQuery.data ? (
-          <p className="text-xs text-muted">
-            Free space: {formatBytes(statsQuery.data.free_bytes)}
-          </p>
-        ) : null}
       </div>
     </form>
   );
@@ -930,14 +890,20 @@ function LibraryStorageCard({
   onDeleteUnwatched: () => void;
 }) {
   const libraryBytes = stats?.library_bytes ?? 0;
-  const watchedPct =
-    libraryBytes > 0
-      ? Math.min(100, ((stats?.watched_downloaded_bytes ?? 0) / libraryBytes) * 100)
-      : 0;
-  const unwatchedPct =
-    libraryBytes > 0
-      ? Math.min(100, ((stats?.unwatched_downloaded_bytes ?? 0) / libraryBytes) * 100)
-      : 0;
+  // Bar is rebased to the whole disk (audit D9): library-relative
+  // percentages read as "disk 47% full" when the library is ~6% of it.
+  const totalBytes = stats?.total_bytes ?? 0;
+  const watchedBytes = stats?.watched_downloaded_bytes ?? 0;
+  const unwatchedBytes = stats?.unwatched_downloaded_bytes ?? 0;
+  const otherBytes = Math.max(
+    0,
+    libraryBytes - watchedBytes - unwatchedBytes,
+  );
+  const pctOfDisk = (bytes: number) =>
+    totalBytes > 0 ? Math.min(100, (bytes / totalBytes) * 100) : 0;
+  const watchedPct = pctOfDisk(watchedBytes);
+  const unwatchedPct = pctOfDisk(unwatchedBytes);
+  const otherPct = pctOfDisk(otherBytes);
   const watchedCount = stats?.watched_downloaded_count ?? 0;
   const unwatchedCount = stats?.unwatched_downloaded_count ?? 0;
 
@@ -963,7 +929,7 @@ function LibraryStorageCard({
         size="sm"
         icon={<FileX aria-hidden="true" className="size-3.5" />}
         onClick={onDelete}
-        className="shrink-0 hover:text-danger"
+        className="shrink-0 text-danger"
       >
         Delete
       </Button>
@@ -981,6 +947,7 @@ function LibraryStorageCard({
           <p className="text-xs text-muted tabular-nums">
             {formatBytes(stats.library_bytes)} in library ·{" "}
             {formatBytes(stats.free_bytes)} free
+            {totalBytes > 0 ? ` of ${formatBytes(totalBytes)} disk` : ""}
           </p>
           <div
             aria-hidden="true"
@@ -988,31 +955,46 @@ function LibraryStorageCard({
           >
             <div className="h-full bg-accent" style={{ width: `${watchedPct}%` }} />
             <div className="h-full bg-success" style={{ width: `${unwatchedPct}%` }} />
+            <div className="h-full bg-text/30" style={{ width: `${otherPct}%` }} />
           </div>
-          {watchedPct > 0 || unwatchedPct > 0 ? (
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-              {watchedPct > 0 ? (
-                <span className="flex items-center gap-1.5">
-                  <span
-                    aria-hidden="true"
-                    className="size-2.5 rounded-sm bg-accent"
-                  />
-                  Watched ·{" "}
-                  <span className="cf-numeric">{Math.round(watchedPct)}%</span>
-                </span>
-              ) : null}
-              {unwatchedPct > 0 ? (
-                <span className="flex items-center gap-1.5">
-                  <span
-                    aria-hidden="true"
-                    className="size-2.5 rounded-sm bg-success"
-                  />
-                  Unwatched ·{" "}
-                  <span className="cf-numeric">{Math.round(unwatchedPct)}%</span>
-                </span>
-              ) : null}
-            </div>
-          ) : null}
+          <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted tabular-nums">
+            {watchedBytes > 0 ? (
+              <span className="flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="size-2.5 rounded-sm bg-accent"
+                />
+                Watched {formatBytes(watchedBytes)}
+              </span>
+            ) : null}
+            {unwatchedBytes > 0 ? (
+              <span className="flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="size-2.5 rounded-sm bg-success"
+                />
+                Unwatched {formatBytes(unwatchedBytes)}
+              </span>
+            ) : null}
+            {otherBytes > 0 ? (
+              <span className="flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="size-2.5 rounded-sm bg-text/30"
+                />
+                Other files {formatBytes(otherBytes)}
+              </span>
+            ) : null}
+            {totalBytes > 0 ? (
+              <span className="flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="size-2.5 rounded-sm bg-surface2 ring-1 ring-border"
+                />
+                Free {formatBytes(stats.free_bytes)}
+              </span>
+            ) : null}
+          </div>
           <div className="space-y-3">
             {watchedCount > 0
               ? storageRow(
@@ -1499,12 +1481,12 @@ export function DownloadsPage() {
                   : null}
               </span>
             ) : null}
-            {queuePaused ? (
+            {!hasPausable && hasResumable ? (
               <Button
                 variant="primary"
                 size="sm"
                 loading={resumeAll.isPending}
-                disabled={resumeAll.isPending || !hasResumable}
+                disabled={resumeAll.isPending}
                 onClick={handleResumeAll}
                 icon={
                   <Play
@@ -1513,7 +1495,7 @@ export function DownloadsPage() {
                   />
                 }
               >
-                Resume all
+                Resume all ({pausedJobs.length})
               </Button>
             ) : (
               <Button
@@ -1524,7 +1506,7 @@ export function DownloadsPage() {
                 onClick={handlePauseAll}
                 icon={<Pause aria-hidden="true" className="size-3.5" />}
               >
-                Pause all
+                Pause all{hasPausable ? ` (${inProgressJobs.length})` : ""}
               </Button>
             )}
             {finishedJobs.length > 0 ? (
@@ -1540,6 +1522,15 @@ export function DownloadsPage() {
             ) : null}
           </div>
         </div>
+        {stats ? (
+          <a
+            href="#downloads-rail"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text xl:hidden"
+          >
+            Storage · {formatBytes(stats.free_bytes)} free
+            <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+          </a>
+        ) : null}
         {queuePaused ? (
           <p
             role="status"
@@ -1561,7 +1552,10 @@ export function DownloadsPage() {
       ) : null}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px] xl:[grid-template-areas:'main_rail'_'main_rail'_'main_rail']">
-        <div className="order-2 min-w-0 xl:order-none xl:[grid-area:rail] xl:sticky xl:top-6 xl:self-start">
+        <div
+          id="downloads-rail"
+          className="order-2 min-w-0 scroll-mt-6 xl:order-none xl:[grid-area:rail] xl:sticky xl:top-6 xl:self-start"
+        >
           <section
             aria-label="Storage and download limits"
             className="space-y-5 rounded-lg border border-border bg-surface p-4"
@@ -1599,7 +1593,7 @@ export function DownloadsPage() {
             <>
               <SegmentedControl
                 ghost
-                className="flex max-w-full overflow-x-auto"
+                className="flex max-w-full overflow-x-auto max-sm:[mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)]"
                 ariaLabel="Filter downloads by state"
                 value={tab}
                 onChange={(value) => setTab(value as DownloadsTab)}
@@ -1609,7 +1603,7 @@ export function DownloadsPage() {
                     label: (
                       <>
                         All{" "}
-                        <span className="cf-numeric opacity-70">
+                        <span className="cf-numeric opacity-70 max-sm:hidden">
                           · {totalJobCount}
                         </span>
                       </>
@@ -1620,7 +1614,7 @@ export function DownloadsPage() {
                     label: (
                       <>
                         In progress{" "}
-                        <span className="cf-numeric opacity-70">
+                        <span className="cf-numeric opacity-70 max-sm:hidden">
                           · {inProgressJobs.length}
                         </span>
                       </>
@@ -1631,7 +1625,7 @@ export function DownloadsPage() {
                     label: (
                       <>
                         Paused{" "}
-                        <span className="cf-numeric opacity-70">
+                        <span className="cf-numeric opacity-70 max-sm:hidden">
                           · {pausedJobs.length}
                         </span>
                       </>
@@ -1642,7 +1636,7 @@ export function DownloadsPage() {
                     label: (
                       <>
                         Finished{" "}
-                        <span className="cf-numeric opacity-70">
+                        <span className="cf-numeric opacity-70 max-sm:hidden">
                           · {displayedFinishedJobs.length}
                         </span>
                       </>

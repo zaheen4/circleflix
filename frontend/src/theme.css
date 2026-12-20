@@ -353,6 +353,12 @@
   box-shadow: 0 0 0 2px rgb(255 255 255 / 0.85);
   cursor: pointer;
 }
+.cf-range:hover::-webkit-slider-thumb,
+.cf-range:focus-visible::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+  margin-top: -6px;
+}
 .cf-range::-moz-range-track {
   height: 6px;
   background: transparent;
@@ -365,6 +371,11 @@
   background: var(--color-accent);
   box-shadow: 0 0 0 2px rgb(255 255 255 / 0.85);
   cursor: pointer;
+}
+.cf-range:hover::-moz-range-thumb,
+.cf-range:focus-visible::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
 }
 .cf-range-volume::-webkit-slider-runnable-track {
   height: 6px;

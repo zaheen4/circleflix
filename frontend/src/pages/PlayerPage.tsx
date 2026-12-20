@@ -744,24 +744,32 @@ export function PlayerPage() {
 
   // Accumulated seek feedback: rapid same-direction seeks within
   // the visible window add up (+10s, +20s, …) like YouTube/Netflix.
+  const seekFeedbackRef = useRef<SeekFeedbackState | null>(null);
   const showSeekFeedback = useCallback((deltaSeconds: number) => {
     if (deltaSeconds === 0) return;
     const side = deltaSeconds > 0 ? "right" : "left";
-    setSeekFeedback((prev) => ({
+    const prev = seekFeedbackRef.current;
+    const totalSeconds =
+      prev && prev.side === side
+        ? prev.totalSeconds + deltaSeconds
+        : deltaSeconds;
+    const next: SeekFeedbackState = {
       side,
-      totalSeconds:
-        prev && prev.side === side
-          ? prev.totalSeconds + deltaSeconds
-          : deltaSeconds,
+      totalSeconds,
       burst: (prev?.burst ?? 0) + 1,
-    }));
+    };
+    seekFeedbackRef.current = next;
+    setSeekFeedback(next);
     if (seekFeedbackTimeoutRef.current != null) {
       clearTimeout(seekFeedbackTimeoutRef.current);
     }
+    // Accumulated totals get a longer read window (audit F21).
+    const holdMs = Math.abs(totalSeconds) > 10 ? 1100 : 750;
     seekFeedbackTimeoutRef.current = setTimeout(() => {
+      seekFeedbackRef.current = null;
       setSeekFeedback(null);
       seekFeedbackTimeoutRef.current = null;
-    }, 750);
+    }, holdMs);
   }, []);
 
   const cancelPendingEdgeTap = useCallback(() => {
@@ -2048,6 +2056,10 @@ export function PlayerPage() {
     const video = videoRef.current;
     if (video) trackPosition(video.currentTime);
     markRestoreAppliedIfLanded();
+    // Persist seek landings immediately: while paused no
+    // timeupdate autosave ever fires, so a crash/wedge after a
+    // paused seek would otherwise lose the seek entirely (F12).
+    if (video) saveProgress(video.currentTime);
   };
 
   const handleCanPlay = () => {
@@ -2660,7 +2672,11 @@ export function PlayerPage() {
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/70 to-transparent"
                 />
-                <div className="relative space-y-2 px-3 pb-2 sm:px-4">
+                <div
+                  className={`relative space-y-2 px-3 pb-2 sm:px-4 ${
+                    isFullscreen ? "px-5 pb-4 sm:px-6" : ""
+                  }`}
+                >
                   <UpNextBar
                     countdownRemaining={upNext.remaining}
                     countdownLabel={
