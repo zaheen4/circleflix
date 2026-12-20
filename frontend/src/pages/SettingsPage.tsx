@@ -5,6 +5,7 @@ import {
   AudioLanguagePanel,
   LibraryPanel,
   PlayerPanel,
+  SubtitleLanguagePanel,
   TmdbPanel,
   UpdatePanel,
 } from "../components/SettingsPanels";
@@ -22,6 +23,7 @@ const REPO_URL = "https://github.com/zaheen4/circleflix";
 const SETTINGS_SECTIONS = [
   { id: "playback", label: "Playback" },
   { id: "audio-language", label: "Audio language" },
+  { id: "subtitle-language", label: "Subtitle language" },
   { id: "library", label: "Library" },
   { id: "library-files", label: "Library files" },
   { id: "metadata", label: "Metadata" },
@@ -421,6 +423,11 @@ export function SettingsPage() {
           <section id="audio-language" aria-label="Audio language preferences" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Audio language</h2>
             <AudioLanguagePanel />
+          </section>
+
+          <section id="subtitle-language" aria-label="Subtitle language preferences" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+            <h2 className="text-section font-semibold text-text">Subtitle language</h2>
+            <SubtitleLanguagePanel />
           </section>
 
           <section id="library" aria-label="Library settings" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">

@@ -270,6 +270,7 @@ export interface SubtitleTrackLike {
   language: string | null;
   title: string | null;
   default?: boolean;
+  convertible?: boolean;
 }
 
 /**
@@ -313,15 +314,104 @@ export function persistSubtitlePref(value: string | null): void {
   }
 }
 
+const SUBTITLE_LANG_PREFS_STORAGE_KEY = "circleflix-player-subtitle-lang-prefs";
+
+/**
+ * Ordered subtitle-language preference list (localStorage), edited
+ * in Settings like the audio list: ISO codes and/or "auto" (the
+ * file's own default subtitle at that position). Unlike audio, an
+ * empty list is valid and means "no language preference" (legacy
+ * file-default behavior). Default when never set: ["auto"], which
+ * exactly preserves the pre-existing file-default behavior.
+ */
+export function storedSubtitleLangPrefs(): string[] {
+  try {
+    const raw = localStorage.getItem(SUBTITLE_LANG_PREFS_STORAGE_KEY);
+    if (raw != null) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const out: string[] = [];
+        for (const value of parsed) {
+          if (typeof value !== "string") continue;
+          const code = value.trim().toLowerCase();
+          if (code !== "auto" && !AUDIO_LANG_CODE_RE.test(code)) continue;
+          if (!out.includes(code)) out.push(code);
+          if (out.length >= 8) break;
+        }
+        return out;
+      }
+    }
+  } catch {
+    // Storage unavailable: fall through to the default list.
+  }
+  return ["auto"];
+}
+
+export function persistSubtitleLangPrefs(prefs: string[]): void {
+  try {
+    localStorage.setItem(
+      SUBTITLE_LANG_PREFS_STORAGE_KEY,
+      JSON.stringify(prefs),
+    );
+  } catch {
+    // Storage unavailable: the preference still applies this session.
+  }
+}
+
+/**
+ * Initial subtitle from the ordered language-preference list:
+ * entries are tried in order — "auto" resolves to the file default
+ * subtitle at that position, a code matches by language (regular
+ * tracks before SDH for the same language). Returns "off" when a
+ * non-empty list matches nothing, and null for an empty list
+ * (caller keeps the legacy file-default fallback).
+ */
+export function preferredSubtitleFromLangPrefs(
+  tracks: SubtitleTrackLike[],
+  prefs: string[],
+): string | null {
+  if (prefs.length === 0) return null;
+  const usable = tracks.filter((track) => track.convertible !== false);
+  const fileDefault = usable.find((track) => track.default);
+  for (const raw of prefs) {
+    const want = raw.trim().toLowerCase();
+    if (!want) continue;
+    if (want === "auto") {
+      if (fileDefault) return String(fileDefault.index);
+      continue;
+    }
+    const wantName = (languageName(want) ?? want).toLowerCase();
+    const matches = usable.filter((track) => {
+      const lang = (
+        languageName(track.language) ??
+        track.language ??
+        ""
+      )
+        .trim()
+        .toLowerCase();
+      return lang === wantName || track.language?.trim().toLowerCase() === want;
+    });
+    if (matches.length > 0) {
+      const regular = matches.find(
+        (track) => !/sdh/i.test(track.title ?? ""),
+      );
+      return String((regular ?? matches[0]).index);
+    }
+  }
+  return "off";
+}
+
 /**
  * Initial subtitle selection (as a track-index string, or "off")
  * from a stored preference: exact key match first, then a
- * language-only match, else the file default. Returns null when
+ * language-only match, then the ordered subtitle-language
+ * preference list, else the file default. Returns null when
  * no preference is stored (caller falls back to session/default).
  */
 export function preferredSubtitleValue(
   tracks: SubtitleTrackLike[],
   pref: string | null,
+  langPrefs: string[] = [],
 ): string | null {
   if (pref == null) return null;
   if (pref === "off") return "off";
@@ -334,6 +424,8 @@ export function preferredSubtitleValue(
       subtitlePrefKey(track).split("|")[0] === lang,
   );
   if (byLang) return String(byLang.index);
+  const fromLangPrefs = preferredSubtitleFromLangPrefs(tracks, langPrefs);
+  if (fromLangPrefs != null) return fromLangPrefs;
   const fileDefault = tracks.find((track) => track.default);
   return fileDefault ? String(fileDefault.index) : "off";
 }

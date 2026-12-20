@@ -396,6 +396,29 @@ export function useSetJobPriority() {
   });
 }
 
+export interface MoveJobToPositionVariables {
+  jobId: number;
+  /** 1-based position in the unified queued+paused queue. */
+  position: number;
+}
+
+/**
+ * Drag-to-reorder (POST /api/downloads/{id}/move-position, runtime
+ * route): one transaction renumbers the whole queue server-side and
+ * broadcasts a single SSE snapshot (vs N adjacent priority swaps).
+ */
+export function useMoveJobToPosition() {
+  const queryClient = useQueryClient();
+  return useMutation<DownloadJobOut, Error, MoveJobToPositionVariables>({
+    mutationFn: ({ jobId, position }) =>
+      api<DownloadJobOut>(`/api/downloads/${jobId}/move-position`, {
+        method: "POST",
+        body: JSON.stringify({ position }),
+      }),
+    onSuccess: () => invalidateJobQueries(queryClient),
+  });
+}
+
 /**
  * Pause the whole queue (POST /api/downloads/pause-all): sets the
  * persisted queue_paused flag so the scheduler starts nothing new.

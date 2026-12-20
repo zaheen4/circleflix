@@ -204,6 +204,7 @@ func (s *Server) Handler(webFS fs.FS) http.Handler {
 	if s.deps.Worker != nil {
 		registerDownloadsWrite(humaAPI, s)
 		mux.HandleFunc("/api/downloads/stream", s.downloadsStreamHandler)
+		mux.HandleFunc("/api/downloads/{job_id}/move-position", s.downloadMovePositionHandler)
 	}
 	if s.deps.Playback != nil {
 		registerPlayback(humaAPI, s)

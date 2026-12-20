@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -437,4 +438,43 @@ func (s *Server) downloadsStreamHandler(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 	}
+}
+
+// downloadMovePositionHandler serves
+// POST /api/downloads/{job_id}/move-position {position} (runtime-only
+// like the SSE streams): drag-to-reorder a queued/paused job to a
+// 1-based position in the unified queue.
+func (s *Server) downloadMovePositionHandler(w http.ResponseWriter, r *http.Request) {
+	worker := s.deps.Worker
+	if worker == nil {
+		notFoundStdlib(w, r)
+		return
+	}
+	jobID, err := strconv.ParseInt(r.PathValue("job_id"), 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "Download job not found"})
+		return
+	}
+	var body struct {
+		Position int64 `json:"position"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Position < 1 {
+		writeJSON(w, http.StatusUnprocessableEntity, notFoundBody{Detail: "position must be a positive integer"})
+		return
+	}
+	snap, err := worker.MoveToPosition(r.Context(), jobID, body.Position)
+	if err != nil {
+		var notFound *downloads.JobNotFound
+		var invalid *downloads.InvalidJobState
+		switch {
+		case errors.As(err, &notFound):
+			writeJSON(w, http.StatusNotFound, notFoundBody{Detail: err.Error()})
+		case errors.As(err, &invalid):
+			writeJSON(w, http.StatusConflict, notFoundBody{Detail: err.Error()})
+		default:
+			writeJSON(w, http.StatusInternalServerError, notFoundBody{Detail: "Internal Server Error"})
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshotToOut(snap))
 }

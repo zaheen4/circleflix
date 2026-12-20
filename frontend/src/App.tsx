@@ -13,7 +13,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { AnimatePresence, motion, usePresence } from "motion/react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import logoUrl from "./assets/logo.png";
 import {
@@ -602,23 +602,36 @@ function DesktopHeaderStrip() {
 }
 
 /**
- * Route page shell (design spec §4): sync crossfade between pages —
- * the entering page defines height while the exiting page is taken
- * out of flow (absolute) so both can be mounted at once, which is
- * what lets a shared-element poster morph grid -> Title hero.
- * Exits run at the faster exit tier; deep links with no shared
- * source simply fade. Reduced motion collapses transforms via the
- * root MotionConfig.
+ * Route page shell (design spec §4): the entering page defines
+ * height while the exiting page is taken out of flow (absolute).
+ * Grid <-> Title keeps the sync crossfade so both endpoints exist
+ * for the shared-element poster morph; all other routes swap
+ * instantly (enter fade only) so text pages never double-expose.
+ * Reduced motion collapses transforms via the root MotionConfig.
  */
 function PageShell({ children }: { children: ReactNode }) {
   const [isPresent, safeToRemove] = usePresence();
+  const { pathname } = useLocation();
+  // Captured at mount: the exiting shell still knows its own route
+  // after the router location already points at the destination.
+  const ownPathRef = useRef(pathname);
+  // Crossfade (both pages mounted) only for the poster grid <-> Title
+  // shared-element morph. Everywhere else the outgoing page leaves
+  // instantly: simultaneous text pages double-exposed as ghost text
+  // and stacked up under rapid clicking (screen-recording audit),
+  // while instant swap + enter fade reads as a normal page change.
+  const crossfade =
+    /^\/title\//.test(ownPathRef.current) || /^\/title\//.test(pathname);
   return (
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{
         opacity: 0,
-        transition: { duration: DUR.pageExit, ease: EASE.exit },
+        transition: {
+          duration: crossfade ? DUR.pageExit : 0,
+          ease: EASE.exit,
+        },
       }}
       transition={{ duration: DUR.pageEnter, ease: EASE.expoOut }}
       onAnimationComplete={() => {

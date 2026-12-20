@@ -1,10 +1,6 @@
 import { GripVertical, X } from "lucide-react";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+import { Reorder, useDragControls } from "motion/react";
+import { useEffect, useRef, useState } from "react";
 
 import { ApiError, type PlayerTestOut } from "../api/client";
 import { formatBytes } from "../lib/format";
@@ -23,7 +19,9 @@ import {
   AUDIO_LANGUAGE_CHOICES,
   audioLangLabel,
   persistAudioLangPrefs,
+  persistSubtitleLangPrefs,
   storedAudioLangPrefs,
+  storedSubtitleLangPrefs,
 } from "../pages/playerTimeline";
 import { Button } from "./Button";
 import { RadixSelect } from "./select";
@@ -603,6 +601,126 @@ export function UpdatePanel() {
 }
 
 /**
+ * One preference row: grip-button drag (Motion Reorder, pointer
+ * captured on the grip only so page scroll is never hijacked),
+ * arrow-key reorder on the focused grip, and remove. Shared by
+ * the audio and subtitle language preference lists.
+ */
+function PreferenceRow({
+  code,
+  label,
+  index,
+  onRemove,
+  onMoveByKey,
+}: {
+  code: string;
+  label: string;
+  index: number;
+  onRemove: () => void;
+  onMoveByKey: (code: string, direction: -1 | 1) => void;
+}) {
+  const controls = useDragControls();
+  const [dragging, setDragging] = useState(false);
+  return (
+    <Reorder.Item
+      value={code}
+      dragListener={false}
+      dragControls={controls}
+      onDragStart={() => setDragging(true)}
+      onDragEnd={() => setDragging(false)}
+      whileDrag={{ scale: 1.01 }}
+      className={`flex items-center gap-1 rounded-md border border-border bg-surface2 py-1 pr-3 pl-1 ${
+        dragging ? "relative z-10 shadow-lg ring-2 ring-accent" : ""
+      }`}
+    >
+      <button
+        type="button"
+        aria-label={`Reorder ${label}: drag, or use arrow keys`}
+        title="Drag or use arrow keys to reorder"
+        onPointerDown={(event) => {
+          event.preventDefault();
+          void controls.start(event);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowUp") {
+            event.preventDefault();
+            onMoveByKey(code, -1);
+          } else if (event.key === "ArrowDown") {
+            event.preventDefault();
+            onMoveByKey(code, 1);
+          }
+        }}
+        className="-ml-1 flex min-h-11 min-w-11 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text active:cursor-grabbing"
+      >
+        <GripVertical aria-hidden="true" className="size-5 shrink-0" />
+      </button>
+      <span
+        aria-hidden="true"
+        className="w-6 shrink-0 text-center text-xs font-semibold text-muted tabular-nums"
+      >
+        {index + 1}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-sm text-text">
+        {label}
+      </span>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="min-h-11 min-w-11 shrink-0 px-2"
+        icon={<X aria-hidden="true" className="size-4 shrink-0" />}
+        aria-label={`Remove ${label} from preferences`}
+        onClick={onRemove}
+      >
+        <span className="sr-only">Remove</span>
+      </Button>
+    </Reorder.Item>
+  );
+}
+
+/**
+ * Ordered preference list with grip drag-to-reorder (Motion
+ * Reorder) plus arrow-key moves on the grip. Controlled: every
+ * reorder/remove calls onChange with the next code list.
+ */
+function LanguagePreferenceList({
+  prefs,
+  labelFor,
+  onChange,
+}: {
+  prefs: string[];
+  labelFor: (code: string) => string;
+  onChange: (next: string[]) => void;
+}) {
+  const moveByKey = (code: string, direction: -1 | 1) => {
+    const index = prefs.indexOf(code);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= prefs.length) return;
+    const next = [...prefs];
+    [next[index], next[target]] = [next[target], next[index]];
+    onChange(next);
+  };
+  return (
+    <Reorder.Group
+      axis="y"
+      values={prefs}
+      onReorder={onChange}
+      className="space-y-2"
+    >
+      {prefs.map((code, i) => (
+        <PreferenceRow
+          key={code}
+          code={code}
+          label={labelFor(code)}
+          index={i}
+          onRemove={() => onChange(prefs.filter((c) => c !== code))}
+          onMoveByKey={moveByKey}
+        />
+      ))}
+    </Reorder.Group>
+  );
+}
+
+/**
  * Ordered audio-language preference list (browser-local, like the
  * other player prefs): playback tries entries in order, where
  * "auto" resolves to each file's own default track at that
@@ -611,71 +729,10 @@ export function UpdatePanel() {
 export function AudioLanguagePanel() {
   const [prefs, setPrefs] = useState<string[]>(() => storedAudioLangPrefs());
   const [adding, setAdding] = useState("eng");
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const rowRefs = useRef<Array<HTMLLIElement | null>>([]);
-  // Refs mirror state for use inside window pointer listeners, whose
-  // closures would otherwise go stale across live reorders.
-  const prefsRef = useRef(prefs);
-  prefsRef.current = prefs;
-  const dragIndexRef = useRef<number | null>(null);
 
   const update = (next: string[]) => {
-    prefsRef.current = next;
     setPrefs(next);
     persistAudioLangPrefs(next);
-  };
-  const move = (index: number, direction: -1 | 1) => {
-    const target = index + direction;
-    if (target < 0 || target >= prefs.length) return;
-    const next = [...prefs];
-    [next[index], next[target]] = [next[target], next[index]];
-    update(next);
-  };
-  const removeAt = (index: number) => {
-    update(prefs.filter((_, i) => i !== index));
-  };
-  const moveTo = (from: number | null, to: number | null) => {
-    if (from == null || to == null || from === to) return;
-    const next = [...prefsRef.current];
-    const [item] = next.splice(from, 1);
-    next.splice(to, 0, item);
-    update(next);
-  };
-  // Pointer-based drag with live reordering: rows shift as the
-  // pointer crosses their midpoints, instead of highlight-only
-  // native HTML5 DnD that reorders on drop.
-  const startPointerDrag = (event: ReactPointerEvent, index: number) => {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
-    event.preventDefault();
-    dragIndexRef.current = index;
-    setDragIndex(index);
-    const onMove = (moveEvent: PointerEvent) => {
-      const from = dragIndexRef.current;
-      if (from == null) return;
-      let target = prefsRef.current.length - 1;
-      for (let i = 0; i < rowRefs.current.length; i++) {
-        const rect = rowRefs.current[i]?.getBoundingClientRect();
-        if (rect && moveEvent.clientY < rect.top + rect.height / 2) {
-          target = i;
-          break;
-        }
-      }
-      if (target !== from) {
-        moveTo(from, target);
-        dragIndexRef.current = target;
-        setDragIndex(target);
-      }
-    };
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      dragIndexRef.current = null;
-      setDragIndex(null);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
   };
   const add = () => {
     if (!adding || prefs.includes(adding)) return;
@@ -705,60 +762,11 @@ export function AudioLanguagePanel() {
           No preferences — each file&apos;s own default track is used.
         </p>
       ) : (
-        <ol className={`space-y-2 ${dragIndex != null ? "select-none" : ""}`}>
-          {prefs.map((code, i) => (
-            <li
-              key={code}
-              ref={(el) => {
-                rowRefs.current[i] = el;
-              }}
-              className={`flex items-center gap-2 rounded-md border border-border bg-surface2 px-3 py-1.5 ${
-                dragIndex === i
-                  ? "relative z-10 opacity-60 shadow-lg ring-2 ring-accent"
-                  : ""
-              }`}
-            >
-              <span
-                role="button"
-                tabIndex={0}
-                aria-label={`Reorder ${audioLangLabel(code)}: drag, or use arrow keys`}
-                title="Drag or use arrow keys to reorder"
-                onPointerDown={(event) => startPointerDrag(event, i)}
-                onKeyDown={(event) => {
-                  if (event.key === "ArrowUp") {
-                    event.preventDefault();
-                    move(i, -1);
-                  } else if (event.key === "ArrowDown") {
-                    event.preventDefault();
-                    move(i, 1);
-                  }
-                }}
-                className="flex min-h-11 min-w-8 shrink-0 cursor-grab touch-none items-center justify-center text-muted active:cursor-grabbing"
-              >
-                <GripVertical aria-hidden="true" className="size-4 shrink-0" />
-              </span>
-              <span
-                aria-hidden="true"
-                className="w-6 shrink-0 text-center text-xs font-semibold text-muted tabular-nums"
-              >
-                {i + 1}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-sm text-text">
-                {audioLangLabel(code)}
-              </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="min-h-11 min-w-11 shrink-0 px-2"
-                icon={<X aria-hidden="true" className="size-4 shrink-0" />}
-                aria-label={`Remove ${audioLangLabel(code)} from preferences`}
-                onClick={() => removeAt(i)}
-              >
-                <span className="sr-only">Remove</span>
-              </Button>
-            </li>
-          ))}
-        </ol>
+        <LanguagePreferenceList
+          prefs={prefs}
+          labelFor={audioLangLabel}
+          onChange={update}
+        />
       )}
       {addOptions.length > 0 ? (
         <div className="flex flex-wrap items-end gap-2">
@@ -769,6 +777,88 @@ export function AudioLanguagePanel() {
               value={effectiveAdding}
               onValueChange={setAdding}
               ariaLabel="Language to add"
+              options={addOptions.map((option) => ({
+                value: option.code,
+                label: option.label,
+              }))}
+            />
+          </label>
+          <Button
+            variant="secondary"
+            onClick={add}
+            disabled={!effectiveAdding}
+          >
+            Add
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Ordered subtitle-language preference list (browser-local):
+ * playback tries entries in order after any subtitle picked in
+ * the player itself, where "auto" resolves to each file's own
+ * default subtitle at that position. If nothing matches,
+ * subtitles stay off for that playback. Empty list = file
+ * default behavior. Takes effect from the next playback start.
+ */
+export function SubtitleLanguagePanel() {
+  const [prefs, setPrefs] = useState<string[]>(() =>
+    storedSubtitleLangPrefs(),
+  );
+  const [adding, setAdding] = useState("eng");
+
+  const update = (next: string[]) => {
+    setPrefs(next);
+    persistSubtitleLangPrefs(next);
+  };
+  const add = () => {
+    if (!adding || prefs.includes(adding)) return;
+    update([...prefs, adding]);
+  };
+
+  const addOptions = [
+    ...(prefs.includes("auto")
+      ? []
+      : [{ code: "auto", label: "File default" }]),
+    ...AUDIO_LANGUAGE_CHOICES.filter((c) => !prefs.includes(c.code)),
+  ];
+  const effectiveAdding = addOptions.some((o) => o.code === adding)
+    ? adding
+    : (addOptions[0]?.code ?? "");
+
+  return (
+    <div className="space-y-4">
+      <p className="text-meta text-text/80">
+        Languages are tried in this order when playback starts, after
+        any subtitle you picked in the player itself. “File default”
+        means the track the file itself marks default, at that
+        position in the list; if nothing matches, subtitles stay
+        off. Drag the handle, or focus it and use the arrow keys.
+      </p>
+      {prefs.length === 0 ? (
+        <p className="text-sm text-muted">
+          No preferences — each file&apos;s own default subtitle is
+          used.
+        </p>
+      ) : (
+        <LanguagePreferenceList
+          prefs={prefs}
+          labelFor={audioLangLabel}
+          onChange={update}
+        />
+      )}
+      {addOptions.length > 0 ? (
+        <div className="flex flex-wrap items-end gap-2">
+          <label className={`${labelClass} min-w-44 flex-1 sm:max-w-xs`}>
+            Add language
+            <RadixSelect
+              className={selectClass}
+              value={effectiveAdding}
+              onValueChange={setAdding}
+              ariaLabel="Subtitle language to add"
               options={addOptions.map((option) => ({
                 value: option.code,
                 label: option.label,

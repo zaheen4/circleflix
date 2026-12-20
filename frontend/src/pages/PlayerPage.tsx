@@ -111,7 +111,9 @@ import {
   type PendingRestore,
   type PlayerStreamState,
   persistSubtitlePref,
+  preferredSubtitleFromLangPrefs,
   preferredSubtitleValue,
+  storedSubtitleLangPrefs,
   storedSubtitlePref,
   subtitlePrefKey,
   type PrepareRequest,
@@ -119,11 +121,14 @@ import {
 
 export {
   fullDurationSeconds,
+  preferredSubtitleFromLangPrefs,
   preferredSubtitleValue,
   persistAudioLangPrefs,
+  persistSubtitleLangPrefs,
   preferredAudioIndex,
   storedAudioLangPrefs,
   storedPlaybackRate,
+  storedSubtitleLangPrefs,
   storedVolume,
 } from "./playerTimeline";
 
@@ -1036,12 +1041,17 @@ export function PlayerPage() {
     );
     // Preserve a user-enabled subtitle across remounts/episodes:
     // a stored preference (matched by language+title, never index)
-    // wins, then the live session selection, then the file default.
+    // wins, then the live session selection, then the ordered
+    // Settings subtitle-language list, then the file default.
     const currentSub = selectedSubRef.current;
-    const prefValue = preferredSubtitleValue(
-      selectableSubtitles,
-      storedSubtitlePref(),
-    );
+    const langPrefs = storedSubtitleLangPrefs();
+    const prefValue =
+      preferredSubtitleValue(
+        selectableSubtitles,
+        storedSubtitlePref(),
+        langPrefs,
+      ) ??
+      preferredSubtitleFromLangPrefs(selectableSubtitles, langPrefs);
     const subValue =
       prefValue ??
       (currentSub !== "off" &&

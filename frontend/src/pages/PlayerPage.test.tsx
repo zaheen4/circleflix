@@ -23,7 +23,10 @@ import {
   storedAudioLangPrefs,
   persistAudioLangPrefs,
   preferredAudioIndex,
+  preferredSubtitleFromLangPrefs,
   preferredSubtitleValue,
+  persistSubtitleLangPrefs,
+  storedSubtitleLangPrefs,
   frameSaveFilename,
   subtitleSizeCue,
   audioRenditionOrdinal,
@@ -319,6 +322,61 @@ describe("preferredSubtitleValue", () => {
   it("falls back to language-only, then the file default", () => {
     expect(preferredSubtitleValue(subs, "english|cc")).toBe("2");
     expect(preferredSubtitleValue(subs, "french|")).toBe("4");
+  });
+
+  it("consults the language-preference list after a stored-pref miss", () => {
+    expect(preferredSubtitleValue(subs, "french|", ["eng"])).toBe("2");
+    expect(preferredSubtitleValue(subs, "french|", ["spa", "eng"])).toBe("2");
+    // Non-empty list that matches nothing -> off, not the file default.
+    expect(preferredSubtitleValue(subs, "french|", ["spa"])).toBe("off");
+    // Explicit off still wins over the list.
+    expect(preferredSubtitleValue(subs, "off", ["eng"])).toBe("off");
+  });
+});
+
+describe("preferredSubtitleFromLangPrefs / storedSubtitleLangPrefs", () => {
+  const subs = [
+    { index: 2, language: "eng", title: null, default: false },
+    { index: 3, language: "eng", title: "SDH", default: false },
+    { index: 4, language: "hin", title: null, default: true },
+  ];
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("tries entries in order; auto resolves to the file default", () => {
+    expect(preferredSubtitleFromLangPrefs(subs, ["hin", "eng"])).toBe("4");
+    expect(preferredSubtitleFromLangPrefs(subs, ["eng"])).toBe("2");
+    expect(preferredSubtitleFromLangPrefs(subs, ["auto"])).toBe("4");
+    expect(preferredSubtitleFromLangPrefs(subs, ["spa", "auto"])).toBe("4");
+  });
+
+  it("prefers regular tracks over SDH for the same language", () => {
+    expect(preferredSubtitleFromLangPrefs(subs, ["eng"])).toBe("2");
+    expect(
+      preferredSubtitleFromLangPrefs(
+        [{ index: 7, language: "eng", title: "SDH", default: false }],
+        ["eng"],
+      ),
+    ).toBe("7");
+  });
+
+  it("returns off when a non-empty list matches nothing, null when empty", () => {
+    expect(preferredSubtitleFromLangPrefs(subs, ["spa"])).toBe("off");
+    expect(preferredSubtitleFromLangPrefs(subs, [])).toBeNull();
+  });
+
+  it("defaults to [auto] and round-trips persisted lists (empty allowed)", () => {
+    expect(storedSubtitleLangPrefs()).toEqual(["auto"]);
+    persistSubtitleLangPrefs(["hin", "auto"]);
+    expect(storedSubtitleLangPrefs()).toEqual(["hin", "auto"]);
+    persistSubtitleLangPrefs([]);
+    expect(storedSubtitleLangPrefs()).toEqual([]);
   });
 });
 

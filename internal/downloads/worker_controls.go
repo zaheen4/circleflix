@@ -374,16 +374,71 @@ func (w *Worker) MovePriority(ctx context.Context, jobID int64, direction string
 		}
 		if neighbor >= 0 && neighbor < len(ordered) {
 			ordered[idx], ordered[neighbor] = ordered[neighbor], ordered[idx]
-			total := int64(len(ordered))
-			if err := w.withTx(ctx, func(q *sqlc.Queries) error {
-				for i, oj := range ordered {
-					priority := (total - int64(i)) * 10
-					if err := q.SetJobPriority(ctx, sqlc.SetJobPriorityParams{Priority: priority, ID: oj.ID}); err != nil {
-						return err
-					}
-				}
-				return nil
-			}); err != nil {
+			if err := w.renumberPriorities(ctx, ordered); err != nil {
+				return JobSnapshot{}, err
+			}
+		}
+	}
+	w.wakeUp()
+	out, err := w.jobOut(ctx, jobID)
+	if err != nil {
+		return JobSnapshot{}, err
+	}
+	w.Broadcast(ctx)
+	return out, nil
+}
+
+// renumberPriorities rewrites priorities so ordered[0] is highest.
+func (w *Worker) renumberPriorities(ctx context.Context, ordered []sqlc.DownloadJob) error {
+	total := int64(len(ordered))
+	return w.withTx(ctx, func(q *sqlc.Queries) error {
+		for i, oj := range ordered {
+			priority := (total - int64(i)) * 10
+			if err := q.SetJobPriority(ctx, sqlc.SetJobPriorityParams{Priority: priority, ID: oj.ID}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// MoveToPosition moves a queued/paused job to a 1-based position in
+// the unified queue (drag-to-reorder), renumbering in one transaction
+// and broadcasting once — unlike MovePriority's adjacent swaps.
+func (w *Worker) MoveToPosition(ctx context.Context, jobID int64, position int64) (JobSnapshot, error) {
+	job, err := w.queries.GetDownloadJob(ctx, jobID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return JobSnapshot{}, &JobNotFound{msg: fmt.Sprintf("Download job %d not found", jobID)}
+	}
+	if err != nil {
+		return JobSnapshot{}, err
+	}
+	if job.Status != "queued" && job.Status != "paused" {
+		return JobSnapshot{}, &InvalidJobState{msg: fmt.Sprintf("cannot reorder a job in status %s; only queued/paused jobs move", job.Status)}
+	}
+	ordered, err := w.queries.ListQueuedPausedJobs(ctx)
+	if err != nil {
+		return JobSnapshot{}, err
+	}
+	idx := -1
+	for i, j := range ordered {
+		if j.ID == jobID {
+			idx = i
+			break
+		}
+	}
+	if idx >= 0 && position >= 1 {
+		target := int(position - 1)
+		if target >= len(ordered) {
+			target = len(ordered) - 1
+		}
+		if target != idx {
+			moved := ordered[idx]
+			ordered = append(ordered[:idx], ordered[idx+1:]...)
+			ordered = append(ordered, sqlc.DownloadJob{})
+			copy(ordered[target+1:], ordered[target:])
+			ordered[target] = moved
+			if err := w.renumberPriorities(ctx, ordered); err != nil {
 				return JobSnapshot{}, err
 			}
 		}

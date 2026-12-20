@@ -7,6 +7,7 @@ import {
   Copy,
   Film,
   Gauge,
+  GripVertical,
   HardDrive,
   Pause,
   Play,
@@ -14,8 +15,13 @@ import {
   FileX,
   X,
 } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
+import {
+  AnimatePresence,
+  Reorder,
+  motion,
+  useDragControls,
+} from "motion/react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { DUR, EASE, SPRING } from "../lib/motion";
 import { Link } from "react-router-dom";
@@ -44,6 +50,7 @@ import {
   useResumeAll,
   useResumeJob,
   useRetryJob,
+  useMoveJobToPosition,
   useSetJobPriority,
   useTitles,
   useUpdateDownloadLimits,
@@ -215,6 +222,13 @@ function dedupeFinishedJobs(jobs: DownloadJobOut[]): DownloadJobOut[] {
 
 type PendingAction = "pause" | "resume" | "cancel" | "retry" | "play" | null;
 
+/** Scheduler order: unified queue position, then creation id. */
+function byQueuePosition(a: DownloadJobOut, b: DownloadJobOut): number {
+  const pa = a.queue_position ?? Number.MAX_SAFE_INTEGER;
+  const pb = b.queue_position ?? Number.MAX_SAFE_INTEGER;
+  return pa !== pb ? pa - pb : a.id - b.id;
+}
+
 interface JobCardProps {
   job: DownloadJobOut;
   title: TitleOut | null;
@@ -233,6 +247,10 @@ interface JobCardProps {
   onRetry: (job: DownloadJobOut) => void;
   onPlay: (job: DownloadJobOut) => void;
   onPriority: (job: DownloadJobOut, direction: JobPriorityDirection) => void;
+  /** Rendered inside a Reorder.Group: root becomes Reorder.Item. */
+  inReorderGroup?: boolean;
+  onDragStart?: () => void;
+  onDragEnd?: () => void;
 }
 
 function JobCard({
@@ -251,8 +269,12 @@ function JobCard({
   onRetry,
   onPlay,
   onPriority,
+  inReorderGroup = false,
+  onDragStart,
+  onDragEnd,
 }: JobCardProps) {
   const toast = useToast();
+  const dragControls = useDragControls();
   const [thumbError, setThumbError] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -328,23 +350,29 @@ function JobCard({
     showDestFolder ? destFolder : null,
   ].filter(Boolean);
 
-  return (
-    <motion.li
-      layout
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.98, transition: { duration: DUR.exit, ease: EASE.exit } }}
-      transition={{
-        layout: SPRING.layout,
-        duration: DUR.enter,
-        ease: EASE.expoOut,
-      }}
-      className="rounded-lg border border-border bg-surface p-3 sm:p-4"
-    >
+  const showGrip =
+    isReorderable && queueTotal != null && queueTotal > 1 && inReorderGroup;
+  const body = (
+    <>
       <div className="flex gap-3 sm:gap-4">
+      {showGrip ? (
+        <button
+          type="button"
+          aria-label={`Drag to reorder ${moveCode}`}
+          title="Drag to reorder"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            onDragStart?.();
+            void dragControls.start(event);
+          }}
+          className="-ml-1 flex min-h-11 min-w-11 shrink-0 touch-none cursor-grab items-center justify-center self-center rounded-md text-muted transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text active:cursor-grabbing"
+        >
+          <GripVertical aria-hidden="true" className="size-5 shrink-0" />
+        </button>
+      ) : null}
       <div
         aria-hidden="true"
-        className="aspect-video w-24 shrink-0 self-start overflow-hidden rounded-md bg-surface2 sm:w-28"
+        className="aspect-video w-20 shrink-0 self-start overflow-hidden rounded-md bg-surface2 sm:w-28"
       >
         {thumbSrc && !thumbError ? (
           <img
@@ -589,7 +617,107 @@ function JobCard({
             )}
         </div>
       </div>
-    </motion.li>
+    </>
+  );
+
+  const itemProps = {
+    layout: true,
+    initial: { opacity: 0, y: 8 },
+    animate: { opacity: 1, y: 0 },
+    exit: {
+      opacity: 0,
+      scale: 0.98,
+      transition: { duration: DUR.exit, ease: EASE.exit },
+    },
+    transition: {
+      layout: SPRING.layout,
+      duration: DUR.enter,
+      ease: EASE.expoOut,
+    },
+    className: "rounded-lg border border-border bg-surface p-3 sm:p-4",
+  } as const;
+  if (inReorderGroup) {
+    return (
+      <Reorder.Item
+        {...itemProps}
+        value={job}
+        dragListener={false}
+        dragControls={dragControls}
+        whileDrag={{ scale: 1.01 }}
+        onDragStart={() => onDragStart?.()}
+        onDragEnd={() => onDragEnd?.()}
+      >
+        {body}
+      </Reorder.Item>
+    );
+  }
+  return <motion.li {...itemProps}>{body}</motion.li>;
+}
+
+/**
+ * Drag-reorderable job list (queued/paused groups). Order is frozen
+ * to the local copy while a drag is in flight so 1s SSE snapshots
+ * cannot yank the card mid-gesture; the commit fires once on
+ * release with the group's final order. Non-draggable rows (active
+ * jobs in the in-progress group) ride along as fixed slots.
+ */
+function QueueReorderList({
+  jobs,
+  grid,
+  onCommitOrder,
+  renderJob,
+}: {
+  jobs: DownloadJobOut[];
+  grid: ReturnType<typeof useSpatialGrid<HTMLUListElement>>;
+  onCommitOrder: (after: DownloadJobOut[], dragged: DownloadJobOut) => void;
+  renderJob: (
+    job: DownloadJobOut,
+    drag: { onDragStart: () => void; onDragEnd: () => void },
+  ) => ReactNode;
+}) {
+  const [order, setOrder] = useState(jobs);
+  const orderRef = useRef(jobs);
+  const draggingRef = useRef(false);
+  const draggedRef = useRef<DownloadJobOut | null>(null);
+
+  useEffect(() => {
+    if (!draggingRef.current) {
+      orderRef.current = jobs;
+      setOrder(jobs);
+    }
+  }, [jobs]);
+
+  return (
+    <Reorder.Group
+      axis="y"
+      values={order}
+      onReorder={(next) => {
+        orderRef.current = next;
+        setOrder(next);
+      }}
+      ref={grid.ref}
+      onKeyDown={grid.onKeyDown}
+      onFocus={grid.onFocus}
+      className="space-y-3"
+    >
+      <AnimatePresence initial={false}>
+        {order.map((job) =>
+          renderJob(job, {
+            onDragStart: () => {
+              draggingRef.current = true;
+              draggedRef.current = job;
+            },
+            onDragEnd: () => {
+              draggingRef.current = false;
+              if (draggedRef.current) {
+                onCommitOrder(orderRef.current, draggedRef.current);
+              }
+              draggedRef.current = null;
+            },
+          }),
+        )}
+      </AnimatePresence>
+    </Reorder.Group>
   );
 }
 
@@ -987,6 +1115,7 @@ export function DownloadsPage() {
   const pauseAll = usePauseAll();
   const resumeAll = useResumeAll();
   const setPriority = useSetJobPriority();
+  const moveToPosition = useMoveJobToPosition();
   const limitsQuery = useDownloadLimits();
   const queuePaused = limitsQuery.data?.queue_paused ?? false;
 
@@ -1020,18 +1149,16 @@ export function DownloadsPage() {
       .sort((a, b) => a.id - b.id);
     const queued = liveJobs
       .filter((job) => job.status === "queued")
-      .sort((a, b) => {
-        const pa = a.queue_position ?? Number.MAX_SAFE_INTEGER;
-        const pb = b.queue_position ?? Number.MAX_SAFE_INTEGER;
-        return pa !== pb ? pa - pb : a.id - b.id;
-      });
+      .sort(byQueuePosition);
     return [...active, ...queued];
   }, [liveJobs]);
+  // Paused follows queue position too (unified queued+paused order);
+  // sorting by id left rows stationary while # labels renumbered.
   const pausedJobs = useMemo(
     () =>
       liveJobs
         .filter((job) => job.status === "paused")
-        .sort((a, b) => a.id - b.id),
+        .sort(byQueuePosition),
     [liveJobs],
   );
   const queueTotal = useMemo(
@@ -1046,6 +1173,21 @@ export function DownloadsPage() {
       liveJobs
         .filter((job) => job.status === "active")
         .reduce((sum, job) => sum + (job.download_speed_bps || 0), 0),
+    [liveJobs],
+  );
+  const remainingBytes = useMemo(
+    () =>
+      liveJobs
+        .filter(
+          (job) =>
+            (job.status === "active" || job.status === "queued") &&
+            job.total_bytes != null,
+        )
+        .reduce(
+          (sum, job) =>
+            sum + Math.max(0, (job.total_bytes ?? 0) - job.bytes_downloaded),
+          0,
+        ),
     [liveJobs],
   );
   const finishedJobs = useMemo(
@@ -1202,7 +1344,48 @@ export function DownloadsPage() {
     return null;
   };
 
-  const renderJob = (job: DownloadJobOut) => {
+  // Commit a group drag as one position-based move: the dragged
+  // job's target is anchored on its new neighbors within the group,
+  // then mapped into the unified queued+paused queue order.
+  const handleGroupReorder = (
+    after: DownloadJobOut[],
+    dragged: DownloadJobOut,
+  ) => {
+    const members = after.filter(
+      (job) => job.status === "queued" || job.status === "paused",
+    );
+    const idx = members.findIndex((job) => job.id === dragged.id);
+    if (idx < 0 || members.length < 2) return;
+    const global = liveJobs
+      .filter((job) => job.status === "queued" || job.status === "paused")
+      .sort(byQueuePosition)
+      .filter((job) => job.id !== dragged.id);
+    let insertAt: number;
+    if (idx > 0) {
+      insertAt = global.findIndex((job) => job.id === members[idx - 1].id) + 1;
+    } else {
+      insertAt = global.findIndex((job) => job.id === members[idx + 1].id);
+    }
+    if (insertAt < 0) insertAt = global.length;
+    const targetPosition = insertAt + 1;
+    if (dragged.queue_position === targetPosition) return;
+    moveToPosition.mutate(
+      { jobId: dragged.id, position: targetPosition },
+      {
+        onError: (error) =>
+          toast.error(
+            error instanceof ApiError
+              ? error.detail
+              : error.message || "Could not move this job in the queue.",
+          ),
+      },
+    );
+  };
+
+  const renderJob = (
+    job: DownloadJobOut,
+    drag?: { onDragStart: () => void; onDragEnd: () => void },
+  ) => {
     const { heading, hasLabels } = serverHeading(job);
     const pendingAction = pendingActionFor(job);
     const priorityDirection = priorityDirectionFor(job);
@@ -1214,7 +1397,12 @@ export function DownloadsPage() {
         thumbSrc={thumbSrcFor(job)}
         heading={heading}
         hasLabels={hasLabels}
-        busy={pendingAction !== null || priorityDirection !== null}
+        busy={
+          pendingAction !== null ||
+          priorityDirection !== null ||
+          (moveToPosition.isPending &&
+            moveToPosition.variables?.jobId === job.id)
+        }
         pendingAction={pendingAction}
         queueTotal={queueTotal}
         priorityDirection={priorityDirection}
@@ -1234,6 +1422,9 @@ export function DownloadsPage() {
         onRetry={(j) => retryJob.mutate(j.id, { onError: handleControlError })}
         onPlay={handlePlay}
         onPriority={handlePriority}
+        inReorderGroup={drag != null}
+        onDragStart={drag?.onDragStart}
+        onDragEnd={drag?.onDragEnd}
       />
     );
   };
@@ -1292,9 +1483,13 @@ export function DownloadsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-lg font-semibold text-text">Downloads</h1>
           <div className="flex flex-wrap items-center gap-2">
-            {aggregateSpeedBps > 0 ? (
+            {aggregateSpeedBps > 0 || remainingBytes > 0 ? (
               <span className="text-xs text-muted tabular-nums">
-                {formatSpeed(aggregateSpeedBps)}
+                {aggregateSpeedBps > 0 ? `${formatSpeed(aggregateSpeedBps)}` : null}
+                {aggregateSpeedBps > 0 && remainingBytes > 0 ? " · " : null}
+                {remainingBytes > 0
+                  ? `${formatBytes(remainingBytes)} left`
+                  : null}
               </span>
             ) : null}
             {queuePaused ? (
@@ -1397,6 +1592,7 @@ export function DownloadsPage() {
             <>
               <SegmentedControl
                 ghost
+                className="flex max-w-full overflow-x-auto"
                 ariaLabel="Filter downloads by state"
                 value={tab}
                 onChange={(value) => setTab(value as DownloadsTab)}
@@ -1455,32 +1651,24 @@ export function DownloadsPage() {
                         title="In progress"
                         count={inProgressJobs.length}
                       />
-                      <ul
-                        ref={inProgressGrid.ref}
-                        onKeyDown={inProgressGrid.onKeyDown}
-                        onFocus={inProgressGrid.onFocus}
-                        className="space-y-3"
-                      >
-                        <AnimatePresence initial={false}>
-                          {inProgressJobs.map(renderJob)}
-                        </AnimatePresence>
-                      </ul>
+                      <QueueReorderList
+                        jobs={inProgressJobs}
+                        grid={inProgressGrid}
+                        onCommitOrder={handleGroupReorder}
+                        renderJob={renderJob}
+                      />
                     </section>
                   ) : null}
 
                   {pausedJobs.length > 0 ? (
                     <section aria-label="Paused" className="space-y-3">
                       <SectionHeading title="Paused" count={pausedJobs.length} />
-                      <ul
-                        ref={pausedGrid.ref}
-                        onKeyDown={pausedGrid.onKeyDown}
-                        onFocus={pausedGrid.onFocus}
-                        className="space-y-3"
-                      >
-                        <AnimatePresence initial={false}>
-                          {pausedJobs.map(renderJob)}
-                        </AnimatePresence>
-                      </ul>
+                      <QueueReorderList
+                        jobs={pausedJobs}
+                        grid={pausedGrid}
+                        onCommitOrder={handleGroupReorder}
+                        renderJob={renderJob}
+                      />
                     </section>
                   ) : null}
 
@@ -1497,7 +1685,9 @@ export function DownloadsPage() {
                         className="space-y-3"
                       >
                         <AnimatePresence initial={false}>
-                          {displayedFinishedJobs.map(renderJob)}
+                          {displayedFinishedJobs.map((job) =>
+                            renderJob(job),
+                          )}
                         </AnimatePresence>
                       </ul>
                     </section>
@@ -1507,16 +1697,25 @@ export function DownloadsPage() {
                 <section aria-label={tabHeading} className="space-y-3">
                   <SectionHeading title={tabHeading} count={tabJobs.length} />
                   {tabJobs.length > 0 ? (
-                    <ul
-                      ref={tabGrid.ref}
-                      onKeyDown={tabGrid.onKeyDown}
-                      onFocus={tabGrid.onFocus}
-                      className="space-y-3"
-                    >
-                      <AnimatePresence initial={false}>
-                        {tabJobs.map(renderJob)}
-                      </AnimatePresence>
-                    </ul>
+                    tab === "finished" ? (
+                      <ul
+                        ref={tabGrid.ref}
+                        onKeyDown={tabGrid.onKeyDown}
+                        onFocus={tabGrid.onFocus}
+                        className="space-y-3"
+                      >
+                        <AnimatePresence initial={false}>
+                          {tabJobs.map((job) => renderJob(job))}
+                        </AnimatePresence>
+                      </ul>
+                    ) : (
+                      <QueueReorderList
+                        jobs={tabJobs}
+                        grid={tabGrid}
+                        onCommitOrder={handleGroupReorder}
+                        renderJob={renderJob}
+                      />
+                    )
                   ) : (
                     <p className="text-sm text-muted">
                       No {tabHeading.toLowerCase()} downloads.

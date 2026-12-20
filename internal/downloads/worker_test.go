@@ -541,6 +541,60 @@ func TestWorkerPriorityMoveAndRejectActive(t *testing.T) {
 	}
 }
 
+func TestWorkerMoveToPosition(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t, Options{})
+	ctx := context.Background()
+	title, ep := env.seedTitleEpisode(t, "Show", "available")
+	jobs := []sqlc.DownloadJob{}
+	for i := 0; i < 4; i++ {
+		job, err := env.worker.CreateJob(ctx, title, ep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		jobs = append(jobs, job)
+	}
+	positionsOf := func() map[int64]int64 {
+		snap, err := env.worker.Snapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		positions := map[int64]int64{}
+		for _, j := range snap {
+			if j.QueuePosition != nil {
+				positions[j.ID] = *j.QueuePosition
+			}
+		}
+		return positions
+	}
+	// Drag last job to the front in one move.
+	if _, err := env.worker.MoveToPosition(ctx, jobs[3].ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	p := positionsOf()
+	if p[jobs[3].ID] != 1 || p[jobs[0].ID] != 2 || p[jobs[2].ID] != 4 {
+		t.Errorf("positions after move-to-front = %v, want job4=1 job1=2 job4.. job3=4", p)
+	}
+	// Overshooting position clamps to the end.
+	if _, err := env.worker.MoveToPosition(ctx, jobs[3].ID, 99); err != nil {
+		t.Fatal(err)
+	}
+	p = positionsOf()
+	if p[jobs[3].ID] != 4 {
+		t.Errorf("positions after clamp-to-end = %v, want job4=4", p)
+	}
+	// Same-position move is a no-op success; active jobs still reject.
+	if _, err := env.worker.MoveToPosition(ctx, jobs[3].ID, 4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.db.ExecContext(ctx, `UPDATE download_jobs SET status='active' WHERE id=?`, jobs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.worker.MoveToPosition(ctx, jobs[0].ID, 1); err == nil {
+		t.Error("move active job to position: want InvalidJobState")
+	}
+}
+
 func TestAutoNextBufferSemantics(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t, Options{})
