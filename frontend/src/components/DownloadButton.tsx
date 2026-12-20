@@ -7,6 +7,8 @@ import { useToast } from "./Toast";
 
 interface DownloadButtonProps {
   label: string;
+  /** Shorter label under the sm breakpoint (full label stays in title/aria). */
+  shortLabel?: string;
   episodeIds: number[];
   disabled?: boolean;
   /** Called with the API detail verbatim on failure (e.g. storage guardrail 409). */
@@ -23,6 +25,7 @@ interface DownloadButtonProps {
 
 export function DownloadButton({
   label,
+  shortLabel,
   episodeIds,
   disabled = false,
   onError,
@@ -68,7 +71,16 @@ export function DownloadButton({
       className={`max-w-full ${className}`}
     >
       <span className="min-w-0 text-center">
-        {enqueue.isPending ? "Starting..." : label}
+        {enqueue.isPending ? (
+          "Starting..."
+        ) : shortLabel ? (
+          <>
+            <span className="min-[480px]:hidden">{shortLabel}</span>
+            <span className="hidden min-[480px]:inline">{label}</span>
+          </>
+        ) : (
+          label
+        )}
       </span>
     </Button>
   );

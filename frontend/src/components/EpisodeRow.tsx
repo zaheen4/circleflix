@@ -68,6 +68,8 @@ interface EpisodeRowProps {
   highlighted?: boolean;
   /** True when another visible copy of this episode/movie exists. */
   hasDuplicates?: boolean;
+  /** 1-based copy position among same-code rows; 2+ render "Copy N". */
+  copyNumber?: number | null;
   /** Mount-stagger position (season switch); capped at 210ms total. */
   staggerIndex?: number;
   onActionError?: (detail: string) => void;
@@ -108,6 +110,7 @@ export function EpisodeRow({
   title,
   highlighted = false,
   hasDuplicates = false,
+  copyNumber = null,
   staggerIndex = 0,
   onActionError,
 }: EpisodeRowProps) {
@@ -174,12 +177,6 @@ export function EpisodeRow({
   ].filter((part): part is string => Boolean(part));
   const secondaryParts = [
     hasDuplicates && episode.host ? episode.host : null,
-    // Watched rows whose file is gone (e.g. after Delete watched files)
-    // read as available + Download: say so in words instead of leaving a
-    // bare check + Download button to imply it can be played.
-    watched && episode.status === "available"
-      ? "Watched · not downloaded"
-      : null,
     episode.airdate,
     tracksQuery.data
       ? formatEpisodeTrackSummary(
@@ -497,6 +494,14 @@ export function EpisodeRow({
           {headlineLabel}
           {packedSuffix ? (
             <span className="font-normal text-muted">{packedSuffix}</span>
+          ) : null}
+          {copyNumber != null && copyNumber > 1 ? (
+            <span className="font-normal text-muted"> · Copy {copyNumber}</span>
+          ) : null}
+          {watched && episode.status === "available" ? (
+            <span className="ml-2 inline-flex shrink-0 items-center rounded-full border border-border px-2 py-0.5 align-middle text-[11px] font-medium text-muted">
+              Watched · not on disk
+            </span>
           ) : null}
         </p>
         <div

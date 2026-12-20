@@ -7,7 +7,6 @@ import {
   EyeOff,
   FileX,
   Film,
-  Gauge,
   ImageDown,
   ListVideo,
   Pause,
@@ -732,6 +731,7 @@ export function TitlePage() {
   const setSeasonWatched = useSetSeasonWatched();
   const setTitleWatched = useSetTitleWatched();
   const deleteFiles = useDeleteFiles();
+  const [synopsisExpanded, setSynopsisExpanded] = useState(false);
   const [deleteFilesScope, setDeleteFilesScope] =
     useState<DeleteFilesScope | null>(null);
   const [removeTitleOpen, setRemoveTitleOpen] = useState(false);
@@ -1016,6 +1016,19 @@ export function TitlePage() {
       ).length > 1
     );
   };
+  // 1-based position among same-code copies (null when unique):
+  // shown on the headline as "Copy 2" so duplicates are tellable apart.
+  const copyOrdinal = (episode: EpisodeOut): number | null => {
+    if (data.kind === "movie" || episode.number == null) return null;
+    const group = matchedEpisodes.filter(
+      (other) =>
+        other.number === episode.number &&
+        (other.season_number ?? 1) === (episode.season_number ?? 1),
+    );
+    if (group.length < 2) return null;
+    const idx = group.findIndex((other) => other.id === episode.id);
+    return idx >= 0 ? idx + 1 : null;
+  };
   const seasonCounts: Record<number, number> = {};
   for (const ep of matchedEpisodes) {
     const season = ep.season_number ?? 1;
@@ -1036,18 +1049,7 @@ export function TitlePage() {
     settingsQuery.data != null &&
     !settingsQuery.data.tmdb_configured;
   const showInitialPanel = needsMatch && !hideInitialPanel;
-  const sourceLine = [
-    ...new Set(
-      data.sources.map(
-        (s) => `${s.host ?? s.base_url}${s.quality ? ` · ${s.quality}` : ""}`,
-      ),
-    ),
-  ].join(" · ");
   const seasonCount = seasons.length;
-  const seasonButtonLabel =
-    data.kind === "movie"
-      ? `Download movie · ${seasonSize.label}`
-      : `Download season ${activeSeason} · ${seasonSize.label}`;
   // Status text for the zero-downloadable branch: derive from real
   // episode/job states instead of always claiming "downloaded".
   const seasonStatusText = ((): string | null => {
@@ -1068,9 +1070,7 @@ export function TitlePage() {
         : `Season ${activeSeason} download pending`;
     return null;
   })();
-  const missingButtonLabel = `Download missing · ${allDownloadable.length} ${
-    allDownloadable.length === 1 ? "ep" : "eps"
-  } · ${missingSize.label}`;
+  const missingButtonLabel = "Download missing episodes";
 
   // Movie hero facts: runtime + size of the movie episode when known,
   // instead of episode/season counts.
@@ -1118,22 +1118,11 @@ export function TitlePage() {
   // Advisory only — the buttons stay clickable and the server guardrail
   // remains the final check.
   const freeBytes = statsQuery.data?.free_bytes ?? null;
-  const preflightTotals = [
-    seasonDownloadable.length > 0 && seasonSize.knownCount > 0
-      ? seasonSize.knownBytes
-      : null,
-    data.kind !== "movie" &&
-    allDownloadable.length > 0 &&
-    missingSize.knownCount > 0
-      ? missingSize.knownBytes
-      : null,
-  ].filter((n): n is number => n != null);
-  const preflightNeedsBytes =
-    preflightTotals.length > 0 ? Math.max(...preflightTotals) : null;
-  const showSpaceWarning =
+  // Hero oversize judged on the fixed hero set only (T-8).
+  const missingOversize =
     freeBytes != null &&
-    preflightNeedsBytes != null &&
-    preflightNeedsBytes > freeBytes;
+    missingSize.knownCount > 0 &&
+    missingSize.knownBytes > freeBytes;
 
   // Up Next: first unwatched by season/episode, preferring a downloaded one.
   const sortedMatched = [...matchedEpisodes].sort((a, b) => {
@@ -1214,8 +1203,12 @@ export function TitlePage() {
         ? "Mark unwatched"
         : "Mark watched"
       : allSeasonWatched
-        ? `Mark season ${activeSeason} unwatched`
-        : `Mark season ${activeSeason} watched`;
+        ? `Mark season ${activeSeason} unwatched (${seasonEpisodes.length} ${
+            seasonEpisodes.length === 1 ? "episode" : "episodes"
+          })`
+        : `Mark season ${activeSeason} watched (${seasonEpisodes.length} ${
+            seasonEpisodes.length === 1 ? "episode" : "episodes"
+          })`;
 
   const markSeasonWatched = () => {
     setActionError(null);
@@ -1229,7 +1222,23 @@ export function TitlePage() {
             ? `Season ${activeSeason} marked as watched.`
             : `Season ${activeSeason} marked as unwatched.`;
           setActionMessage(message);
-          toast.success(message);
+          toast.info(message, {
+            label: "Undo",
+            onClick: () => {
+              setSeasonWatched.mutate(
+                { titleId: data.id, season: activeSeason, watched: !nextWatched },
+                {
+                  onSuccess: () => {
+                    setActionMessage(
+                      nextWatched
+                        ? `Season ${activeSeason} marked as unwatched.`
+                        : `Season ${activeSeason} marked as watched.`,
+                    );
+                  },
+                },
+              );
+            },
+          });
           void result;
         },
         onError: (err) =>
@@ -1254,8 +1263,8 @@ export function TitlePage() {
         ? "Mark movie unwatched"
         : "Mark movie watched"
       : allTitleWatched
-        ? "Mark entire series unwatched"
-        : "Mark entire series watched";
+        ? `Mark entire series unwatched (${allTitleEpisodes.length} episodes)`
+        : `Mark entire series watched (${allTitleEpisodes.length} episodes)`;
 
   const markTitleWatched = () => {
     setActionError(null);
@@ -1273,7 +1282,26 @@ export function TitlePage() {
                 ? "Marked entire title as watched."
                 : "Marked entire title as unwatched.";
           setActionMessage(message);
-          toast.success(message);
+          toast.info(message, {
+            label: "Undo",
+            onClick: () => {
+              setTitleWatched.mutate(
+                { titleId: data.id, watched: !nextWatched },
+                {
+                  onSuccess: (undoResult) => {
+                    const undoCount = undoResult.updated;
+                    setActionMessage(
+                      typeof undoCount === "number"
+                        ? `Marked ${undoCount} episode${undoCount === 1 ? "" : "s"} ${nextWatched ? "unwatched" : "watched"}.`
+                        : nextWatched
+                          ? "Marked entire title as unwatched."
+                          : "Marked entire title as watched.",
+                    );
+                  },
+                },
+              );
+            },
+          });
         },
         onError: (err) =>
           setActionError(
@@ -1446,7 +1474,7 @@ export function TitlePage() {
             <h1 className="order-2 cf-display line-clamp-2 text-[length:var(--text-display)] leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text">
               {data.name}
             </h1>
-        <div className="order-3 mt-1 flex flex-col items-stretch gap-3 sm:order-10 sm:mt-3 sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="order-4 mt-1 flex flex-col items-stretch gap-3 sm:mt-3 sm:flex-row sm:flex-wrap sm:items-center">
           {playNextEpisode ? (
             <Button
               variant="primary"
@@ -1459,7 +1487,16 @@ export function TitlePage() {
               aria-label={`Play ${playNextCode ? `${playNextCode} ` : ""}${episodeDisplayName(playNextEpisode)} in ${externalPlayerLabel}`}
               className="w-full justify-center sm:w-auto"
             >
-              {playEpisode.isPending ? "Starting…" : playNextLabel}
+              {playEpisode.isPending ? (
+                "Starting…"
+              ) : playNextCode ? (
+                <>
+                  <span className="sm:hidden">Play {playNextCode}</span>
+                  <span className="hidden sm:inline">{playNextLabel}</span>
+                </>
+              ) : (
+                playNextLabel
+              )}
             </Button>
           ) : null}
           {playNextEpisode &&
@@ -1475,7 +1512,14 @@ export function TitlePage() {
               — it plays in {externalPlayerLabel}.
             </p>
           ) : null}
-          {seasonDownloadable.length === 0 && allDownloadable.length === 0 ? (
+          <div
+            className={`flex gap-3 sm:contents ${
+              allDownloadable.length === 0
+                ? "max-sm:flex-col"
+                : "max-sm:[&>*]:min-w-0 max-sm:[&>*]:flex-1"
+            }`}
+          >
+          {allDownloadable.length === 0 ? (
             seasonStatusText ? (
               <p className="flex min-h-11 items-center gap-1.5 text-sm text-muted">
                 <Check aria-hidden="true" className="size-4 shrink-0" />
@@ -1485,8 +1529,9 @@ export function TitlePage() {
           ) : (
             <DownloadButton
               size="lg"
-              label={seasonDownloadable.length > 0 ? seasonButtonLabel : missingButtonLabel}
-              episodeIds={(seasonDownloadable.length > 0 ? seasonDownloadable : allDownloadable).map((e) => e.id)}
+              label={missingButtonLabel}
+              shortLabel="Download missing"
+              episodeIds={allDownloadable.map((e) => e.id)}
               className="w-full justify-center sm:w-auto"
               variant={playNextEpisode ? "secondary" : "primary"}
               onError={(detail) => {
@@ -1532,6 +1577,7 @@ export function TitlePage() {
                       {playPlaylist.isPending ? "Starting…" : "Play season"}
                     </DropdownMenuPrimitive.Item>
                   ) : null}
+                  <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-eyebrow font-medium tracking-wide text-muted uppercase">Watched state</DropdownMenuPrimitive.Label>
                   <DropdownMenuPrimitive.Item
                     disabled={seasonEpisodes.length === 0 || setSeasonWatched.isPending}
                     onSelect={markSeasonWatched}
@@ -1560,6 +1606,7 @@ export function TitlePage() {
                         : markTitleWatchedLabel}
                     </DropdownMenuPrimitive.Item>
                   ) : null}
+                  <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-eyebrow font-medium tracking-wide text-muted uppercase">Metadata</DropdownMenuPrimitive.Label>
                   {!data.poster_relpath ? (
                     <DropdownMenuPrimitive.Item
                       disabled={posterFallback.isPending}
@@ -1582,9 +1629,10 @@ export function TitlePage() {
                     </DropdownMenuPrimitive.Item>
                   ) : null}
                   <DropdownMenuPrimitive.Separator className="my-1 border-t border-border" />
+                  <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-eyebrow font-medium tracking-wide text-muted uppercase">Files</DropdownMenuPrimitive.Label>
                   {titleWatchedDownloaded.length > 0 ? (
                     <DropdownMenuPrimitive.Item
-                      aria-label={`Delete watched files in ${data.name} (${titleWatchedDownloaded.length} files · ${titleWatchedSize.label})`}
+                      aria-label={`Delete watched files in ${data.name} (${titleWatchedDownloaded.length} ${titleWatchedDownloaded.length === 1 ? "file" : "files"} · ${titleWatchedSize.label})`}
                       onSelect={() => {
                         deleteFiles.reset();
                         setDeleteFilesScope("watched");
@@ -1598,7 +1646,7 @@ export function TitlePage() {
                   ) : null}
                   {titleUnwatchedDownloaded.length > 0 ? (
                     <DropdownMenuPrimitive.Item
-                      aria-label={`Delete unwatched files in ${data.name} (${titleUnwatchedDownloaded.length} files · ${titleUnwatchedSize.label})`}
+                      aria-label={`Delete unwatched files in ${data.name} (${titleUnwatchedDownloaded.length} ${titleUnwatchedDownloaded.length === 1 ? "file" : "files"} · ${titleUnwatchedSize.label})`}
                       onSelect={() => {
                         deleteFiles.reset();
                         setDeleteFilesScope("unwatched");
@@ -1610,6 +1658,8 @@ export function TitlePage() {
                       {titleUnwatchedDownloaded.length} · {titleUnwatchedSize.label})
                     </DropdownMenuPrimitive.Item>
                   ) : null}
+                  <DropdownMenuPrimitive.Separator className="my-1 border-t border-border" />
+                  <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-eyebrow font-medium tracking-wide text-muted uppercase">Danger zone</DropdownMenuPrimitive.Label>
                   <DropdownMenuPrimitive.Item
                     aria-label={`Remove ${data.name} from library`}
                     onSelect={() => setRemoveTitleOpen(true)}
@@ -1622,29 +1672,76 @@ export function TitlePage() {
               </DropdownMenuPrimitive.Portal>
             </DropdownMenuPrimitive.Root>
           </div>
-            </div>
-            {data.synopsis ? (
-              <p className="order-4 max-w-2xl text-sm text-text/90">{data.synopsis}</p>
-            ) : null}
-            {heroMetaLine ? (
-              <p className="cf-numeric order-5 text-meta text-muted">
-                {heroMetaLine}
+          </div>
+          {allDownloadable.length > 0 ? (
+            missingOversize && freeBytes != null ? (
+              <p
+                role="status"
+                className="flex basis-full items-center gap-1.5 text-xs text-accent"
+              >
+                <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
+                <span>
+                  {allDownloadable.length}{" "}
+                  {data.kind === "movie"
+                    ? "movie"
+                    : allDownloadable.length === 1
+                      ? "episode"
+                      : "episodes"}{" "}
+                  · {missingSize.label} — needs {formatBytes(missingSize.knownBytes)} ·{" "}
+                  {formatBytes(freeBytes)} free
+                </span>
               </p>
+            ) : (
+              <p className="basis-full text-xs text-muted">
+                {allDownloadable.length}{" "}
+                {data.kind === "movie"
+                  ? "movie"
+                  : allDownloadable.length === 1
+                    ? "episode"
+                    : "episodes"}{" "}
+                · {missingSize.label}
+              </p>
+            )
+          ) : null}
+        </div>
+            {data.synopsis ? (
+              <div className="order-5 max-w-2xl">
+                <p
+                  className={`text-sm text-text/90 ${
+                    synopsisExpanded || data.synopsis.length <= 220
+                      ? ""
+                      : "line-clamp-3"
+                  }`}
+                >
+                  {data.synopsis}
+                </p>
+                {data.synopsis.length > 220 ? (
+                  <button
+                    type="button"
+                    onClick={() => setSynopsisExpanded((v) => !v)}
+                    aria-expanded={synopsisExpanded}
+                    className="mt-1 inline-flex min-h-11 items-center text-xs font-medium text-accent outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-9"
+                  >
+                    {synopsisExpanded ? "Show less" : "Show more"}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
-            {data.rating != null || heroGenres.length > 0 ? (
-              <p className="cf-numeric order-6 flex flex-wrap items-center gap-x-1.5 text-meta text-muted">
+            {heroMetaLine || data.rating != null || heroGenres.length > 0 ? (
+              <p className="cf-numeric order-3 flex flex-wrap items-center gap-x-1.5 text-meta text-muted">
+                {heroMetaLine ? <span>{heroMetaLine}</span> : null}
                 {data.rating != null ? (
                   <span className="inline-flex items-center gap-1 font-medium text-text">
                     <Star
                       aria-hidden="true"
                       className="size-3.5 fill-accent text-accent"
                     />
-                    {data.rating.toFixed(1)}
+                    {data.rating.toFixed(1)}/10
                   </span>
                 ) : null}
                 {heroGenres.length > 0 ? (
                   <span>
-                    {data.rating != null ? "· " : ""}
+                    {heroMetaLine || data.rating != null ? "· " : ""}
                     {heroGenres.slice(0, 3).join(" · ")}
                     {heroGenres.length > 3
                       ? ` · +${heroGenres.length - 3} more`
@@ -1653,15 +1750,10 @@ export function TitlePage() {
                 ) : null}
               </p>
             ) : null}
-            {sourceLine ? (
-              <p className="order-7 truncate text-xs text-muted" title={sourceLine}>
-                {sourceLine}
-              </p>
-            ) : null}
             {data.kind === "movie" &&
             matchedEpisodes[0]?.watched_at != null &&
             matchedEpisodes[0]?.status !== "downloaded" ? (
-              <p className="order-8 text-xs text-muted">
+              <p className="order-6 text-xs text-muted">
                 Watched, but the file isn&apos;t in your library yet —{" "}
                 <Link
                   to="/import"
@@ -1687,18 +1779,6 @@ export function TitlePage() {
 
       {/* Space warning + auto-download toggle (below the hero actions) */}
       <div className="space-y-3">
-        {showSpaceWarning && preflightNeedsBytes != null && freeBytes != null ? (
-          <p
-            role="status"
-            className="flex items-center gap-2 text-xs text-accent"
-          >
-            <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
-            <span>
-              Needs {formatBytes(preflightNeedsBytes)} ·{" "}
-              {formatBytes(freeBytes)} free
-            </span>
-          </p>
-        ) : null}
         {data.kind !== "movie" ? (
         <div className="flex items-center gap-3">
           <Button
@@ -1736,11 +1816,6 @@ export function TitlePage() {
           </div>
         </div>
         ) : null}
-        <p className="flex items-center gap-2 text-xs text-muted">
-          <Gauge aria-hidden="true" className="size-4" />
-          Downloads are checked against free space on the host before they
-          start; if there is not enough room the server says so here.
-        </p>
         {actionError ? <InlineAlert message={actionError} /> : null}
         {actionMessage ? (
           <p role="status" className="text-sm text-success">
@@ -1769,12 +1844,26 @@ export function TitlePage() {
         />
       ) : null}
 
-      <SeasonTabs
-        seasons={seasons}
-        active={activeSeason}
-        onChange={handleSeasonChange}
-        counts={seasonCounts}
-      />
+      <div className="flex flex-wrap items-center gap-3">
+        <SeasonTabs
+          seasons={seasons}
+          active={activeSeason}
+          onChange={handleSeasonChange}
+          counts={seasonCounts}
+        />
+        {data.kind === "tv" && seasonDownloadable.length > 0 ? (
+          <DownloadButton
+            size="md"
+            label={`Download season ${activeSeason} · ${seasonSize.label}`}
+            episodeIds={seasonDownloadable.map((e) => e.id)}
+            onError={(detail) => {
+              setActionMessage(null);
+              setActionError(detail);
+            }}
+            onSuccess={handleDownloadSuccess}
+          />
+        ) : null}
+      </div>
 
       {seasonEpisodes.length === 0 ? (
         <EmptyState
@@ -1816,6 +1905,7 @@ export function TitlePage() {
               kind={data.kind}
               title={data}
               hasDuplicates={hasDuplicateCopies(episode)}
+              copyNumber={copyOrdinal(episode)}
               highlighted={
                 episode.id === highlightedEpisodeId ||
                 episode.id === viewedEpisodeId

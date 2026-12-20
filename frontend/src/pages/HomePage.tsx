@@ -1,4 +1,4 @@
-import { Pause, Play, Plus, Search } from "lucide-react";
+import { Pause, Play, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -26,12 +26,14 @@ import {
 } from "../api/hooks";
 import { useLiveJobs } from "../api/liveJobs";
 import { Button } from "../components/Button";
-import { RadixSelect } from "../components/select";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { PosterArtwork, PosterCard } from "../components/PosterCard";
 import { ProgressBar } from "../components/ProgressBar";
 import { SegmentedControl } from "../components/SegmentedControl";
+import { RadixSelect } from "../components/select";
+import { DialogShell } from "../components/dialog";
+import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 import { Skeleton } from "../components/Skeleton";
 import { useToast } from "../components/Toast";
 import {
@@ -77,7 +79,7 @@ const LIBRARY_FILTER_OPTIONS: Array<{ value: TitleFilter; label: string }> = [
 ];
 
 const SORT_OPTIONS: Array<{ value: TitleSort; label: string }> = [
-  { value: "recent", label: "Recently added" },
+  { value: "recent", label: "Recent" },
   { value: "rating_desc", label: "Top rated" },
   { value: "az", label: "A–Z" },
   { value: "year_desc", label: "Year ↓" },
@@ -249,8 +251,8 @@ function ContinueWatchingBillboard({
   const statusLine = hasProgress
     ? `Resume at ${formatResumeAt(ep.progress_seconds)}`
     : isDownloaded
-      ? "Downloaded — ready to play"
-      : "Up next";
+      ? "Downloaded"
+      : "Not downloaded";
   const cleanName = episodeCleanName(ep);
   const episodeLine = cleanName
     ? code
@@ -429,8 +431,8 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
   const statusLine = hasProgress
     ? `Resume at ${formatResumeAt(ep.progress_seconds)}`
     : isDownloaded
-      ? "Downloaded — ready to play"
-      : "Up next";
+      ? "Downloaded"
+      : "Not downloaded";
   const cleanName = episodeCleanName(ep);
   const episodeLine = cleanName
     ? code
@@ -445,7 +447,7 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
   const dlPct = dlJob ? downloadPercent(dlJob) : null;
   const dlStatus = dlJob ? downloadStatusLine(dlJob) : null;
   // Watch progress only when there is some to show (billboard parity):
-  // a 0% track would just be an empty line under "Up next" rows.
+  // a 0% track would just be an empty line under "Not downloaded" rows.
   const rawFraction = entry.progress_fraction ?? null;
   const watchFraction =
     rawFraction != null && Number.isFinite(rawFraction)
@@ -573,6 +575,8 @@ export function HomePage() {
   const rotatingEntries = (home.data?.continue_watching ?? []).slice(0, 3);
   const rotatingIdsKey = rotatingEntries.map((entry) => entry.episode.id).join(",");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  useDialogHistoryGuard(filtersOpen, () => setFiltersOpen(false));
   useEffect(() => {
     setActiveIndex(0);
   }, [rotatingIdsKey]);
@@ -750,14 +754,6 @@ export function HomePage() {
   }
 
   const homeData = home.data;
-  const diskPct =
-    stats.data && stats.data.total_bytes > 0
-      ? Math.max(
-          0,
-          Math.min(100, (stats.data.library_bytes / stats.data.total_bytes) * 100),
-        )
-      : 0;
-  const diskPctLabel = diskPct < 10 ? diskPct.toFixed(1) : String(Math.round(diskPct));
   const activeRotatingIndex =
     rotatingEntries.length > 0
       ? Math.min(activeIndex, rotatingEntries.length - 1)
@@ -774,6 +770,36 @@ export function HomePage() {
     );
   // Below ~4 titles the rail is a dead zone beside the grid that
   // already shows the same cards (critic H-M4) — suppress it.
+  // Active-filter chips (Baymard pattern): every non-default
+  // dimension is removable in place, on desktop and in the mobile tray row.
+  const activeChips: Array<{ key: string; label: string; onRemove: () => void }> = [];
+  if (libraryFilter !== "all") {
+    activeChips.push({
+      key: "show",
+      label: LIBRARY_FILTER_OPTIONS.find((o) => o.value === libraryFilter)?.label ?? libraryFilter,
+      onRemove: () => updateLibraryFilter("all"),
+    });
+  }
+  if (kindFilter !== "all") {
+    activeChips.push({
+      key: "kind",
+      label: KIND_OPTIONS.find((o) => o.value === kindFilter)?.label ?? kindFilter,
+      onRemove: () => updateKindFilter("all"),
+    });
+  }
+  if (sort !== "recent") {
+    activeChips.push({
+      key: "sort",
+      label: SORT_OPTIONS.find((o) => o.value === sort)?.label ?? sort,
+      onRemove: () => updateSort("recent"),
+    });
+  }
+  const clearActiveChips = () => {
+    if (libraryFilter !== "all") updateLibraryFilter("all");
+    if (kindFilter !== "all") updateKindFilter("all");
+    if (sort !== "recent") updateSort("recent");
+  };
+
   const showRecentlyWatched =
     recentlyWatched.length >= 4 && !recentlyDuplicatesGrid;
 
@@ -840,28 +866,18 @@ export function HomePage() {
         <h2 className="text-lg font-semibold text-text">Library</h2>
 
         {stats.data ? (
-          <div className="space-y-1.5">
-            <p className="cf-numeric text-xs text-muted">
-              {stats.data.title_count}{" "}
-              {stats.data.title_count === 1 ? "title" : "titles"} ·{" "}
-              {formatBytes(stats.data.library_bytes)} in library · {diskPctLabel}% of
-              disk · {formatBytes(stats.data.free_bytes)} free
-            </p>
-            <div
-              aria-hidden="true"
-              className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-surface2"
-            >
-              <div
-                className="h-full rounded-full bg-muted"
-                style={{ width: `${diskPct}%` }}
-              />
-            </div>
-          </div>
+          <p className="cf-numeric text-xs text-muted">
+            {stats.data.title_count}{" "}
+            {stats.data.title_count === 1 ? "title" : "titles"} ·{" "}
+            {formatBytes(stats.data.library_bytes)} in library ·{" "}
+            {formatBytes(stats.data.free_bytes)} free
+          </p>
         ) : null}
 
         {!libraryTotallyEmpty ? (
+        <>
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-          <div className="relative min-w-0 flex-1 basis-full sm:basis-64">
+          <div className="relative min-w-0 basis-full sm:w-64 sm:flex-none">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
@@ -870,58 +886,153 @@ export function HomePage() {
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Filter library"
+              placeholder={
+                stats.data
+                  ? `Filter these ${stats.data.title_count} ${
+                      stats.data.title_count === 1 ? "title" : "titles"
+                    }…`
+                  : "Filter library"
+              }
               aria-label="Filter library"
-              className="min-h-11 w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+              className="min-h-[54px] w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
             />
           </div>
 
-          <div className="flex flex-col gap-1.5 sm:contents">
-            <span
-              aria-hidden="true"
-              className="text-eyebrow text-muted uppercase"
-            >
-              Show
+          <SegmentedControl
+            options={LIBRARY_FILTER_OPTIONS}
+            value={libraryFilter}
+            onChange={(value) => updateLibraryFilter(value)}
+            ariaLabel="Filter library"
+            className="max-sm:hidden sm:shrink-0"
+          />
+          <SegmentedControl
+            options={KIND_OPTIONS}
+            value={kindFilter}
+            onChange={(value) => updateKindFilter(value)}
+            ariaLabel="Filter by kind"
+            className="max-sm:hidden sm:shrink-0"
+          />
+          <div className="ml-auto hidden items-center gap-2 sm:flex sm:shrink-0">
+            <span aria-hidden="true" className="text-eyebrow text-muted uppercase">
+              Sort
             </span>
-            <SegmentedControl
-              options={LIBRARY_FILTER_OPTIONS}
-              value={libraryFilter}
-              onChange={(value) => updateLibraryFilter(value)}
-              ariaLabel="Filter library"
-              className="max-sm:flex max-sm:w-full max-sm:[&>button]:flex-1 sm:shrink-0"
-            />
-          </div>
-
-          <label className="flex flex-col gap-1.5 text-xs text-muted sm:inline-flex sm:shrink-0 sm:flex-row sm:items-center sm:gap-2">
-            <span className="text-eyebrow uppercase">Sort</span>
             <RadixSelect
               value={sort}
               onValueChange={(value) => updateSort(value as TitleSort)}
               ariaLabel="Sort library"
-              className="bg-surface max-sm:w-full"
+              className="min-h-[54px] bg-surface"
               options={SORT_OPTIONS.map((option) => ({
                 value: option.value,
                 label: option.label,
               }))}
             />
-          </label>
+          </div>
 
-          <div className="flex flex-col gap-1.5 sm:contents">
-            <span
-              aria-hidden="true"
-              className="text-eyebrow text-muted uppercase"
+          <div className="flex items-center gap-2 sm:hidden">
+            <Button
+              variant="secondary"
+              onClick={() => setFiltersOpen(true)}
+              icon={<SlidersHorizontal aria-hidden="true" className="size-4 shrink-0" />}
             >
-              Type
-            </span>
-            <SegmentedControl
-              options={KIND_OPTIONS}
-              value={kindFilter}
-              onChange={(value) => updateKindFilter(value)}
-              ariaLabel="Filter by kind"
-              className="max-sm:flex max-sm:w-full max-sm:[&>button]:flex-1 sm:ml-auto sm:shrink-0"
-            />
+              Filter &amp; sort{activeChips.length > 0 ? ` (${activeChips.length})` : ""}
+            </Button>
+            {activeChips.length > 0 ? (
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)]">
+                {activeChips.map((chip) => (
+                  <button
+                    key={chip.key}
+                    type="button"
+                    onClick={chip.onRemove}
+                    aria-label={`Remove filter ${chip.label}`}
+                    className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface2 px-3 text-xs font-medium text-text outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  >
+                    {chip.label}
+                    <X aria-hidden="true" className="size-3.5 shrink-0" />
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
         </div>
+
+        {activeChips.length > 0 ? (
+          <div className="hidden flex-wrap items-center gap-1.5 sm:flex">
+            {activeChips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={chip.onRemove}
+                aria-label={`Remove filter ${chip.label}`}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border bg-surface2 px-3 text-xs font-medium text-text outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                {chip.label}
+                <X aria-hidden="true" className="size-3.5 shrink-0" />
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={clearActiveChips}
+              className="inline-flex min-h-11 items-center px-2 text-xs font-medium text-accent outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              Clear all
+            </button>
+          </div>
+        ) : null}
+
+        <DialogShell
+          open={filtersOpen}
+          onClose={() => setFiltersOpen(false)}
+          title="Filter & sort"
+          description="Filter by shown state and kind, and choose the sort order. Changes apply immediately."
+        >
+          <div className="space-y-4">
+            <div>
+              <span className="text-eyebrow text-muted uppercase">Show</span>
+              <SegmentedControl
+                options={LIBRARY_FILTER_OPTIONS}
+                value={libraryFilter}
+                onChange={(value) => updateLibraryFilter(value)}
+                ariaLabel="Filter library"
+                className="mt-1.5 flex w-full [&>button]:flex-1"
+              />
+            </div>
+            <div>
+              <span className="text-eyebrow text-muted uppercase">Kind</span>
+              <SegmentedControl
+                options={KIND_OPTIONS}
+                value={kindFilter}
+                onChange={(value) => updateKindFilter(value)}
+                ariaLabel="Filter by kind"
+                className="mt-1.5 flex w-full [&>button]:flex-1"
+              />
+            </div>
+            <div>
+              <span className="text-eyebrow text-muted uppercase">Sort</span>
+              <RadixSelect
+                value={sort}
+                onValueChange={(value) => updateSort(value as TitleSort)}
+                ariaLabel="Sort library"
+                className="mt-1.5 min-h-[54px] w-full bg-surface"
+                options={SORT_OPTIONS.map((option) => ({
+                  value: option.value,
+                  label: option.label,
+                }))}
+              />
+            </div>
+            <Button
+              variant="primary"
+              className="w-full justify-center"
+              onClick={() => setFiltersOpen(false)}
+            >
+              {titles.isPending
+                ? "Show titles"
+                : `Show ${titles.data?.length ?? 0} ${
+                    (titles.data?.length ?? 0) === 1 ? "title" : "titles"
+                  }`}
+            </Button>
+          </div>
+        </DialogShell>
+        </>
         ) : null}
 
         {titles.isPending ? (
