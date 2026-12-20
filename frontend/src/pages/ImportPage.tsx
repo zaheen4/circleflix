@@ -2,7 +2,7 @@ import { AlertCircle, Check, FolderSearch, Search, Upload } from "lucide-react";
 import { useState } from "react";
 
 import { ApiError, type ImportScanItemOut } from "../api/client";
-import { useImportCommit, useScanImport } from "../api/hooks";
+import { useImportCommit, usePickLibraryFolder, useScanImport } from "../api/hooks";
 import { Button } from "../components/Button";
 import { RadixSelect } from "../components/select";
 import { EmptyState } from "../components/EmptyState";
@@ -180,8 +180,8 @@ function ImportRow({ item }: ImportRowProps) {
     <li className="space-y-3 py-4 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1 space-y-1">
-          <p className="truncate text-sm font-medium text-text" title={basename(item.path)}>
-            {parsedDisplay.display}
+          <p className="text-sm font-medium break-words text-text">
+            {basename(item.path)}
           </p>
           {parsedBadge || parsedDisplay.year || parsedDisplay.quality ? (
             <p className="flex flex-wrap items-center gap-1.5">
@@ -202,8 +202,8 @@ function ImportRow({ item }: ImportRowProps) {
               ) : null}
             </p>
           ) : null}
-          <p className="cf-numeric truncate text-xs text-muted" title={item.path}>
-            {basename(item.path)} · {item.parent_name} · {formatBytes(item.size_bytes)}
+          <p className="cf-numeric text-xs text-muted" title={item.path}>
+            {item.parent_name} · {formatBytes(item.size_bytes)}
           </p>
         </div>
         {imported ? (
@@ -226,7 +226,7 @@ function ImportRow({ item }: ImportRowProps) {
               placeholder={
                 item.suggestions.length > 0
                   ? "Choose a match…"
-                  : "No match found — choose…"
+                  : "Choose episode or New movie…"
               }
               className={inputClass}
               options={[
@@ -276,18 +276,22 @@ function ImportRow({ item }: ImportRowProps) {
           ) : null}
 
           <Button
-            variant="secondary"
+            variant="primary"
             size="sm"
             loading={commit.isPending}
             onClick={handleImport}
             disabled={!canImport}
             icon={<Upload aria-hidden="true" className="size-4" />}
           >
-            {commit.isPending ? "Importing…" : "Import"}
+            {commit.isPending ? "Moving…" : "Move & import"}
           </Button>
           {!isNewMovie && selection === "" ? (
             <p className="text-xs text-muted">Choose a match or New movie.</p>
-          ) : null}
+          ) : (
+            <p className="text-xs text-muted">
+              Moves the file into your library folder.
+            </p>
+          )}
         </div>
       ) : null}
     </li>
@@ -299,6 +303,8 @@ export function ImportPage() {
   const [pathInput, setPathInput] = useState("");
   const [items, setItems] = useState<ImportScanItemOut[] | null>(null);
   const [resolvedPath, setResolvedPath] = useState<string | null>(null);
+  const pickFolder = usePickLibraryFolder();
+  const toast = useToast();
   const [scanError, setScanError] = useState<string | null>(null);
 
   const runScan = (rawPath: string) => {
@@ -349,6 +355,23 @@ export function ImportPage() {
             />
           </label>
           <Button
+            type="button"
+            variant="secondary"
+            loading={pickFolder.isPending}
+            disabled={pickFolder.isPending || scan.isPending}
+            onClick={() =>
+              pickFolder.mutate(undefined, {
+                onSuccess: (result) => {
+                  if (!result.cancelled && result.path) setPathInput(result.path);
+                },
+                onError: (error) =>
+                  toast.error(detailOf(error, "Could not open the folder picker.")),
+              })
+            }
+          >
+            {pickFolder.isPending ? "Choosing…" : "Browse…"}
+          </Button>
+          <Button
             type="submit"
             variant="primary"
             loading={scan.isPending}
@@ -358,24 +381,27 @@ export function ImportPage() {
             {scan.isPending ? "Scanning…" : "Scan"}
           </Button>
         </div>
-        <p className="font-mono text-xs text-muted">
-          {resolvedPath
-            ? `Scanned ${resolvedPath.replace(/^\/home\/[^/]+/, "~")}`
-            : "Default: ~/Downloads/Videos (paths must stay inside your home folder)"}
+        <p className="text-xs text-muted">
+          {resolvedPath ? (
+            <span className="font-mono">
+              Scanned {resolvedPath.replace(/^\/home\/[^/]+/, "~")}
+            </span>
+          ) : (
+            <>
+              Leave empty to scan <span className="font-mono">~/Downloads/Videos</span>
+              {" "}— <span className="font-mono">~</span> is your home folder, and
+              paths must stay inside it.
+            </>
+          )}
         </p>
       </form>
 
       {!scan.isPending && items == null && !scanError ? (
-        <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
-          <FolderSearch aria-hidden="true" className="size-10 text-muted" />
-          <h2 className="text-section font-semibold text-text">
-            No folder scanned yet
-          </h2>
-          <p className="max-w-md text-sm text-muted">
-            Scan ~/Downloads/Videos to match files you already have to your
-            library.
-          </p>
-        </div>
+        <EmptyState
+          icon={FolderSearch}
+          title="No folder scanned yet"
+          message="Scan ~/Downloads/Videos to match files you already have to your library."
+        />
       ) : null}
 
       {scan.isPending ? (

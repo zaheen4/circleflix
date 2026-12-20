@@ -94,12 +94,12 @@ function LibraryThumb({ title }: { title: TitleOut }) {
         alt=""
         loading="lazy"
         onError={() => setThumbError(true)}
-        className="h-12 w-8 shrink-0 rounded-sm object-cover"
+        className="size-10 shrink-0 rounded-md object-cover"
       />
     );
   }
   return (
-    <span className="flex h-12 w-8 shrink-0 items-center justify-center rounded-sm bg-surface2 text-muted">
+    <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-surface2 text-muted">
       <Film aria-hidden="true" className="size-4" />
     </span>
   );
@@ -116,12 +116,12 @@ function RemoteThumb({ post }: { post: PostSummaryOut }) {
         height={48}
         loading="lazy"
         onError={() => setThumbError(true)}
-        className="h-12 w-12 shrink-0 rounded-md object-cover"
+        className="size-10 shrink-0 rounded-md object-cover"
       />
     );
   }
   return (
-    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-surface2 text-muted">
+    <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-surface2 text-muted">
       <ImageIcon aria-hidden="true" className="size-5" />
     </span>
   );
@@ -301,7 +301,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
             ESC
           </kbd>
         </div>
-        <Command.List className="max-h-[50vh] overflow-y-auto p-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-wide [&_[cmdk-group-heading]]:text-muted [&_[cmdk-group-heading]]:uppercase [&_[cmdk-separator]]:my-2 [&_[cmdk-separator]]:h-px [&_[cmdk-separator]]:bg-border">
+        <Command.List className="max-h-[50vh] overflow-y-auto p-2 [&_[cmdk-group-heading]]:sticky [&_[cmdk-group-heading]]:top-0 [&_[cmdk-group-heading]]:z-10 [&_[cmdk-group-heading]]:bg-surface [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-wide [&_[cmdk-group-heading]]:text-muted [&_[cmdk-group-heading]]:uppercase [&_[cmdk-separator]]:my-2 [&_[cmdk-separator]]:h-px [&_[cmdk-separator]]:bg-border">
           {shortQuery ? (
             <>
               {topContinue ? (
@@ -378,7 +378,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
                         <span className="block truncate text-sm font-medium text-text">
                           {title.name}
                         </span>
-                        <span className="block text-xs text-muted">
+                        <span className="block truncate text-xs text-muted">
                           {libraryMeta(title)}
                         </span>
                       </span>
@@ -402,7 +402,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
                         <span className="block truncate text-sm font-medium text-text">
                           {post.name || `Post ${post.post_id}`}
                         </span>
-                        <span className="block text-xs text-muted">
+                        <span className="block truncate text-xs text-muted">
                           {remoteMeta(post)}
                         </span>
                       </span>
