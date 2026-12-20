@@ -39,6 +39,7 @@ import {
   useDeleteTitle,
   useDeleteFiles,
   useEnrichTitle,
+  useExternalPlayerLabel,
   useLibraryStats,
   usePauseJob,
   usePlaybackActive,
@@ -73,6 +74,7 @@ import {
   episodeCleanName,
   episodeDisplayName,
   formatBytes,
+  formatResumeAt,
   formatRuntime,
   humanizeByteCounts,
   posterUrl,
@@ -537,6 +539,7 @@ function UpNextCard({
   const pauseJob = usePauseJob();
   const resumeJob = useResumeJob();
   const playEpisode = usePlayEpisode();
+  const externalPlayerLabel = useExternalPlayerLabel();
   const playbackActive = usePlaybackActive();
   const [playError, setPlayError] = useState<string | null>(null);
   const [thumbError, setThumbError] = useState(false);
@@ -689,10 +692,10 @@ function UpNextCard({
             icon={
               <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
             }
-            aria-label={`Play ${episodeAriaLabel} in your player`}
+            aria-label={`Play ${episodeAriaLabel} in ${externalPlayerLabel}`}
             className="shrink-0 whitespace-nowrap"
           >
-            {playEpisode.isPending ? "Starting…" : "Play"}
+            {playEpisode.isPending ? "Starting…" : `Play in ${externalPlayerLabel}`}
           </Button>
         ) : isAvailable && !isDownloaded ? (
           <DownloadButton
@@ -725,6 +728,7 @@ export function TitlePage() {
   const titleId = id ? parseInt(id, 10) : null;
   const { data, isPending, isError, error, refetch } = useTitle(titleId);
   const settingsQuery = useSettings();
+  const externalPlayerLabel = useExternalPlayerLabel();
   const setSeasonWatched = useSetSeasonWatched();
   const setTitleWatched = useSetTitleWatched();
   const deleteFiles = useDeleteFiles();
@@ -1156,11 +1160,7 @@ export function TitlePage() {
       ? episodeCode(playNextEpisode)
       : "";
   const playNextLabel = playNextEpisode
-    ? playNextEpisode.progress_seconds > 0
-      ? playNextCode
-        ? `Resume · ${playNextCode}`
-        : "Resume"
-      : "Play"
+    ? `${playNextEpisode.progress_seconds > 0 ? "Resume" : "Play"}${playNextCode ? ` ${playNextCode}` : ""} in ${externalPlayerLabel}`
     : "Play";
 
   // Play season: downloaded episodes of the active season, episode order.
@@ -1456,11 +1456,24 @@ export function TitlePage() {
               icon={
                 <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
               }
-              aria-label={`Play ${playNextCode ? `${playNextCode} ` : ""}${episodeDisplayName(playNextEpisode)} in your player`}
+              aria-label={`Play ${playNextCode ? `${playNextCode} ` : ""}${episodeDisplayName(playNextEpisode)} in ${externalPlayerLabel}`}
               className="w-full justify-center sm:w-auto"
             >
               {playEpisode.isPending ? "Starting…" : playNextLabel}
             </Button>
+          ) : null}
+          {playNextEpisode &&
+          data.kind === "tv" &&
+          playNextEpisode.season_number != null &&
+          playNextEpisode.season_number !== activeSeason ? (
+            <p className="basis-full text-xs text-muted">
+              {playNextCode} is in Season {playNextEpisode.season_number}
+              {playNextEpisode.progress_seconds > 0
+                ? ` · resumes at ${formatResumeAt(playNextEpisode.progress_seconds)}`
+                : ""}
+              {" "}
+              — it plays in {externalPlayerLabel}.
+            </p>
           ) : null}
           {seasonDownloadable.length === 0 && allDownloadable.length === 0 ? (
             seasonStatusText ? (

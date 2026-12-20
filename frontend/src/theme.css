@@ -350,6 +350,7 @@
   border-radius: 9999px;
   border: none;
   background: var(--color-accent);
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 0.85);
   cursor: pointer;
 }
 .cf-range::-moz-range-track {
@@ -362,6 +363,7 @@
   border-radius: 9999px;
   border: none;
   background: var(--color-accent);
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 0.85);
   cursor: pointer;
 }
 .cf-range-volume::-webkit-slider-runnable-track {

@@ -925,6 +925,41 @@ export function useSettings() {
   });
 }
 
+const DETECTED_PLAYER_LABELS: Record<string, string> = {
+  vlc: "VLC",
+  mpv: "mpv",
+  mpc: "MPC",
+  potplayer: "PotPlayer",
+  smplayer: "SMPlayer",
+  wmplayer: "Windows Media Player",
+  other: "Other player",
+};
+
+/**
+ * Human label for the external player a Play action will launch
+ * ("VLC", or "your player" for the OS-default fallback), from the
+ * shared settings detection. Play buttons must name their
+ * destination visibly — never a bare "Play" that opens an app.
+ */
+export function useExternalPlayerLabel(): string {
+  const settingsQuery = useSettings();
+  const detected = settingsQuery.data?.detected;
+  if (detected?.tracked && detected.binary) {
+    const base = (detected.binary.split("/").pop() ?? detected.binary)
+      .replace(/\.[a-z0-9]+$/i, "")
+      .toLowerCase();
+    if (base.includes("vlc")) return "VLC";
+    if (base.includes("mpv")) return "mpv";
+    if (base.includes("mpc")) return "MPC";
+    if (base.includes("potplayer")) return "PotPlayer";
+    return base || "your player";
+  }
+  if (detected?.default_player) {
+    return DETECTED_PLAYER_LABELS[detected.default_player] ?? detected.default_player;
+  }
+  return "your player";
+}
+
 export function useUpdateCheck() {
   return useQuery<UpdateCheckOut>({
     queryKey: updateCheckQueryKey,

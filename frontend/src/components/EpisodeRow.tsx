@@ -32,6 +32,7 @@ import {
   usePlayEpisode,
   useMakePrimaryEpisode,
   usePlayPlaylist,
+  useExternalPlayerLabel,
   usePlaybackTracks,
   useResumeJob,
   useRetryJob,
@@ -121,6 +122,7 @@ export function EpisodeRow({
   const playPlaylist = usePlayPlaylist();
   const setProgress = useSetProgress();
   const playbackActive = usePlaybackActive();
+  const externalPlayerLabel = useExternalPlayerLabel();
   // Pre-playback track summary (languages/dubs/subs) for downloaded
   // episodes; served from the probe cache shared with the player.
   const tracksQuery = usePlaybackTracks(
@@ -722,10 +724,10 @@ export function EpisodeRow({
                 <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
               }
               onClick={handlePlay}
-              aria-label={`Play ${episodeAriaLabel} in your player`}
+              aria-label={`Play ${episodeAriaLabel} in ${externalPlayerLabel}`}
               className="order-first whitespace-nowrap sm:order-none sm:flex-none sm:shrink-0"
             >
-              {playEpisode.isPending ? "Starting…" : "Play"}
+              {playEpisode.isPending ? "Starting…" : `Play in ${externalPlayerLabel}`}
             </Button>
             <DialogShell
               open={resumeOpen}

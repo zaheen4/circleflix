@@ -18,6 +18,7 @@ import {
   useLibraryStats,
   usePauseJob,
   usePlayEpisode,
+  useExternalPlayerLabel,
   useResumeJob,
   useTitles,
   type TitleFilter,
@@ -270,6 +271,7 @@ function ContinueWatchingBillboard({
       : null;
 
   const { playing, playError, handlePlay } = usePlayEntry(entry);
+  const externalPlayerLabel = useExternalPlayerLabel();
   const { dlJob, pauseJob, resumeJob, handlePause, handleResume } =
     useEpisodeDownloadJob(entry);
   const dlPct = dlJob ? downloadPercent(dlJob) : null;
@@ -403,10 +405,10 @@ function ContinueWatchingBillboard({
                   />
                 }
                 onClick={handlePlay}
-                aria-label={`Play ${episodeLine} in your player`}
+                aria-label={`Play ${episodeLine} in ${externalPlayerLabel}`}
                 className="shrink-0 whitespace-nowrap"
               >
-                {playing ? "Starting…" : "Play"}
+                {playing ? "Starting…" : `Play in ${externalPlayerLabel}`}
               </Button>
             ) : (
               <Button variant="primary" size="lg" to={href} className="shrink-0 whitespace-nowrap">
@@ -443,6 +445,7 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
     : (code ?? episodeDisplayName(ep));
 
   const { playing, playError, handlePlay } = usePlayEntry(entry);
+  const externalPlayerLabel = useExternalPlayerLabel();
   const { dlJob, pauseJob, resumeJob, handlePause, handleResume } =
     useEpisodeDownloadJob(entry);
   const dlPct = dlJob ? downloadPercent(dlJob) : null;
@@ -536,10 +539,10 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
               <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
             }
             onClick={handlePlay}
-            aria-label={`Play ${episodeLine} in your player`}
+            aria-label={`Play ${episodeLine} in ${externalPlayerLabel}`}
             className="shrink-0 whitespace-nowrap"
           >
-            {playing ? "Starting…" : "Play"}
+            {playing ? "Starting…" : `Play in ${externalPlayerLabel}`}
           </Button>
         ) : (
           <Button variant="secondary" to={href} className="shrink-0 whitespace-nowrap">
@@ -793,7 +796,7 @@ export function HomePage() {
               overlay={
                 rotatingEntries.length > 1 ? (
                   <div
-                    className="pointer-events-none absolute right-3 bottom-3 z-30 flex items-center gap-0.5 rounded-full bg-black/60 px-1 text-white"
+                    className="pointer-events-none absolute right-3 bottom-3 z-30 flex items-center gap-0.5 rounded-full bg-black/60 px-1 text-white max-sm:relative max-sm:right-auto max-sm:bottom-auto max-sm:mr-5 max-sm:mb-4 max-sm:justify-end"
                     role="group"
                     aria-label="Continue watching highlights"
                   >

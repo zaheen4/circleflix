@@ -59,6 +59,8 @@ import { useLiveJobs } from "../api/liveJobs";
 import { Button } from "../components/Button";
 import { RadixSelect } from "../components/select";
 import { DeleteFilesDialog } from "../components/DeleteFilesDialog";
+import { DialogShell } from "../components/dialog";
+import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 import { useToast } from "../components/Toast";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
@@ -372,7 +374,7 @@ function JobCard({
       ) : null}
       <div
         aria-hidden="true"
-        className="aspect-video w-20 shrink-0 self-start overflow-hidden rounded-md bg-surface2 sm:w-28"
+        className="hidden aspect-video w-20 shrink-0 self-start overflow-hidden rounded-md bg-surface2 min-[430px]:block sm:w-28"
       >
         {thumbSrc && !thumbError ? (
           <img
@@ -394,7 +396,7 @@ function JobCard({
           <div className="min-w-0">
             <Link
               to={title ? titlePath(title) : `/title/${job.title_id}`}
-              className="block truncate text-sm font-medium text-text hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="block text-sm font-medium break-words text-text hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent line-clamp-2 sm:truncate"
               title={heading}
             >
               {heading}
@@ -462,7 +464,7 @@ function JobCard({
         </div>
 
         <p
-          className="truncate text-xs text-muted"
+          className="text-xs break-words text-muted line-clamp-2 sm:truncate"
           title={[...activeLeadParts, ...metaParts].join(" · ")}
         >
           {activeLeadParts.length > 0 ? (
@@ -561,7 +563,7 @@ function JobCard({
               onClick={() => onCancel(job)}
               icon={<X aria-hidden="true" className="size-3.5" />}
             >
-              Cancel
+              Cancel download
             </Button>
           )}
           {job.status === "error" && (
@@ -1112,6 +1114,13 @@ export function DownloadsPage() {
   const clearFinished = useClearFinished();
   const deleteFiles = useDeleteFiles();
   const [deleteScope, setDeleteScope] = useState<DeleteFilesScope | null>(null);
+  const [pendingCancelJob, setPendingCancelJob] =
+    useState<DownloadJobOut | null>(null);
+  useDialogHistoryGuard(
+    pendingCancelJob != null,
+    () => setPendingCancelJob(null),
+    { disabled: cancelJob.isPending },
+  );
   const pauseAll = usePauseAll();
   const resumeAll = useResumeAll();
   const setPriority = useSetJobPriority();
@@ -1416,9 +1425,7 @@ export function DownloadsPage() {
             onError: handleControlError,
           })
         }
-        onCancel={(j) =>
-          cancelJob.mutate(j.id, { onError: handleControlError })
-        }
+        onCancel={(j) => setPendingCancelJob(j)}
         onRetry={(j) => retryJob.mutate(j.id, { onError: handleControlError })}
         onPlay={handlePlay}
         onPriority={handlePriority}
@@ -1751,6 +1758,41 @@ export function DownloadsPage() {
         error={deleteFilesError}
         onConfirm={handleConfirmDeleteFiles}
       />
+
+      <DialogShell
+        open={pendingCancelJob != null}
+        onClose={() => setPendingCancelJob(null)}
+        pending={cancelJob.isPending}
+        title="Cancel this download?"
+        description={
+          pendingCancelJob
+            ? `${serverHeading(pendingCancelJob).heading} — the partial file (${formatBytes(pendingCancelJob.bytes_downloaded)}) will be deleted. The title and your watch history in the library stay.`
+            : undefined
+        }
+      >
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button
+            variant="secondary"
+            disabled={cancelJob.isPending}
+            onClick={() => setPendingCancelJob(null)}
+          >
+            Keep downloading
+          </Button>
+          <Button
+            variant="danger"
+            loading={cancelJob.isPending}
+            onClick={() => {
+              if (!pendingCancelJob) return;
+              cancelJob.mutate(pendingCancelJob.id, {
+                onSuccess: () => setPendingCancelJob(null),
+                onError: handleControlError,
+              });
+            }}
+          >
+            Cancel download
+          </Button>
+        </div>
+      </DialogShell>
     </section>
   );
 }

@@ -179,21 +179,6 @@ function OrphanFilesPanel() {
         >
           Scan for untracked files
         </Button>
-        {scan && scan.files.length > 0 ? (
-          <Button
-            variant="danger"
-            loading={busy === "delete"}
-            onClick={() =>
-              setPendingDelete({
-                paths: scan.files.map((f) => f.path),
-                bytes: scan.total_bytes,
-              })
-            }
-            icon={<Trash2 aria-hidden="true" className="size-4 shrink-0" />}
-          >
-            Delete all ({formatBytes(scan.total_bytes)})
-          </Button>
-        ) : null}
       </div>
       {error ? (
         <p role="alert" className="text-sm text-danger">
@@ -213,36 +198,80 @@ function OrphanFilesPanel() {
             {formatBytes(scan.total_bytes)} not tracked by CircleFlix
           </p>
           <ul className="space-y-2">
-            {scan.files.map((file) => (
-              <li
-                key={file.path}
-                className="flex items-center gap-2 rounded-md border border-border bg-surface2 px-3 py-2"
-              >
-                <span
-                  className="min-w-0 flex-1 truncate font-mono text-xs text-text"
-                  title={file.path}
+            {scan.files.map((file) => {
+              const relative =
+                scan.root && file.path.startsWith(scan.root)
+                  ? file.path.slice(scan.root.length).replace(/^\/+/, "")
+                  : file.path;
+              const slash = relative.lastIndexOf("/");
+              const baseName =
+                slash >= 0 ? relative.slice(slash + 1) : relative;
+              const dirName =
+                slash >= 0 ? relative.slice(0, slash) : "Library root";
+              return (
+                <li
+                  key={file.path}
+                  className="flex items-center gap-3 rounded-md border border-border bg-surface2 px-3 py-2"
                 >
-                  {file.path}
-                </span>
-                <span className="shrink-0 text-xs text-muted tabular-nums">
-                  {formatBytes(file.size_bytes)}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={<Trash2 aria-hidden="true" className="size-4 shrink-0" />}
-                  aria-label={`Delete untracked file ${file.path}`}
-                  disabled={busy === "delete"}
-                  onClick={() =>
-                    setPendingDelete({ paths: [file.path], bytes: file.size_bytes })
-                  }
-                  className="shrink-0"
-                >
-                  <span className="sr-only">Delete {file.path}</span>
-                </Button>
-              </li>
-            ))}
+                  <div className="min-w-0 flex-1">
+                    <p
+                      className="truncate text-sm text-text"
+                      title={baseName}
+                    >
+                      {baseName}
+                    </p>
+                    <p
+                      className="truncate font-mono text-[11px] text-muted"
+                      title={file.path}
+                    >
+                      {dirName}
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-xs text-muted tabular-nums">
+                    {formatBytes(file.size_bytes)}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Trash2 aria-hidden="true" className="size-4 shrink-0" />}
+                    aria-label={`Delete untracked file ${file.path}`}
+                    disabled={busy === "delete"}
+                    onClick={() =>
+                      setPendingDelete({ paths: [file.path], bytes: file.size_bytes })
+                    }
+                    className="shrink-0"
+                  >
+                    Delete
+                  </Button>
+                </li>
+              );
+            })}
           </ul>
+          <div className="space-y-2 border-t border-danger/30 pt-3">
+            <p className="text-sm font-medium text-danger">
+              Delete all {scan.files.length}{" "}
+              {scan.files.length === 1 ? "file" : "files"} (
+              {formatBytes(scan.total_bytes)})
+            </p>
+            <p className="text-xs text-muted">
+              Permanently deletes every file listed above from your
+              library folder. This is separate from Scan above.
+            </p>
+            <Button
+              variant="danger"
+              loading={busy === "delete"}
+              onClick={() =>
+                setPendingDelete({
+                  paths: scan.files.map((f) => f.path),
+                  bytes: scan.total_bytes,
+                })
+              }
+              icon={<Trash2 aria-hidden="true" className="size-4 shrink-0" />}
+            >
+              Delete all {scan.files.length} files (
+              {formatBytes(scan.total_bytes)})
+            </Button>
+          </div>
         </>
       ) : null}
       <DialogShell
@@ -257,6 +286,28 @@ function OrphanFilesPanel() {
         }
       >
         <div className="space-y-4">
+          {pendingDelete && pendingDelete.paths.length > 0 ? (
+            <ul className="max-h-44 space-y-1 overflow-y-auto rounded-md border border-border bg-surface2 p-2">
+              {pendingDelete.paths.map((path) => {
+                const found = scan?.files.find((f) => f.path === path);
+                return (
+                  <li
+                    key={path}
+                    className="flex items-center justify-between gap-2 text-xs text-text"
+                  >
+                    <span className="min-w-0 truncate" title={path}>
+                      {path.split("/").pop() ?? path}
+                    </span>
+                    {found ? (
+                      <span className="shrink-0 text-muted tabular-nums">
+                        {formatBytes(found.size_bytes)}
+                      </span>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
           <div className="flex flex-wrap justify-end gap-2">
             <Button
               variant="secondary"

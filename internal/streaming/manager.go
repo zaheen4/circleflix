@@ -1235,7 +1235,9 @@ func (m *Manager) runPrepare(ctx context.Context, task *prepareTask, name string
 // way cached segments cannot satisfy (e.g. absolute-timeline tfdt
 // + single-init playlist): old segments stay valid files but the
 // wrong timeline, so the session dir name must change with it.
-const hlsCacheVersion = "v2"
+// v3: sample-trim end tolerance removed (v2 segments have ~0.33s
+// timestamp holes at every boundary from the dropped tail frames).
+const hlsCacheVersion = "v3"
 
 func HLSName(episodeID int64, audioIndex *int64, modTimeNs int64, size int64) string {
 	return strings.TrimSuffix(CacheName(episodeID, audioIndex, modTimeNs, size), ".mp4") + "-" + hlsCacheVersion + ".hls"

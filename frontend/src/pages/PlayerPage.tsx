@@ -116,6 +116,7 @@ import {
   storedSubtitleLangPrefs,
   storedSubtitlePref,
   subtitlePrefKey,
+  trackDisplayLabel,
   type PrepareRequest,
 } from "./playerTimeline";
 
@@ -1273,6 +1274,21 @@ export function PlayerPage() {
     playFromGate();
   }, [episodeId, resumeChoice, playFromGate]);
 
+  // Esc on the resume gate == Resume (safe default: dismissing a
+  // prompt must never erase the saved position).
+  useEffect(() => {
+    if (!resumeChoice) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        handleResumeChoice();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [resumeChoice, handleResumeChoice]);
+
+
   // Seek to an absolute source position: the VOD timeline is
   // absolute, so every seek is a plain element seek (the server
   // encodes the target segment on demand; hls.js fetches it
@@ -1350,9 +1366,21 @@ export function PlayerPage() {
       showHint("Subtitles off");
     } else {
       const defaultSub = selectableSubtitles.find((track) => track.default);
+      const langPrefValue = preferredSubtitleFromLangPrefs(
+        selectableSubtitles,
+        storedSubtitleLangPrefs(),
+      );
+      // Toggle-on intent: saved choice, then language prefs, then
+      // file default, then first track — never a silent no-op.
       const restored =
         savedCaptionsRef.current ??
-        (defaultSub ? String(defaultSub.index) : "off");
+        (langPrefValue && langPrefValue !== "off"
+          ? langPrefValue
+          : defaultSub
+            ? String(defaultSub.index)
+            : selectableSubtitles[0]
+              ? String(selectableSubtitles[0].index)
+              : "off");
       setSelectedSub(restored);
       persistSubtitleSelection(restored);
       showHint(restored === "off" ? "Subtitles off" : "Subtitles on");
@@ -1452,6 +1480,10 @@ export function PlayerPage() {
   };
 
   const togglePlayback = () => {
+    // Resume gate owns playback decisions while it is up: the
+    // transport behind it is inert (see chrome wrapper) and this
+    // guard covers programmatic/keyboard paths reaching here.
+    if (resumeChoice) return;
     const video = videoRef.current;
     if (!video) return;
     if (video.paused || video.ended) {
@@ -1913,6 +1945,7 @@ export function PlayerPage() {
     if (!video) return;
     video.playbackRate = Number(value);
     persistPlaybackRate(video.playbackRate);
+    showHint(`${video.playbackRate}x — remembered`);
   };
 
   const handleTogglePip = () => {
@@ -2137,6 +2170,9 @@ export function PlayerPage() {
     const index = Number(value);
     if (!Number.isFinite(index)) return;
     if (!episodeIdValid || episodeId == null) return;
+    // Close the settings popover: the switch re-prepares the stream
+    // behind the overlay, and stale popover state over it misreads.
+    setShowSettings(false);
     // Rendition fast path: a live MSE attachment of a multi-audio
     // master playlist switches audio in place (no re-encode, no
     // remount, position untouched). Rendition ordinals follow the
@@ -2270,6 +2306,16 @@ export function PlayerPage() {
       ? Math.min(100, Math.max(0, Math.round(prepareStatus.percent)))
       : null;
   const prepareEta = formatPrepareEta(prepareStatus?.eta_seconds ?? null);
+  const switchTrackLabel = (() => {
+    if (!prepareRequest || prepareRequest.initial || !tracks) return "audio";
+    const idx = tracks.audio.findIndex(
+      (track) => track.index === prepareRequest.audio,
+    );
+    const track = tracks.audio[idx];
+    return track
+      ? trackDisplayLabel(track, "Audio", idx + 1)
+      : "audio";
+  })();
   const showPlayer =
     streamInitialized && tracks && !fatalDetail && !missingTool;
 
@@ -2544,6 +2590,16 @@ export function PlayerPage() {
               eta={prepareEta}
               showCancel={Boolean(prepareRequest || streamState.format === "hls")}
               onCancel={handleCancelPrepare}
+              heading={
+                prepareRequest && !prepareRequest.initial
+                  ? `Switching to ${switchTrackLabel}…`
+                  : "Preparing playback…"
+              }
+              detail={
+                prepareRequest && !prepareRequest.initial
+                  ? "Preparing the selected audio track. Your place is kept."
+                  : undefined
+              }
             />
           ) : isPaused ? (
             <CenterPlayButton isEnded={isEnded} onClick={togglePlayback} />
@@ -2559,6 +2615,7 @@ export function PlayerPage() {
             <>
               <div
                 data-player-chrome=""
+                inert={resumeChoice != null}
                 onPointerLeave={() => {
                   // Pointer leaving the transport ends the focus pin
                   // (clicking Play focused it): re-arm auto-hide so
@@ -2663,6 +2720,9 @@ export function PlayerPage() {
                     onTogglePip={handleTogglePip}
                     onToggleFullscreen={handleToggleFullscreen}
                     isFullscreen={isFullscreen}
+                    showSubtitlesToggle={selectableSubtitles.length > 0}
+                    subtitlesOn={selectedSub !== "off"}
+                    onToggleSubtitles={handleToggleCaptions}
                   />
                 </div>
               </div>

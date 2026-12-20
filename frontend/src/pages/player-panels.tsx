@@ -1,4 +1,5 @@
 import {
+  Captions,
   Check,
   ChevronsLeft,
   ChevronsRight,
@@ -444,6 +445,10 @@ export function ResumePrompt({
             Start over
           </Button>
         </div>
+        <p className="text-xs text-muted">
+          Start over erases your {formatResumeAt(target)} position. Press
+          Esc to resume instead.
+        </p>
       </div>
     </div>
   );
@@ -489,42 +494,108 @@ function SettingsSegmentedRow({
   options,
   value,
   onChange,
+  labelAbove = false,
+  forceSegmented = false,
 }: {
   label: string;
   ariaLabel: string;
   options: { value: string; label: string; ariaLabel?: string }[];
   value: string;
   onChange: (value: string) => void;
+  /** Eyebrow group label above the control (settings grouping). */
+  labelAbove?: boolean;
+  /** Fixed short enums (e.g. subtitle size) always segmented. */
+  forceSegmented?: boolean;
 }) {
+  const eyebrow = "text-eyebrow text-muted uppercase";
+  // More than two options (e.g. Off + 2+ subtitle tracks): vertical
+  // radio list. The horizontal segmented row clipped labels
+  // off-edge with no scroll affordance (audit F7/F15/F20 blockers).
+  if (options.length > 2 && !forceSegmented) {
+    return (
+      <div>
+        <span className={labelAbove ? eyebrow : "text-sm text-text"}>
+          {label}
+        </span>
+        <div
+          role="radiogroup"
+          aria-label={ariaLabel}
+          className="mt-1.5 space-y-0.5"
+        >
+          {options.map((option) => {
+            const checked = value === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                aria-label={option.ariaLabel ?? option.label}
+                onClick={() => onChange(option.value)}
+                className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-sm outline-none transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text ${
+                  checked
+                    ? "bg-accent-soft font-semibold text-text"
+                    : "text-text hover:bg-surface2"
+                }`}
+              >
+                <span className="min-w-0 truncate">{option.label}</span>
+                {checked ? (
+                  <Check
+                    aria-hidden="true"
+                    className="size-4 shrink-0 text-accent"
+                  />
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+  const control = (
+    <div
+      role="radiogroup"
+      aria-label={ariaLabel}
+      className={
+        labelAbove
+          ? "mt-1.5 flex overflow-x-auto rounded-md bg-surface2 p-0.5"
+          : "flex max-w-[62%] overflow-x-auto rounded-md bg-surface2 p-0.5"
+      }
+    >
+      {options.map((option) => {
+        const checked = value === option.value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            aria-label={option.ariaLabel ?? option.label}
+            onClick={() => onChange(option.value)}
+            className={`min-h-11 min-w-11 shrink-0 cursor-pointer rounded px-2.5 text-xs outline-none transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text ${
+              checked
+                ? "bg-accent-soft font-semibold text-text shadow-[inset_0_0_0_1px_var(--color-accent)]"
+                : "text-muted hover:text-text"
+            }`}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+  if (labelAbove) {
+    return (
+      <div>
+        <span className={eyebrow}>{label}</span>
+        {control}
+      </div>
+    );
+  }
   return (
     <div className="flex items-center justify-between gap-3">
       <span className="text-sm text-text">{label}</span>
-      <div
-        role="radiogroup"
-        aria-label={ariaLabel}
-        className="flex max-w-[62%] overflow-x-auto rounded-md bg-surface2 p-0.5"
-      >
-        {options.map((option) => {
-          const checked = value === option.value;
-          return (
-            <button
-              key={option.value}
-              type="button"
-              role="radio"
-              aria-checked={checked}
-              aria-label={option.ariaLabel ?? option.label}
-              onClick={() => onChange(option.value)}
-              className={`min-h-11 min-w-11 shrink-0 cursor-pointer rounded px-2.5 text-xs outline-none transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text ${
-                checked
-                  ? "bg-accent-soft font-semibold text-text shadow-[inset_0_0_0_1px_var(--color-accent)]"
-                  : "text-muted hover:text-text"
-              }`}
-            >
-              {option.label}
-            </button>
-          );
-        })}
-      </div>
+      {control}
     </div>
   );
 }
@@ -618,22 +689,27 @@ export function SettingsPopover({
         </Button>
       </div>
       {audioTracks.length > 1 ? (
-        <SettingsSegmentedRow
-          label="Audio"
-          ariaLabel="Audio"
-          value={String(audioValue)}
-          onChange={onAudioChange}
-          options={audioTracks.map((track, audioIdx) => ({
-            value: String(track.index),
-            label: trackDisplayLabel(track, "Audio", audioIdx + 1),
-            ariaLabel: `${trackLabel(track, "Audio", audioIdx + 1)}${track.default ? " (default)" : ""}`,
-          }))}
-        />
+        <>
+          <SettingsSegmentedRow
+            label="Audio"
+            ariaLabel="Audio"
+            labelAbove
+            value={String(audioValue)}
+            onChange={onAudioChange}
+            options={audioTracks.map((track, audioIdx) => ({
+              value: String(track.index),
+              label: `${trackDisplayLabel(track, "Audio", audioIdx + 1)}${track.default ? " (default)" : ""}`,
+              ariaLabel: `${trackLabel(track, "Audio", audioIdx + 1)}${track.default ? " (default)" : ""}`,
+            }))}
+          />
+          <div aria-hidden="true" className="border-t border-border" />
+        </>
       ) : null}
       {subtitles.length > 0 ? (
         <SettingsSegmentedRow
           label="Subtitles"
           ariaLabel="Subtitles"
+          labelAbove
           value={selectedSub}
           onChange={onSubtitleChange}
           options={[
@@ -650,6 +726,7 @@ export function SettingsPopover({
         <SettingsSegmentedRow
           label="Subtitle size"
           ariaLabel="Subtitle size"
+          forceSegmented
           value={subtitleSize}
           onChange={onSubtitleSizeChange}
           options={SUBTITLE_SIZES.map((size) => ({
@@ -659,9 +736,9 @@ export function SettingsPopover({
           }))}
         />
       ) : null}
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-sm text-text">Playback speed</span>
-        <div className="flex items-center gap-1">
+      <div>
+        <span className="text-eyebrow text-muted uppercase">Playback speed</span>
+        <div className="mt-1.5 flex items-center justify-between rounded-md bg-surface2 p-0.5">
           <Button
             variant="ghost"
             size="sm"
@@ -673,9 +750,21 @@ export function SettingsPopover({
           >
             <span className="sr-only">Decrease playback speed</span>
           </Button>
-          <span className="cf-numeric w-12 text-center text-sm font-medium text-text">
-            {currentRate}x
-          </span>
+          {currentRate !== 1 ? (
+            <button
+              type="button"
+              onClick={() => onSpeedChange("1")}
+              aria-label="Reset playback speed to 1x"
+              title="Reset to 1x"
+              className="cf-numeric min-h-11 cursor-pointer rounded px-3 text-sm font-semibold text-text outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text"
+            >
+              {currentRate}x
+            </button>
+          ) : (
+            <span className="cf-numeric px-3 text-sm font-medium text-text">
+              {currentRate}x
+            </span>
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -689,6 +778,7 @@ export function SettingsPopover({
           </Button>
         </div>
       </div>
+      <div aria-hidden="true" className="border-t border-border" />
       {showPrevious || showNext || pipAvailable ? (
         <div className="flex gap-2 lg:hidden">
           {showPrevious ? (
@@ -876,6 +966,9 @@ export function TransportBar({
   onTogglePip,
   onToggleFullscreen,
   isFullscreen = false,
+  showSubtitlesToggle = false,
+  subtitlesOn = false,
+  onToggleSubtitles,
 }: {
   showPrevious: boolean;
   onPrevious: () => void;
@@ -901,6 +994,9 @@ export function TransportBar({
   onTogglePip: () => void;
   onToggleFullscreen: () => void;
   isFullscreen?: boolean;
+  showSubtitlesToggle?: boolean;
+  subtitlesOn?: boolean;
+  onToggleSubtitles?: () => void;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -1012,6 +1108,23 @@ export function TransportBar({
         {durationSeconds > 0 ? formatPlayerTime(durationSeconds) : "--:--"}
       </span>
       <div className="ml-auto flex items-center gap-2 max-lg:order-7">
+        {showSubtitlesToggle ? (
+          <TransportTip label="Subtitles (C)">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="min-h-11 min-w-11 text-text"
+              onClick={onToggleSubtitles}
+              icon={<Captions aria-hidden="true" className="size-5 shrink-0" />}
+              aria-label={subtitlesOn ? "Subtitles on (C)" : "Subtitles off (C)"}
+              aria-pressed={subtitlesOn}
+            >
+              <span className="sr-only">
+                {subtitlesOn ? "Subtitles on" : "Subtitles off"}
+              </span>
+            </Button>
+          </TransportTip>
+        ) : null}
         <span ref={chaptersTriggerRef} className="flex">
           <TransportTip label="Chapters">
             <Button
@@ -1173,6 +1286,22 @@ export function Seekbar({
               width: `${bufferedSegment.widthPct}%`,
             }}
           />
+          {/* Played fill (accent), following the displayed thumb
+              position incl. optimistic scrub value. */}
+          <div
+            aria-hidden="true"
+            className="absolute h-full bg-accent"
+            style={{
+              width: `${
+                seekMax > 0
+                  ? Math.min(
+                      100,
+                      Math.max(0, ((scrubValue ?? seekValue) / seekMax) * 100),
+                    )
+                  : 0
+              }%`,
+            }}
+          />
         </div>
         {chapterMarkers.map((marker) => (
           <div
@@ -1277,11 +1406,15 @@ export function PreparingChip({
   eta,
   showCancel,
   onCancel,
+  heading = "Preparing playback…",
+  detail = "First play prepares a browser-friendly copy of this file. Long episodes can take a moment.",
 }: {
   percent: number | null;
   eta: string | null;
   showCancel: boolean;
   onCancel: () => void;
+  heading?: string;
+  detail?: string;
 }) {
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
@@ -1298,11 +1431,8 @@ export function PreparingChip({
         aria-hidden="true"
         className="size-8 animate-spin text-accent motion-reduce:animate-none"
       />
-      <p className="text-sm font-medium">Preparing playback…</p>
-      <p className="max-w-sm text-center text-xs text-white/80">
-        First play prepares a browser-friendly copy of this file.
-        Long episodes can take a moment.
-      </p>
+      <p className="text-sm font-medium">{heading}</p>
+      <p className="max-w-sm text-center text-xs text-white/80">{detail}</p>
       <PrepareProgress percent={percent} eta={eta} />
       <p className="cf-numeric text-xs text-white/70">
         Elapsed {formatPlayerTime(elapsed)}
@@ -1397,7 +1527,7 @@ export function CenterPlayButton({
       type="button"
       onClick={onClick}
       aria-label={isEnded ? "Replay" : "Play"}
-      className="absolute top-1/2 left-1/2 flex size-16 min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white transition hover:bg-black/75 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none max-sm:hidden"
+      className="absolute top-1/2 left-1/2 flex size-16 min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/70 text-white ring-1 ring-white/70 transition hover:bg-black/80 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none max-sm:hidden"
     >
       {isEnded ? (
         <RotateCcw aria-hidden="true" className="size-8" />

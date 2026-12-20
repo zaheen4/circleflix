@@ -589,11 +589,16 @@ func sampleTrimSegment(segData, initData []byte, startSec, endSec, offsetSec flo
 		if ts == 0 {
 			ts = 16000
 		}
-		// Window [start, end) in file-timeline ticks, less the
-		// 0.25s end tolerance for presentation-diff jitter (see
-		// fragment trim): samples outside are dropped.
+		// Window [start, end) in file-timeline ticks: samples
+		// outside are dropped, with NO end tolerance. (The former
+		// 0.25s tolerance dropped the last ~8 frames of every
+		// segment while the next segment starts at the grid
+		// boundary, leaving a ~0.33s timestamp hole at every join
+		// — visible glitch + audio stutter in the player. A rare
+		// duplicated frame at a join from jitter is harmless by
+		// comparison: MSE trims overlaps, holes stall.)
 		lo = int64((startSec+offsetSec)*float64(ts) + 0.5)
-		hiF := (endSec+offsetSec)*float64(ts) - 0.25*float64(ts)
+		hiF := (endSec + offsetSec) * float64(ts)
 		if hiF < 0 {
 			hiF = 0
 		}

@@ -691,12 +691,18 @@ function LanguagePreferenceList({
   labelFor: (code: string) => string;
   onChange: (next: string[]) => void;
 }) {
+  // Latest-value ref: batched same-tick removals/moves must compute
+  // from the newest list, not the render-scoped snapshot.
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
   const moveByKey = (code: string, direction: -1 | 1) => {
-    const index = prefs.indexOf(code);
+    const current = prefsRef.current;
+    const index = current.indexOf(code);
     const target = index + direction;
-    if (index < 0 || target < 0 || target >= prefs.length) return;
-    const next = [...prefs];
+    if (index < 0 || target < 0 || target >= current.length) return;
+    const next = [...current];
     [next[index], next[target]] = [next[target], next[index]];
+    prefsRef.current = next;
     onChange(next);
   };
   return (
@@ -712,7 +718,11 @@ function LanguagePreferenceList({
           code={code}
           label={labelFor(code)}
           index={i}
-          onRemove={() => onChange(prefs.filter((c) => c !== code))}
+          onRemove={() => {
+            const next = prefsRef.current.filter((c) => c !== code);
+            prefsRef.current = next;
+            onChange(next);
+          }}
           onMoveByKey={moveByKey}
         />
       ))}
