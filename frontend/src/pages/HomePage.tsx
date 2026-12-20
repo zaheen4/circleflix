@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Pause, Play, Plus, Search } from "lucide-react";
+import { Pause, Play, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -237,11 +237,9 @@ function billboardHref(entry: ContinueWatchingOut): string {
 function ContinueWatchingBillboard({
   entry,
   className = "",
-  overlay,
 }: {
   entry: ContinueWatchingOut;
   className?: string;
-  overlay?: ReactNode;
 }) {
   const ep = entry.episode;
   const code = episodeCode(ep);
@@ -315,9 +313,6 @@ function ContinueWatchingBillboard({
           </div>
         ) : null}
         <div className="min-w-0 flex-1 space-y-2">
-          <p className="text-eyebrow truncate text-accent uppercase">
-            Continue watching{code ? ` · ${code}` : ""}
-          </p>
           <h2
             className="cf-display line-clamp-2 text-[length:var(--text-display)] leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text transition-colors group-hover:text-accent"
             title={entry.title.name}
@@ -418,7 +413,6 @@ function ContinueWatchingBillboard({
           </div>
         </div>
       </div>
-      {overlay}
     </div>
   );
 }
@@ -793,49 +787,41 @@ export function HomePage() {
               key={activeEntry.episode.id}
               entry={activeEntry}
               className="cf-page-enter"
-              overlay={
-                rotatingEntries.length > 1 ? (
-                  <div
-                    className="pointer-events-none absolute right-3 bottom-3 z-30 flex items-center gap-0.5 rounded-full bg-black/60 px-1 text-white max-sm:relative max-sm:right-auto max-sm:bottom-auto max-sm:mr-5 max-sm:mb-4 max-sm:justify-end"
-                    role="group"
-                    aria-label="Continue watching highlights"
-                  >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setActiveIndex(
-                          (activeRotatingIndex - 1 + rotatingEntries.length) %
-                            rotatingEntries.length,
-                        )
-                      }
-                      aria-label="Previous continue watching highlight"
-                      className="pointer-events-auto flex min-h-11 min-w-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white"
-                    >
-                      <ChevronLeft aria-hidden="true" className="size-5" />
-                    </button>
-                    <span
-                      aria-hidden="true"
-                      className="cf-numeric px-0.5 text-xs font-medium"
-                    >
-                      {activeRotatingIndex + 1}/{rotatingEntries.length}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setActiveIndex(
-                          (activeRotatingIndex + 1) % rotatingEntries.length,
-                        )
-                      }
-                      aria-label="Next continue watching highlight"
-                      className="pointer-events-auto flex min-h-11 min-w-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white"
-                    >
-                      <ChevronRight aria-hidden="true" className="size-5" />
-                    </button>
-                  </div>
-                ) : undefined
-              }
             />
           </div>
+          {rotatingEntries.length > 1 ? (
+            <div
+              className="mt-3 flex flex-wrap items-center gap-1"
+              role="group"
+              aria-label="Continue watching highlights"
+            >
+              {rotatingEntries.map((entry, i) => {
+                const active = i === activeRotatingIndex;
+                return (
+                  <button
+                    key={entry.episode.id}
+                    type="button"
+                    onClick={() => setActiveIndex(i)}
+                    aria-label={`Show ${entry.title.name}`}
+                    aria-current={active ? "true" : undefined}
+                    className={`flex min-h-11 items-center gap-2 rounded-full px-3 text-sm outline-none transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text ${
+                      active
+                        ? "font-medium text-text"
+                        : "text-muted hover:bg-surface2 hover:text-text"
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`size-2 shrink-0 rounded-full ${
+                        active ? "bg-accent" : "bg-muted"
+                      }`}
+                    />
+                    <span className="max-w-44 truncate">{entry.title.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
           {homeData.continue_watching.length > 3 ? (
             <ul className="space-y-3">
               {homeData.continue_watching.slice(3).map((entry) => (

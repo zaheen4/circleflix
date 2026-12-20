@@ -34,7 +34,7 @@ const inputClass =
   "mt-1 h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 sm:h-10";
 const selectClass =
   "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 sm:h-10";
-const labelClass = "block text-xs font-medium text-muted";
+const labelClass = "block text-meta font-medium text-muted";
 
 function detailOf(error: Error, fallback: string): string {
   return error instanceof ApiError ? error.detail : error.message || fallback;
@@ -163,7 +163,7 @@ export function PlayerPanel() {
                   : "No player detected"}
             </p>
             {detected && !detected.tracked && detected.default_player ? (
-              <p className="text-xs text-muted">
+              <p className="text-meta text-muted">
                 Choose VLC, mpv, or MPC above for tracked resume.
               </p>
             ) : null}
@@ -242,7 +242,7 @@ export function PlayerPanel() {
 
 /** One shared boxed saved-note for every settings panel whose
  * change only applies after restart (S6): same look, same wording. */
-function SavedNote({ message }: { message: string }) {
+export function SavedNote({ message }: { message: string }) {
   return (
     <p
       role="status"
@@ -271,7 +271,7 @@ function PlayerDetectionsList({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-xs font-medium text-muted">Detected players</p>
+        <p className="text-meta font-medium text-muted">Detected players</p>
         <Button
           type="button"
           variant="ghost"
@@ -324,7 +324,7 @@ function PlayerDetectionsList({
                     : ""}
                 </span>
               ) : (
-                <span className="text-xs text-muted">Not found</span>
+                <span className="text-meta text-muted">Not found</span>
               )}
             </li>
           ))}
@@ -634,7 +634,7 @@ export function UpdatePanel() {
               </Button>
               <div className="min-w-0">
                 <p className="text-sm text-text">Weekly update check</p>
-                <p className="text-xs text-muted">
+                <p className="text-meta text-muted">
                   Checks for a new release at startup, at most once a week.
                 </p>
               </div>
@@ -664,7 +664,7 @@ export function UpdatePanel() {
               >
                 {checkNow.isPending ? "Checking..." : "Check now"}
               </Button>
-              <div className="min-w-0 text-xs text-muted">
+              <div className="min-w-0 text-meta text-muted">
                 <p>
                   {updateQuery.isPending
                     ? "Loading update status..."

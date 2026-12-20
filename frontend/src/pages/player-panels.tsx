@@ -44,7 +44,7 @@ import { ErrorState } from "../components/ErrorState";
 import { formatResumeAt } from "../lib/format";
 import { PLAYBACK_RATES, SHORTCUT_HELP } from "./playerKeyboard";
 import { DUR, EASE, SPRING } from "../lib/motion";
-import { languageName, trackDisplayLabel } from "./playerTimeline";
+import { languageName, trackDisplayLabel, trackDisplayParts } from "./playerTimeline";
 import { previewStyle, type StoryboardCue } from "./trickplay";
 
 /** Transport clock: `m:ss` under an hour, `h:mm:ss` above. */
@@ -515,7 +515,7 @@ function SettingsSegmentedRow({
 }: {
   label: string;
   ariaLabel: string;
-  options: { value: string; label: string; ariaLabel?: string }[];
+  options: { value: string; label: string; ariaLabel?: string; secondary?: string }[];
   value: string;
   onChange: (value: string) => void;
   /** Eyebrow group label above the control (settings grouping). */
@@ -554,7 +554,14 @@ function SettingsSegmentedRow({
                     : "text-text hover:bg-surface2"
                 }`}
               >
-                <span className="min-w-0 truncate">{option.label}</span>
+                <span className="min-w-0 truncate">
+                  {option.label}
+                  {option.secondary ? (
+                    <span className="ml-1.5 text-xs font-normal text-muted">
+                      {option.secondary}
+                    </span>
+                  ) : null}
+                </span>
                 {checked ? (
                   <Check
                     aria-hidden="true"
@@ -712,11 +719,15 @@ export function SettingsPopover({
             labelAbove
             value={String(audioValue)}
             onChange={onAudioChange}
-            options={audioTracks.map((track, audioIdx) => ({
-              value: String(track.index),
-              label: `${trackDisplayLabel(track, "Audio", audioIdx + 1)}${track.default ? " (default)" : ""}`,
-              ariaLabel: `${trackLabel(track, "Audio", audioIdx + 1)}${track.default ? " (default)" : ""}`,
-            }))}
+            options={audioTracks.map((track, audioIdx) => {
+              const parts = trackDisplayParts(track, "Audio", audioIdx + 1);
+              return {
+                value: String(track.index),
+                label: `${parts.primary}${track.default ? " (default)" : ""}`,
+                secondary: parts.secondary ?? undefined,
+                ariaLabel: `${trackLabel(track, "Audio", audioIdx + 1)}${track.default ? " (default)" : ""}`,
+              };
+            })}
           />
           <div aria-hidden="true" className="border-t border-border" />
         </>
@@ -730,11 +741,15 @@ export function SettingsPopover({
           onChange={onSubtitleChange}
           options={[
             { value: "off", label: "Off" },
-            ...subtitles.map((track, subtitleIdx) => ({
-              value: String(track.index),
-              label: trackDisplayLabel(track, "Subtitle", subtitleIdx + 1),
-              ariaLabel: `${trackLabel(track, "Subtitle", subtitleIdx + 1)}${track.default ? " (default)" : ""}`,
-            })),
+            ...subtitles.map((track, subtitleIdx) => {
+              const parts = trackDisplayParts(track, "Subtitle", subtitleIdx + 1);
+              return {
+                value: String(track.index),
+                label: parts.primary,
+                secondary: parts.secondary ?? undefined,
+                ariaLabel: `${trackLabel(track, "Subtitle", subtitleIdx + 1)}${track.default ? " (default)" : ""}`,
+              };
+            }),
           ]}
         />
       ) : (

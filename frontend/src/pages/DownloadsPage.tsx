@@ -23,6 +23,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { DUR, EASE, SPRING } from "../lib/motion";
+import { SavedNote } from "../components/SettingsPanels";
 import { Link } from "react-router-dom";
 
 import {
@@ -460,7 +461,7 @@ function JobCard({
         </div>
 
         <p
-          className="text-xs break-words text-muted line-clamp-2 sm:truncate"
+          className="text-meta break-words text-muted line-clamp-2 sm:truncate"
           title={[...activeLeadParts, ...metaParts].join(" · ")}
         >
           {activeLeadParts.length > 0 ? (
@@ -479,7 +480,7 @@ function JobCard({
         ) : null}
 
         {retryText ? (
-          <p className="text-xs text-muted">{retryText}</p>
+          <p className="text-meta text-muted">{retryText}</p>
         ) : null}
 
       </div>
@@ -493,7 +494,7 @@ function JobCard({
               loading={pendingAction === "pause"}
               disabled={busy}
               onClick={() => onPause(job)}
-              icon={<Pause aria-hidden="true" className="size-3.5" />}
+              icon={<Pause aria-hidden="true" className="size-4" />}
             >
               Pause
             </Button>
@@ -505,7 +506,7 @@ function JobCard({
               loading={pendingAction === "resume"}
               disabled={busy}
               onClick={() => onResume(job)}
-              icon={<Play aria-hidden="true" className="size-3.5" />}
+              icon={<Play aria-hidden="true" className="size-4" />}
             >
               Resume
             </Button>
@@ -525,7 +526,7 @@ function JobCard({
               loading={pendingAction === "cancel"}
               disabled={busy}
               onClick={() => onCancel(job)}
-              icon={<X aria-hidden="true" className="size-3.5" />}
+              icon={<X aria-hidden="true" className="size-4" />}
             >
               Cancel download
             </Button>
@@ -537,7 +538,7 @@ function JobCard({
               loading={pendingAction === "retry"}
               disabled={busy}
               onClick={() => onRetry(job)}
-              icon={<RotateCcw aria-hidden="true" className="size-3.5" />}
+              icon={<RotateCcw aria-hidden="true" className="size-4" />}
             >
               Retry
             </Button>
@@ -572,9 +573,9 @@ function JobCard({
                 title="Copy file path"
                 icon={
                   copied ? (
-                    <Check aria-hidden="true" className="size-3.5 text-success" />
+                    <Check aria-hidden="true" className="size-4 text-success" />
                   ) : (
-                    <Copy aria-hidden="true" className="size-3.5" />
+                    <Copy aria-hidden="true" className="size-4" />
                   )
                 }
               >
@@ -774,10 +775,10 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
     "mt-1 h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text [appearance:textfield] focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none sm:h-10";
   const selectClass =
     "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 sm:h-10";
-  const labelClass = "block text-xs font-medium text-muted";
+  const labelClass = "block text-meta font-medium text-muted";
 
   return (
-    <form onSubmit={handleSave} className="space-y-4" aria-label="Download limits">
+    <form onSubmit={handleSave} className="space-y-4 @container" aria-label="Download limits">
       <div className="flex items-center gap-2">
         <Gauge aria-hidden="true" className="size-5 text-accent" />
         <h2 className="text-base font-semibold text-text">Download limits</h2>
@@ -802,11 +803,11 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
               value={activePreset}
               onChange={(value) => setMbps(value)}
               ariaLabel="Speed limit presets"
-              className="grid w-full grid-cols-2 gap-1 sm:grid-cols-4 xl:grid-cols-2"
+              className="grid w-full grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-2"
             />
           </div>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-2">
-            <label className={`${labelClass} col-span-2 sm:col-span-1 xl:col-span-2`}>
+          <div className="grid grid-cols-2 gap-4 @md:grid-cols-3">
+            <label className={`${labelClass} col-span-2 @md:col-span-1`}>
               Overall speed limit (MB/s)
               <input
                 type="number"
@@ -817,9 +818,6 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
                 onChange={(event) => setMbps(event.target.value)}
                 className={inputClass}
               />
-              <span className="mt-1 block font-normal">
-                0 means Unlimited.
-              </span>
             </label>
             <label className={labelClass}>
               Concurrent downloads
@@ -849,7 +847,6 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
                   )}
                 />
               </span>
-              <span className="mt-1 block font-normal">Range 1–16.</span>
             </label>
           </div>
         </>
@@ -860,11 +857,7 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
           {validation}
         </p>
       ) : null}
-      {savedMessage ? (
-        <p role="status" className="text-sm text-success">
-          {savedMessage}
-        </p>
-      ) : null}
+      {savedMessage ? <SavedNote message={savedMessage} /> : null}
 
       <div className="flex flex-wrap items-center gap-3">
         <Button
@@ -919,7 +912,7 @@ function LibraryStorageCard({
         <span className="block truncate text-sm text-text" title={label}>
           {label}
         </span>
-        <span className="block text-xs text-muted tabular-nums">
+        <span className="block text-meta text-muted tabular-nums">
           {count} {count === 1 ? "file" : "files"} · {formatBytes(bytes)}
         </span>
       </div>
@@ -927,9 +920,9 @@ function LibraryStorageCard({
         id={triggerId}
         variant="ghost"
         size="sm"
-        icon={<FileX aria-hidden="true" className="size-3.5" />}
+        icon={<FileX aria-hidden="true" className="size-4" />}
         onClick={onDelete}
-        className="shrink-0 text-danger"
+        className="shrink-0 text-danger hover:bg-danger/10 hover:text-danger"
       >
         Delete
       </Button>
@@ -944,7 +937,7 @@ function LibraryStorageCard({
       </div>
       {stats ? (
         <>
-          <p className="text-xs text-muted tabular-nums">
+          <p className="text-meta text-muted tabular-nums">
             {formatBytes(stats.library_bytes)} in library ·{" "}
             {formatBytes(stats.free_bytes)} free
             {totalBytes > 0 ? ` of ${formatBytes(totalBytes)} disk` : ""}
@@ -957,7 +950,7 @@ function LibraryStorageCard({
             <div className="h-full bg-success" style={{ width: `${unwatchedPct}%` }} />
             <div className="h-full bg-text/30" style={{ width: `${otherPct}%` }} />
           </div>
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted tabular-nums">
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-meta text-muted tabular-nums">
             {watchedBytes > 0 ? (
               <span className="flex items-center gap-1.5">
                 <span
@@ -1016,12 +1009,12 @@ function LibraryStorageCard({
               : null}
           </div>
           {(stats.stream_cache_bytes ?? 0) > 0 ? (
-            <p className="cf-numeric text-xs text-muted">
+            <p className="cf-numeric text-meta text-muted">
               Browser player cache: {formatBytes(stats.stream_cache_bytes ?? 0)}{" "}
               · unused files are cleaned up automatically
             </p>
           ) : null}
-          <p className="text-xs text-muted">
+          <p className="text-meta text-muted">
             Deleting files keeps your library entries and watch history. Files
             can be downloaded again any time.
           </p>
@@ -1463,6 +1456,12 @@ export function DownloadsPage() {
           : [];
   const tabHeading =
     tab === "in-progress" ? "In progress" : tab === "paused" ? "Paused" : "Finished";
+  const tabEmptyText =
+    tab === "in-progress"
+      ? "Nothing downloading right now."
+      : tab === "paused"
+        ? "No paused downloads."
+        : "No finished downloads yet.";
   const totalJobCount =
     inProgressJobs.length + pausedJobs.length + displayedFinishedJobs.length;
 
@@ -1473,7 +1472,7 @@ export function DownloadsPage() {
           <h1 className="text-lg font-semibold text-text">Downloads</h1>
           <div className="flex flex-wrap items-center gap-2">
             {aggregateSpeedBps > 0 || remainingBytes > 0 ? (
-              <span className="text-xs text-muted tabular-nums">
+              <span className="text-meta text-muted tabular-nums">
                 {aggregateSpeedBps > 0 ? `${formatSpeed(aggregateSpeedBps)}` : null}
                 {aggregateSpeedBps > 0 && remainingBytes > 0 ? " · " : null}
                 {remainingBytes > 0
@@ -1491,7 +1490,7 @@ export function DownloadsPage() {
                 icon={
                   <Play
                     aria-hidden="true"
-                    className="size-3.5 shrink-0 fill-current"
+                    className="size-4 shrink-0 fill-current"
                   />
                 }
               >
@@ -1504,7 +1503,7 @@ export function DownloadsPage() {
                 loading={pauseAll.isPending}
                 disabled={pauseAll.isPending || !hasPausable}
                 onClick={handlePauseAll}
-                icon={<Pause aria-hidden="true" className="size-3.5" />}
+                icon={<Pause aria-hidden="true" className="size-4" />}
               >
                 Pause all{hasPausable ? ` (${inProgressJobs.length})` : ""}
               </Button>
@@ -1525,7 +1524,7 @@ export function DownloadsPage() {
         {stats ? (
           <a
             href="#downloads-rail"
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text xl:hidden"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text lg:hidden"
           >
             Storage · {formatBytes(stats.free_bytes)} free
             <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
@@ -1551,10 +1550,10 @@ export function DownloadsPage() {
         </div>
       ) : null}
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px] xl:[grid-template-areas:'main_rail'_'main_rail'_'main_rail']">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:[grid-template-areas:'main_rail'_'main_rail'_'main_rail'] xl:grid-cols-[minmax(0,1fr)_360px]">
         <div
           id="downloads-rail"
-          className="order-2 min-w-0 scroll-mt-6 xl:order-none xl:[grid-area:rail] xl:sticky xl:top-6 xl:self-start"
+          className="order-2 min-w-0 scroll-mt-6 lg:order-none lg:[grid-area:rail] lg:sticky lg:top-6 lg:self-start"
         >
           <section
             aria-label="Storage and download limits"
@@ -1575,7 +1574,7 @@ export function DownloadsPage() {
             <LimitsPanel onError={setActionError} />
           </section>
         </div>
-        <div className="order-1 min-w-0 space-y-6 xl:order-none xl:[grid-area:main]">
+        <div className="order-1 min-w-0 space-y-6 lg:order-none lg:[grid-area:main]">
           {loadError ? (
             <ErrorState
               message={loadError.message || "Could not load downloads."}
@@ -1718,9 +1717,12 @@ export function DownloadsPage() {
                       />
                     )
                   ) : (
-                    <p className="text-sm text-muted">
-                      No {tabHeading.toLowerCase()} downloads.
-                    </p>
+                    <div className="space-y-3">
+                      <p className="text-sm text-muted">{tabEmptyText}</p>
+                      <Button variant="secondary" size="sm" to="/browse">
+                        Browse archive
+                      </Button>
+                    </div>
                   )}
                 </section>
               )}

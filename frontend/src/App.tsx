@@ -252,13 +252,11 @@ function useLibraryViewActive() {
   const filter = new URLSearchParams(location.search).get("filter");
   const onHome = location.pathname === "/";
   return {
-    // Title pages belong to the Library section (design spec §3):
-    // "All titles" carries the active state there, never Home. The
-    // plain home route is owned by the Library smart-views by filter.
-    home: onHome && filter === "home",
-    all:
-      (onHome && (filter === null || filter === "" || filter === "all")) ||
-      location.pathname.startsWith("/title/"),
+    // The lit item names the page actually shown (audit H-3): Home
+    // owns the bare home route, the Library smart-views own their
+    // ?filter= states, and title pages light nothing.
+    home: onHome && (filter === null || filter === "" || filter === "home"),
+    all: onHome && filter === "all",
     downloaded: onHome && filter === "downloaded",
     unwatched: onHome && filter === "unwatched",
   };

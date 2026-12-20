@@ -263,7 +263,7 @@ function OrphanFilesPanel() {
               {scan.files.length === 1 ? "file" : "files"} (
               {formatBytes(scan.total_bytes)})
             </p>
-            <p className="text-xs text-muted">
+            <p className="text-meta text-muted">
               Permanently deletes every file listed above from your
               library folder. This is separate from Scan above.
             </p>
@@ -423,7 +423,7 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-title font-semibold text-text">Settings</h1>
+      <h1 className="text-lg font-semibold text-text">Settings</h1>
 
       {settingsQuery.isPending ? (
         <Skeleton className="h-64 w-full" />
@@ -530,8 +530,7 @@ export function SettingsPage() {
                 <AboutRow label="Platform" value={settings?.platform ?? "—"} />
                 <AboutRow label="Config directory" value={settings?.config_dir ?? "—"} mono />
                 <AboutRow label="State directory" value={settings?.state_dir ?? "—"} mono />
-                <AboutRow label="Log file" value={settings?.log_file ?? "—"} mono />
-                <AboutRow label="Log folder" value={logFolder} mono />
+                <AboutRow label="Logs" value={logFolder} mono />
                 <AboutRow
                   label="Install guide"
                   value="INSTALL.md (repository root)"
@@ -562,18 +561,23 @@ export function SettingsPage() {
                   Report an issue
                 </Button>
               </div>
-              <p className="text-xs text-muted">
+              <p className="text-meta text-muted">
                 Opens GitHub in your browser. Nothing is sent
                 automatically, and no paths or settings are attached.
               </p>
-              <a
-                href={SECURITY_ADVISORY_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-11 items-center text-xs font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-9"
-              >
-                Report a vulnerability privately
-              </a>
+              <div>
+                <a
+                  href={SECURITY_ADVISORY_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center text-xs font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-9"
+                >
+                  Report a vulnerability privately
+                </a>
+                <p className="text-xs text-muted">
+                  Opens a private GitHub advisory form.
+                </p>
+              </div>
             </div>
           </section>
           </div>

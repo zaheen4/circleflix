@@ -269,19 +269,36 @@ export function trackQualifier(track: TrackLabelLike): string | null {
  * ("English (Original)", "Hindi Dub", "English SDH"). Without a
  * language tag the track title itself is the identity.
  */
+export interface TrackDisplayParts {
+  primary: string;
+  /** Qualifier shown as muted secondary text (SDH/Dub/Forced/…). */
+  secondary: string | null;
+}
+
+export function trackDisplayParts(
+  track: TrackLabelLike,
+  kind: "Audio" | "Subtitle",
+  ordinal: number,
+): TrackDisplayParts {
+  const language = languageName(track.language);
+  if (!language) {
+    const title = track.title?.trim();
+    return {
+      primary: title ? title.slice(0, 32) : `${kind} ${ordinal}`,
+      secondary: null,
+    };
+  }
+  return { primary: language, secondary: trackQualifier(track) };
+}
+
 export function trackDisplayLabel(
   track: TrackLabelLike,
   kind: "Audio" | "Subtitle",
   ordinal: number,
 ): string {
-  const language = languageName(track.language);
-  if (!language) {
-    const title = track.title?.trim();
-    return title ? title.slice(0, 32) : `${kind} ${ordinal}`;
-  }
-  const qualifier = trackQualifier(track);
-  if (qualifier === "Original") return `${language} (Original)`;
-  return qualifier ? `${language} ${qualifier}` : language;
+  const { primary, secondary } = trackDisplayParts(track, kind, ordinal);
+  if (secondary === "Original") return `${primary} (Original)`;
+  return secondary ? `${primary} ${secondary}` : primary;
 }
 
 function cappedTrackLabels(labels: string[], max = 3): string {
