@@ -49,6 +49,14 @@ function isSeasonLikeFolder(name: string): boolean {
   );
 }
 
+/** Truncate with a middle ellipsis, keeping the identifying tail. */
+function middleEllipsis(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = Math.ceil((max - 1) / 2);
+  const tail = max - 1 - head;
+  return `${text.slice(0, head)}…${text.slice(-tail)}`;
+}
+
 function groupIcon(group: string): LucideIcon {
   const keyword = group.toLowerCase();
   if (keyword.includes("anime")) return Sparkles;
@@ -204,8 +212,6 @@ export function BrowsePage() {
 
   // Depth below the root (crumbs[0]) drives row indentation in the drill
   // list: deeper folders sit further right, capped at four levels.
-  const drillDepth = Math.max(0, crumbs.length - 1);
-  const rowIndentPx = 12 + Math.min(drillDepth, 4) * 12;
 
   const trimmedFilter = filterQuery.trim().toLowerCase();
   const filteredEntries = useMemo(
@@ -256,13 +262,17 @@ export function BrowsePage() {
                       <ChevronRight aria-hidden="true" className="size-3.5 text-muted" />
                     ) : null}
                     {isLast ? (
-                      <span aria-current="page" className="max-w-56 truncate font-medium text-text sm:max-w-none">
-                        {crumb.label}
+                      <span
+                        aria-current="page"
+                        className="max-w-56 truncate font-medium text-text sm:max-w-md"
+                        title={crumb.label}
+                      >
+                        {middleEllipsis(crumb.label, 44)}
                       </span>
                     ) : (
                       <Link
                         to={browseHref(crumb.url)}
-                        className="inline-flex min-h-11 max-w-48 items-center truncate text-muted hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-0 sm:max-w-none"
+                        className="inline-flex min-h-11 max-w-48 items-center truncate text-muted hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:max-w-none"
                       >
                         {crumb.label}
                       </Link>
@@ -271,24 +281,25 @@ export function BrowsePage() {
                 );
               })}
             </nav>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => void handleCopyUrl()}
-              aria-label="Copy folder URL"
-              title={currentUrl}
-              className="shrink-0 px-2"
-              icon={
-                copied ? (
-                  <Check aria-hidden="true" className="size-4 text-success" />
-                ) : (
-                  <Copy aria-hidden="true" className="size-4" />
-                )
-              }
-            />
             </div>
           </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => void handleCopyUrl()}
+            title={currentUrl}
+            className="shrink-0"
+            icon={
+              copied ? (
+                <Check aria-hidden="true" className="size-4 text-success" />
+              ) : (
+                <Copy aria-hidden="true" className="size-4" />
+              )
+            }
+          >
+            {copied ? "Copied" : "Copy URL"}
+          </Button>
           {!folderQuery.isPending && !folderQuery.isError ? (
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               <Button
@@ -331,12 +342,16 @@ export function BrowsePage() {
         ) : sortedEntries.length === 0 ? (
           <EmptyState
             title="This folder is empty"
-            message="No files or subfolders were listed here. Head back to All roots and try another one — series folders sit under the TV Series roots."
+            message="No files or subfolders here."
+            action={
+              <Button variant="secondary" to="/browse">
+                Back to all roots
+              </Button>
+            }
           />
         ) : (
           <>
-            {sortedEntries.length > 50 ? (
-              <div className="sticky top-0 z-10 space-y-1.5 bg-bg py-2">
+            <div className="sticky top-0 z-10 space-y-1.5 bg-bg py-2">
                 <div className="relative">
                   <Search
                     aria-hidden="true"
@@ -347,8 +362,8 @@ export function BrowsePage() {
                     type="text"
                     value={filterQuery}
                     onChange={(event) => setFilterQuery(event.target.value)}
-                    placeholder="Filter this folder…"
-                    aria-label="Filter folder entries"
+                    placeholder="Filter…"
+                    aria-label="Filter"
                     className="min-h-11 w-full rounded-md border border-border bg-surface py-2.5 pr-12 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
                   />
                   {filterQuery !== "" ? (
@@ -366,11 +381,13 @@ export function BrowsePage() {
                     />
                   ) : null}
                 </div>
-                <p aria-live="polite" className="text-xs text-muted">
-                  Showing {filteredEntries.length} of {sortedEntries.length}
-                </p>
+                {filterQuery.trim() !== "" ? (
+                  <p aria-live="polite" className="text-xs text-muted">
+                    {filteredEntries.length}{" "}
+                    {filteredEntries.length === 1 ? "match" : "matches"}
+                  </p>
+                ) : null}
               </div>
-            ) : null}
             {filteredEntries.length === 0 ? (
               <p className="text-sm text-muted">
                 No entries match &ldquo;{filterQuery.trim()}&rdquo;.
@@ -382,29 +399,34 @@ export function BrowsePage() {
                 <li key={entry.url}>
                   <Link
                     to={browseHref(entry.url)}
-                    style={{ paddingLeft: `${rowIndentPx}px` }}
                     className="flex min-h-11 items-center gap-3 px-3 py-2.5 transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
                   >
                     <Folder aria-hidden="true" className="size-4 shrink-0 text-accent" />
                     <span className="min-w-0 flex-1 truncate text-sm text-text" title={entry.name}>
                       {entry.name}
                     </span>
-                    {entry.child_count != null ? (
-                      <span className="shrink-0 text-xs text-muted">
-                        {entry.child_count}{" "}
-                        {entry.child_count === 1 ? "item" : "items"}
-                      </span>
-                    ) : null}
+                    <span className="shrink-0 text-xs text-muted">
+                      {entry.child_count != null ? (
+                        <>
+                          {entry.child_count}{" "}
+                          {entry.child_count === 1 ? "item" : "items"}
+                        </>
+                      ) : (
+                        "Folder"
+                      )}
+                    </span>
                   </Link>
                 </li>
               ) : (
-                <li key={entry.url} style={{ paddingLeft: `${rowIndentPx}px` }} className="flex min-h-11 items-center gap-3 px-3 py-2.5 sm:min-h-0">
+                <li key={entry.url} className="flex min-h-11 cursor-default items-center gap-3 px-3 py-2.5 sm:min-h-0">
                   <Film aria-hidden="true" className="size-4 shrink-0 text-muted" />
                   <span className="min-w-0 flex-1 truncate text-sm text-text" title={entry.name}>
                     {entry.name}
                   </span>
                   <span className="shrink-0 text-xs text-muted">
-                    {formatBytes(entry.size_bytes)}
+                    {entry.size_bytes != null
+                      ? `${formatBytes(entry.size_bytes)} · file`
+                      : "file"}
                   </span>
                 </li>
               ),

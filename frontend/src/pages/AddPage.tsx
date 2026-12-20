@@ -292,7 +292,6 @@ export function AddPage() {
   const postSearch = usePostSearch(debouncedQuery);
   const statsQuery = useLibraryStats();
   const [url, setUrl] = useState(initialUrl);
-  const [urlCopied, setUrlCopied] = useState(false);
   const [preview, setPreview] = useState<ResolveOut | null>(null);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
@@ -616,14 +615,6 @@ export function AddPage() {
     );
   };
 
-  const urlDecomposition = (() => {
-    try {
-      const parsed = new URL(url.trim());
-      return `${parsed.host}${decodeURIComponent(parsed.pathname)}`;
-    } catch {
-      return null;
-    }
-  })();
 
   const collectionOnly =
     preview != null &&
@@ -635,9 +626,8 @@ export function AddPage() {
       <div className="space-y-1">
         <h1 className="text-xl font-semibold text-text">Add a title</h1>
         <p className="text-sm text-muted">
-          Search CircleFTP or paste a folder URL, preview what will be
-          imported, then add it to your library. Metadata matching happens
-          on the title page afterwards.
+          Search CircleFTP or paste a folder URL, then add it to your
+          library.
         </p>
       </div>
 
@@ -648,7 +638,7 @@ export function AddPage() {
         className="max-sm:flex max-sm:w-full max-sm:[&>button]:flex-1"
         options={[
           { value: "search", label: "Search CircleFTP" },
-          { value: "url", label: "Paste URL" },
+          { value: "url", label: "Paste folder URL" },
         ]}
       />
 
@@ -734,61 +724,27 @@ export function AddPage() {
       ) : null}
 
       {tab === "url" ? (
-      <form onSubmit={handleResolve} className="flex flex-wrap gap-3">
-        <label className="min-w-0 flex-1 basis-72">
+      <form onSubmit={handleResolve} className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <label className="min-w-0 flex-1">
           <span className="sr-only">CircleFTP source URL</span>
           <input
             type="url"
             value={url}
             onChange={(event) => setUrl(event.target.value)}
-            placeholder="https://…/FILE/…"
+            placeholder="http://ftp6.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/"
             required
             className="w-full rounded-md border border-border bg-surface px-3 py-2.5 font-mono text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
           />
         </label>
         <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={url.trim() === ""}
-          aria-label="Copy source URL"
-          title="Copy source URL"
-          icon={
-            urlCopied ? (
-              <Check aria-hidden="true" className="size-4 shrink-0 text-success" />
-            ) : (
-              <Copy aria-hidden="true" className="size-4 shrink-0" />
-            )
-          }
-          onClick={() => {
-            void navigator.clipboard
-              .writeText(url.trim())
-              .then(() => {
-                setUrlCopied(true);
-                window.setTimeout(() => setUrlCopied(false), 2000);
-              })
-              .catch(() => toast.error("Could not copy the URL."));
-          }}
-          className="min-h-11 min-w-11 shrink-0 px-2"
-        >
-          <span className="sr-only">{urlCopied ? "Copied" : "Copy URL"}</span>
-        </Button>
-        {urlDecomposition ? (
-          <p
-            className="basis-full truncate font-mono text-xs text-muted"
-            title={urlDecomposition}
-          >
-            {urlDecomposition}
-          </p>
-        ) : null}
-        <Button
           type="submit"
           variant="primary"
           loading={resolveSource.isPending}
           disabled={url.trim() === ""}
+          className="max-sm:w-full max-sm:justify-center"
           icon={<Search aria-hidden="true" className="size-4" />}
         >
-          {resolveSource.isPending ? "Resolving…" : "Resolve"}
+          {resolveSource.isPending ? "Checking…" : "Preview"}
         </Button>
       </form>
       ) : null}
