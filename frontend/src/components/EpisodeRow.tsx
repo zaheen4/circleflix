@@ -152,6 +152,7 @@ export function EpisodeRow({
     episode.status === "queued" || episode.status === "downloading";
   const isDownloaded = episode.status === "downloaded";
   const code = kind === "tv" ? episodeCode(episode) : "";
+  const episodeCodeSuffix = code ? ` — ${code}` : "";
   const label = episodeDisplayName(episode);
   const cleanName = episodeCleanName(episode);
   // TV rows headline the clean title (or just the code prefix already
@@ -407,7 +408,7 @@ export function EpisodeRow({
         <div
           aria-hidden="true"
           className={`absolute inset-0 overflow-hidden rounded-md bg-surface2 ${
-            watched ? "opacity-70" : ""
+            watched ? "opacity-55 saturate-50" : ""
           }`}
         >
           {thumbSrc && !thumbError ? (
@@ -424,35 +425,6 @@ export function EpisodeRow({
             </span>
           )}
         </div>
-        {/* Mobile: watched switch overlaid on the thumb corner. Desktop
-            keeps its own switch column below (hidden <sm). */}
-        <Button
-          variant="ghost"
-          size="sm"
-          role="switch"
-          aria-checked={watched}
-          aria-label={
-            watched
-              ? `Mark ${episodeAriaLabel} unwatched`
-              : `Mark ${episodeAriaLabel} watched`
-          }
-          disabled={setWatched.isPending}
-          onClick={() => handleWatched(!watched)}
-          className="group absolute top-0 left-0 z-10 min-h-11 min-w-11 p-2 hover:bg-transparent sm:hidden"
-        >
-          <span
-            className={`inline-flex size-6 items-center justify-center rounded-full border transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
-              watched
-                ? "border-success bg-success text-bg"
-                : "border-white/50 bg-black/70 text-white/80 group-hover:border-white"
-            }`}
-          >
-            <Check
-              aria-hidden="true"
-              className={`size-3.5 ${watched ? "opacity-100" : "opacity-40"}`}
-            />
-          </span>
-        </Button>
       </div>
 
       <Button
@@ -467,26 +439,27 @@ export function EpisodeRow({
         }
         disabled={setWatched.isPending}
         onClick={() => handleWatched(!watched)}
-        className="group hidden min-h-11 min-w-11 shrink-0 justify-self-center self-center p-0 sm:col-2 sm:row-1 sm:inline-flex sm:min-h-9 sm:min-w-9"
+        className="group hidden min-h-11 shrink-0 justify-self-center self-center px-2 sm:col-2 sm:row-1 sm:inline-flex"
       >
         <span
-          className={`inline-flex size-6 items-center justify-center rounded-full border transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
             watched
-              ? "border-success bg-success text-bg"
-              : "border-muted bg-transparent text-muted group-hover:border-text"
+              ? "border-success/60 bg-success/10 text-success"
+              : "border-border text-muted group-hover:border-text group-hover:text-text"
           }`}
         >
           <Check
             aria-hidden="true"
-            className={`size-3.5 ${watched ? "opacity-100" : "opacity-0"}`}
+            className={`size-3.5 ${watched ? "opacity-100" : "opacity-30"}`}
           />
+          Watched
         </span>
       </Button>
 
       <div className="col-2 row-1 min-w-0 sm:col-3 sm:row-1">
         <p
           className={`line-clamp-2 text-sm font-medium break-words sm:truncate ${
-            watched ? "text-muted opacity-70" : "text-text"
+            watched ? "text-muted" : "text-text"
           }`}
           title={code ? `${code} · ${label}${packedSuffix}` : `${label}${packedSuffix}`}
         >
@@ -497,11 +470,6 @@ export function EpisodeRow({
           ) : null}
           {copyNumber != null && copyNumber > 1 ? (
             <span className="font-normal text-muted"> · Copy {copyNumber}</span>
-          ) : null}
-          {watched && episode.status === "available" ? (
-            <span className="ml-2 inline-flex shrink-0 items-center rounded-full border border-border px-2 py-0.5 align-middle text-[11px] font-medium text-muted">
-              Watched · not on disk
-            </span>
           ) : null}
         </p>
         <div
@@ -604,6 +572,31 @@ export function EpisodeRow({
       </div>
 
       <div className="col-span-2 row-2 flex w-full items-center gap-2 sm:col-span-1 sm:col-start-4 sm:row-start-1 sm:w-auto sm:min-w-24 sm:shrink-0 sm:justify-end sm:justify-self-auto">
+        <Button
+          variant="ghost"
+          size="sm"
+          role="switch"
+          aria-checked={watched}
+          aria-label={
+            watched
+              ? `Mark ${episodeAriaLabel} unwatched`
+              : `Mark ${episodeAriaLabel} watched`
+          }
+          disabled={setWatched.isPending}
+          onClick={() => handleWatched(!watched)}
+          className="group min-h-11 shrink-0 px-2 sm:hidden"
+        >
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
+              watched
+                ? "border-success/60 bg-success/10 text-success"
+                : "border-border text-muted"
+            }`}
+          >
+            <Check aria-hidden="true" className={`size-3.5 ${watched ? "" : "opacity-30"}`} />
+            Watched
+          </span>
+        </Button>
         {isActiveJob && job ? (
           <Button
             variant="secondary"
@@ -638,7 +631,7 @@ export function EpisodeRow({
             icon={<Play aria-hidden="true" className="size-4 shrink-0" />}
             className="whitespace-nowrap sm:flex-none sm:shrink-0"
           >
-            Resume
+            Resume download
           </Button>
         ) : showRetryJob && job ? (
           <Button
@@ -682,7 +675,7 @@ export function EpisodeRow({
                     className={episodeMenuItemClass}
                   >
                     <History aria-hidden="true" className="size-4 shrink-0" />
-                    Resume at…
+                    Set start position…
                   </DropdownMenuPrimitive.Item>
                   <DropdownMenuPrimitive.Item asChild>
                     <Link
@@ -701,7 +694,9 @@ export function EpisodeRow({
                     className={episodeMenuItemClass}
                   >
                     <ListVideo aria-hidden="true" className="size-4 shrink-0" />
-                    {playPlaylist.isPending ? "Starting…" : "Play from here"}
+                    {playPlaylist.isPending
+                      ? "Starting…"
+                      : `Play from ${code || "here"} in ${externalPlayerLabel}`}
                   </DropdownMenuPrimitive.Item>
                   {hasDuplicates ? (
                     <DropdownMenuPrimitive.Item
@@ -713,9 +708,11 @@ export function EpisodeRow({
                       <Copy aria-hidden="true" className="size-4 shrink-0" />
                       {makePrimary.isPending
                         ? "Making primary…"
-                        : episode.host
-                          ? `Make primary copy (${episode.host})`
-                          : "Make primary copy"}
+                        : episode.quality
+                          ? `Make this copy primary (${episode.quality})`
+                          : episode.host
+                            ? `Make this copy primary (${episode.host})`
+                            : "Make this copy primary"}
                     </DropdownMenuPrimitive.Item>
                   ) : null}
                 </DropdownMenuPrimitive.Content>
@@ -738,12 +735,16 @@ export function EpisodeRow({
               open={resumeOpen}
               onClose={closeResumeDialog}
               triggerId={resumeTriggerId}
-              title="Resume position"
+              title={`Set start position${episodeCodeSuffix}`}
               description={
                 <>
-                  {episode.progress_seconds > 0
-                    ? `Current progress: ${formatResumeAt(episode.progress_seconds)}. `
-                    : ""}
+                  {episode.progress_seconds > 0 && episode.runtime_seconds
+                    ? `${formatResumeAt(episode.progress_seconds)} of ${formatDuration(episode.runtime_seconds)} · ${Math.round(
+                        (episode.progress_seconds / episode.runtime_seconds) * 100,
+                      )}% through. `
+                    : episode.progress_seconds > 0
+                      ? `Current progress: ${formatResumeAt(episode.progress_seconds)}. `
+                      : ""}
                   Enter where playback should resume — mm:ss, h:mm:ss, or
                   plain seconds.
                 </>
@@ -756,7 +757,7 @@ export function EpisodeRow({
               <form onSubmit={handleSaveResume} className="space-y-4">
                 <div className="space-y-1.5">
                   <label htmlFor={resumeInputId} className="text-xs text-muted">
-                    Resume at
+                    Start position
                   </label>
                   <input
                     id={resumeInputId}
@@ -789,7 +790,7 @@ export function EpisodeRow({
                       }}
                       className="shrink-0"
                     >
-                      Clear
+                      Restart from beginning
                     </Button>
                   ) : null}
                   <span className="ml-auto flex gap-2">

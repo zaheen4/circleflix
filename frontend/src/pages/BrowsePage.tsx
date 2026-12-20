@@ -181,6 +181,9 @@ export function BrowsePage() {
   }, [folderQuery.data]);
 
   const [filterQuery, setFilterQuery] = useState("");
+  // Root groups are mirrors of the same folders: collapsed by default so
+  // the page shows one door per group instead of 11 identical rows.
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const filterInputRef = useRef<HTMLInputElement | null>(null);
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
@@ -286,19 +289,26 @@ export function BrowsePage() {
             />
             </div>
           </div>
-          {canAddFolder ? (
-            <Button
-              variant="primary"
-              to={`/add?url=${encodeURIComponent(currentUrl)}`}
-              className="shrink-0"
-              icon={<Plus aria-hidden="true" className="size-4" />}
-            >
-              Add this folder
-            </Button>
-          ) : !folderQuery.isPending && !folderQuery.isError ? (
-            <p className="shrink-0 text-sm text-muted">
-              Open a title folder to add it to your library.
-            </p>
+          {!folderQuery.isPending && !folderQuery.isError ? (
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                to={
+                  canAddFolder
+                    ? `/add?url=${encodeURIComponent(currentUrl)}`
+                    : undefined
+                }
+                disabled={!canAddFolder}
+                icon={<Plus aria-hidden="true" className="size-4" />}
+              >
+                Add this folder
+              </Button>
+              {!canAddFolder ? (
+                <p className="text-sm text-muted">
+                  Open a series or season folder to add it.
+                </p>
+              ) : null}
+            </div>
           ) : null}
         </div>
 
@@ -412,10 +422,7 @@ export function BrowsePage() {
       <div className="space-y-1">
         <h1 className="text-title font-semibold text-text">Browse CircleFTP</h1>
         <p className="text-sm text-muted">
-          Pick a root folder, drill down to a series or movie folder, then add
-          it to your library. TV series live under the TV Series roots —
-          several servers mirror the same folders, so any one works. Open a
-          root and use Filter to find a series quickly instead of scrolling.
+          Choose any mirror — all hold the same folders.
         </p>
       </div>
 
@@ -445,34 +452,56 @@ export function BrowsePage() {
           message="The index returned no folders to browse."
         />
       ) : (
-        groupedRoots.map(([group, roots]) => (
-          <div key={group} className="space-y-2">
-            <h2 className="text-eyebrow font-semibold text-muted uppercase">
-              {group}
-            </h2>
-            <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
-              {roots.map((root) => {
-                const GroupIcon = groupIcon(group);
-                return (
-                  <li key={root.url}>
-                    <Link
-                      to={browseHref(root.url)}
-                      className="flex min-h-11 items-center gap-3 px-3 py-2.5 transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
-                    >
-                      <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-surface2 text-accent">
-                        <GroupIcon aria-hidden="true" className="size-4" />
-                      </span>
-                      <span className="min-w-0 flex-1 text-sm text-text line-clamp-2" title={root.name}>
-                        {root.name}
-                      </span>
-                      <span className="hidden shrink-0 font-mono text-xs text-muted sm:block">{hostOf(root.url)}</span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        ))
+        groupedRoots.map(([group, roots]) => {
+          const GroupIcon = groupIcon(group);
+          const expanded = expandedGroups[group] ?? false;
+          return (
+            <div key={group} className="space-y-2">
+              <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
+                <li>
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    aria-controls={`root-group-${group}`}
+                    onClick={() =>
+                      setExpandedGroups((prev) => ({ ...prev, [group]: !expanded }))
+                    }
+                    className="flex min-h-11 w-full items-center gap-3 px-3 py-2.5 text-left transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
+                  >
+                    <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-surface2 text-accent">
+                      <GroupIcon aria-hidden="true" className="size-4" />
+                    </span>
+                    <span className="min-w-0 flex-1 text-sm font-medium text-text">
+                      {group}
+                    </span>
+                    <span className="shrink-0 text-xs text-muted">
+                      {roots.length} {roots.length === 1 ? "mirror" : "mirrors"}
+                    </span>
+                    <ChevronRight
+                      aria-hidden="true"
+                      className={`size-4 shrink-0 text-muted transition-transform duration-[var(--dur-hover)] motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`}
+                    />
+                  </button>
+                </li>
+                {expanded
+                  ? roots.map((root) => (
+                      <li key={root.url} id={`root-group-${group}`}>
+                        <Link
+                          to={browseHref(root.url)}
+                          className="flex min-h-11 items-center gap-3 px-3 py-2.5 pl-[60px] transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
+                        >
+                          <span className="min-w-0 flex-1 truncate font-mono text-sm text-text" title={root.name}>
+                            {hostOf(root.url)}
+                          </span>
+                          <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
+                        </Link>
+                      </li>
+                    ))
+                  : null}
+              </ul>
+            </div>
+          );
+        })
       )}
     </section>
   );

@@ -477,37 +477,37 @@ export function SettingsPage() {
             </ul>
           </nav>
           <div className="min-w-0 max-w-[720px] flex-1 space-y-10">
-          <section id="playback" aria-label="Playback settings" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+          <section id="playback" aria-label="Playback settings" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Playback</h2>
             <PlayerPanel />
           </section>
 
-          <section id="audio-language" aria-label="Audio language preferences" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+          <section id="audio-language" aria-label="Audio language preferences" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Audio language</h2>
             <AudioLanguagePanel />
           </section>
 
-          <section id="subtitle-language" aria-label="Subtitle language preferences" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+          <section id="subtitle-language" aria-label="Subtitle language preferences" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Subtitle language</h2>
             <SubtitleLanguagePanel />
           </section>
 
-          <section id="library" aria-label="Library settings" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+          <section id="library" aria-label="Library settings" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Library</h2>
             <LibraryPanel />
           </section>
 
-          <section id="library-files" aria-label="Library files" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+          <section id="library-files" aria-label="Library files" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Library files</h2>
             <OrphanFilesPanel />
           </section>
 
-          <section id="metadata" aria-label="Metadata settings" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+          <section id="metadata" aria-label="Metadata settings" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Metadata</h2>
             <TmdbPanel />
           </section>
 
-          <section id="downloads" aria-label="Download limits" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+          <section id="downloads" aria-label="Download limits" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Downloads</h2>
             {limitsError ? (
               <p role="alert" className="text-sm text-danger">
@@ -517,12 +517,12 @@ export function SettingsPage() {
             <LimitsPanel onError={setLimitsError} />
           </section>
 
-          <section id="updates" aria-label="Update settings" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+          <section id="updates" aria-label="Update settings" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Updates</h2>
             <UpdatePanel />
           </section>
 
-          <section id="about" aria-label="About CircleFlix" className="scroll-mt-32 space-y-3 border-t border-border pt-8 first:border-t-0 first:pt-0 lg:scroll-mt-24">
+          <section id="about" aria-label="About CircleFlix" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">About</h2>
             <div className="space-y-4">
               <dl className="space-y-2">

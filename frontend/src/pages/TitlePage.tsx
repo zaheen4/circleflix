@@ -1148,8 +1148,18 @@ export function TitlePage() {
     playNextEpisode && data.kind === "tv"
       ? episodeCode(playNextEpisode)
       : "";
+  // The season suffix replaces the old hint line under the buttons
+  // (which appeared only when the play-next episode was in another
+  // season, shrinking the hero on the matching season tab).
+  const playNextSeasonSuffix =
+    playNextEpisode &&
+    data.kind === "tv" &&
+    playNextEpisode.season_number != null &&
+    playNextEpisode.season_number !== activeSeason
+      ? ` (S${playNextEpisode.season_number})`
+      : "";
   const playNextLabel = playNextEpisode
-    ? `${playNextEpisode.progress_seconds > 0 ? "Resume" : "Play"}${playNextCode ? ` ${playNextCode}` : ""} in ${externalPlayerLabel}`
+    ? `${playNextEpisode.progress_seconds > 0 ? "Resume" : "Play"}${playNextCode ? ` ${playNextCode}` : ""}${playNextSeasonSuffix} in ${externalPlayerLabel}`
     : "Play";
 
   // Play season: downloaded episodes of the active season, episode order.
@@ -1498,19 +1508,6 @@ export function TitlePage() {
                 playNextLabel
               )}
             </Button>
-          ) : null}
-          {playNextEpisode &&
-          data.kind === "tv" &&
-          playNextEpisode.season_number != null &&
-          playNextEpisode.season_number !== activeSeason ? (
-            <p className="basis-full text-xs text-muted">
-              {playNextCode} is in Season {playNextEpisode.season_number}
-              {playNextEpisode.progress_seconds > 0
-                ? ` · resumes at ${formatResumeAt(playNextEpisode.progress_seconds)}`
-                : ""}
-              {" "}
-              — it plays in {externalPlayerLabel}.
-            </p>
           ) : null}
           <div
             className={`flex gap-3 sm:contents ${
@@ -1879,8 +1876,18 @@ export function TitlePage() {
               onChange={handleEpisodeFilterChange}
               options={[
                 { value: "all", label: "All" },
-                { value: "downloaded", label: "Downloaded" },
-                { value: "unwatched", label: "Unwatched" },
+                {
+                  value: "downloaded",
+                  label: `Downloaded · ${
+                    seasonEpisodes.filter((e) => e.status === "downloaded").length
+                  }`,
+                },
+                {
+                  value: "unwatched",
+                  label: `Unwatched · ${
+                    seasonEpisodes.filter((e) => e.watched_at == null).length
+                  }`,
+                },
               ]}
             />
           ) : null}
