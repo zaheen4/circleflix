@@ -120,7 +120,9 @@ import {
 } from "./playerTimeline";
 
 export {
+  formatEpisodeTrackSummary,
   fullDurationSeconds,
+  languageName,
   preferredSubtitleFromLangPrefs,
   preferredSubtitleValue,
   persistAudioLangPrefs,
@@ -130,6 +132,8 @@ export {
   storedPlaybackRate,
   storedSubtitleLangPrefs,
   storedVolume,
+  trackDisplayLabel,
+  trackQualifier,
 } from "./playerTimeline";
 
 // AUTO_SAVE_MS now lives in useProgressSaver.ts.

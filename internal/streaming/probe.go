@@ -44,14 +44,19 @@ type Chapter struct {
 	Title        *string `json:"title"`
 }
 
-// Track mirrors _track's output dict.
+// Track mirrors _track's output dict. Original/Forced/
+// HearingImpaired are additive (omitted when false) so parity
+// payloads stay byte-identical for files that don't set them.
 type Track struct {
-	Index       int64   `json:"index"`
-	Codec       string  `json:"codec"`
-	Language    *string `json:"language"`
-	Title       *string `json:"title"`
-	Default     bool    `json:"default"`
-	Convertible *bool   `json:"convertible,omitempty"`
+	Index           int64   `json:"index"`
+	Codec           string  `json:"codec"`
+	Language        *string `json:"language"`
+	Title           *string `json:"title"`
+	Default         bool    `json:"default"`
+	Convertible     *bool   `json:"convertible,omitempty"`
+	Original        bool    `json:"original,omitempty"`
+	Forced          bool    `json:"forced,omitempty"`
+	HearingImpaired bool    `json:"hearing_impaired,omitempty"`
 }
 
 // TracksResult mirrors the tracks endpoint payload.
@@ -219,6 +224,20 @@ func chapterTime(v any) (float64, error) {
 	}
 }
 
+// dispositionFlag reads one ffprobe disposition flag (bool or 0/1).
+func dispositionFlag(st Stream, key string) bool {
+	if st.Disposition == nil {
+		return false
+	}
+	if b, ok := st.Disposition[key].(bool); ok {
+		return b
+	}
+	if n, ok := st.Disposition[key].(float64); ok && n != 0 {
+		return true
+	}
+	return false
+}
+
 func (p *ProbeData) track(st Stream, subtitle bool) Track {
 	var language, title *string
 	if st.Tags != nil {
@@ -229,17 +248,12 @@ func (p *ProbeData) track(st Stream, subtitle bool) Track {
 			title = &v
 		}
 	}
-	isDefault := false
-	if st.Disposition != nil {
-		if b, ok := st.Disposition["default"].(bool); ok {
-			isDefault = b
-		} else if n, ok := st.Disposition["default"].(float64); ok && n != 0 {
-			isDefault = true
-		}
-	}
 	track := Track{
 		Index: st.Index, Codec: st.CodecName, Language: language,
-		Title: title, Default: isDefault,
+		Title: title, Default: dispositionFlag(st, "default"),
+		Original:        dispositionFlag(st, "original"),
+		Forced:          dispositionFlag(st, "forced"),
+		HearingImpaired: dispositionFlag(st, "hearing_impaired"),
 	}
 	if subtitle {
 		conv := TextSubtitleCodecs[strings.ToLower(st.CodecName)]

@@ -22,9 +22,12 @@ import {
   storedVolume,
   storedAudioLangPrefs,
   persistAudioLangPrefs,
+  formatEpisodeTrackSummary,
+  languageName,
   preferredAudioIndex,
   preferredSubtitleFromLangPrefs,
   preferredSubtitleValue,
+  trackDisplayLabel,
   persistSubtitleLangPrefs,
   storedSubtitleLangPrefs,
   frameSaveFilename,
@@ -380,6 +383,116 @@ describe("preferredSubtitleFromLangPrefs / storedSubtitleLangPrefs", () => {
   });
 });
 
+describe("trackDisplayLabel / formatEpisodeTrackSummary", () => {
+  const t = (
+    partial: Partial<Parameters<typeof trackDisplayLabel>[0]> &
+      Partial<{ index: number }>,
+  ) => ({ language: null, title: null, ...partial });
+
+  it("names languages beyond the original 24 (tam/tel from real files)", () => {
+    expect(languageName("tam")).toBe("Tamil");
+    expect(languageName("tel")).toBe("Telugu");
+    expect(languageName("mal")).toBe("Malayalam");
+    expect(languageName("urd")).toBe("Urdu");
+    // Unknown codes pass through trimmed, never invented.
+    expect(languageName("xyz")).toBe("xyz");
+    expect(languageName(null)).toBeNull();
+  });
+
+  it("labels dub/original/SDH/commentary/forced qualifiers", () => {
+    expect(
+      trackDisplayLabel(t({ language: "hin", title: "Hindi Dub" }), "Audio", 1),
+    ).toBe("Hindi Dub");
+    expect(
+      trackDisplayLabel(
+        t({ language: "hin", title: "Hindi Dubbed" }),
+        "Audio",
+        1,
+      ),
+    ).toBe("Hindi Dub");
+    expect(
+      trackDisplayLabel(
+        t({ language: "jpn", title: null, original: true }),
+        "Audio",
+        1,
+      ),
+    ).toBe("Japanese (Original)");
+    expect(
+      trackDisplayLabel(
+        t({ language: "eng", title: "English (SDH)" }),
+        "Subtitle",
+        1,
+      ),
+    ).toBe("English SDH");
+    expect(
+      trackDisplayLabel(
+        t({ language: "eng", title: null, hearing_impaired: true }),
+        "Subtitle",
+        1,
+      ),
+    ).toBe("English SDH");
+    expect(
+      trackDisplayLabel(
+        t({ language: "eng", title: "Director Commentary" }),
+        "Audio",
+        2,
+      ),
+    ).toBe("English Commentary");
+    expect(
+      trackDisplayLabel(
+        t({ language: "spa", title: null, forced: true }),
+        "Subtitle",
+        1,
+      ),
+    ).toBe("Spanish Forced");
+  });
+
+  it("drops release-group title junk; title is identity without language", () => {
+    expect(
+      trackDisplayLabel(
+        t({ language: "hin", title: "mkvCinemas" }),
+        "Audio",
+        1,
+      ),
+    ).toBe("Hindi");
+    expect(
+      trackDisplayLabel(t({ language: null, title: "Commentary" }), "Audio", 2),
+    ).toBe("Commentary");
+    expect(trackDisplayLabel(t({}), "Subtitle", 3)).toBe("Subtitle 3");
+  });
+
+  it("summarizes tracks for episode rows (cap + graphical tag)", () => {
+    expect(
+      formatEpisodeTrackSummary(
+        [
+          t({ language: "hin", title: "Hindi" }),
+          t({ language: "eng", title: "English" }),
+        ],
+        [
+          t({ language: "eng", title: "English (SDH)" }),
+          t({ language: "hin", title: "Hindi" }),
+          t({ language: "tam", title: "Tamil" }),
+          t({ language: "tel", title: "Telugu" }),
+        ],
+      ),
+    ).toBe("Audio: Hindi, English · Subs: English SDH, Hindi, Tamil +1 more");
+    expect(
+      formatEpisodeTrackSummary(
+        [],
+        [
+          t({
+            language: "eng",
+            title: "SDH / PGS",
+            codec: "hdmv_pgs_subtitle",
+            convertible: false,
+          }),
+        ],
+      ),
+    ).toBe("Subs: English SDH (PGS)");
+    expect(formatEpisodeTrackSummary([], [])).toBeNull();
+  });
+});
+
 describe("shouldDeferPendingSeek", () => {
   it("defers when the target is beyond the known duration", () => {
     expect(shouldDeferPendingSeek(215, 80)).toBe(true);
@@ -471,6 +584,12 @@ describe("preferredAudioIndex / storedAudioLangPrefs", () => {
     expect(storedAudioLangPrefs()).toEqual(["hin", "eng"]);
     // Legacy scalar key stays in sync with the first preference.
     expect(localStorage.getItem("circleflix-player-audio-lang")).toBe("hin");
+  });
+
+  it("empty list persists (file-default semantics, no resurrection)", () => {
+    persistAudioLangPrefs([]);
+    expect(storedAudioLangPrefs()).toEqual([]);
+    expect(preferredAudioIndex(dune, [])).toBe(1);
   });
 
   it("migrates the legacy scalar pref and validates entries", () => {

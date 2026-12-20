@@ -42,7 +42,7 @@ import { ErrorState } from "../components/ErrorState";
 import { formatResumeAt } from "../lib/format";
 import { PLAYBACK_RATES, SHORTCUT_HELP } from "./playerKeyboard";
 import { DUR, EASE, SPRING } from "../lib/motion";
-import { languageName } from "./playerTimeline";
+import { languageName, trackDisplayLabel } from "./playerTimeline";
 import { previewStyle, type StoryboardCue } from "./trickplay";
 
 /** Transport clock: `m:ss` under an hour, `h:mm:ss` above. */
@@ -474,15 +474,9 @@ export const SUBTITLE_SIZES = [
 
 // Flat radio rows (YouTube-style settings lists): no nested popup
 // layer inside the panel, so select interactions can never close
-// or be clipped by the panel that hosts them.
-function subtitleShortLabel(track: PlaybackTrackOut, ordinal: number): string {
-  const base = track.language?.trim()
-    ? track.language.trim().toUpperCase()
-    : track.title?.trim() || `CC${ordinal}`;
-  return track.title && /sdh/i.test(track.title) && !/sdh/i.test(base)
-    ? `${base} SDH`
-    : base;
-}
+// or be clipped by the panel that hosts them. Visible labels are
+// full trackDisplayLabel values (language + Dub/SDH/Original), so
+// a dub is identifiable at selection time, not just via aria text.
 
 /**
  * Compact in-panel segmented control: label left, options right.
@@ -631,10 +625,7 @@ export function SettingsPopover({
           onChange={onAudioChange}
           options={audioTracks.map((track, audioIdx) => ({
             value: String(track.index),
-            label:
-              languageName(track.language) ??
-              track.title ??
-              `Audio ${audioIdx + 1}`,
+            label: trackDisplayLabel(track, "Audio", audioIdx + 1),
             ariaLabel: `${trackLabel(track, "Audio", audioIdx + 1)}${track.default ? " (default)" : ""}`,
           }))}
         />
@@ -649,7 +640,7 @@ export function SettingsPopover({
             { value: "off", label: "Off" },
             ...subtitles.map((track, subtitleIdx) => ({
               value: String(track.index),
-              label: subtitleShortLabel(track, subtitleIdx + 1),
+              label: trackDisplayLabel(track, "Subtitle", subtitleIdx + 1),
               ariaLabel: `${trackLabel(track, "Subtitle", subtitleIdx + 1)}${track.default ? " (default)" : ""}`,
             })),
           ]}

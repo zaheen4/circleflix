@@ -734,11 +734,6 @@ export function AudioLanguagePanel() {
     setPrefs(next);
     persistAudioLangPrefs(next);
   };
-  const add = () => {
-    if (!adding || prefs.includes(adding)) return;
-    update([...prefs, adding]);
-  };
-
   const addOptions = [
     ...(prefs.includes("auto")
       ? []
@@ -748,6 +743,14 @@ export function AudioLanguagePanel() {
   const effectiveAdding = addOptions.some((o) => o.code === adding)
     ? adding
     : (addOptions[0]?.code ?? "");
+
+  // Add the language the dropdown actually shows (effectiveAdding):
+  // the raw `adding` state goes stale once its value is already in
+  // the list, which silently ate Add clicks until re-selection.
+  const add = () => {
+    if (!effectiveAdding || prefs.includes(effectiveAdding)) return;
+    update([...prefs, effectiveAdding]);
+  };
 
   return (
     <div className="space-y-4">
@@ -814,11 +817,6 @@ export function SubtitleLanguagePanel() {
     setPrefs(next);
     persistSubtitleLangPrefs(next);
   };
-  const add = () => {
-    if (!adding || prefs.includes(adding)) return;
-    update([...prefs, adding]);
-  };
-
   const addOptions = [
     ...(prefs.includes("auto")
       ? []
@@ -828,6 +826,14 @@ export function SubtitleLanguagePanel() {
   const effectiveAdding = addOptions.some((o) => o.code === adding)
     ? adding
     : (addOptions[0]?.code ?? "");
+
+  // Add the language the dropdown actually shows (effectiveAdding):
+  // the raw `adding` state goes stale once its value is already in
+  // the list, which silently ate Add clicks until re-selection.
+  const add = () => {
+    if (!effectiveAdding || prefs.includes(effectiveAdding)) return;
+    update([...prefs, effectiveAdding]);
+  };
 
   return (
     <div className="space-y-4">

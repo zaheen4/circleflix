@@ -85,6 +85,47 @@ func TestParseChapters(t *testing.T) {
 	}
 }
 
+func TestTrackDispositionFlags(t *testing.T) {
+	t.Parallel()
+	lang := "eng"
+	pd := &ProbeData{Streams: []Stream{
+		{Index: 1, CodecName: "aac", CodecType: "audio",
+			Tags:        map[string]any{"language": lang},
+			Disposition: map[string]any{"default": float64(0), "original": float64(1)}},
+		{Index: 2, CodecName: "subrip", CodecType: "subtitle",
+			Tags:        map[string]any{"language": lang},
+			Disposition: map[string]any{"forced": float64(1), "hearing_impaired": true}},
+		{Index: 3, CodecName: "aac", CodecType: "audio"},
+	}}
+	got := pd.Tracks()
+	if len(got.Audio) != 2 || len(got.Subtitles) != 1 {
+		t.Fatalf("tracks = %+v, want 2 audio + 1 subtitle", got)
+	}
+	if !got.Audio[0].Original || got.Audio[0].Default {
+		t.Errorf("audio[0] = %+v, want original=true default=false", got.Audio[0])
+	}
+	if !got.Subtitles[0].Forced || !got.Subtitles[0].HearingImpaired {
+		t.Errorf("subtitle[0] = %+v, want forced+hearing_impaired", got.Subtitles[0])
+	}
+	data, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Additive fields appear only when true (parity payloads unchanged).
+	if !strings.Contains(string(data), `"original":true`) ||
+		!strings.Contains(string(data), `"forced":true`) ||
+		!strings.Contains(string(data), `"hearing_impaired":true`) {
+		t.Errorf("tracks JSON = %s, want disposition flags present", data)
+	}
+	plain, err := json.Marshal((&ProbeData{}).Tracks())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plain), "original") {
+		t.Errorf("empty tracks JSON = %s, want no disposition keys", plain)
+	}
+}
+
 func TestTracksChaptersJSON(t *testing.T) {
 	t.Parallel()
 

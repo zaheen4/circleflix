@@ -260,7 +260,12 @@ export type PlaybackActiveOut = Omit<Schemas["ActiveOut"], "session"> & {
 };
 
 /** One embedded media track (GET /api/playback/{episode_id}/tracks). */
-export type PlaybackTrackOut = Schemas["Track"];
+export type PlaybackTrackOut = Schemas["Track"] & {
+  // Additive disposition flags (ffprobe disposition, omitted when false).
+  original?: boolean;
+  forced?: boolean;
+  hearing_impaired?: boolean;
+};
 
 /** GET /api/playback/{episode_id}/tracks outcome. */
 export type PlaybackTracksOut = Omit<

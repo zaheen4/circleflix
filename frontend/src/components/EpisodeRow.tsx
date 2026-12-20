@@ -32,6 +32,7 @@ import {
   usePlayEpisode,
   useMakePrimaryEpisode,
   usePlayPlaylist,
+  usePlaybackTracks,
   useResumeJob,
   useRetryJob,
   useSetProgress,
@@ -51,6 +52,7 @@ import {
   playPath,
 } from "../lib/format";
 import { DUR, EASE, staggerDelay } from "../lib/motion";
+import { formatEpisodeTrackSummary } from "../pages/playerTimeline";
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 import { Button } from "./Button";
 import { DialogShell } from "./dialog";
@@ -119,6 +121,11 @@ export function EpisodeRow({
   const playPlaylist = usePlayPlaylist();
   const setProgress = useSetProgress();
   const playbackActive = usePlaybackActive();
+  // Pre-playback track summary (languages/dubs/subs) for downloaded
+  // episodes; served from the probe cache shared with the player.
+  const tracksQuery = usePlaybackTracks(
+    episode.status === "downloaded" ? episode.id : null,
+  );
   const [resumeOpen, setResumeOpen] = useState(false);
   // Back closes the resume dialog in place (guard entry) instead of
   // leaving the title page; see useDialogHistoryGuard.
@@ -151,8 +158,19 @@ export function EpisodeRow({
   const playingPlayerLabel =
     activeSession?.player === "vlc" ? "VLC" : activeSession?.player === "mpv" ? "mpv" : null;
 
-  const metaParts = [
-    kind === "tv" && !cleanName ? episode.filename : null,
+  // Two-tier meta (decluttered): the filename gets its own
+  // truncating slot so it can't starve the facts; primary facts
+  // (quality/size/runtime) stay on the first line, everything
+  // secondary (host, airdate, track summary, started) drops to a
+  // quieter second line.
+  const filenamePart =
+    kind === "tv" && !cleanName ? episode.filename : null;
+  const primaryParts = [
+    episode.quality,
+    formatBytes(episode.size_bytes),
+    formatRuntime(episode.runtime_seconds),
+  ].filter((part): part is string => Boolean(part));
+  const secondaryParts = [
     hasDuplicates && episode.host ? episode.host : null,
     // Watched rows whose file is gone (e.g. after Delete watched files)
     // read as available + Download: say so in words instead of leaving a
@@ -160,17 +178,24 @@ export function EpisodeRow({
     watched && episode.status === "available"
       ? "Watched · not downloaded"
       : null,
-    episode.quality,
-    formatBytes(episode.size_bytes),
-    formatRuntime(episode.runtime_seconds),
     episode.airdate,
+    tracksQuery.data
+      ? formatEpisodeTrackSummary(
+          tracksQuery.data.audio,
+          tracksQuery.data.subtitles,
+        )
+      : null,
     episode.progress_seconds > 0 &&
     !watched &&
     (episode.runtime_seconds == null || episode.runtime_seconds <= 0)
       ? `started (${formatDuration(episode.progress_seconds)} watched)`
       : null,
   ].filter((part): part is string => Boolean(part));
-  const metaLine = metaParts.join(" · ");
+  const metaLine = [
+    ...(filenamePart ? [filenamePart] : []),
+    ...primaryParts,
+    ...secondaryParts,
+  ].join(" · ");
 
   // In-context download state from the shared live-jobs provider: the latest
   // job for this episode drives Pause/Resume/Retry + progress, while
@@ -472,46 +497,67 @@ export function EpisodeRow({
             <span className="font-normal text-muted">{packedSuffix}</span>
           ) : null}
         </p>
-        <p
-          className="cf-numeric line-clamp-2 text-xs text-muted sm:truncate"
+        <div
+          className="flex min-w-0 items-baseline gap-2"
           title={metaTitle || undefined}
         >
-          {hasLiveJob && jobMeta ? (
-            <span className="sm:hidden">{jobMeta}</span>
-          ) : null}
-          {metaParts.map((part, index) => (
+          {filenamePart ? (
             <span
-              key={index}
-              className={hasLiveJob ? "hidden sm:inline" : undefined}
+              className={`cf-numeric min-w-0 flex-1 truncate text-xs text-muted ${
+                hasLiveJob ? "hidden sm:block" : ""
+              }`}
             >
-              {index > 0 ? " · " : null}
-              {part}
-            </span>
-          ))}
-          {jobMeta ? (
-            <span
-              className={
-                hasLiveJob
-                  ? `hidden sm:inline${jobMetaDanger ? " text-danger" : ""}`
-                  : jobMetaDanger
-                    ? "text-danger"
-                    : undefined
-              }
-            >
-              {metaLine ? " · " : null}
-              {jobMeta}
+              {filenamePart}
             </span>
           ) : null}
-          {isPlayingThis && playingPlayerLabel ? (
-            <span className="ml-2 inline-flex items-center gap-1 align-middle text-[11px] text-text">
+          <p className="cf-numeric shrink-0 text-xs text-muted sm:truncate">
+            {hasLiveJob && jobMeta ? (
+              <span className="sm:hidden">{jobMeta}</span>
+            ) : null}
+            {primaryParts.map((part, index) => (
               <span
-                aria-hidden="true"
-                className="size-1.5 shrink-0 rounded-full bg-accent cf-skeleton motion-reduce:animate-none"
-              />
-              Playing in {playingPlayerLabel}
-            </span>
-          ) : null}
-        </p>
+                key={index}
+                className={hasLiveJob ? "hidden sm:inline" : undefined}
+              >
+                {index > 0 ? " · " : null}
+                {part}
+              </span>
+            ))}
+            {jobMeta ? (
+              <span
+                className={
+                  hasLiveJob
+                    ? `hidden sm:inline${jobMetaDanger ? " text-danger" : ""}`
+                    : jobMetaDanger
+                      ? "text-danger"
+                      : undefined
+                }
+              >
+                {primaryParts.length > 0 ? " · " : ""}
+                {jobMeta}
+              </span>
+            ) : null}
+            {isPlayingThis && playingPlayerLabel ? (
+              <span className="ml-2 inline-flex items-center gap-1 align-middle text-[11px] text-text">
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 shrink-0 rounded-full bg-accent cf-skeleton motion-reduce:animate-none"
+                />
+                Playing in {playingPlayerLabel}
+              </span>
+            ) : null}
+          </p>
+        </div>
+        {secondaryParts.length > 0 ? (
+          <p
+            className={`truncate text-[11px] text-muted ${
+              hasLiveJob ? "hidden sm:block" : ""
+            }`}
+            title={secondaryParts.join(" · ")}
+          >
+            {secondaryParts.join(" · ")}
+          </p>
+        ) : null}
         {resumeNotice ? (
           <p role="status" className="text-xs text-success">
             {resumeNotice}

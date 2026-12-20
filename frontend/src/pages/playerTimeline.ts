@@ -145,6 +145,38 @@ const LANGUAGE_NAMES: Record<string, string> = {
   rus: "Russian",
   ara: "Arabic",
   hin: "Hindi",
+  tam: "Tamil",
+  tel: "Telugu",
+  mal: "Malayalam",
+  kan: "Kannada",
+  ben: "Bengali",
+  mar: "Marathi",
+  pan: "Punjabi",
+  urd: "Urdu",
+  guj: "Gujarati",
+  nep: "Nepali",
+  sin: "Sinhala",
+  tha: "Thai",
+  vie: "Vietnamese",
+  ind: "Indonesian",
+  msa: "Malay",
+  fil: "Filipino",
+  tgl: "Tagalog",
+  heb: "Hebrew",
+  fas: "Persian",
+  per: "Persian",
+  ell: "Greek",
+  ces: "Czech",
+  hun: "Hungarian",
+  ron: "Romanian",
+  bul: "Bulgarian",
+  hrv: "Croatian",
+  srp: "Serbian",
+  slk: "Slovak",
+  slv: "Slovenian",
+  lav: "Latvian",
+  lit: "Lithuanian",
+  est: "Estonian",
   dut: "Dutch",
   nld: "Dutch",
   swe: "Swedish",
@@ -197,6 +229,104 @@ export function audioLangLabel(code: string): string {
   );
 }
 
+/** Structural subset of a probed track needed for display labels. */
+export interface TrackLabelLike {
+  language: string | null;
+  title: string | null;
+  codec?: string;
+  convertible?: boolean;
+  original?: boolean;
+  forced?: boolean;
+  hearing_impaired?: boolean;
+}
+
+/**
+ * Recognized track qualifier from disposition flags / title tags
+ * (industry labeling: original marked, dubs named, SDH/commentary
+ * distinguished). Unrecognized title junk (release-group tags)
+ * yields no qualifier rather than cluttering the label.
+ */
+export function trackQualifier(track: TrackLabelLike): string | null {
+  const title = (track.title ?? "").toLowerCase();
+  if (track.original) return "Original";
+  if (/\b(dub|dubbed|dubbing)\b/.test(title)) return "Dub";
+  if (/\bcommentary\b/.test(title)) return "Commentary";
+  if (
+    track.hearing_impaired ||
+    /\b(sdh|cc|hearing[ -]?impaired|captions?)\b/.test(title)
+  ) {
+    return "SDH";
+  }
+  if (track.forced || /\bforced\b/.test(title)) return "Forced";
+  return null;
+}
+
+/**
+ * Player-visible track label: full language name plus qualifier
+ * ("English (Original)", "Hindi Dub", "English SDH"). Without a
+ * language tag the track title itself is the identity.
+ */
+export function trackDisplayLabel(
+  track: TrackLabelLike,
+  kind: "Audio" | "Subtitle",
+  ordinal: number,
+): string {
+  const language = languageName(track.language);
+  if (!language) {
+    const title = track.title?.trim();
+    return title ? title.slice(0, 32) : `${kind} ${ordinal}`;
+  }
+  const qualifier = trackQualifier(track);
+  if (qualifier === "Original") return `${language} (Original)`;
+  return qualifier ? `${language} ${qualifier}` : language;
+}
+
+function cappedTrackLabels(labels: string[], max = 3): string {
+  const seen = [...new Set(labels)];
+  const head = seen.slice(0, max).join(", ");
+  return seen.length > max ? `${head} +${seen.length - max} more` : head;
+}
+
+/**
+ * Pre-playback summary for episode rows, e.g.
+ * "Audio: Hindi, English · Subs: English SDH, Hindi, Tamil +1 more".
+ * Graphical subtitles carry their codec tag. Null when the file
+ * reports no audio/subtitle tracks.
+ */
+export function formatEpisodeTrackSummary(
+  audio: TrackLabelLike[],
+  subtitles: TrackLabelLike[],
+): string | null {
+  const parts: string[] = [];
+  if (audio.length > 0) {
+    parts.push(
+      `Audio: ${cappedTrackLabels(
+        audio.map((track, i) => trackDisplayLabel(track, "Audio", i + 1)),
+      )}`,
+    );
+  }
+  if (subtitles.length > 0) {
+    parts.push(
+      `Subs: ${cappedTrackLabels(
+        subtitles.map((track, i) => {
+          const label = trackDisplayLabel(track, "Subtitle", i + 1);
+          if (track.convertible === false) {
+            const tag =
+              track.codec === "hdmv_pgs_subtitle"
+                ? "PGS"
+                : track.codec === "dvd_subtitle"
+                  ? "VobSub"
+                  : (track.codec ?? "image").toUpperCase();
+            return `${label} (${tag})`;
+          }
+          return label;
+        }),
+      )}`,
+    );
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 const AUDIO_LANG_PREFS_STORAGE_KEY = "circleflix-player-audio-lang-prefs";
 const AUDIO_LANG_LEGACY_STORAGE_KEY = "circleflix-player-audio-lang";
 const AUDIO_LANG_CODE_RE = /^[a-z]{2,3}(-[a-z0-9]+)*$/;
@@ -211,7 +341,9 @@ function normalizeAudioLangPrefs(values: unknown): string[] | null {
     if (!out.includes(value)) out.push(value);
     if (out.length >= 8) break;
   }
-  return out.length > 0 ? out : null;
+  // Empty is valid (means: just the file default, like subtitle prefs);
+  // only non-array input is invalid.
+  return out;
 }
 
 /**
