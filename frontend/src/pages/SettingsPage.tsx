@@ -32,6 +32,13 @@ const SETTINGS_SECTIONS = [
 const INSTALL_GUIDE_URL = `${REPO_URL}/blob/main/INSTALL.md`;
 const SECURITY_ADVISORY_URL = `${REPO_URL}/security/advisories/new`;
 
+/** Smooth-scroll unless the user prefers reduced motion (TitlePage pattern). */
+function settingsScrollBehavior(): ScrollBehavior {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ? "auto"
+    : "smooth";
+}
+
 /** Map the backend `sys.platform` string to a bug-report dropdown label. */
 function platformOption(platform: string | undefined): string | null {
   if (!platform) return null;
@@ -317,13 +324,26 @@ export function SettingsPage() {
         for (const entry of entries) {
           if (entry.isIntersecting) {
             setActiveSection(entry.target.id);
-            // Keep the active mobile chip in view (S-n2).
+            // Keep the active mobile chip in view (S-n2). Scroll only
+            // the strip container: element scrollIntoView also scrolls
+            // the window, which fought click-to-section smooth scrolls
+            // and overshot the target section.
             if (window.innerWidth < 1024) {
-              document
-                .querySelector(
-                  `nav[aria-label="Settings sections"] a[href="#${entry.target.id}"]`,
-                )
-                ?.scrollIntoView({ block: "nearest", inline: "center" });
+              const nav = document.querySelector(
+                'nav[aria-label="Settings sections"]',
+              );
+              const chip = nav?.querySelector<HTMLAnchorElement>(
+                `a[href="#${entry.target.id}"]`,
+              );
+              if (nav && chip) {
+                nav.scrollTo({
+                  behavior: settingsScrollBehavior(),
+                  left: Math.max(
+                    0,
+                    chip.offsetLeft - (nav.clientWidth - chip.clientWidth) / 2,
+                  ),
+                });
+              }
             }
           }
         }
@@ -352,9 +372,11 @@ export function SettingsPage() {
       ) : (
         <>
         <div className="lg:flex lg:items-start lg:gap-10">
+          {/* Stick offset per shell: phone header is static (top-0);
+              the sticky desktop strip is 57px incl. border (md+). */}
           <nav
             aria-label="Settings sections"
-            className="sticky top-[57px] z-10 -mx-4 mb-6 overflow-x-auto bg-bg px-4 py-2 lg:top-24 lg:mx-0 lg:mb-0 lg:w-56 lg:shrink-0 lg:overflow-visible lg:bg-transparent lg:px-0 lg:py-0"
+            className="sticky top-0 z-10 -mx-4 mb-6 overflow-x-auto bg-bg px-4 py-2 md:top-[57px] lg:top-24 lg:mx-0 lg:mb-0 lg:w-56 lg:shrink-0 lg:overflow-visible lg:bg-transparent lg:px-0 lg:py-0"
           >
             <ul className="flex gap-1 lg:flex-col">
               {SETTINGS_SECTIONS.map((section) => {
@@ -364,7 +386,19 @@ export function SettingsPage() {
                     <a
                       href={`#${section.id}`}
                       aria-current={active ? "true" : undefined}
-                      onClick={() => setActiveSection(section.id)}
+                      onClick={(event) => {
+                        // Glide to the section instead of the anchor's
+                        // instant jump; hash still updates for deep links.
+                        event.preventDefault();
+                        setActiveSection(section.id);
+                        document
+                          .getElementById(section.id)
+                          ?.scrollIntoView({
+                            behavior: settingsScrollBehavior(),
+                            block: "start",
+                          });
+                        window.history.pushState(null, "", `#${section.id}`);
+                      }}
                       className={`flex min-h-11 items-center rounded-full px-3 text-sm whitespace-nowrap transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text lg:rounded-none lg:border-l-2 lg:pl-3 ${
                         active
                           ? "bg-surface2 font-medium text-accent lg:border-accent lg:bg-transparent"

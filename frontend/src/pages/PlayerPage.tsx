@@ -81,6 +81,8 @@ import {
   PreparingChip,
   ResumePrompt,
   SUBTITLE_SIZES,
+  SeekFeedback,
+  type SeekFeedbackState,
   Seekbar,
   SettingsPopover,
   ShortcutsPanel,
@@ -600,6 +602,17 @@ export function PlayerPage() {
   const selectedSubRef = useRef<string>("off");
   const savedCaptionsRef = useRef<string | null>(null);
   const keyHintTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seekFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  // Touch edge-tap disambiguation: a single edge tap's play/pause is
+  // delayed one double-tap window so the second tap can seek without
+  // a pause/play flash (YouTube mobile pattern). Mouse/pen taps and
+  // centre taps keep the instant stage-click toggle.
+  const pendingEdgeTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const edgeTapSuppressUntilRef = useRef(0);
 
   const [streamState, setStreamState] = useState<PlayerStreamState>({
     audio: null,
@@ -630,6 +643,10 @@ export function PlayerPage() {
     null,
   );
   const [keyHint, setKeyHint] = useState<string | null>(null);
+  const [seekFeedback, setSeekFeedback] = useState<SeekFeedbackState | null>(
+    null,
+  );
+  const [isBuffering, setIsBuffering] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showChapters, setShowChapters] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -690,11 +707,49 @@ export function PlayerPage() {
     }, 1200);
   }, []);
 
+  // Accumulated seek feedback: rapid same-direction seeks within
+  // the visible window add up (+10s, +20s, …) like YouTube/Netflix.
+  const showSeekFeedback = useCallback((deltaSeconds: number) => {
+    if (deltaSeconds === 0) return;
+    const side = deltaSeconds > 0 ? "right" : "left";
+    setSeekFeedback((prev) => ({
+      side,
+      totalSeconds:
+        prev && prev.side === side
+          ? prev.totalSeconds + deltaSeconds
+          : deltaSeconds,
+      burst: (prev?.burst ?? 0) + 1,
+    }));
+    if (seekFeedbackTimeoutRef.current != null) {
+      clearTimeout(seekFeedbackTimeoutRef.current);
+    }
+    seekFeedbackTimeoutRef.current = setTimeout(() => {
+      setSeekFeedback(null);
+      seekFeedbackTimeoutRef.current = null;
+    }, 750);
+  }, []);
+
+  const cancelPendingEdgeTap = useCallback(() => {
+    if (pendingEdgeTapTimerRef.current != null) {
+      clearTimeout(pendingEdgeTapTimerRef.current);
+      pendingEdgeTapTimerRef.current = null;
+    }
+    edgeTapSuppressUntilRef.current = 0;
+  }, []);
+
   useEffect(() => {
     return () => {
       if (keyHintTimeoutRef.current != null) {
         clearTimeout(keyHintTimeoutRef.current);
         keyHintTimeoutRef.current = null;
+      }
+      if (seekFeedbackTimeoutRef.current != null) {
+        clearTimeout(seekFeedbackTimeoutRef.current);
+        seekFeedbackTimeoutRef.current = null;
+      }
+      if (pendingEdgeTapTimerRef.current != null) {
+        clearTimeout(pendingEdgeTapTimerRef.current);
+        pendingEdgeTapTimerRef.current = null;
       }
     };
   }, []);
@@ -1271,6 +1326,7 @@ export function PlayerPage() {
     onResumeChoice: handleResumeChoice,
     seekToAbsolute,
     showHint,
+    onSeekFeedback: showSeekFeedback,
     onToggleFullscreen: handleToggleFullscreen,
     onToggleCaptions: handleToggleCaptions,
     onToggleShortcuts: handleToggleShortcutsPanel,
@@ -1474,9 +1530,21 @@ export function PlayerPage() {
       "progress",
     ] as const;
     events.forEach((event) => video.addEventListener(event, sync));
+    // Buffering indicator for mid-playback stalls (e.g. waiting on
+    // an on-demand segment encode after a far seek), distinct from
+    // the first-play Preparing overlay.
+    const handleWaiting = () => setIsBuffering(true);
+    const handlePlaying = () => setIsBuffering(false);
+    video.addEventListener("waiting", handleWaiting);
+    video.addEventListener("playing", handlePlaying);
+    video.addEventListener("canplay", handlePlaying);
     return () => {
       if (retryTimer != null) clearTimeout(retryTimer);
       events.forEach((event) => video.removeEventListener(event, sync));
+      video.removeEventListener("waiting", handleWaiting);
+      video.removeEventListener("playing", handlePlaying);
+      video.removeEventListener("canplay", handlePlaying);
+      setIsBuffering(false);
     };
     // streamInitialized gates the element's mount on the direct-play
     // path (key stays 0 there), so it must re-run the effect when
@@ -1491,15 +1559,21 @@ export function PlayerPage() {
     if (Number.isFinite(video.duration)) {
       nextTime = Math.min(nextTime, Math.max(0, video.duration));
     }
-    video.currentTime = nextTime;
+    if (nextTime !== video.currentTime) {
+      video.currentTime = nextTime;
+      showSeekFeedback(seconds);
+    }
   };
 
   // Slider seeks commit through seekToAbsolute on release (see
   // Seekbar); handleSeekInput is gone.
 
   // Double-tap edge thirds of the video seek ∓10s (Video.js pattern).
-  // Taps starting on controls/dialogs inside the wrapper are ignored;
-  // single taps do nothing (no added delay).
+  // Taps starting on controls/dialogs inside the wrapper are ignored.
+  // Touch/pen edge taps delay their toggle one window (320ms) so a
+  // follow-up tap seeks instead of double-toggling play/pause; the
+  // stage click that follows each such tap is suppressed meanwhile.
+  // Mouse and centre taps toggle immediately via the stage click.
   const handleVideoPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (
       (event.target as HTMLElement).closest(
@@ -1507,6 +1581,7 @@ export function PlayerPage() {
       )
     ) {
       tapDownRef.current = null;
+      cancelPendingEdgeTap();
       return;
     }
     tapDownRef.current = {
@@ -1537,9 +1612,24 @@ export function PlayerPage() {
     const region = tapRegion(event.clientX, rect.left, rect.width);
     const delta = doubleTapSeekDelta(lastTapRef.current, region, now);
     lastTapRef.current = { region, timeMs: now };
+    const isEdgeTouchTap = event.pointerType !== "mouse" && region !== "center";
     if (delta !== 0) {
+      cancelPendingEdgeTap();
       seekBySeconds(delta);
-      showHint(delta > 0 ? "+10s" : "-10s");
+      if (isEdgeTouchTap) {
+        edgeTapSuppressUntilRef.current = performance.now() + 400;
+      }
+    } else if (isEdgeTouchTap) {
+      edgeTapSuppressUntilRef.current = performance.now() + 400;
+      cancelPendingEdgeTap();
+      edgeTapSuppressUntilRef.current = performance.now() + 400;
+      pendingEdgeTapTimerRef.current = setTimeout(() => {
+        pendingEdgeTapTimerRef.current = null;
+        togglePlayback();
+      }, 320);
+    } else {
+      // Centre/mouse tap: the stage click toggles right after this.
+      cancelPendingEdgeTap();
     }
   };
 
@@ -2235,6 +2325,11 @@ export function PlayerPage() {
             ) {
               return;
             }
+            // Touch edge taps toggle on a delay (see
+            // handleVideoPointerUp); their immediate click is inert.
+            if (performance.now() < edgeTapSuppressUntilRef.current) {
+              return;
+            }
             // The click that just dismissed a settings/chapters
             // panel must not also toggle playback.
             if (Date.now() - panelDismissedAtRef.current < 350) {
@@ -2278,9 +2373,18 @@ export function PlayerPage() {
           {keyHint ? (
             <div
               aria-live="polite"
-              className="pointer-events-none absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-border bg-surface px-3 py-1 text-sm text-text"
+              className="pointer-events-none absolute top-3 left-1/2 z-10 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full border border-border bg-surface px-3 py-1 text-center text-sm text-text shadow-menu"
             >
               {keyHint}
+            </div>
+          ) : null}
+          <SeekFeedback feedback={seekFeedback} />
+          {isBuffering && !isPreparing && !isPaused ? (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
+            >
+              <Loader2 className="size-10 animate-spin text-white drop-shadow motion-reduce:animate-none" />
             </div>
           ) : null}
           {isPreparing ? (

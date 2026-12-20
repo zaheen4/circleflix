@@ -1,5 +1,7 @@
 import {
   Check,
+  ChevronsLeft,
+  ChevronsRight,
   Minus,
   Plus,
   List,
@@ -12,10 +14,9 @@ import {
   PictureInPicture2,
   Play,
   RotateCcw,
-  RotateCw,
   SkipBack,
   SkipForward,
-  SlidersHorizontal,
+  Settings as SettingsIcon,
   Volume2,
   VolumeX,
   X,
@@ -794,6 +795,71 @@ function TransportTip({
   );
 }
 
+/**
+ * Industry-standard ±10s glyphs (Netflix/Disney+/Plex/Jellyfin):
+ * circular arrow with the numeral inside, no text beside the icon.
+ * Arc paths follow Lucide's rotate icons; the "10" rides inside.
+ */
+function SeekBack10Icon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+      <text
+        x="12"
+        y="12.5"
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize="6.5"
+        fontWeight="700"
+        fill="currentColor"
+        stroke="none"
+      >
+        10
+      </text>
+    </svg>
+  );
+}
+
+function SeekForward10Icon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+      <path d="M21 3v5h-5" />
+      <text
+        x="12"
+        y="12.5"
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize="6.5"
+        fontWeight="700"
+        fill="currentColor"
+        stroke="none"
+      >
+        10
+      </text>
+    </svg>
+  );
+}
+
 export function TransportBar({
   showPrevious,
   onPrevious,
@@ -850,9 +916,9 @@ export function TransportBar({
       {showPrevious ? (
         <TransportTip label="Previous episode (Shift+N)">
           <Button
-            variant="secondary"
+            variant="ghost"
             size="sm"
-            className="min-h-11 min-w-11 max-lg:hidden"
+            className="min-h-11 min-w-11 text-text max-lg:hidden"
             onClick={onPrevious}
             icon={<SkipBack aria-hidden="true" className="size-5 shrink-0" />}
             aria-label="Previous episode (Shift+N)"
@@ -863,9 +929,9 @@ export function TransportBar({
       ) : null}
       <TransportTip label={isPaused ? "Play (Space)" : "Pause (Space)"}>
         <Button
-          variant="secondary"
+          variant="ghost"
           size="sm"
-          className="min-h-11 min-w-11 max-lg:order-1"
+          className="min-h-11 min-w-11 text-text max-lg:order-1"
           onClick={onTogglePlayback}
           icon={
             isPaused ? (
@@ -880,26 +946,26 @@ export function TransportBar({
         </Button>
       </TransportTip>
       <Button
-        variant="secondary"
+        variant="ghost"
         size="sm"
-        className="min-h-11 min-w-11 max-lg:order-2"
+        className="min-h-11 min-w-11 text-text max-lg:order-2"
         onClick={() => onSeekBy(-10)}
-        icon={<RotateCcw aria-hidden="true" className="size-5 shrink-0" />}
+        icon={<SeekBack10Icon className="size-6 shrink-0" />}
         aria-label="Back 10 seconds (Left/J)"
         title="Back 10 seconds (Left/J)"
       >
-        <span className="max-lg:sr-only">-10s</span>
+        <span className="sr-only">Back 10 seconds</span>
       </Button>
       <Button
-        variant="secondary"
+        variant="ghost"
         size="sm"
-        className="min-h-11 min-w-11 max-lg:order-3"
+        className="min-h-11 min-w-11 text-text max-lg:order-3"
         onClick={() => onSeekBy(10)}
-        icon={<RotateCw aria-hidden="true" className="size-5 shrink-0" />}
+        icon={<SeekForward10Icon className="size-6 shrink-0" />}
         aria-label="Forward 10 seconds (Right/L)"
         title="Forward 10 seconds (Right/L)"
       >
-        <span className="max-lg:sr-only">+10s</span>
+        <span className="sr-only">Forward 10 seconds</span>
       </Button>
       {/* Forced row break only at phone widths: wider narrow windows
           fit one row, and an unconditional break stranded a hole
@@ -908,9 +974,9 @@ export function TransportBar({
       {showNext ? (
         <TransportTip label="Next episode (N)">
           <Button
-            variant="secondary"
+            variant="ghost"
             size="sm"
-            className="min-h-11 min-w-11 max-lg:hidden"
+            className="min-h-11 min-w-11 text-text max-lg:hidden"
             onClick={onNext}
             icon={
               <SkipForward aria-hidden="true" className="size-5 shrink-0" />
@@ -923,9 +989,9 @@ export function TransportBar({
       ) : null}
       <TransportTip label={muted ? "Unmute (M)" : "Mute (M)"}>
         <Button
-          variant="secondary"
+          variant="ghost"
           size="sm"
-          className="min-h-11 min-w-11 max-lg:order-6"
+          className="min-h-11 min-w-11 text-text max-lg:order-6"
           onClick={onToggleMute}
           icon={
             muted ? (
@@ -958,9 +1024,9 @@ export function TransportBar({
         <span ref={chaptersTriggerRef} className="flex">
           <TransportTip label="Chapters">
             <Button
-              variant="secondary"
+              variant="ghost"
               size="sm"
-              className="min-h-11 min-w-11"
+              className="min-h-11 min-w-11 text-text"
               onClick={onToggleChapters}
               icon={<List aria-hidden="true" className="size-5 shrink-0" />}
               aria-label="Chapters"
@@ -974,12 +1040,12 @@ export function TransportBar({
         <span ref={settingsTriggerRef} className="flex">
           <TransportTip label="Player settings">
             <Button
-              variant="secondary"
+              variant="ghost"
               size="sm"
-              className="min-h-11 min-w-11"
+              className="min-h-11 min-w-11 text-text"
               onClick={onToggleSettings}
               icon={
-                <SlidersHorizontal aria-hidden="true" className="size-5 shrink-0" />
+                <SettingsIcon aria-hidden="true" className="size-5 shrink-0" />
               }
               aria-label="Player settings"
               aria-expanded={showSettings}
@@ -991,9 +1057,9 @@ export function TransportBar({
         {pipAvailable ? (
           <TransportTip label="Picture in picture (I)">
             <Button
-              variant="secondary"
+              variant="ghost"
               size="sm"
-              className="min-h-11 min-w-11 max-lg:hidden"
+              className="min-h-11 min-w-11 text-text max-lg:hidden"
               onClick={onTogglePip}
               icon={
                 <PictureInPicture2 aria-hidden="true" className="size-5 shrink-0" />
@@ -1008,9 +1074,9 @@ export function TransportBar({
           label={isFullscreen ? "Exit fullscreen (Esc)" : "Fullscreen (F)"}
         >
           <Button
-            variant="secondary"
+            variant="ghost"
             size="sm"
-            className="min-h-11 min-w-11"
+            className="min-h-11 min-w-11 text-text"
             onClick={onToggleFullscreen}
             icon={
               isFullscreen ? (
@@ -1264,6 +1330,70 @@ export function PreparingChip({
   );
 }
 
+export interface SeekFeedbackState {
+  side: "left" | "right";
+  totalSeconds: number;
+  burst: number;
+}
+
+/**
+ * Tap/button/keyboard seek feedback (YouTube/Netflix pattern): a
+ * ripple circle with direction chevrons on the side that was tapped,
+ * plus the accumulated ±Ns total for rapid repeats. Re-keyed per
+ * burst so repeat seeks restart the animation; the caller clears
+ * the state after the burst settles.
+ */
+export function SeekFeedback({
+  feedback,
+}: {
+  feedback: SeekFeedbackState | null;
+}) {
+  return (
+    <>
+      <span aria-live="polite" className="sr-only">
+        {feedback
+          ? `Seeked ${feedback.totalSeconds > 0 ? "+" : ""}${feedback.totalSeconds} seconds`
+          : ""}
+      </span>
+      <AnimatePresence>
+        {feedback ? (
+          <motion.div
+            key={feedback.burst}
+            aria-hidden="true"
+            initial={{ opacity: 0, scale: 0.8 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{
+              opacity: 0,
+              scale: 1.06,
+              transition: { duration: DUR.exit, ease: EASE.exit },
+            }}
+            transition={SPRING.toast}
+            className={`pointer-events-none absolute top-1/2 z-20 flex -translate-y-1/2 flex-col items-center ${
+              feedback.side === "left" ? "left-[7%]" : "right-[7%]"
+            }`}
+          >
+            <div className="flex size-20 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/25 sm:size-24">
+              {feedback.side === "left" ? (
+                <ChevronsLeft className="size-9 text-white drop-shadow" />
+              ) : (
+                <ChevronsRight className="size-9 text-white drop-shadow" />
+              )}
+            </div>
+            <p className="cf-numeric -mt-3 rounded-full bg-black/55 px-2.5 py-0.5 text-sm font-semibold text-white">
+              {feedback.totalSeconds > 0 ? "+" : ""}
+              {feedback.totalSeconds}s
+            </p>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+    </>
+  );
+}
+
+// Hidden below sm: the two-row phone chrome + seekbar fill most of
+// the short 16:9 stage, so the disc overlapped the time chip and
+// duplicated the transport Play button. Stage taps still toggle
+// playback (PlayerPage stage onClick), so nothing is lost.
 export function CenterPlayButton({
   isEnded,
   onClick,
@@ -1276,7 +1406,7 @@ export function CenterPlayButton({
       type="button"
       onClick={onClick}
       aria-label={isEnded ? "Replay" : "Play"}
-      className="absolute top-1/2 left-1/2 flex size-16 min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white transition hover:bg-black/75 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+      className="absolute top-1/2 left-1/2 flex size-16 min-h-16 min-w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white transition hover:bg-black/75 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none max-sm:hidden"
     >
       {isEnded ? (
         <RotateCcw aria-hidden="true" className="size-8" />

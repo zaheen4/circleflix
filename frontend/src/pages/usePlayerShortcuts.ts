@@ -25,6 +25,7 @@ export interface PlayerShortcutsDeps {
   onResumeChoice: () => void;
   seekToAbsolute: (seconds: number) => void;
   showHint: (text: string) => void;
+  onSeekFeedback: (deltaSeconds: number) => void;
   onToggleFullscreen: () => void;
   onToggleCaptions: () => void;
   onToggleShortcuts: () => void;
@@ -49,6 +50,7 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
     onResumeChoice,
     seekToAbsolute,
     showHint,
+    onSeekFeedback,
     onToggleFullscreen,
     onToggleCaptions,
     onToggleShortcuts,
@@ -128,9 +130,7 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
         case "seek-by": {
           seekToAbsolute(video.currentTime + action.seconds);
           if (!resumeChoice) {
-            showHint(
-              `${action.seconds > 0 ? "+" : "-"}${Math.abs(action.seconds)}s`,
-            );
+            onSeekFeedback(action.seconds);
           }
           break;
         }
@@ -215,6 +215,7 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
     resumeChoice,
     seekToAbsolute,
     showHint,
+    onSeekFeedback,
     title,
     onToggleShortcuts,
     onSaveFrame,
