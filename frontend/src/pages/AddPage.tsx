@@ -107,6 +107,136 @@ function QualityRadio({
   );
 }
 
+
+/** One-line note: library name/year are guessed from the folder. */
+function DerivedNameNote() {
+  return (
+    <p className="text-xs text-muted">
+      Name and year come from the folder name — fix them on the title page.
+    </p>
+  );
+}
+
+/** Existing-title warning: bold consequence first, details after. */
+function DuplicateWarning({
+  duplicate,
+}: {
+  duplicate: NonNullable<ResolveOut["possible_duplicate"]>;
+}) {
+  return (
+    <div role="alert" className="flex items-start gap-2 text-sm text-text">
+      <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted" />
+      <span>
+        <span className="font-medium">
+          Already in your library as &ldquo;{duplicate.name}&rdquo; — this
+          copy becomes primary.
+        </span>{" "}
+        <span className="text-muted">
+          Watched history moves to it; old copies stay on disk and can be
+          switched back per episode. Source:{" "}
+          {duplicate.hosts.length > 0
+            ? duplicate.hosts.join(", ")
+            : "existing"}{" "}
+          {duplicate.year ? `· ${duplicate.year} ` : ""}·{" "}
+          {duplicate.episode_count} episodes.
+        </span>
+      </span>
+    </div>
+  );
+}
+
+/** Files without an episode tag: what happens to them, then the list. */
+function UnmatchedFilesNote({ filenames }: { filenames: string[] }) {
+  return (
+    <div className="space-y-2">
+      <h3 className="text-sm font-medium text-text">
+        Unmatched files ({filenames.length})
+      </h3>
+      <p className="text-xs text-muted">
+        No episode tag — imported as unmatched, remappable on the title page.
+      </p>
+      <ul className="list-inside list-disc text-sm text-muted">
+        {filenames.map((name) => (
+          <li key={name} className="truncate" title={name}>
+            {name}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Quality chooser shared by the URL tab and the Add modal. */
+function QualityChooser({
+  preview,
+  qualityIndex,
+  onChange,
+  radioName,
+  defaultTotalBytes,
+}: {
+  preview: ResolveOut;
+  qualityIndex: number;
+  onChange: (index: number) => void;
+  radioName: string;
+  defaultTotalBytes: number | null;
+}) {
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-sm font-medium text-text">Quality</legend>
+      <div className="space-y-2">
+        <label
+          className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm text-text ${
+            qualityIndex === -1
+              ? "border-border-strong bg-surface2 shadow-[inset_2px_0_0_var(--color-accent)]"
+              : "border-border bg-transparent"
+          }`}
+        >
+          <QualityRadio
+            name={radioName}
+            checked={qualityIndex === -1}
+            onChange={() => onChange(-1)}
+          />
+          <span className={`flex-1 ${qualityIndex === -1 ? "font-medium" : ""}`}>
+            All files (mix is picked per episode)
+          </span>
+          <span className="text-xs text-muted">
+            {preview.episode_count}{" "}
+            {preview.episode_count === 1 ? "file" : "files"}
+            {defaultTotalBytes != null ? ` · ${formatBytes(defaultTotalBytes)}` : ""}
+          </span>
+        </label>
+        {preview.qualities.map((quality, index) => (
+          <label
+            key={`${quality.quality ?? "unknown"}-${index}`}
+            className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm text-text ${
+              qualityIndex === index
+                ? "border-border-strong bg-surface2 shadow-[inset_2px_0_0_var(--color-accent)]"
+                : "border-border bg-transparent"
+            }`}
+          >
+            <QualityRadio
+              name={radioName}
+              checked={qualityIndex === index}
+              onChange={() => onChange(index)}
+            />
+            <span className={`flex-1 ${qualityIndex === index ? "font-medium" : ""}`}>
+              {quality.quality ?? "Unknown quality"}
+            </span>
+            <span className="text-xs text-muted">
+              {quality.episode_count}{" "}
+              {quality.episode_count === 1 ? "file" : "files"}
+              {" · "}
+              {quality.total_bytes != null
+                ? formatBytes(quality.total_bytes)
+                : "size unknown"}
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 const RESOLVE_STEPS = ["Contacting CircleFTP", "Loading folder", "Reading posts"] as const;
 
 /**
@@ -663,15 +793,44 @@ export function AddPage() {
           {searchQuery.trim().length > 0 && searchQuery.trim().length < 2 ? (
             <p className="text-xs text-muted">Type at least 2 characters</p>
           ) : null}
+          {/* A disabled query reports isPending:true, so gate on the
+              query length alone (not isPending) for the idle state. */}
+          {debouncedQuery.trim().length < 2 && !postSearch.data ? (
+            <div className="rounded-lg border border-border bg-surface px-4 py-6 text-center">
+              <p className="text-sm font-medium text-text">Nothing searched yet</p>
+              <p className="mt-1 text-sm text-muted">
+                Try &ldquo;Breaking Bad&rdquo;, or start from the archive.
+              </p>
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                <Button variant="secondary" size="sm" to="/browse">
+                  Browse archive
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => handleTabChange("url")}
+                >
+                  Paste a folder URL
+                </Button>
+              </div>
+            </div>
+          ) : null}
           {postSearch.isPending && debouncedQuery.trim().length >= 2 ? (
             <div
               aria-busy="true"
               aria-label="Searching CircleFTP"
-              className="space-y-2"
+              className="space-y-1"
             >
-              <Skeleton className="h-16 w-full" />
-              <Skeleton className="h-16 w-full" />
-              <Skeleton className="h-16 w-full" />
+              <p className="text-xs text-muted">Searching CircleFTP…</p>
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="flex items-center gap-3 py-2">
+                  <Skeleton className="h-10 w-14 shrink-0 rounded" />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <Skeleton className="h-3.5 w-2/3" />
+                    <Skeleton className="h-3 w-1/3" />
+                  </div>
+                </div>
+              ))}
             </div>
           ) : null}
           {postSearch.isError ? (
@@ -780,10 +939,7 @@ export function AddPage() {
                 ? formatBytes(displayTotalBytes)
                 : "size unknown for some files"}
             </p>
-            <p className="text-xs text-muted">
-              The library name and year are derived from the folder when you
-              add it; you can match proper metadata on the title page.
-            </p>
+            <DerivedNameNote />
           </div>
 
           <SpacePreflightWarning
@@ -792,26 +948,7 @@ export function AddPage() {
           />
 
           {preview.possible_duplicate ? (
-            <div
-              role="alert"
-              className="flex items-start gap-2 text-sm text-text"
-            >
-              <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted" />
-              <span>
-                Already in your library as &ldquo;
-                {preview.possible_duplicate.name}&rdquo; (
-                {preview.possible_duplicate.hosts.length > 0
-                  ? preview.possible_duplicate.hosts.join(", ")
-                  : "existing source"}
-                {preview.possible_duplicate.year
-                  ? `, ${preview.possible_duplicate.year}`
-                  : ""}
-                , {preview.possible_duplicate.episode_count} episodes).
-                Adding this source makes it primary and moves watched
-                history and progress over; old copies stay on disk and
-                can be switched back per episode.
-              </span>
-            </div>
+            <DuplicateWarning duplicate={preview.possible_duplicate} />
           ) : null}
 
           {collectionOnly ? (
@@ -872,74 +1009,16 @@ export function AddPage() {
           </div>
 
           {preview.unmatched_filenames.length > 0 ? (
-            <div className="space-y-2">
-              <h3 className="text-sm font-medium text-text">
-                Unmatched files ({preview.unmatched_filenames.length})
-              </h3>
-              <p className="text-xs text-muted">
-                These files have no episode tag. They will be imported as
-                unmatched and can be remapped on the title page.
-              </p>
-              <ul className="list-inside list-disc text-sm text-muted">
-                {preview.unmatched_filenames.map((name) => (
-                  <li key={name} className="truncate" title={name}>
-                    {name}
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <UnmatchedFilesNote filenames={preview.unmatched_filenames} />
           ) : null}
 
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-text">Quality</legend>
-            <div className="space-y-2">
-              <label
-                className={`flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm text-text ${
-                  qualityIndex === -1
-                    ? "border-border-strong bg-surface2 shadow-[inset_2px_0_0_var(--color-accent)]"
-                    : "border-border bg-transparent"
-                }`}
-              >
-                <QualityRadio
-                  name="quality"
-                  checked={qualityIndex === -1}
-                  onChange={() => setQualityIndex(-1)}
-                />
-                <span className="flex-1">Any quality (best available per episode)</span>
-                <span className="text-xs text-muted">
-                  {preview.episode_count}{" "}
-                  {preview.episode_count === 1 ? "file" : "files"}
-                </span>
-              </label>
-              {preview.qualities.map((quality, index) => (
-                <label
-                  key={`${quality.quality ?? "unknown"}-${index}`}
-                  className={`flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm text-text ${
-                    qualityIndex === index
-                      ? "border-border-strong bg-surface2 shadow-[inset_2px_0_0_var(--color-accent)]"
-                      : "border-border bg-transparent"
-                  }`}
-                >
-                  <QualityRadio
-                    name="quality"
-                    checked={qualityIndex === index}
-                    onChange={() => setQualityIndex(index)}
-                  />
-                  <span className="flex-1">
-                    {quality.quality ?? "Unknown quality"}
-                  </span>
-                  <span className="text-xs text-muted">
-                    {quality.episode_count}{" "}
-                    {quality.episode_count === 1 ? "file" : "files"}
-                    {" · "}
-                    {quality.total_bytes != null
-                      ? formatBytes(quality.total_bytes)
-                      : "size unknown"}
-                  </span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          <QualityChooser
+              preview={preview}
+              qualityIndex={qualityIndex}
+              onChange={setQualityIndex}
+              radioName="quality"
+              defaultTotalBytes={displayTotalBytes}
+            />
 
           {addError ? (
             <div
@@ -983,7 +1062,7 @@ export function AddPage() {
                 setQualityIndex(-1);
               }}
             >
-              Start over
+              ← Edit URL
             </Button>
           </div>
         </div>
@@ -1071,28 +1150,8 @@ export function AddPage() {
               ) : preview ? (
                 <div className="space-y-4">
                   {preview.possible_duplicate ? (
-                    <div
-                      role="alert"
-                      className="flex items-start gap-2 text-sm text-text"
-                    >
-                      <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted" />
-                      <span>
-                        Already in your library as &ldquo;
-                        {preview.possible_duplicate.name}&rdquo; (
-                        {preview.possible_duplicate.hosts.length > 0
-                          ? preview.possible_duplicate.hosts.join(", ")
-                          : "existing source"}
-                        {preview.possible_duplicate.year
-                          ? `, ${preview.possible_duplicate.year}`
-                          : ""}
-                        , {preview.possible_duplicate.episode_count}{" "}
-                        episodes). Adding this source makes it primary
-                        and moves watched history and progress over; old
-                        copies stay on disk and can be switched back per
-                        episode.
-                      </span>
-                    </div>
-                  ) : null}
+            <DuplicateWarning duplicate={preview.possible_duplicate} />
+          ) : null}
 
                   <div className="space-y-2">
                     <p id="search-preview-summary" className="text-sm text-muted">
@@ -1108,10 +1167,7 @@ export function AddPage() {
                         ? formatBytes(displayTotalBytes)
                         : "size unknown for some files"}
                     </p>
-                    <p className="text-xs text-muted">
-                      The library name and year are derived from the folder when you
-                      add it; you can match proper metadata on the title page.
-                    </p>
+                    <DerivedNameNote />
                   </div>
 
                   <SpacePreflightWarning
@@ -1133,56 +1189,13 @@ export function AddPage() {
                     </div>
                   ) : null}
 
-                  <fieldset className="space-y-2">
-                    <legend className="text-sm font-medium text-text">Quality</legend>
-                    <div className="space-y-2">
-                      <label
-                        className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm text-text ${
-                          qualityIndex === -1
-                            ? "border-border-strong bg-surface2 shadow-[inset_2px_0_0_var(--color-accent)]"
-                            : "border-border bg-transparent"
-                        }`}
-                      >
-                        <QualityRadio
-                          name="search-quality"
-                          checked={qualityIndex === -1}
-                          onChange={() => setQualityIndex(-1)}
-                        />
-                        <span className="flex-1">Any quality (best available per episode)</span>
-                        <span className="text-xs text-muted">
-                          {preview.episode_count}{" "}
-                          {preview.episode_count === 1 ? "file" : "files"}
-                        </span>
-                      </label>
-                      {preview.qualities.map((quality, index) => (
-                        <label
-                          key={`${quality.quality ?? "unknown"}-${index}`}
-                          className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm text-text ${
-                            qualityIndex === index
-                              ? "border-border-strong bg-surface2 shadow-[inset_2px_0_0_var(--color-accent)]"
-                              : "border-border bg-transparent"
-                          }`}
-                        >
-                          <QualityRadio
-                            name="search-quality"
-                            checked={qualityIndex === index}
-                            onChange={() => setQualityIndex(index)}
-                          />
-                          <span className="flex-1">
-                            {quality.quality ?? "Unknown quality"}
-                          </span>
-                          <span className="text-xs text-muted">
-                            {quality.episode_count}{" "}
-                            {quality.episode_count === 1 ? "file" : "files"}
-                            {" · "}
-                            {quality.total_bytes != null
-                              ? formatBytes(quality.total_bytes)
-                              : "size unknown"}
-                          </span>
-                        </label>
-                      ))}
-                    </div>
-                  </fieldset>
+                  <QualityChooser
+              preview={preview}
+              qualityIndex={qualityIndex}
+              onChange={setQualityIndex}
+              radioName="quality"
+              defaultTotalBytes={displayTotalBytes}
+            />
 
                   <div className="space-y-3">
                     <h3 className="text-sm font-medium text-text">Folders</h3>
@@ -1228,23 +1241,8 @@ export function AddPage() {
                   </div>
 
                   {preview.unmatched_filenames.length > 0 ? (
-                    <div className="space-y-2">
-                      <h3 className="text-sm font-medium text-text">
-                        Unmatched files ({preview.unmatched_filenames.length})
-                      </h3>
-                      <p className="text-xs text-muted">
-                        These files have no episode tag. They will be imported as
-                        unmatched and can be remapped on the title page.
-                      </p>
-                      <ul className="list-inside list-disc text-sm text-muted">
-                        {preview.unmatched_filenames.map((name) => (
-                          <li key={name} className="truncate" title={name}>
-                            {name}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
+            <UnmatchedFilesNote filenames={preview.unmatched_filenames} />
+          ) : null}
 
                   
 

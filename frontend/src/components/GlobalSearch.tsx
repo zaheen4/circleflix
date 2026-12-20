@@ -238,6 +238,10 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
     navigate(to, state ? { state } : undefined);
   };
 
+  // /add owns its inputs (the palette is suppressed there): render no
+  // trigger at all rather than a dead-looking search box.
+  if (suppressPalette) return null;
+
   return (
     <div className={`relative ${className}`}>
       <div className="relative hidden md:block">
