@@ -65,6 +65,7 @@ export function DialogShell({
         <DialogPrimitive.Overlay className="cf-dialog-overlay z-[var(--z-dialog)]" />
         <DialogPrimitive.Content
           ref={contentRef}
+          tabIndex={-1}
           onOpenAutoFocus={(event) => {
             if (onOpenAutoFocus) {
               onOpenAutoFocus(event);
@@ -80,6 +81,12 @@ export function DialogShell({
             if (cancel) {
               event.preventDefault();
               cancel.focus();
+            } else {
+              // No Cancel action (read-only dialogs): focus the body
+              // instead of the header Close X, so a reflexive Enter
+              // cannot dismiss what the user just opened to read.
+              event.preventDefault();
+              contentRef.current?.focus();
             }
           }}
           onEscapeKeyDown={(event) => {

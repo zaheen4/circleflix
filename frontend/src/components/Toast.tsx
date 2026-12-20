@@ -148,7 +148,6 @@ function ToastCard({
       animate={{ opacity: 1, x: 0, scale: 1 }}
       exit={{ opacity: 0, x: 24, scale: 0.97, transition: { duration: 0.14, ease: [0.55, 0, 1, 0.45] } }}
       transition={{ ...SPRING.toast, layout: SPRING.layout }}
-      role={toast.type === "error" ? "alert" : undefined}
       className="pointer-events-auto relative flex items-start gap-2 overflow-hidden rounded-md border border-border bg-surface px-3 py-2.5 text-sm shadow-toast"
     >
       {TYPE_ICON[toast.type]}
@@ -177,7 +176,7 @@ function ToastCard({
       {sticky ? null : (
         <motion.div
           aria-hidden="true"
-          className={`absolute bottom-0 left-0 h-[2px] w-full origin-left ${TYPE_HAIRLINE[toast.type]}`}
+          className={`absolute bottom-0 left-0 h-[3px] w-full origin-left ${TYPE_HAIRLINE[toast.type]}`}
           initial={{ scaleX: 1 }}
           animate={controls}
         />
@@ -214,16 +213,34 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
+      {/* One named region owns the stack (Chrome guidance); the list is
+          polite, and errors get a second assertive announcer so they are
+          never nested inside the polite region. Desktop sits top-right
+          (industry standard, clear of row actions); mobile stays above
+          the bottom nav. */}
       <div
-        role="status"
-        aria-live="polite"
-        className="pointer-events-none fixed right-4 bottom-20 z-[var(--z-toast)] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 md:bottom-4"
+        role="region"
+        aria-label="Notifications"
+        className="pointer-events-none fixed right-4 bottom-20 z-[var(--z-toast)] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 md:top-4 md:bottom-auto md:flex-col-reverse"
       >
-        <AnimatePresence mode="popLayout">
-          {toasts.map((toast) => (
-            <ToastCard key={toast.id} toast={toast} onDismiss={dismiss} />
-          ))}
-        </AnimatePresence>
+        <div role="status" aria-live="polite" className="flex flex-col gap-2">
+          <AnimatePresence mode="popLayout">
+            {toasts
+              .filter((toast) => toast.type !== "error")
+              .map((toast) => (
+                <ToastCard key={toast.id} toast={toast} onDismiss={dismiss} />
+              ))}
+          </AnimatePresence>
+        </div>
+        <div role="alert" aria-live="assertive" className="flex flex-col gap-2">
+          <AnimatePresence mode="popLayout">
+            {toasts
+              .filter((toast) => toast.type === "error")
+              .map((toast) => (
+                <ToastCard key={toast.id} toast={toast} onDismiss={dismiss} />
+              ))}
+          </AnimatePresence>
+        </div>
       </div>
     </ToastContext.Provider>
   );

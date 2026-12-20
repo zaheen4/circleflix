@@ -1,6 +1,8 @@
 import {
+  AlertCircle,
   Download,
   Film,
+  Home,
   Image as ImageIcon,
   Import,
   LayoutGrid,
@@ -8,6 +10,7 @@ import {
   Plus,
   Search,
   Settings,
+  X,
 } from "lucide-react";
 import { Command } from "cmdk";
 import { useEffect, useRef, useState } from "react";
@@ -128,6 +131,8 @@ function RemoteThumb({ post }: { post: PostSummaryOut }) {
 }
 
 const PAGE_ACTIONS = [
+  { label: "Home", to: "/", icon: Home },
+  { label: "All titles", to: "/", icon: LayoutGrid },
   { label: "Downloads", to: "/downloads", icon: Download },
   { label: "Browse archive", to: "/browse", icon: LayoutGrid },
   { label: "Import", to: "/import", icon: Import },
@@ -179,10 +184,11 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
   // the muscle-memory type -> Enter flow silently did nothing until
   // the first ArrowDown. Seed the controlled value to the first
   // visible item whenever the result set changes.
+  // Empty query preselects nothing: Cmd+K then Enter must never start
+  // playback on its own (audit G3). A typed query still seeds its first
+  // hit so type -> Enter keeps working.
   const firstItemValue = shortQuery
-    ? topContinue
-      ? `resume ${topContinue.title.name}`
-      : `page ${PAGE_ACTIONS[0].label.toLowerCase()}`
+    ? undefined
     : library[0]
       ? `library ${library[0].name} ${library[0].year ?? ""}`
       : remote[0]
@@ -258,7 +264,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
           onClick={() => setOpen(true)}
           className="min-h-11 w-full rounded-md border border-border bg-surface py-2 pr-14 pl-9 text-left text-sm text-muted transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:border-border-strong hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Search titles…
+          Search…
           <kbd className="absolute top-1/2 right-3 -translate-y-1/2 rounded border border-border bg-surface2 px-2 py-1 text-xs font-medium text-muted">
             ⌘K
           </kbd>
@@ -293,13 +299,23 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
           <Command.Input
             value={query}
             onValueChange={setQuery}
-            placeholder="Search your library and CircleFTP…"
+            placeholder="Search titles, pages, CircleFTP…"
             aria-label="Search your library and CircleFTP"
             className="w-full bg-transparent px-3 py-3.5 text-sm text-text outline-none placeholder:text-muted"
           />
           <kbd className="max-sm:hidden shrink-0 rounded border border-border bg-surface2 px-2 py-1 text-xs font-medium text-muted">
             ESC
           </kbd>
+          {/* Touch devices have no Esc key: give the palette a visible
+              close affordance where the chip is hidden (audit G4). */}
+          <button
+            type="button"
+            onClick={() => closePalette()}
+            aria-label="Close search"
+            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-muted outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text sm:hidden"
+          >
+            <X aria-hidden="true" className="size-5" />
+          </button>
         </div>
         <Command.List className="max-h-[50vh] overflow-y-auto p-2 [&_[cmdk-group-heading]]:sticky [&_[cmdk-group-heading]]:top-0 [&_[cmdk-group-heading]]:z-10 [&_[cmdk-group-heading]]:bg-surface [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-wide [&_[cmdk-group-heading]]:text-muted [&_[cmdk-group-heading]]:uppercase [&_[cmdk-separator]]:my-2 [&_[cmdk-separator]]:h-px [&_[cmdk-separator]]:bg-border">
           {shortQuery ? (
@@ -362,7 +378,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
           ) : (
             <>
               <Command.Empty className="px-2 py-2 text-sm text-muted">
-                No results found.
+                No results for &ldquo;{debouncedQuery.trim()}&rdquo;.
               </Command.Empty>
               {library.length > 0 ? (
                 <Command.Group heading="In your library">
@@ -386,8 +402,14 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
                   ))}
                 </Command.Group>
               ) : null}
-              {remote.length > 0 ? (
+              {remote.length > 0 || remoteError ? (
                 <Command.Group heading="On CircleFTP">
+                  {remoteError ? (
+                    <p role="alert" className="flex items-start gap-2 px-2 py-1.5 text-xs text-danger">
+                      <AlertCircle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                      {remoteError}
+                    </p>
+                  ) : null}
                   {remote.map((post) => (
                     <Command.Item
                       key={post.post_id}
@@ -413,11 +435,13 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
             </>
           )}
         </Command.List>
-        {remoteError ? (
-          <p className="border-t border-border px-3 py-2 text-xs text-danger">
-            {remoteError}
-          </p>
-        ) : null}
+        <div className="flex items-center gap-3 border-t border-border px-3 py-2 text-xs text-muted max-sm:hidden">
+          <span>↑↓ navigate</span>
+          <span aria-hidden="true">·</span>
+          <span>↵ open</span>
+          <span aria-hidden="true">·</span>
+          <span>esc close</span>
+        </div>
       </Command.Dialog>
     </div>
   );

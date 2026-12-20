@@ -480,6 +480,18 @@ export function SettingsPage() {
           <section id="playback" aria-label="Playback settings" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Playback</h2>
             <PlayerPanel />
+            <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+              <p className="text-sm text-text">Keyboard shortcuts</p>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  window.dispatchEvent(new Event("circleflix:shortcuts"))
+                }
+              >
+                View shortcuts
+              </Button>
+            </div>
           </section>
 
           <section id="audio-language" aria-label="Audio language preferences" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
