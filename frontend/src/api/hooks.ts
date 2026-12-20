@@ -997,6 +997,28 @@ export function useUpdatePlayer() {
   });
 }
 
+export interface PlayerCandidateOut {
+  mode: string;
+  found: boolean;
+  binary: string | null;
+  source: string | null;
+}
+
+/** Live probe of every tracked player mode (VLC, mpv, MPC) on
+ * this OS: PATH lookup everywhere, Windows install-location
+ * probes on Windows, bundled mpv beside the executable. */
+export function usePlayerDetections() {
+  return useQuery<PlayerCandidateOut[]>({
+    queryKey: ["player-detections"],
+    queryFn: async () => {
+      const data = await api<{ candidates: PlayerCandidateOut[] }>(
+        "/api/settings/player/detections",
+      );
+      return data.candidates ?? [];
+    },
+  });
+}
+
 export function useTestPlayer() {
   return useMutation<PlayerTestOut, Error, PlayerTestRequest>({
     mutationFn: (request) =>

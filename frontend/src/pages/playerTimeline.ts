@@ -1,3 +1,4 @@
+import { scheduleUserPrefsSync } from "../api/prefsSync";
 import { PLAYBACK_RATES } from "./playerKeyboard";
 
 /**
@@ -61,6 +62,7 @@ export function storedVolume(): number {
 export function persistPlaybackRate(rate: number) {
   try {
     localStorage.setItem(SPEED_STORAGE_KEY, String(rate));
+    scheduleUserPrefsSync();
   } catch {
     // Storage unavailable: rate still applies for this session.
   }
@@ -124,6 +126,7 @@ export function hlsPlaylistUrl(
 export function persistVolume(volume: number) {
   try {
     localStorage.setItem(VOLUME_STORAGE_KEY, String(volume));
+    scheduleUserPrefsSync();
   } catch {
     // Storage unavailable: volume still applies for this session.
   }
@@ -378,6 +381,7 @@ export function persistAudioLangPrefs(prefs: string[]): void {
     // Keep the legacy scalar in sync (first choice) so older builds
     // reading it still respect the top preference.
     localStorage.setItem(AUDIO_LANG_LEGACY_STORAGE_KEY, normalized[0] ?? "auto");
+    scheduleUserPrefsSync();
   } catch {
     // Storage unavailable: the preference still applies for this session.
   }
@@ -441,6 +445,7 @@ export function persistSubtitlePref(value: string | null): void {
     } else {
       localStorage.removeItem(SUBTITLE_PREF_STORAGE_KEY);
     }
+    scheduleUserPrefsSync();
   } catch {
     // Storage unavailable: the selection still applies this session.
   }
@@ -485,6 +490,7 @@ export function persistSubtitleLangPrefs(prefs: string[]): void {
       SUBTITLE_LANG_PREFS_STORAGE_KEY,
       JSON.stringify(prefs),
     );
+    scheduleUserPrefsSync();
   } catch {
     // Storage unavailable: the preference still applies this session.
   }

@@ -167,9 +167,10 @@ function OrphanFilesPanel() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted">
-        Files in your library folder that CircleFlix isn&apos;t tracking —
-        for example, files kept when a title was removed without deleting
-        them. Scanning only reads; deleting is permanent.
+        Untracked files are files in your library folder that
+        CircleFlix doesn&apos;t know about — for example, files kept
+        when a title was removed without deleting them. Scanning
+        only reads; deleting is permanent.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <Button
@@ -186,9 +187,17 @@ function OrphanFilesPanel() {
           {error}
         </p>
       ) : null}
+      {scan ? (
+        <p
+          className="truncate font-mono text-xs text-muted"
+          title={scan.root}
+        >
+          Scanned: {scan.root}
+        </p>
+      ) : null}
       {scan && scan.files.length === 0 ? (
         <p role="status" className="text-sm text-muted">
-          No untracked files found in {scan.root}.
+          No untracked files found.
         </p>
       ) : null}
       {scan && scan.files.length > 0 ? (
@@ -196,7 +205,7 @@ function OrphanFilesPanel() {
           <p role="status" className="text-sm text-text">
             {scan.files.length}{" "}
             {scan.files.length === 1 ? "file" : "files"} ·{" "}
-            {formatBytes(scan.total_bytes)} not tracked by CircleFlix
+            {formatBytes(scan.total_bytes)} untracked
           </p>
           <ul className="space-y-2">
             {scan.files.map((file) => {

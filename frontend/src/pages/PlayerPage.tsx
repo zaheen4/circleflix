@@ -120,6 +120,7 @@ import {
   trackDisplayLabel,
   type PrepareRequest,
 } from "./playerTimeline";
+import { scheduleUserPrefsSync } from "../api/prefsSync";
 
 export {
   formatEpisodeTrackSummary,
@@ -2263,6 +2264,7 @@ export function PlayerPage() {
     setSubtitleSize(value);
     try {
       localStorage.setItem(SUBTITLE_SIZE_STORAGE_KEY, value);
+      scheduleUserPrefsSync();
     } catch {
       // Storage unavailable: the size still applies for this session.
     }

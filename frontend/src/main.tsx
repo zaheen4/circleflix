@@ -4,6 +4,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router-dom";
 
+import { hydrateUserPrefs } from "./api/prefsSync";
 import { router } from "./router";
 import "@fontsource-variable/ibm-plex-sans";
 import "@fontsource-variable/newsreader";
@@ -28,12 +29,17 @@ if (!rootElement) {
   throw new Error("Root element #root not found");
 }
 
-createRoot(rootElement).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <MotionConfig reducedMotion="user">
-        <RouterProvider router={router} />
-      </MotionConfig>
-    </QueryClientProvider>
-  </StrictMode>,
-);
+// Hydrate server-synced user prefs into the localStorage cache
+// before first render so player/panel readers see cross-browser
+// values; failures fall through to local/defaults (never blocks).
+void hydrateUserPrefs().finally(() => {
+  createRoot(rootElement).render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <MotionConfig reducedMotion="user">
+          <RouterProvider router={router} />
+        </MotionConfig>
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+});

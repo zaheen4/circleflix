@@ -25,6 +25,7 @@ import {
 } from "react-router-dom";
 
 import { useTitle, useUpdateCheck } from "./api/hooks";
+import { scheduleUserPrefsSync } from "./api/prefsSync";
 import { LiveJobsProvider, useLiveJobs } from "./api/liveJobs";
 import { PlaybackLiveProvider } from "./api/livePlayback";
 import { Button } from "./components/Button";
@@ -165,6 +166,7 @@ function UpdateBanner() {
   const handleDismiss = () => {
     try {
       window.localStorage.setItem(`circleflix-dismissed-update=${latest}`, "1");
+      scheduleUserPrefsSync();
     } catch {
       // Storage unavailable: in-memory dismissal still applies this session.
     }
@@ -701,6 +703,7 @@ export function App() {
           "circleflix-sidebar-collapsed",
           next ? "1" : "0",
         );
+        scheduleUserPrefsSync();
       } catch {
         // Best-effort persistence only.
       }

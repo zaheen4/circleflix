@@ -80,6 +80,14 @@ func (c *Config) UpdateCheckPath() string {
 	return filepath.Join(c.StateDir, "update-check.json")
 }
 
+// UserPrefsPath is the browser-independent store for player/UI
+// preferences (volume, speed, language lists) so they survive
+// browser changes and site-data clears. Go-only (no Python parity
+// counterpart: the Python build kept these in localStorage).
+func (c *Config) UserPrefsPath() string {
+	return filepath.Join(c.StateDir, "user-prefs.json")
+}
+
 // Host mirrors Python Settings.host.
 func (c *Config) Host() string {
 	if c.LAN {

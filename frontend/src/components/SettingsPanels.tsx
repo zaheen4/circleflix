@@ -1,4 +1,4 @@
-import { GripVertical, X } from "lucide-react";
+import { Check, GripVertical, Minus, X } from "lucide-react";
 import { Reorder, useDragControls } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 
@@ -6,6 +6,7 @@ import { ApiError, type PlayerTestOut } from "../api/client";
 import { formatBytes } from "../lib/format";
 import {
   usePickLibraryFolder,
+  usePlayerDetections,
   useSettings,
   useSetUpdateCheckEnabled,
   useTestPlayer,
@@ -24,8 +25,10 @@ import {
   storedSubtitleLangPrefs,
 } from "../pages/playerTimeline";
 import { Button } from "./Button";
+import { DialogShell } from "./dialog";
 import { RadixSelect } from "./select";
 import { useToast } from "./Toast";
+import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 
 const inputClass =
   "mt-1 h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 sm:h-10";
@@ -141,14 +144,6 @@ export function PlayerPanel() {
   } else {
     detectedLabel = "No player detected";
   }
-  const systemDefaultLabel =
-    detected?.default_player && !headlineFromDefault
-      ? labelForPlayer(detected.default_player)
-      : null;
-  const shownSystemDefault =
-    systemDefaultLabel && systemDefaultLabel !== detectedLabel
-      ? systemDefaultLabel
-      : null;
   const playerPathPlaceholder = detected?.binary ?? "Path to player executable";
   // Dirty-only amber (critic S-B1): a clean panel's Save stays a
   // quiet secondary; only unsaved edits earn the accent fill.
@@ -160,39 +155,19 @@ export function PlayerPanel() {
 
   return (
           <form onSubmit={handleSavePlayer} className="space-y-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-sm text-text">{detectedLabel}</p>
-              <span
-                className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
-                  detected?.tracked
-                    ? "border-success text-success"
-                    : "border-border text-muted"
-                }`}
-              >
-                {detected?.tracked ? "Tracked" : "Untracked"}
-              </span>
-            </div>
-            {detected?.binary ? (
-              <p className="truncate font-mono text-xs text-muted" title={detected.binary}>
-                {detected.binary}
-              </p>
-            ) : (
-              <p className="text-xs text-muted">No player binary found</p>
-            )}
-            {detected?.source ? (
-              <p className="text-xs text-muted">Source: {detected.source}</p>
-            ) : null}
-            {shownSystemDefault ? (
-              <p className="text-xs text-muted">
-                System default: {shownSystemDefault}
-              </p>
-            ) : null}
+            <p className="text-sm text-text">
+              {detected?.tracked
+                ? `${detectedLabel} — resume tracking on`
+                : detected?.default_player
+                  ? "System default player — resume tracking off"
+                  : "No player detected"}
+            </p>
             {detected && !detected.tracked && detected.default_player ? (
               <p className="text-xs text-muted">
-                Playback starts in your default player without progress tracking.
-                Choose VLC, mpv, or MPC for tracked resume.
+                Choose VLC, mpv, or MPC above for tracked resume.
               </p>
             ) : null}
+            <PlayerDetectionsList inUseBinary={detected?.binary} />
             <div className="grid gap-4 sm:grid-cols-2">
               <label className={labelClass}>
                 Player mode
@@ -226,16 +201,12 @@ export function PlayerPanel() {
                 {playerError}
               </p>
             ) : null}
-            {playerMessage ? (
-              <p role="status" className="text-sm text-success">
-                {playerMessage}
-              </p>
-            ) : null}
+            {playerMessage ? <SavedNote message={playerMessage} /> : null}
             {testResult ? (
               testResult.ok ? (
                 <p
                   role="status"
-                  className="truncate text-sm text-success"
+                  className="text-sm break-words text-success"
                   title={testResult.version_first_line ?? undefined}
                 >
                   {testResult.version_first_line}
@@ -266,6 +237,100 @@ export function PlayerPanel() {
               </Button>
             </div>
           </form>
+  );
+}
+
+/** One shared boxed saved-note for every settings panel whose
+ * change only applies after restart (S6): same look, same wording. */
+function SavedNote({ message }: { message: string }) {
+  return (
+    <p
+      role="status"
+      className="rounded-md border border-success/60 bg-surface2 px-3 py-2 text-sm text-success"
+    >
+      {message}
+    </p>
+  );
+}
+
+const DETECTION_SOURCE_LABEL: Record<string, string> = {
+  player_path: "custom path",
+  path: "in PATH",
+  probe: "standard install location",
+  bundled: "bundled",
+};
+
+/** Live per-mode player probe rows (S5): one row per tracked mode,
+ * found/not-found with binary path and how it was found. */
+function PlayerDetectionsList({
+  inUseBinary,
+}: {
+  inUseBinary: string | null | undefined;
+}) {
+  const detections = usePlayerDetections();
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs font-medium text-muted">Detected players</p>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          loading={detections.isFetching}
+          disabled={detections.isFetching}
+          onClick={() => void detections.refetch()}
+        >
+          Re-detect
+        </Button>
+      </div>
+      {detections.isLoading ? (
+        <p className="text-sm text-muted">Checking for players…</p>
+      ) : detections.isError ? (
+        <p role="alert" className="text-sm text-danger">
+          Couldn’t check for players — press Re-detect to try again.
+        </p>
+      ) : (
+        <ul className="space-y-1.5">
+          {(detections.data ?? []).map((candidate) => (
+            <li
+              key={candidate.mode}
+              className="flex min-w-0 items-center gap-2 text-sm"
+            >
+              {candidate.found ? (
+                <Check
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-success"
+                />
+              ) : (
+                <Minus
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-muted"
+                />
+              )}
+              <span className="shrink-0 font-medium text-text">
+                {DETECTED_PLAYER_LABEL[candidate.mode] ?? candidate.mode}
+              </span>
+              {candidate.found ? (
+                <span
+                  className="min-w-0 truncate font-mono text-xs text-muted"
+                  title={candidate.binary ?? undefined}
+                >
+                  {candidate.binary}
+                  {candidate.source
+                    ? ` · ${DETECTION_SOURCE_LABEL[candidate.source] ?? candidate.source}`
+                    : ""}
+                  {inUseBinary && candidate.binary === inUseBinary
+                    ? " · in use"
+                    : ""}
+                </span>
+              ) : (
+                <span className="text-xs text-muted">Not found</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -343,42 +408,26 @@ export function LibraryPanel() {
             onSubmit={handleSaveLibrary}
             className="space-y-4"
           >
-            <div>
-              <p className="text-xs text-muted">Library folder</p>
-              <p
-                className="mt-1 truncate font-mono text-xs text-muted"
-                title={settingsQuery.data?.library_path}
-              >
-                {settingsQuery.data?.library_path}
-              </p>
-              <p className="mt-1 text-xs text-muted">{libraryStatusText}</p>
-            </div>
             <label className={labelClass}>
-              New library path
+              Library path
               <input
                 type="text"
                 value={libraryPath}
                 onChange={(event) => setLibraryPath(event.target.value)}
                 className={`${inputClass} font-mono`}
               />
-              <span className="mt-1 block font-normal">
-                Applies to new downloads. Existing files stay where they are.
-                Restart required.
-              </span>
             </label>
+            <p className="text-[13px] text-muted">{libraryStatusText}</p>
             {libraryError ? (
               <p role="alert" className="text-sm text-danger">
                 {libraryError}
               </p>
             ) : null}
-            {libraryMessage ? (
-              <p
-                role="status"
-                className="rounded-md border border-success/60 bg-surface2 px-3 py-2 text-sm text-success"
-              >
-                {libraryMessage}
-              </p>
-            ) : null}
+            {libraryMessage ? <SavedNote message={libraryMessage} /> : null}
+            <p className="text-sm text-text">
+              Changing this only affects new downloads — existing files
+              stay where they are. Restart required.
+            </p>
             <div className="flex flex-wrap gap-3">
               <Button
                 type="submit"
@@ -405,6 +454,10 @@ export function LibraryPanel() {
 export function TmdbPanel() {
   const settingsQuery = useSettings();
   const updateTmdb = useTmdbKey();
+  const [confirmClear, setConfirmClear] = useState(false);
+  useDialogHistoryGuard(confirmClear, () => setConfirmClear(false), {
+    disabled: updateTmdb.isPending,
+  });
   const [tmdbKey, setTmdbKey] = useState("");
   const [tmdbMessage, setTmdbMessage] = useState<string | null>(null);
   const [tmdbError, setTmdbError] = useState<string | null>(null);
@@ -416,6 +469,7 @@ export function TmdbPanel() {
       { api_key: clear ? "" : tmdbKey.trim() },
       {
         onSuccess: (result) => {
+          setConfirmClear(false);
           setTmdbKey("");
           setTmdbMessage(
             result.configured
@@ -423,7 +477,10 @@ export function TmdbPanel() {
               : "TMDB key cleared.",
           );
         },
-        onError: (error) => setTmdbError(detailOf(error, "Could not save the TMDB key.")),
+        onError: (error) => {
+          setConfirmClear(false);
+          setTmdbError(detailOf(error, "Could not save the TMDB key."));
+        },
       },
     );
   };
@@ -437,7 +494,7 @@ export function TmdbPanel() {
             className="space-y-4"
           >
             <div className="flex flex-wrap items-center gap-2">
-              <p className="text-sm text-text">TMDB key</p>
+              <p className="text-sm text-text">TMDB</p>
               <span
                 className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
                   settingsQuery.data?.tmdb_configured
@@ -445,11 +502,11 @@ export function TmdbPanel() {
                     : "border-border text-muted"
                 }`}
               >
-                {settingsQuery.data?.tmdb_configured ? "Configured" : "Not configured"}
+                {settingsQuery.data?.tmdb_configured ? "Key saved" : "No key saved"}
               </span>
             </div>
             <label className={labelClass}>
-              API key (leave blank to keep the saved key)
+              TMDB API key (leave blank to keep the saved key)
               <input
                 type="password"
                 value={tmdbKey}
@@ -463,11 +520,7 @@ export function TmdbPanel() {
                 {tmdbError}
               </p>
             ) : null}
-            {tmdbMessage ? (
-              <p role="status" className="text-sm text-success">
-                {tmdbMessage}
-              </p>
-            ) : null}
+            {tmdbMessage ? <SavedNote message={tmdbMessage} /> : null}
             <div className="flex flex-wrap gap-3">
               <Button
                 type="submit"
@@ -482,11 +535,35 @@ export function TmdbPanel() {
                 variant="ghost"
                 loading={updateTmdb.isPending}
                 disabled={updateTmdb.isPending || !settingsQuery.data?.tmdb_configured}
-                onClick={() => handleSaveTmdb(true)}
+                onClick={() => setConfirmClear(true)}
               >
                 Clear
               </Button>
             </div>
+            <DialogShell
+              open={confirmClear}
+              onClose={() => setConfirmClear(false)}
+              pending={updateTmdb.isPending}
+              title="Remove saved TMDB key?"
+              description="Metadata fetching and matching will stop until a new key is saved."
+            >
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  disabled={updateTmdb.isPending}
+                  onClick={() => setConfirmClear(false)}
+                >
+                  Keep key
+                </Button>
+                <Button
+                  variant="danger"
+                  loading={updateTmdb.isPending}
+                  onClick={() => handleSaveTmdb(true)}
+                >
+                  {updateTmdb.isPending ? "Removing..." : "Remove key"}
+                </Button>
+              </div>
+            </DialogShell>
           </form>
   );
 }
@@ -545,12 +622,12 @@ export function UpdatePanel() {
                 <span
                   aria-hidden="true"
                   className={`inline-flex h-6 w-11 items-center rounded-full border px-0.5 transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] motion-reduce:transition-none ${
-                    updateEnabled ? "border-accent bg-accent" : "border-border bg-surface2"
+                    updateEnabled ? "border-accent bg-accent" : "border-text/40 bg-surface2"
                   }`}
                 >
                   <span
                     className={`size-5 rounded-full transition-transform duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] motion-reduce:transition-none ${
-                      updateEnabled ? "translate-x-5 bg-bg" : "translate-x-0 bg-muted"
+                      updateEnabled ? "translate-x-5 bg-bg" : "translate-x-0 bg-text/60"
                     }`}
                   />
                 </span>
@@ -587,14 +664,19 @@ export function UpdatePanel() {
               >
                 {checkNow.isPending ? "Checking..." : "Check now"}
               </Button>
-              <p className="text-xs text-muted">
-                {updateQuery.isPending
-                  ? "Loading update status..."
-                  : `Last checked: ${relativeCheckedText(updateQuery.data?.checked_at)}`}
-                {updateQuery.data?.latest_version
-                  ? ` · Latest ${updateQuery.data.latest_version} (current ${updateQuery.data.current_version})`
-                  : ""}
-              </p>
+              <div className="min-w-0 text-xs text-muted">
+                <p>
+                  {updateQuery.isPending
+                    ? "Loading update status..."
+                    : `Last checked: ${relativeCheckedText(updateQuery.data?.checked_at)}`}
+                </p>
+                {updateQuery.data?.latest_version ? (
+                  <p>
+                    Latest {updateQuery.data.latest_version} (current{" "}
+                    {updateQuery.data.current_version})
+                  </p>
+                ) : null}
+              </div>
             </div>
           </div>
   );
@@ -695,6 +777,7 @@ function LanguagePreferenceList({
   // from the newest list, not the render-scoped snapshot.
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
+  const toast = useToast();
   const moveByKey = (code: string, direction: -1 | 1) => {
     const current = prefsRef.current;
     const index = current.indexOf(code);
@@ -719,9 +802,24 @@ function LanguagePreferenceList({
           label={labelFor(code)}
           index={i}
           onRemove={() => {
+            const removedIndex = prefsRef.current.indexOf(code);
             const next = prefsRef.current.filter((c) => c !== code);
             prefsRef.current = next;
             onChange(next);
+            toast.info(`${labelFor(code)} removed`, {
+              label: "Undo",
+              onClick: () => {
+                const current = [...prefsRef.current];
+                if (current.includes(code)) return;
+                const at = Math.min(
+                  removedIndex < 0 ? current.length : removedIndex,
+                  current.length,
+                );
+                current.splice(at, 0, code);
+                prefsRef.current = current;
+                onChange(current);
+              },
+            });
           }}
           onMoveByKey={moveByKey}
         />
@@ -731,14 +829,15 @@ function LanguagePreferenceList({
 }
 
 /**
- * Ordered audio-language preference list (browser-local, like the
- * other player prefs): playback tries entries in order, where
+ * Ordered audio-language preference list (localStorage-cached,
+ * synced to the server user-prefs store): playback tries entries in order, where
  * "auto" resolves to each file's own default track at that
  * position. Takes effect from the next playback start.
  */
 export function AudioLanguagePanel() {
   const [prefs, setPrefs] = useState<string[]>(() => storedAudioLangPrefs());
-  const [adding, setAdding] = useState("eng");
+  const [adding, setAdding] = useState("");
+  const [addToTop, setAddToTop] = useState(false);
 
   const update = (next: string[]) => {
     setPrefs(next);
@@ -750,25 +849,25 @@ export function AudioLanguagePanel() {
       : [{ code: "auto", label: "File default" }]),
     ...AUDIO_LANGUAGE_CHOICES.filter((c) => !prefs.includes(c.code)),
   ];
+  // No silent preselection (L4): Add stays disabled until an
+  // explicit pick; a stale pick (already in the list) clears.
   const effectiveAdding = addOptions.some((o) => o.code === adding)
     ? adding
-    : (addOptions[0]?.code ?? "");
+    : "";
 
   // Add the language the dropdown actually shows (effectiveAdding):
   // the raw `adding` state goes stale once its value is already in
   // the list, which silently ate Add clicks until re-selection.
   const add = () => {
     if (!effectiveAdding || prefs.includes(effectiveAdding)) return;
-    update([...prefs, effectiveAdding]);
+    update(addToTop ? [effectiveAdding, ...prefs] : [...prefs, effectiveAdding]);
+    setAdding("");
   };
 
   return (
     <div className="space-y-4">
       <p className="text-meta text-text/80">
-        Languages are tried in this order when playback starts. “File
-        default” means the track the file itself marks default, at
-        that position in the list. Applies to new playback. Drag the
-        handle, or focus it and use the arrow keys.
+        Languages are tried in this order when playback starts.
       </p>
       {prefs.length === 0 ? (
         <p className="text-sm text-muted">
@@ -790,6 +889,7 @@ export function AudioLanguagePanel() {
               value={effectiveAdding}
               onValueChange={setAdding}
               ariaLabel="Language to add"
+              placeholder="Choose language…"
               options={addOptions.map((option) => ({
                 value: option.code,
                 label: option.label,
@@ -803,6 +903,15 @@ export function AudioLanguagePanel() {
           >
             Add
           </Button>
+          <label className="flex min-h-11 items-center gap-2 text-sm text-text">
+            <input
+              type="checkbox"
+              checked={addToTop}
+              onChange={(event) => setAddToTop(event.target.checked)}
+              className="size-4 accent-[var(--color-accent)]"
+            />
+            Add to top
+          </label>
         </div>
       ) : null}
     </div>
@@ -821,7 +930,8 @@ export function SubtitleLanguagePanel() {
   const [prefs, setPrefs] = useState<string[]>(() =>
     storedSubtitleLangPrefs(),
   );
-  const [adding, setAdding] = useState("eng");
+  const [adding, setAdding] = useState("");
+  const [addToTop, setAddToTop] = useState(false);
 
   const update = (next: string[]) => {
     setPrefs(next);
@@ -833,26 +943,26 @@ export function SubtitleLanguagePanel() {
       : [{ code: "auto", label: "File default" }]),
     ...AUDIO_LANGUAGE_CHOICES.filter((c) => !prefs.includes(c.code)),
   ];
+  // No silent preselection (L4): Add stays disabled until an
+  // explicit pick; a stale pick (already in the list) clears.
   const effectiveAdding = addOptions.some((o) => o.code === adding)
     ? adding
-    : (addOptions[0]?.code ?? "");
+    : "";
 
   // Add the language the dropdown actually shows (effectiveAdding):
   // the raw `adding` state goes stale once its value is already in
   // the list, which silently ate Add clicks until re-selection.
   const add = () => {
     if (!effectiveAdding || prefs.includes(effectiveAdding)) return;
-    update([...prefs, effectiveAdding]);
+    update(addToTop ? [effectiveAdding, ...prefs] : [...prefs, effectiveAdding]);
+    setAdding("");
   };
 
   return (
     <div className="space-y-4">
       <p className="text-meta text-text/80">
-        Languages are tried in this order when playback starts, after
-        any subtitle you picked in the player itself. “File default”
-        means the track the file itself marks default, at that
-        position in the list; if nothing matches, subtitles stay
-        off. Drag the handle, or focus it and use the arrow keys.
+        Languages are tried in this order when playback starts — the
+        first match is used, and if none match, subtitles stay off.
       </p>
       {prefs.length === 0 ? (
         <p className="text-sm text-muted">
@@ -875,6 +985,7 @@ export function SubtitleLanguagePanel() {
               value={effectiveAdding}
               onValueChange={setAdding}
               ariaLabel="Subtitle language to add"
+              placeholder="Choose language…"
               options={addOptions.map((option) => ({
                 value: option.code,
                 label: option.label,
@@ -888,6 +999,15 @@ export function SubtitleLanguagePanel() {
           >
             Add
           </Button>
+          <label className="flex min-h-11 items-center gap-2 text-sm text-text">
+            <input
+              type="checkbox"
+              checked={addToTop}
+              onChange={(event) => setAddToTop(event.target.checked)}
+              className="size-4 accent-[var(--color-accent)]"
+            />
+            Add to top
+          </label>
         </div>
       ) : null}
     </div>

@@ -403,6 +403,128 @@ func detectDetailed(preference, playerPath string, probes Probes) Detected {
 	return Detected{}
 }
 
+// PlayerCandidate is one tracked mode's probe result for the
+// Settings detections list (one row per TrackedModes entry).
+type PlayerCandidate struct {
+	Mode   string  `json:"mode"`
+	Found  bool    `json:"found"`
+	Binary *string `json:"binary"`
+	Source *string `json:"source"`
+}
+
+// DetectAll probes every tracked mode independently using the same
+// seams as detectDetailed's tracked stages, in the same order:
+// explicit player_path (when it classifies as that mode), PATH
+// lookup (both OSes; exec.LookPath honours PATHEXT on Windows),
+// Windows install-location probes (Windows only), then the bundled
+// mpv beside the executable. It never panics: a broken probe degrades
+// that mode to not-found, and a whole-call panic returns all modes
+// not-found so the list UI always renders one row per mode.
+func DetectAll(playerPath string, probes Probes) (result []PlayerCandidate) {
+	defer func() {
+		if recover() != nil {
+			result = notFoundCandidates()
+		}
+	}()
+	p := probes.withDefaults()
+	isWindows := strings.HasPrefix(strings.ToLower(p.Platform), "win")
+
+	var resolved *string
+	var classification *string
+	if strings.TrimSpace(playerPath) != "" {
+		resolved = resolvePlayerPath(playerPath, p)
+		if resolved != nil {
+			classification = classifyHint(*resolved)
+		}
+	}
+
+	whichFirst := func(mode string) *string {
+		for _, name := range pathCandidates[mode] {
+			if hit, err := p.safeWhich(name); err == nil && hit != "" {
+				return &hit
+			}
+		}
+		return nil
+	}
+	probeHit := func(modeFilter *string) (string, bool) {
+		if !isWindows {
+			return "", false
+		}
+		for _, cand := range windowsProbeCandidates(p.safeEnvLookup) {
+			if modeFilter != nil && cand.Mode != *modeFilter {
+				continue
+			}
+			if strings.Contains(cand.Path, "*") {
+				matches := p.safeGlob(cand.Path)
+				for i := 0; i < len(matches); i++ {
+					for j := i + 1; j < len(matches); j++ {
+						if matches[j] < matches[i] {
+							matches[i], matches[j] = matches[j], matches[i]
+						}
+					}
+				}
+				for _, hit := range matches {
+					if p.safeExists(hit) {
+						return hit, true
+					}
+				}
+			} else if p.safeExists(cand.Path) {
+				return cand.Path, true
+			}
+		}
+		return "", false
+	}
+	bundledHit := func() (*string, bool) {
+		if p.FrozenExeDir == "" {
+			return nil, false
+		}
+		name := "mpv"
+		if isWindows {
+			name = "mpv.exe"
+		}
+		candidate := filepath.Join(p.FrozenExeDir, "mpv", name)
+		if p.safeExists(candidate) {
+			return &candidate, true
+		}
+		return nil, false
+	}
+
+	result = make([]PlayerCandidate, 0, len(TrackedModes))
+	for _, mode := range TrackedModes {
+		m := mode
+		cand := PlayerCandidate{Mode: mode}
+		found := func(binary *string, source string) {
+			cand.Found = true
+			cand.Binary = binary
+			cand.Source = &source
+		}
+		switch {
+		case resolved != nil && classification != nil && *classification == mode:
+			found(resolved, "player_path")
+		default:
+			if hit := whichFirst(mode); hit != nil {
+				found(hit, "path")
+			} else if hit, ok := probeHit(&m); ok {
+				found(&hit, "probe")
+			} else if mode == "mpv" {
+				if hit, ok := bundledHit(); ok {
+					found(hit, "bundled")
+				}
+			}
+		}
+		result = append(result, cand)
+	}
+	return result
+}
+
+func notFoundCandidates() []PlayerCandidate {
+	out := make([]PlayerCandidate, 0, len(TrackedModes))
+	for _, mode := range TrackedModes {
+		out = append(out, PlayerCandidate{Mode: mode})
+	}
+	return out
+}
+
 // DetectPlayer mirrors the explicit-path/PATH stages (Phase 2 seam kept
 // for the settings surface): association is disabled here.
 func DetectPlayer(preference, playerPath string, lookPath func(string) (string, error)) Detected {

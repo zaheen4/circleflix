@@ -45,6 +45,9 @@ type Deps struct {
 	Scraper     *scraper.Client
 	// DetectPlayer overrides player discovery; nil uses the PATH stage.
 	DetectPlayer func(mode, playerPath string) playback.Detected
+	// DetectAllPlayers overrides the per-mode probe-all used by the
+	// Settings detections list; nil uses playback.DetectAll.
+	DetectAllPlayers func(playerPath string) []playback.PlayerCandidate
 	// Worker is the downloads worker; nil disables download writes/SSE.
 	Worker *downloads.Worker
 	// Playback is the host-playback service; constructed from
@@ -205,6 +208,10 @@ func (s *Server) Handler(webFS fs.FS) http.Handler {
 		registerDownloadsWrite(humaAPI, s)
 		mux.HandleFunc("/api/downloads/stream", s.downloadsStreamHandler)
 		mux.HandleFunc("/api/downloads/{job_id}/move-position", s.downloadMovePositionHandler)
+	}
+	if s.deps.Config != nil {
+		mux.HandleFunc("/api/user-prefs", s.userPrefsHandler)
+		mux.HandleFunc("/api/settings/player/detections", s.playerDetectionsHandler)
 	}
 	if s.deps.Playback != nil {
 		registerPlayback(humaAPI, s)
