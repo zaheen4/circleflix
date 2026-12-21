@@ -2,9 +2,13 @@ import { Check, GripVertical, Minus, X } from "lucide-react";
 import { Reorder, useDragControls } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 
-import { ApiError, type PlayerTestOut } from "../api/client";
+import { useQueryClient } from "@tanstack/react-query";
+
+import { api, ApiError, type PlayerTestOut } from "../api/client";
 import { formatBytes } from "../lib/format";
 import {
+  settingsQueryKey,
+  type PlayerCandidateOut,
   usePickLibraryFolder,
   usePlanLibraryMigration,
   usePlayerDetections,
@@ -281,6 +285,30 @@ function PlayerDetectionsList({
   inUseBinary: string | null | undefined;
 }) {
   const detections = usePlayerDetections();
+  const queryClient = useQueryClient();
+  const [redetecting, setRedetecting] = useState(false);
+  const [redetectFailed, setRedetectFailed] = useState(false);
+  // Re-detect bypasses the server's 60s probe cache (?fresh=1 also
+  // refreshes the effective-detection cache there); plain refetches
+  // serve the cached probe, which is fine for passive mounts.
+  const handleRedetect = async () => {
+    setRedetecting(true);
+    setRedetectFailed(false);
+    try {
+      const data = await api<{ candidates: PlayerCandidateOut[] }>(
+        "/api/settings/player/detections?fresh=1",
+      );
+      queryClient.setQueryData<PlayerCandidateOut[]>(
+        ["player-detections"],
+        data.candidates ?? [],
+      );
+      void queryClient.invalidateQueries({ queryKey: settingsQueryKey });
+    } catch {
+      setRedetectFailed(true);
+    } finally {
+      setRedetecting(false);
+    }
+  };
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-3">
@@ -289,16 +317,16 @@ function PlayerDetectionsList({
           type="button"
           variant="ghost"
           size="sm"
-          loading={detections.isFetching}
-          disabled={detections.isFetching}
-          onClick={() => void detections.refetch()}
+          loading={detections.isFetching || redetecting}
+          disabled={detections.isFetching || redetecting}
+          onClick={() => void handleRedetect()}
         >
           Re-detect
         </Button>
       </div>
       {detections.isLoading ? (
         <p className="text-sm text-muted">Checking for players…</p>
-      ) : detections.isError ? (
+      ) : detections.isError || redetectFailed ? (
         <p role="alert" className="text-sm text-danger">
           Couldn’t check for players — press Re-detect to try again.
         </p>

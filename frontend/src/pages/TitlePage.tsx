@@ -1130,6 +1130,14 @@ export function TitlePage() {
         ? "episode"
         : "episodes";
   const missingVerb = allDownloadable.length === 1 ? "needs" : "need";
+  const missingSubject =
+    data.kind === "movie"
+      ? "This movie"
+      : `${allDownloadable.length} ${missingNoun}`;
+  const menuHasMetadata = !data.poster_relpath || !needsMatch;
+  const menuHasFiles =
+    titleWatchedDownloaded.length > 0 ||
+    titleUnwatchedDownloaded.length > 0;
   const missingOversize =
     freeBytes != null &&
     missingSize.knownCount > 0 &&
@@ -1474,11 +1482,13 @@ export function TitlePage() {
         </div>
         <div className="relative z-10 flex items-start gap-4 p-5 sm:gap-6 sm:p-8">
           {heroPoster ? (
-            <img
+            <motion.img
               src={heroPoster}
               alt=""
               width={144}
               height={216}
+              layoutId={`poster-${data.id}`}
+              transition={{ layout: { duration: DUR.shared, ease: EASE.expoOut } }}
               className="w-[clamp(5rem,14vw,9rem)] shrink-0 self-start rounded-md border border-border object-cover shadow-menu [aspect-ratio:2/3]"
             />
           ) : (
@@ -1624,6 +1634,8 @@ export function TitlePage() {
                         : markTitleWatchedLabel}
                     </DropdownMenuPrimitive.Item>
                   ) : null}
+                  {menuHasMetadata ? (
+                    <>
                   <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-eyebrow font-medium tracking-wide text-muted uppercase">Metadata</DropdownMenuPrimitive.Label>
                   {!data.poster_relpath ? (
                     <DropdownMenuPrimitive.Item
@@ -1646,6 +1658,10 @@ export function TitlePage() {
                       Re-match metadata
                     </DropdownMenuPrimitive.Item>
                   ) : null}
+                    </>
+                  ) : null}
+                  {menuHasFiles ? (
+                    <>
                   <DropdownMenuPrimitive.Separator className="my-1 border-t border-border" />
                   <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-eyebrow font-medium tracking-wide text-muted uppercase">Files</DropdownMenuPrimitive.Label>
                   {titleWatchedDownloaded.length > 0 ? (
@@ -1676,6 +1692,8 @@ export function TitlePage() {
                       {titleUnwatchedDownloaded.length} · {titleUnwatchedSize.label})
                     </DropdownMenuPrimitive.Item>
                   ) : null}
+                    </>
+                  ) : null}
                   <DropdownMenuPrimitive.Separator className="my-1 border-t border-border" />
                   <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-eyebrow font-medium tracking-wide text-muted uppercase">Danger zone</DropdownMenuPrimitive.Label>
                   <DropdownMenuPrimitive.Item
@@ -1699,22 +1717,23 @@ export function TitlePage() {
               >
                 <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
                 <span className="cf-numeric">
-                  {allDownloadable.length} {missingNoun} {missingVerb}{" "}
+                  {missingSubject} {missingVerb}{" "}
                   {formatBytes(missingSize.knownBytes)} — that&apos;s{" "}
                   {formatBytes(missingSize.knownBytes - freeBytes)} more than
                   the {formatBytes(freeBytes)} free
                 </span>
               </p>
-            ) : (
+            ) : data.kind === "movie" && missingSize.knownCount > 0 ? null : (
               <p className="cf-numeric basis-full text-meta text-muted">
                 {missingSize.knownCount === 0 ? (
                   <>
-                    {allDownloadable.length === 1 ? "Size" : "Sizes"} unknown
-                    for {allDownloadable.length} {missingNoun}
+                    {data.kind === "movie"
+                      ? "Size unknown for this movie"
+                      : `${allDownloadable.length === 1 ? "Size" : "Sizes"} unknown for ${allDownloadable.length} ${missingNoun}`}
                   </>
                 ) : (
                   <>
-                    {allDownloadable.length} {missingNoun} {missingVerb}{" "}
+                    {missingSubject} {missingVerb}{" "}
                     {formatBytes(missingSize.knownBytes)}
                     {missingSize.unknownCount > 0
                       ? ` · size unknown for ${missingSize.unknownCount} more`

@@ -1010,6 +1010,9 @@ export interface PlayerCandidateOut {
  * probes on Windows, bundled mpv beside the executable. */
 export function usePlayerDetections() {
   return useQuery<PlayerCandidateOut[]>({
+    // Matches the server's 60s probe cache; Re-detect bypasses both
+    // with ?fresh=1 (see PlayerPanel).
+    staleTime: 60 * 1000,
     queryKey: ["player-detections"],
     queryFn: async () => {
       const data = await api<{ candidates: PlayerCandidateOut[] }>(

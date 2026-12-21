@@ -1,4 +1,5 @@
 import { FolderSearch, Trash2 } from "lucide-react";
+import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -10,6 +11,7 @@ import {
   UpdatePanel,
 } from "../components/SettingsPanels";
 import { Button } from "../components/Button";
+import { SPRING } from "../lib/motion";
 import { LimitsPanel } from "./DownloadsPage";
 import { DialogShell } from "../components/dialog";
 import { ErrorState } from "../components/ErrorState";
@@ -66,14 +68,14 @@ function AboutRow({
   href?: string;
 }) {
   return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+    <div>
       <dt className="text-xs font-medium text-muted">{label}</dt>
       <dd
-        className={`min-w-0 ${
+        className={
           mono
-            ? "font-mono text-xs break-all text-muted"
-            : "truncate text-sm text-text"
-        }`}
+            ? "mt-0.5 font-mono text-xs break-words text-muted"
+            : "mt-0.5 text-sm text-text"
+        }
       >
         {href ? (
           <a
@@ -350,11 +352,16 @@ export function SettingsPage() {
   const settingsQuery = useSettings();
   const chipsNavRef = useRef<HTMLElement | null>(null);
   const [chipsOverflow, setChipsOverflow] = useState(false);
+  const [chipsCanScrollRight, setChipsCanScrollRight] = useState(false);
   useEffect(() => {
     const el = chipsNavRef.current;
     if (!el) return;
-    const measure = () =>
+    const measure = () => {
       setChipsOverflow(el.scrollWidth > el.clientWidth + 1);
+      setChipsCanScrollRight(
+        el.scrollLeft < el.scrollWidth - el.clientWidth - 4,
+      );
+    };
     measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
@@ -395,12 +402,14 @@ export function SettingsPage() {
   // band, which fast flings could jump over entirely and which never
   // fired for a short final section at max scroll.
   const [activeSection, setActiveSection] = useState<string>("playback");
+  const [barStuck, setBarStuck] = useState(false);
   const activeSectionRef = useRef("playback");
   useEffect(() => {
     if (settingsQuery.isPending) return;
     let raf = 0;
     const update = () => {
       raf = 0;
+      setBarStuck(window.scrollY > 4);
       const atBottom =
         window.scrollY + window.innerHeight >=
         document.documentElement.scrollHeight - 2;
@@ -421,8 +430,12 @@ export function SettingsPage() {
       setActiveSection(current);
       // Keep the active mobile chip in view. Instant (not smooth) so
       // the strip tracks manual scrolling without lagging behind it.
-      if (window.innerWidth < 1024) {
-        const nav = chipsNavRef.current;
+      const nav = chipsNavRef.current;
+      const stripUl = nav?.querySelector("ul");
+      const isStripLayout = stripUl
+        ? getComputedStyle(stripUl).flexDirection !== "column"
+        : false;
+      if (isStripLayout) {
         const chip = nav?.querySelector<HTMLAnchorElement>(
           `a[href="#${current}"]`,
         );
@@ -450,7 +463,7 @@ export function SettingsPage() {
   }, [settingsQuery.isPending]);
 
   return (
-    <div className="space-y-6">
+    <div className="@container space-y-6">
       <h1 className="text-lg font-semibold text-text">Settings</h1>
 
       {settingsQuery.isPending ? (
@@ -463,16 +476,28 @@ export function SettingsPage() {
         />
       ) : (
         <>
-        <div className="lg:flex lg:items-start lg:gap-10">
+        <div className="@min-[52rem]:flex @min-[52rem]:items-start @min-[52rem]:gap-8">
           {/* Stick offset per shell: phone header is static (top-0);
               the sticky desktop strip is 57px incl. border (md+). */}
-          <div className="sticky top-0 z-10 -mx-4 mb-6 md:top-[57px] lg:top-24 lg:mx-0 lg:mb-0 lg:w-56 lg:shrink-0">
+          <div
+            className={`sticky top-0 z-10 -mx-4 mb-6 md:top-[57px] @min-[52rem]:top-24 @min-[52rem]:mx-0 @min-[52rem]:mb-0 @min-[52rem]:w-48 @min-[52rem]:shrink-0 ${
+              barStuck
+                ? "@max-[52rem]:shadow-[0_16px_24px_-16px_rgba(0,0,0,0.8)]"
+                : ""
+            }`}
+          >
           <nav
             ref={chipsNavRef}
             aria-label="Settings sections"
-            className="overflow-x-auto bg-bg px-4 py-2 lg:overflow-visible lg:bg-transparent lg:px-0 lg:py-0"
+            className="overflow-x-auto bg-bg py-2 @min-[52rem]:overflow-visible @min-[52rem]:bg-transparent @min-[52rem]:px-0 @min-[52rem]:py-0"
+            onScroll={(event) => {
+              const el = event.currentTarget;
+              setChipsCanScrollRight(
+                el.scrollLeft < el.scrollWidth - el.clientWidth - 4,
+              );
+            }}
           >
-            <ul className="flex gap-1 lg:flex-col">
+            <ul className="flex w-max gap-1 px-4 @min-[52rem]:w-full @min-[52rem]:flex-col @min-[52rem]:px-0">
               {SETTINGS_SECTIONS.map((section) => {
                 const active = activeSection === section.id;
                 return (
@@ -507,28 +532,37 @@ export function SettingsPage() {
                           });
                         window.history.pushState(null, "", `#${section.id}`);
                       }}
-                      className={`flex min-h-11 items-center rounded-full px-2.5 text-sm whitespace-nowrap transition-colors sm:px-3 duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text lg:rounded-none lg:border-l-2 lg:pl-3 ${
+                      className={`relative flex min-h-11 items-center justify-center @min-[52rem]:justify-start rounded-full px-2.5 text-sm whitespace-nowrap transition-[color,transform] duration-[var(--dur-hover)] ease-[var(--ease-standard)] active:scale-[0.96] motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text sm:px-3 @min-[52rem]:rounded-none @min-[52rem]:border-l-2 @min-[52rem]:pl-3 ${
                         active
-                          ? "bg-surface2 font-medium text-accent lg:border-accent lg:bg-transparent"
-                          : "text-muted hover:text-text lg:border-transparent"
+                          ? "font-medium text-accent @min-[52rem]:border-accent @min-[52rem]:bg-transparent"
+                          : "text-muted hover:text-text @min-[52rem]:border-transparent"
                       }`}
                     >
-                      {section.label}
+                      {active ? (
+                        <motion.span
+                          aria-hidden="true"
+                          layoutId="settings-chip-thumb"
+                          transition={SPRING.thumb}
+                          initial={false}
+                          className="absolute inset-0 hidden rounded-full bg-surface2 @max-[52rem]:block"
+                        />
+                      ) : null}
+                      <span className="relative z-10">{section.label}</span>
                     </a>
                   </li>
                 );
               })}
             </ul>
           </nav>
-          {chipsOverflow ? (
+          {chipsOverflow && chipsCanScrollRight ? (
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-bg to-transparent max-lg:block hidden"
+              className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-bg to-transparent @max-[52rem]:block hidden"
             />
           ) : null}
           </div>
           <div className="min-w-0 max-w-[45rem] flex-1 space-y-10">
-          <section id="playback" aria-label="Playback settings" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
+          <section id="playback" aria-label="Playback settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Playback</h2>
             <PlayerPanel />
             <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
@@ -545,32 +579,32 @@ export function SettingsPage() {
             </div>
           </section>
 
-          <section id="audio-language" aria-label="Audio language preferences" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
+          <section id="audio-language" aria-label="Audio language preferences" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Audio language</h2>
             <AudioLanguagePanel />
           </section>
 
-          <section id="subtitle-language" aria-label="Subtitle language preferences" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
+          <section id="subtitle-language" aria-label="Subtitle language preferences" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Subtitle language</h2>
             <SubtitleLanguagePanel />
           </section>
 
-          <section id="library" aria-label="Library settings" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
+          <section id="library" aria-label="Library settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Library</h2>
             <LibraryPanel />
           </section>
 
-          <section id="library-files" aria-label="Library files" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
+          <section id="library-files" aria-label="Library files" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Library files</h2>
             <OrphanFilesPanel />
           </section>
 
-          <section id="metadata" aria-label="Metadata settings" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
+          <section id="metadata" aria-label="Metadata settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Metadata</h2>
             <TmdbPanel />
           </section>
 
-          <section id="downloads" aria-label="Download limits" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
+          <section id="downloads" aria-label="Download limits" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Downloads</h2>
             {limitsError ? (
               <p role="alert" className="text-sm text-danger">
@@ -580,17 +614,19 @@ export function SettingsPage() {
             <LimitsPanel onError={setLimitsError} />
           </section>
 
-          <section id="updates" aria-label="Update settings" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
+          <section id="updates" aria-label="Update settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Updates</h2>
             <UpdatePanel />
           </section>
 
-          <section id="about" aria-label="About CircleFlix" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
+          <section id="about" aria-label="About CircleFlix" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">About</h2>
             <div className="space-y-4">
-              <dl className="space-y-2">
+              <dl className="space-y-3">
                 <AboutRow label="Version" value={version} />
                 <AboutRow label="Platform" value={settings?.platform ?? "—"} />
+              </dl>
+              <dl className="space-y-3 border-t border-border pt-3">
                 <AboutRow label="Config directory" value={settings?.config_dir ?? "—"} mono />
                 <AboutRow label="State directory" value={settings?.state_dir ?? "—"} mono />
                 <AboutRow label="Logs" value={logFolder} mono />
@@ -628,7 +664,7 @@ export function SettingsPage() {
                 Opens GitHub in your browser. Nothing is sent
                 automatically, and no paths or settings are attached.
               </p>
-              <div>
+              <div className="border-t border-border pt-3">
                 <a
                   href={SECURITY_ADVISORY_URL}
                   target="_blank"

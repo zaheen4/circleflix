@@ -924,8 +924,12 @@ export function AddPage() {
                 : preview.kind_guess === "movie"
                   ? "Movie"
                   : "Unknown kind"}{" "}
-              · {displayEpisodeCount}{" "}
-              {displayEpisodeCount === 1 ? "episode" : "episodes"}
+              {preview.kind_guess !== "movie" ? (
+                <>
+                  · {displayEpisodeCount}{" "}
+                  {displayEpisodeCount === 1 ? "episode" : "episodes"}
+                </>
+              ) : null}
               {" · "}
               {displayTotalBytes != null
                 ? formatBytes(displayTotalBytes)
@@ -1156,8 +1160,12 @@ export function AddPage() {
                         : preview.kind_guess === "movie"
                           ? "Movie"
                           : "Unknown kind"}{" "}
-                      · {displayEpisodeCount}{" "}
-                      {displayEpisodeCount === 1 ? "episode" : "episodes"}
+                      {preview.kind_guess !== "movie" ? (
+                        <>
+                          · {displayEpisodeCount}{" "}
+                          {displayEpisodeCount === 1 ? "episode" : "episodes"}
+                        </>
+                      ) : null}
                       {" · "}
                       {displayTotalBytes != null
                         ? formatBytes(displayTotalBytes)

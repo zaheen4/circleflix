@@ -89,7 +89,7 @@ export function PrepareOverlay({
   percent,
   eta,
   onCancel,
-  detail = "First play prepares a browser-friendly copy of this file. Long episodes can take a moment.",
+  detail = "First play prepares a browser-friendly copy of this file. Long files can take a moment.",
 }: {
   percent: number | null;
   eta: string | null;
@@ -1541,7 +1541,7 @@ export function PreparingChip({
   showCancel,
   onCancel,
   heading = "Preparing playback…",
-  detail = "First play prepares a browser-friendly copy of this file. Long episodes can take a moment.",
+  detail = "First play prepares a browser-friendly copy of this file. Long files can take a moment.",
 }: {
   percent: number | null;
   eta: string | null;

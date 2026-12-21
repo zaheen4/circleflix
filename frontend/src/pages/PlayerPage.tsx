@@ -1512,7 +1512,10 @@ export function PlayerPage() {
         const detail =
           error instanceof ApiError
             ? error.detail
-            : error.message || "Could not play this episode in your player.";
+            : error.message ||
+            (title?.kind === "movie"
+              ? "Could not play this movie in your player."
+              : "Could not play this episode in your player.");
         setActionError(detail);
         toast.error(detail);
       },
@@ -2188,7 +2191,10 @@ export function PlayerPage() {
           const detail =
             error instanceof ApiError
               ? error.detail
-              : error.message || "Could not mark this episode watched.";
+              : error.message ||
+                  (title?.kind === "movie"
+                    ? "Could not mark this movie watched."
+                    : "Could not mark this episode watched.");
           setActionError(detail);
           toast.error(detail);
         },
@@ -2325,7 +2331,7 @@ export function PlayerPage() {
     return (
       <section>
         <EmptyState
-          title="Episode not found"
+          title={title?.kind === "movie" ? "Movie not found" : "Episode not found"}
           message="This link is invalid."
           action={
             <Button variant="secondary" to="/">
@@ -2355,12 +2361,16 @@ export function PlayerPage() {
     tracksQuery.isError && !missingTool
       ? tracksQuery.error instanceof ApiError &&
         tracksQuery.error.status === 404
-        ? "This episode couldn't be found."
+        ? title?.kind === "movie"
+          ? "This movie couldn't be found."
+          : "This episode couldn't be found."
         : tracksErrorRawDetail ||
           "The track list couldn't be loaded. Please try again."
       : null;
   const resolutionDetail = episodeResolutionFailed
-    ? "This episode couldn't be found."
+    ? title?.kind === "movie"
+      ? "This movie couldn't be found."
+      : "This episode couldn't be found."
     : null;
   const fatalDetail =
     codecError ??
@@ -2565,7 +2575,9 @@ export function PlayerPage() {
         <FatalErrorPanel
           message={
             resolutionDetail
-              ? "Couldn't load this episode"
+              ? title?.kind === "movie"
+                ? "Couldn't load this movie"
+                : "Couldn't load this episode"
               : "Couldn't play this file in the browser"
           }
           detail={fatalDetail}

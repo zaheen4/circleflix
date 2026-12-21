@@ -96,6 +96,13 @@ type Server struct {
 	detectVal playback.Detected
 	detectOK  bool
 	detectAt  time.Time
+
+	// detectAllCache memoizes the probe-all list for the settings
+	// detections endpoint under the same TTL; keyed by player path.
+	detectAllKey string
+	detectAllVal []playback.PlayerCandidate
+	detectAllOK  bool
+	detectAllAt  time.Time
 }
 
 // NewServer builds a Server from deps, applying defaults.

@@ -157,7 +157,10 @@ function usePlayEntry(entry: ContinueWatchingOut) {
         const message =
           error instanceof ApiError
             ? error.detail
-            : error.message || "Could not play this episode.";
+            : error.message ||
+                  (entry.title.kind === "movie"
+                    ? "Could not play this movie."
+                    : "Could not play this episode.");
         setPlayError(message);
         toast.error(message);
       },

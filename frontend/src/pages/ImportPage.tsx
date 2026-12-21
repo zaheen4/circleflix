@@ -232,7 +232,7 @@ function ImportRow({ item }: ImportRowProps) {
               placeholder={
                 item.suggestions.length > 0
                   ? "Choose a match…"
-                  : "Choose episode or New movie…"
+                  : "Choose a match or New movie…"
               }
               className={inputClass}
               options={[

@@ -1407,7 +1407,7 @@ export function DownloadsPage() {
         toast.error(
           error instanceof ApiError
             ? error.detail
-            : error.message || "Could not play this episode.",
+            : error.message || "Could not play this file.",
         ),
     });
   };

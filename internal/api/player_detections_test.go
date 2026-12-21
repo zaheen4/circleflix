@@ -48,3 +48,40 @@ func TestPlayerDetectionsHandler(t *testing.T) {
 		t.Errorf("POST = %d, want 405", rec.Code)
 	}
 }
+
+func TestPlayerDetectionsHandlerCachesUntilFresh(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	s := &Server{deps: Deps{
+		Config: &config.Config{StateDir: t.TempDir(), PlayerPath: "/opt/vlc", PlayerMode: "auto"},
+		DetectAllPlayers: func(playerPath string) []playback.PlayerCandidate {
+			calls++
+			return []playback.PlayerCandidate{{Mode: "vlc"}}
+		},
+		DetectPlayer: func(mode, playerPath string) playback.Detected {
+			return playback.Detected{Mode: strp("vlc")}
+		},
+	}}
+
+	get := func(url string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.playerDetectionsHandler(rec, httptest.NewRequest(http.MethodGet, url, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", url, rec.Code, rec.Body.String())
+		}
+	}
+	get("/api/settings/player/detections")
+	get("/api/settings/player/detections")
+	if calls != 1 {
+		t.Errorf("two plain GETs probed %d times, want 1 (60s cache)", calls)
+	}
+	get("/api/settings/player/detections?fresh=1")
+	if calls != 2 {
+		t.Errorf("fresh GET probed %d times total, want 2", calls)
+	}
+	get("/api/settings/player/detections")
+	if calls != 2 {
+		t.Errorf("plain GET after fresh probed %d times total, want 2 (fresh repopulates cache)", calls)
+	}
+}
