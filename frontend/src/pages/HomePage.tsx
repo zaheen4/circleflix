@@ -95,7 +95,7 @@ function PosterGridSkeleton({ count = 6 }: { count?: number }) {
   return (
     <div
       aria-hidden="true"
-      className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5"
+      className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(10rem,1fr))]"
     >
       {Array.from({ length: count }).map((_, i) => (
         <div key={i} className="space-y-2">
@@ -279,7 +279,7 @@ function ContinueWatchingBillboard({
   return (
     <div
       className={`group relative overflow-hidden rounded-lg border border-border bg-surface ${
-        cover ? "min-h-[380px] sm:min-h-[320px]" : ""
+        cover ? "min-h-[23.75rem] sm:min-h-[20rem]" : ""
       } ${className}`}
     >
       {cover ? (
@@ -295,6 +295,18 @@ function ContinueWatchingBillboard({
           <div className="absolute inset-0" style={{ backgroundImage: "var(--scrim-hero)" }} aria-hidden="true" />
           <div className="absolute inset-0" style={{ backgroundImage: "var(--scrim-left)" }} aria-hidden="true" />
         </>
+      ) : poster ? (
+        // No backdrop: the poster itself, blurred and darkened, fills
+        // the card instead of leaving a blank right field.
+        <>
+          <img
+            src={poster}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-xl"
+          />
+          <div className="absolute inset-0 bg-gradient-to-r from-bg/70 via-bg/45 to-bg/25" aria-hidden="true" />
+        </>
       ) : null}
       <Link
         to={href}
@@ -303,7 +315,7 @@ function ContinueWatchingBillboard({
       />
       <div
         className={`pointer-events-none relative z-20 flex gap-5 p-5 sm:p-6 ${
-          cover ? "min-h-[380px] items-end sm:min-h-[320px]" : "items-center"
+          cover ? "min-h-[23.75rem] items-end sm:min-h-[20rem]" : "items-center"
         }`}
       >
         {!cover ? (
@@ -797,6 +809,20 @@ export function HomePage() {
     });
   }
 
+const isFiltered =
+    libraryFilter !== "all" ||
+    kindFilter !== "all" ||
+    sort !== "recent" ||
+    debouncedQuery.trim() !== "";
+  const clearAllFilters = () => {
+    setLibraryFilter("all");
+    setKindFilter("all");
+    setSort("recent");
+    setQuery("");
+    setDebouncedQuery("");
+    writeParams({ filter: null, kind: null, sort: null, q: null });
+  };
+
   const showRecentlyWatched =
     recentlyWatched.length >= 4 && !recentlyDuplicatesGrid;
 
@@ -814,7 +840,7 @@ export function HomePage() {
           </div>
           {rotatingEntries.length > 1 ? (
             <div
-              className="mt-3 flex flex-wrap items-center gap-1"
+              className="mt-3 flex items-center gap-1 overflow-x-auto"
               role="group"
               aria-label="Continue watching highlights"
             >
@@ -827,7 +853,7 @@ export function HomePage() {
                     onClick={() => setActiveIndex(i)}
                     aria-label={`Show ${entry.title.name}`}
                     aria-current={active ? "true" : undefined}
-                    className={`flex min-h-11 items-center gap-2 rounded-full px-3 text-sm outline-none transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text ${
+                    className={`flex min-h-11 shrink-0 items-center gap-2 rounded-full px-3 text-sm outline-none transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text ${
                       active
                         ? "font-medium text-text"
                         : "text-muted hover:bg-surface2 hover:text-text"
@@ -859,22 +885,42 @@ export function HomePage() {
         <DiscoveryRow heading="Recently watched" titles={recentlyWatched} />
       ) : null}
 
-      <div className="space-y-4">
+      <div className="@container space-y-4">
         <h2 className="text-lg font-semibold text-text">Library</h2>
 
         {stats.data ? (
-          <p className="cf-numeric text-xs text-muted">
-            {stats.data.title_count}{" "}
-            {stats.data.title_count === 1 ? "title" : "titles"} ·{" "}
-            {formatBytes(stats.data.library_bytes)} in library ·{" "}
-            {formatBytes(stats.data.free_bytes)} free
-          </p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p className="cf-numeric text-xs text-muted">
+              {isFiltered ? (
+                <>
+                  {titles.data?.length ?? 0} of {stats.data.title_count}{" "}
+                  {stats.data.title_count === 1 ? "title" : "titles"} ·{" "}
+                </>
+              ) : (
+                <>
+                  {stats.data.title_count}{" "}
+                  {stats.data.title_count === 1 ? "title" : "titles"} ·{" "}
+                </>
+              )}
+              {formatBytes(stats.data.library_bytes)} in library ·{" "}
+              {formatBytes(stats.data.free_bytes)} free
+            </p>
+            {isFiltered ? (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="inline-flex min-h-11 items-center text-xs font-medium text-accent outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                Clear all
+              </button>
+            ) : null}
+          </div>
         ) : null}
 
         {!libraryTotallyEmpty ? (
         <>
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-          <div className="relative min-w-0 basis-full sm:w-64 sm:flex-none">
+          <div className="relative min-w-0 basis-full sm:min-w-44 sm:flex-1 @min-[55rem]:w-64 @min-[55rem]:flex-none">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
@@ -893,7 +939,7 @@ export function HomePage() {
                   : "Filter titles…"
               }
               aria-label="Filter library"
-              className="min-h-[46px] w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+              className="min-h-[2.875rem] w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
             />
           </div>
 
@@ -902,16 +948,16 @@ export function HomePage() {
             value={libraryFilter}
             onChange={(value) => updateLibraryFilter(value)}
             ariaLabel="Filter library"
-            className="max-lg:hidden lg:shrink-0"
+            className="@max-[55rem]:hidden @min-[55rem]:shrink-0"
           />
           <SegmentedControl
             options={KIND_OPTIONS}
             value={kindFilter}
             onChange={(value) => updateKindFilter(value)}
             ariaLabel="Filter by kind"
-            className="max-lg:hidden lg:shrink-0"
+            className="@max-[55rem]:hidden @min-[55rem]:shrink-0"
           />
-          <div className="ml-auto hidden items-center gap-2 lg:flex lg:shrink-0">
+          <div className="ml-auto hidden items-center gap-2 @min-[55rem]:flex @min-[55rem]:shrink-0">
             <span aria-hidden="true" className="text-eyebrow text-muted uppercase">
               Sort
             </span>
@@ -919,7 +965,7 @@ export function HomePage() {
               value={sort}
               onValueChange={(value) => updateSort(value as TitleSort)}
               ariaLabel="Sort library"
-              className="min-h-[46px] bg-surface"
+              className="min-h-[2.875rem] bg-surface"
               options={SORT_OPTIONS.map((option) => ({
                 value: option.value,
                 label: option.label,
@@ -927,10 +973,10 @@ export function HomePage() {
             />
           </div>
 
-          <div className="flex items-center gap-2 lg:hidden">
+          <div className="flex items-center gap-2 @min-[55rem]:hidden">
             <Button
               variant="secondary"
-              className="min-h-[46px]"
+              className="min-h-[2.875rem]"
               onClick={() => setFiltersOpen(true)}
               icon={<SlidersHorizontal aria-hidden="true" className="size-4 shrink-0" />}
             >
@@ -944,7 +990,7 @@ export function HomePage() {
                     type="button"
                     onClick={chip.onRemove}
                     aria-label={`Remove filter ${chip.label}`}
-                    className="inline-flex min-h-[46px] shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface2 px-3 text-xs font-medium text-text outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    className="inline-flex min-h-[2.875rem] shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface2 px-3 text-xs font-medium text-text outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                   >
                     {chip.label}
                     <X aria-hidden="true" className="size-3.5 shrink-0" />
@@ -1066,7 +1112,7 @@ export function HomePage() {
             aria-label="Library titles"
             onKeyDown={libraryGrid.onKeyDown}
             onFocus={libraryGrid.onFocus}
-            className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5"
+            className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(10rem,1fr))]"
           >
             {(titles.data ?? []).map((title) => (
               <motion.div

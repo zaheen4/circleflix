@@ -75,8 +75,8 @@ export function DownloadButton({
           "Starting..."
         ) : shortLabel ? (
           <>
-            <span className="min-[480px]:hidden">{shortLabel}</span>
-            <span className="hidden min-[480px]:inline">{label}</span>
+            <span className="min-[30rem]:hidden">{shortLabel}</span>
+            <span className="hidden min-[30rem]:inline">{label}</span>
           </>
         ) : (
           label

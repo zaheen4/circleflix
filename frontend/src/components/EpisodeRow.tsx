@@ -176,15 +176,18 @@ export function EpisodeRow({
     formatBytes(episode.size_bytes),
     formatRuntime(episode.runtime_seconds),
   ].filter((part): part is string => Boolean(part));
+  // Tracks before airdate: with separate copy files the audio/sub
+  // summary is what chooses between copies; the date rarely changes
+  // a decision and ellipsizes first when space runs out.
   const secondaryParts = [
     hasDuplicates && episode.host ? episode.host : null,
-    episode.airdate,
     tracksQuery.data
       ? formatEpisodeTrackSummary(
           tracksQuery.data.audio,
           tracksQuery.data.subtitles,
         )
       : null,
+    episode.airdate,
     episode.progress_seconds > 0 &&
     !watched &&
     (episode.runtime_seconds == null || episode.runtime_seconds <= 0)
@@ -442,36 +445,36 @@ export function EpisodeRow({
         className="group hidden min-h-11 shrink-0 justify-self-center self-center px-2 sm:col-2 sm:row-1 sm:inline-flex"
       >
         <span
-          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
+          className={`inline-flex size-7 items-center justify-center rounded-full border transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
             watched
-              ? "border-success/60 bg-success/10 text-success"
-              : "border-border text-muted group-hover:border-text group-hover:text-text"
+              ? "border-success bg-success text-bg"
+              : "border-muted bg-transparent text-transparent group-hover:border-text group-hover:text-muted"
           }`}
         >
-          <Check
-            aria-hidden="true"
-            className={`size-3.5 ${watched ? "opacity-100" : "opacity-30"}`}
-          />
-          Watched
+          <Check aria-hidden="true" className="size-4" strokeWidth={3} />
         </span>
       </Button>
 
       <div className="col-2 row-1 min-w-0 sm:col-3 sm:row-1">
-        <p
-          className={`line-clamp-2 text-sm font-medium break-words sm:truncate ${
-            watched ? "text-muted" : "text-text"
-          }`}
-          title={code ? `${code} · ${label}${packedSuffix}` : `${label}${packedSuffix}`}
-        >
-          {code ? <span className="text-muted">{code}{headlineLabel ? " · " : ""}</span> : null}
-          {headlineLabel}
-          {packedSuffix ? (
-            <span className="font-normal text-muted">{packedSuffix}</span>
-          ) : null}
+        <div className="flex items-baseline gap-2">
+          <p
+            className={`min-w-0 flex-1 line-clamp-2 text-sm font-medium break-words sm:truncate ${
+              watched ? "text-muted" : "text-text"
+            }`}
+            title={code ? `${code} · ${label}${packedSuffix}` : `${label}${packedSuffix}`}
+          >
+            {code ? <span className="text-muted">{code}{headlineLabel ? " · " : ""}</span> : null}
+            {headlineLabel}
+            {packedSuffix ? (
+              <span className="font-normal text-muted">{packedSuffix}</span>
+            ) : null}
+          </p>
           {copyNumber != null && copyNumber > 1 ? (
-            <span className="font-normal text-muted"> · Copy {copyNumber}</span>
+            <span className="shrink-0 text-sm font-normal text-muted">
+              Copy {copyNumber}
+            </span>
           ) : null}
-        </p>
+        </div>
         <div
           className="flex min-w-0 items-baseline gap-2"
           title={metaTitle || undefined}
@@ -525,7 +528,7 @@ export function EpisodeRow({
         </div>
         {secondaryParts.length > 0 ? (
           <p
-            className={`truncate text-[11px] text-muted ${
+            className={`line-clamp-2 text-xs break-words text-muted sm:truncate ${
               hasLiveJob ? "hidden sm:block" : ""
             }`}
             title={secondaryParts.join(" · ")}
@@ -587,14 +590,13 @@ export function EpisodeRow({
           className="group min-h-11 shrink-0 px-2 sm:hidden"
         >
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
+            className={`inline-flex size-7 items-center justify-center rounded-full border ${
               watched
-                ? "border-success/60 bg-success/10 text-success"
-                : "border-border text-muted"
+                ? "border-success bg-success text-bg"
+                : "border-muted bg-transparent text-transparent"
             }`}
           >
-            <Check aria-hidden="true" className={`size-3.5 ${watched ? "" : "opacity-30"}`} />
-            Watched
+            <Check aria-hidden="true" className="size-4" strokeWidth={3} />
           </span>
         </Button>
         {isActiveJob && job ? (
@@ -666,6 +668,7 @@ export function EpisodeRow({
                 <DropdownMenuPrimitive.Content
                   align="end"
                   sideOffset={6}
+                  collisionPadding={12}
                   aria-label={`More actions for ${episodeAriaLabel}`}
                   className="cf-menu-content z-[var(--z-menu)] min-w-56 rounded-lg border border-border bg-surface p-1 shadow-menu"
                 >

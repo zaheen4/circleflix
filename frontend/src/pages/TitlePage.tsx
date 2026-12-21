@@ -1430,7 +1430,7 @@ export function TitlePage() {
       {/* Hero */}
       <div
         className={`relative overflow-hidden rounded-lg border border-border bg-surface ${
-          backdrop ? "min-h-[380px]" : ""
+          backdrop ? "min-h-[20rem] sm:min-h-[23.75rem]" : ""
         }`}
       >
         <div aria-hidden="true" className="absolute inset-0 overflow-hidden rounded-lg">
@@ -1451,22 +1451,23 @@ export function TitlePage() {
         </div>
         <div
           className={`relative flex flex-col p-5 sm:p-6 ${
-            backdrop ? "min-h-[380px] justify-end" : ""
+            backdrop ? "min-h-[20rem] justify-end sm:min-h-[23.75rem]" : ""
           }`}
         >
-        <div className="flex gap-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:gap-5">
           {!backdrop ? (
             <motion.div
               layoutId={`poster-${data.id}`}
               transition={{ layout: { duration: DUR.shared, ease: EASE.expoOut } }}
-              className="w-20 shrink-0 overflow-hidden rounded-poster sm:w-32 lg:w-36"
+              className="max-sm:aspect-[21/9] max-sm:w-full max-sm:shrink-0 max-sm:overflow-hidden max-sm:rounded-poster sm:w-32 sm:shrink-0 sm:overflow-hidden lg:w-36"
             >
-              <div className="aspect-[2/3] w-full">
-                <PosterArtwork title={data} className="h-full w-full" />
+              <div className="h-full w-full sm:aspect-[2/3]">
+                <PosterArtwork title={data} className="h-full w-full object-cover" />
               </div>
             </motion.div>
           ) : null}
-          <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <div className="grid min-w-0 flex-1 gap-x-8 gap-y-2 lg:grid-cols-[minmax(0,1fr)_minmax(260px,380px)]">
+            <div className="flex min-w-0 flex-col gap-2">
             <p className="order-1 text-eyebrow truncate text-accent uppercase">
               {data.kind === "tv" ? "TV series" : "Movie"}
               {data.year ? ` · ${data.year}` : ""}
@@ -1546,6 +1547,7 @@ export function TitlePage() {
                 <DropdownMenuPrimitive.Content
                   align="end"
                   sideOffset={6}
+                  collisionPadding={12}
                   aria-label={`More actions for ${data.name}`}
                   className="cf-menu-content z-[var(--z-menu)] min-w-56 rounded-lg border border-border bg-surface p-1 shadow-menu"
                 >
@@ -1691,13 +1693,37 @@ export function TitlePage() {
             )
           ) : null}
         </div>
+            {heroMetaLine || data.rating != null || heroGenres.length > 0 ? (
+              <p className="cf-numeric order-3 flex flex-wrap items-center gap-x-1.5 text-meta text-muted">
+                {heroMetaLine ? <span className="shrink-0">{heroMetaLine}</span> : null}
+                {data.rating != null ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 font-medium whitespace-nowrap text-text">
+                    <Star
+                      aria-hidden="true"
+                      className="size-3.5 fill-accent text-accent"
+                    />
+                    {data.rating.toFixed(1)}/10
+                  </span>
+                ) : null}
+                {heroGenres.length > 0 ? (
+                  <span className="shrink-0 whitespace-nowrap">
+                    {heroMetaLine || data.rating != null ? "· " : ""}
+                    {heroGenres.slice(0, 3).join(" · ")}
+                    {heroGenres.length > 3
+                      ? ` · +${heroGenres.length - 3} more`
+                      : ""}
+                  </span>
+                ) : null}
+              </p>
+            ) : null}
+            </div>
             {data.synopsis ? (
-              <div className="order-5 max-w-2xl">
+              <div className="order-5 lg:col-start-2 lg:row-start-1 lg:pt-1">
                 <p
                   className={`text-sm text-text/90 ${
                     synopsisExpanded || data.synopsis.length <= 220
                       ? ""
-                      : "line-clamp-3"
+                      : "line-clamp-3 lg:line-clamp-none"
                   }`}
                 >
                   {data.synopsis}
@@ -1707,35 +1733,12 @@ export function TitlePage() {
                     type="button"
                     onClick={() => setSynopsisExpanded((v) => !v)}
                     aria-expanded={synopsisExpanded}
-                    className="mt-1 inline-flex min-h-11 items-center text-xs font-medium text-accent outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-9"
+                    className="mt-1 inline-flex min-h-11 items-center text-xs font-medium text-accent outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:hidden"
                   >
                     {synopsisExpanded ? "Show less" : "Show more"}
                   </button>
                 ) : null}
               </div>
-            ) : null}
-            {heroMetaLine || data.rating != null || heroGenres.length > 0 ? (
-              <p className="cf-numeric order-3 flex flex-wrap items-center gap-x-1.5 text-meta text-muted">
-                {heroMetaLine ? <span>{heroMetaLine}</span> : null}
-                {data.rating != null ? (
-                  <span className="inline-flex items-center gap-1 font-medium text-text">
-                    <Star
-                      aria-hidden="true"
-                      className="size-3.5 fill-accent text-accent"
-                    />
-                    {data.rating.toFixed(1)}/10
-                  </span>
-                ) : null}
-                {heroGenres.length > 0 ? (
-                  <span>
-                    {heroMetaLine || data.rating != null ? "· " : ""}
-                    {heroGenres.slice(0, 3).join(" · ")}
-                    {heroGenres.length > 3
-                      ? ` · +${heroGenres.length - 3} more`
-                      : ""}
-                  </span>
-                ) : null}
-              </p>
             ) : null}
             {data.kind === "movie" &&
             matchedEpisodes[0]?.watched_at != null &&

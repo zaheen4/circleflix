@@ -2414,6 +2414,26 @@ export function PlayerPage() {
     chromePinnedByState || transportPinnedRef.current || chromeVisible;
   const chromeHidden = !chromeVisibleEffective;
 
+  // Native cues lift clear of the transport chrome while it is
+  // visible and settle back down when it auto-hides (critic P3-9:
+  // on short stages the default cue position struck through the
+  // seekbar). line is a percentage of the video height.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const line = chromeVisibleEffective ? 80 : 90;
+    for (const track of Array.from(video.textTracks)) {
+      if (track.kind !== "subtitles" && track.kind !== "captions") continue;
+      const cues = track.cues;
+      if (!cues) continue;
+      for (let i = 0; i < cues.length; i++) {
+        const cue = cues[i] as VTTCue;
+        cue.line = line;
+        cue.lineAlign = "center";
+      }
+    }
+  }, [chromeVisibleEffective]);
+
   // The element timeline is absolute (full-length VOD playlist):
   // display/slider times are element times directly. The total
   // comes from loaded metadata (see fullDurationSeconds), so the

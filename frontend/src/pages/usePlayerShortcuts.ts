@@ -94,6 +94,17 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
       if (!action) return;
       event.preventDefault();
 
+      // The resume gate owns the stage: behind it only toggle-play
+      // (resume), Esc (handled by the gate), and help may act. Every
+      // other key is inert so mute/speed/captions cannot change state
+      // invisibly behind the dialog (critic P3-2, verified live).
+      if (
+        resumeChoice &&
+        action.type !== "toggle-play" &&
+        action.type !== "toggle-help"
+      ) {
+        return;
+      }
       if (action.type === "toggle-help") {
         onToggleShortcuts();
         return;

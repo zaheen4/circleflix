@@ -462,8 +462,8 @@ export function ResumePrompt({
           </Button>
         </div>
         <p className="text-xs text-muted">
-          Start over erases your {formatResumeAt(target)} position. Press
-          Esc to resume instead.
+          Start over erases your {formatResumeAt(target)} position. Space
+          or Esc resumes instead.
         </p>
       </div>
     </div>
@@ -696,7 +696,7 @@ export function SettingsPopover({
         transition: { duration: DUR.exit, ease: EASE.exit },
       }}
       transition={SPRING.dialog}
-      className="absolute inset-x-3 bottom-24 z-30 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-lg border border-border bg-surface p-4 shadow-dialog sm:left-auto sm:right-3 sm:w-80 max-sm:fixed max-sm:inset-x-3 max-sm:bottom-24 max-sm:top-auto max-sm:max-h-[70dvh] max-sm:w-auto"
+      className="absolute inset-x-3 bottom-24 z-30 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-lg border border-border bg-surface p-4 pb-6 shadow-dialog [scrollbar-width:thin] [scrollbar-color:var(--color-border)_transparent] sm:left-auto sm:right-3 sm:w-80 max-sm:fixed max-sm:inset-x-3 max-sm:bottom-24 max-sm:top-auto max-sm:max-h-[70dvh] max-sm:w-auto"
     >
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-sm font-semibold text-text">Player settings</h2>
@@ -895,6 +895,10 @@ export function SettingsPopover({
           <span className="truncate">Shortcuts</span>
         </Button>
       </div>
+      <div
+        aria-hidden="true"
+        className="pointer-events-none sticky -mb-4 bottom-0 h-8 bg-gradient-to-t from-surface to-transparent"
+      />
     </motion.div>
   );
 }

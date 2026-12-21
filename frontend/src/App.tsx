@@ -662,7 +662,7 @@ function Sidebar({
     <aside
       data-collapsed={String(rail)}
       className={`fixed inset-y-0 left-0 z-40 flex flex-col overflow-hidden border-r border-border bg-surface transition-[width] duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] ${
-        rail ? "w-[72px]" : "w-[240px]"
+        rail ? "w-[4.5rem]" : "w-60"
       }`}
     >
       <div
@@ -892,7 +892,7 @@ export function App() {
             isWide
               ? sidebarCollapsed
                 ? "pl-[72px]"
-                : "pl-[240px]"
+                : "pl-60"
               : isRail
                 ? "pl-[72px]"
                 : ""

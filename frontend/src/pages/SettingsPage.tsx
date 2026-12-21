@@ -476,7 +476,7 @@ export function SettingsPage() {
               })}
             </ul>
           </nav>
-          <div className="min-w-0 max-w-[720px] flex-1 space-y-10">
+          <div className="min-w-0 max-w-[45rem] flex-1 space-y-10">
           <section id="playback" aria-label="Playback settings" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Playback</h2>
             <PlayerPanel />

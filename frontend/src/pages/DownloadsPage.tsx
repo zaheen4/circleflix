@@ -1643,7 +1643,7 @@ export function DownloadsPage() {
         {stats ? (
           <a
             href="#downloads-rail"
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text lg:hidden"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text @min-[60rem]:hidden"
           >
             Storage · {formatBytes(stats.free_bytes)} free
             <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
@@ -1669,10 +1669,10 @@ export function DownloadsPage() {
         </div>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:[grid-template-areas:'main_rail'_'main_rail'_'main_rail'] xl:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="grid gap-6 @container @min-[60rem]:grid-cols-[minmax(0,1fr)_20rem] @min-[60rem]:[grid-template-areas:'main_rail'_'main_rail'_'main_rail'] @min-[75rem]:grid-cols-[minmax(0,1fr)_22.5rem]">
         <div
           id="downloads-rail"
-          className="order-2 min-w-0 scroll-mt-6 lg:order-none lg:[grid-area:rail] lg:sticky lg:top-6 lg:self-start"
+          className="order-2 min-w-0 scroll-mt-6 @min-[60rem]:order-none @min-[60rem]:[grid-area:rail] @min-[60rem]:sticky @min-[60rem]:top-6 @min-[60rem]:self-start"
         >
           <section
             aria-label="Storage and download limits"
@@ -1693,7 +1693,7 @@ export function DownloadsPage() {
             <LimitsPanel onError={setActionError} />
           </section>
         </div>
-        <div className="order-1 min-w-0 space-y-6 lg:order-none lg:[grid-area:main]">
+        <div className="order-1 min-w-0 space-y-6 @min-[60rem]:order-none @min-[60rem]:[grid-area:main]">
           <LibraryMigrationCard />
           {loadError ? (
             <ErrorState
