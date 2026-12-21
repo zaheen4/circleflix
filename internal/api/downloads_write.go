@@ -219,6 +219,9 @@ func registerDownloadsWrite(api huma.API, s *Server) {
 				sizes = append(sizes, nil)
 			}
 		}
+		if msg := libraryUsableErr(s.deps.Config.LibraryPath); msg != "" {
+			return nil, errUnprocessable(msg)
+		}
 		estimated := downloads.EstimateSize(sizes)
 		// Enqueue is unconditional: oversize sets land queued and the
 		// worker pauses each job that does not fit beyond the reserve,

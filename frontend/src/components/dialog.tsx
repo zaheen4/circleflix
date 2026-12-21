@@ -119,7 +119,7 @@ export function DialogShell({
                 disabled={pending}
                 onClick={requestClose}
                 aria-label="Close"
-                className="min-w-11 px-2"
+                className="min-w-11 rounded-full px-2"
               >
                 <X aria-hidden="true" className="size-4" />
               </Button>

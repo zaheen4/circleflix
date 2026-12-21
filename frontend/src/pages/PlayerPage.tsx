@@ -44,6 +44,8 @@ import {
   episodeCode,
   episodeDisplayName,
   formatResumeAt,
+  formatDuration,
+  posterUrl,
   playPath,
   titlePath,
 } from "../lib/format";
@@ -86,7 +88,6 @@ import {
   type SeekFeedbackState,
   Seekbar,
   SettingsPopover,
-  ShortcutsPanel,
   TransportBar,
   UpNextBar,
   formatPlayerTime,
@@ -285,8 +286,21 @@ export function audioRenditionOrdinal(
  * Whether a saved position is far enough in to be worth an explicit
  * resume/start-over choice instead of a silent seek.
  */
-export function shouldOfferResume(savedSeconds: number): boolean {
-  return Number.isFinite(savedSeconds) && savedSeconds >= 10;
+export function shouldOfferResume(
+  savedSeconds: number,
+  runtimeSeconds?: number | null,
+): boolean {
+  if (!Number.isFinite(savedSeconds) || savedSeconds < 10) return false;
+  // Seconds from the end: resuming lands straight on the ended
+  // screen, so let playback finish naturally into Up Next instead.
+  if (
+    runtimeSeconds != null &&
+    Number.isFinite(runtimeSeconds) &&
+    runtimeSeconds - savedSeconds < 30
+  ) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -678,12 +692,12 @@ export function PlayerPage() {
     null,
   );
   const [keyHint, setKeyHint] = useState<string | null>(null);
+  const [gestureHintDismissed, setGestureHintDismissed] = useState(false);
   const [seekFeedback, setSeekFeedback] = useState<SeekFeedbackState | null>(
     null,
   );
   const [isBuffering, setIsBuffering] = useState(false);
   const [longPressSpeed, setLongPressSpeed] = useState(false);
-  const [showShortcuts, setShowShortcuts] = useState(false);
   const [showChapters, setShowChapters] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -703,7 +717,6 @@ export function PlayerPage() {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const chaptersTriggerRef = useRef<HTMLSpanElement | null>(null);
   const chaptersPanelRef = useRef<HTMLDivElement | null>(null);
-  const shortcutsPanelRef = useRef<HTMLDivElement | null>(null);
   const settingsTriggerRef = useRef<HTMLSpanElement | null>(null);
   const [storyboardCues, setStoryboardCues] = useState<StoryboardCue[] | null>(
     null,
@@ -747,6 +760,7 @@ export function PlayerPage() {
   // the visible window add up (+10s, +20s, …) like YouTube/Netflix.
   const seekFeedbackRef = useRef<SeekFeedbackState | null>(null);
   const showSeekFeedback = useCallback((deltaSeconds: number) => {
+    setGestureHintDismissed(true);
     if (deltaSeconds === 0) return;
     const side = deltaSeconds > 0 ? "right" : "left";
     const prev = seekFeedbackRef.current;
@@ -841,8 +855,7 @@ export function PlayerPage() {
     isPreparing ||
     !!resumeChoice ||
     showSettings ||
-    showChapters ||
-    showShortcuts;
+    showChapters;
   const armChromeAutoHide = useCallback(() => {
     if (chromeTimeoutRef.current != null) {
       clearTimeout(chromeTimeoutRef.current);
@@ -912,7 +925,7 @@ export function PlayerPage() {
   // the panel could only be dismissed by re-clicking its trigger).
   // Outside pointerdown closes the settings popover as before.
   useEffect(() => {
-    if (!showSettings && !showChapters && !showShortcuts) return;
+    if (!showSettings && !showChapters) return;
     const onPointerDown: (event: globalThis.PointerEvent) => void = (
       event,
     ) => {
@@ -944,8 +957,7 @@ export function PlayerPage() {
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (showShortcuts) setShowShortcuts(false);
-      else if (showChapters) setShowChapters(false);
+      if (showChapters) setShowChapters(false);
       else setShowSettings(false);
     };
     document.addEventListener("pointerdown", onPointerDown);
@@ -954,19 +966,17 @@ export function PlayerPage() {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [showSettings, showChapters, showShortcuts]);
+  }, [showSettings, showChapters]);
 
   // Panel focus contract: on open, remember the invoking element and
   // move focus to the panel's first control; on close (any path),
   // return focus to the invoker, falling back to the trigger buttons
   // when the invoker unmounted (e.g. settings -> shortcuts handoff).
-  const openPanelKey = showShortcuts
-    ? "shortcuts"
-    : showChapters
-      ? "chapters"
-      : showSettings
-        ? "settings"
-        : null;
+  const openPanelKey = showChapters
+    ? "chapters"
+    : showSettings
+      ? "settings"
+      : null;
   const prevOpenPanelKeyRef = useRef<string | null>(null);
   const panelReturnFocusRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -978,11 +988,9 @@ export function PlayerPage() {
             : null;
       }
       const root =
-        openPanelKey === "shortcuts"
-          ? shortcutsPanelRef.current
-          : openPanelKey === "chapters"
-            ? chaptersPanelRef.current
-            : settingsPopoverRef.current;
+        openPanelKey === "chapters"
+          ? chaptersPanelRef.current
+          : settingsPopoverRef.current;
       root
         ?.querySelector<HTMLElement>(
           'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
@@ -1397,7 +1405,23 @@ export function PlayerPage() {
               : "off");
       setSelectedSub(restored);
       persistSubtitleSelection(restored);
-      showHint(restored === "off" ? "Subtitles off" : "Subtitles on");
+      showHint(
+        restored === "off"
+          ? "Subtitles off"
+          : `Subtitles: ${
+              selectableSubtitles.find((t) => String(t.index) === restored)
+                ? trackDisplayLabel(
+                    selectableSubtitles.find(
+                      (t) => String(t.index) === restored,
+                    )!,
+                    "Subtitle",
+                    selectableSubtitles.findIndex(
+                      (t) => String(t.index) === restored,
+                    ) + 1,
+                  )
+                : "on"
+            }`,
+      );
     }
   }, [persistSubtitleSelection, selectableSubtitles, selectedSub, showHint]);
 
@@ -1455,8 +1479,10 @@ export function PlayerPage() {
     })();
   }, [episode, episodeId, savingFrame, toast, title]);
 
+  // Player gear / "?" open the ONE global shortcuts dialog
+  // (route-scoped sections); the old in-panel copy is gone.
   const handleToggleShortcutsPanel = useCallback(() => {
-    setShowShortcuts((value) => !value);
+    window.dispatchEvent(new Event("circleflix:shortcuts"));
   }, []);
   usePlayerShortcuts({
     videoRef,
@@ -1596,7 +1622,7 @@ export function PlayerPage() {
       const gateWouldClaim =
         pending?.initial &&
         resumeChoiceMadeRef.current !== episodeId &&
-        shouldOfferResume(pending.target);
+        shouldOfferResume(pending.target, episode?.runtime_seconds ?? null);
       if (
         pending &&
         !gateWouldClaim &&
@@ -1724,7 +1750,7 @@ export function PlayerPage() {
   const handleVideoPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (
       (event.target as HTMLElement).closest(
-        'button, select, input, [role="dialog"]',
+        'button, select, input, [role="dialog"], [data-player-chrome]',
       )
     ) {
       tapDownRef.current = null;
@@ -1751,7 +1777,7 @@ export function PlayerPage() {
       clearTimeout(lp.timer);
       lp.timer = null;
     }
-    if (event.pointerType !== "mouse" && video && !video.paused && !resumeChoice) {
+    if (video && !video.paused && !resumeChoice) {
       lp.prevRate = video.playbackRate;
       lp.timer = setTimeout(() => {
         lp.timer = null;
@@ -1954,12 +1980,18 @@ export function PlayerPage() {
     persistVolume(video.volume);
   };
 
+  const speedHintSaidSavedRef = useRef(false);
   const handleSpeedChange = (value: string) => {
     const video = videoRef.current;
     if (!video) return;
     video.playbackRate = Number(value);
     persistPlaybackRate(video.playbackRate);
-    showHint(`${video.playbackRate}x — remembered`);
+    if (!speedHintSaidSavedRef.current) {
+      speedHintSaidSavedRef.current = true;
+      showHint(`${video.playbackRate}x · saved for next play`);
+    } else {
+      showHint(`${video.playbackRate}x`);
+    }
   };
 
   const handleTogglePip = () => {
@@ -2021,7 +2053,10 @@ export function PlayerPage() {
         : pending.target;
     if (
       pending.initial &&
-      shouldOfferResume(absolutePendingTarget) &&
+      shouldOfferResume(
+        absolutePendingTarget,
+        episode?.runtime_seconds ?? video.duration,
+      ) &&
       resumeChoiceMadeRef.current !== episodeId
     ) {
       setResumeChoice({ target: absolutePendingTarget });
@@ -2257,7 +2292,19 @@ export function PlayerPage() {
   const handleSubtitleChange = (value: string) => {
     setSelectedSub(value);
     persistSubtitleSelection(value);
-    showHint(value === "off" ? "Subtitles off" : "Subtitles on");
+    if (value === "off") {
+      showHint("Subtitles off");
+    } else {
+      const idx = selectableSubtitles.findIndex(
+        (t) => String(t.index) === value,
+      );
+      const track = selectableSubtitles[idx];
+      showHint(
+        track
+          ? `Subtitles: ${trackDisplayLabel(track, "Subtitle", idx + 1)}`
+          : "Subtitles on",
+      );
+    }
   };
 
   const handleSubtitleSizeChange = (value: string) => {
@@ -2480,7 +2527,7 @@ export function PlayerPage() {
               {title.name}
             </p>
           ) : null}
-          <h1 className="text-title font-semibold break-words text-text">
+          <h1 className="min-w-0 truncate text-title font-semibold text-text">
             {headingLabel}
           </h1>
         </div>
@@ -2539,7 +2586,7 @@ export function PlayerPage() {
       ) : showPlayer ? (
         <div
           ref={stageRef}
-          className={`player-stage relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black lg:mx-auto lg:max-w-5xl${chromeHidden ? " cursor-none" : ""}`}
+          className={`player-stage relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:rounded-none max-sm:border-x-0 lg:mx-auto lg:max-w-5xl${chromeHidden ? " cursor-none" : ""}`}
           style={
             { "--subtitle-size": subtitleSizeCue(subtitleSize) } as CSSProperties
           }
@@ -2614,7 +2661,7 @@ export function PlayerPage() {
           {keyHint ? (
             <div
               aria-live="polite"
-              className="pointer-events-none absolute top-3 left-1/2 z-10 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full border border-border bg-surface px-3 py-1 text-center text-sm text-text shadow-menu"
+              className="cf-badge-in pointer-events-none absolute top-3 left-1/2 z-10 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-center text-sm text-white backdrop-blur-sm"
             >
               {keyHint}
             </div>
@@ -2634,6 +2681,14 @@ export function PlayerPage() {
               className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
             >
               <Loader2 className="size-10 animate-spin text-white drop-shadow motion-reduce:animate-none" />
+            </div>
+          ) : null}
+          {isPaused && !resumeChoice && !gestureHintDismissed ? (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-24 left-1/2 z-10 hidden -translate-x-1/2 rounded-full bg-black/70 px-3 py-1.5 text-xs whitespace-nowrap text-white backdrop-blur-sm max-sm:block"
+            >
+              Double-tap sides to seek · Hold for 2×
             </div>
           ) : null}
           {isPreparing ? (
@@ -2661,6 +2716,13 @@ export function PlayerPage() {
               target={resumeChoice.target}
               onResume={handleResumeChoice}
               onStartOver={handleStartOverChoice}
+              backdropSrc={title ? posterUrl(title) : null}
+              remainingLabel={
+                episode?.runtime_seconds != null &&
+                episode.runtime_seconds > resumeChoice.target
+                  ? `${formatDuration(episode.runtime_seconds - resumeChoice.target)} left`
+                  : null
+              }
             />
           ) : null}
           {tracks && streamInitialized && !fatalDetail ? (
@@ -2676,7 +2738,7 @@ export function PlayerPage() {
                   transportPinnedRef.current = false;
                   if (!chromePinnedByState) armChromeAutoHide();
                 }}
-                className={`absolute inset-x-0 bottom-0 transition-opacity duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] motion-safe:motion-reduce-none ${resumeChoice ? "invisible" : chromeVisibleEffective ? "opacity-100" : "pointer-events-none translate-y-1 opacity-0"}`}
+                className={`absolute inset-x-0 bottom-0 transition-opacity duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] motion-safe:motion-reduce-none ${resumeChoice || isPreparing ? "invisible" : chromeVisibleEffective ? "opacity-100" : "pointer-events-none translate-y-1 opacity-0"}`}
                 onFocus={() => {
                   transportPinnedRef.current = true;
                   setChromeVisible(true);
@@ -2806,11 +2868,7 @@ export function PlayerPage() {
                   onExternalPlay={handleExternalPlay}
                   saveFramePending={savingFrame}
                   onSaveFrame={handleSaveFrame}
-                  shortcutsExpanded={showShortcuts}
-                  onToggleShortcuts={() => {
-                    setShowShortcuts((value) => !value);
-                    setShowSettings(false);
-                  }}
+                  onToggleShortcuts={handleToggleShortcutsPanel}
                   onClose={() => setShowSettings(false)}
                   showPrevious={Boolean(prevEpisode && title)}
                   onPrevious={() => {
@@ -2840,13 +2898,6 @@ export function PlayerPage() {
               ) : null}
               </AnimatePresence>
               <AnimatePresence>
-              {showShortcuts ? (
-                <ShortcutsPanel
-                  key="player-shortcuts"
-                  panelRef={shortcutsPanelRef}
-                  onClose={() => setShowShortcuts(false)}
-                />
-              ) : null}
               </AnimatePresence>
             </>
           ) : null}

@@ -18,11 +18,14 @@ describe("playerKeyAction play/pause guard", () => {
     expect(playerKeyAction(ev({ key: "K" }))).toEqual({ type: "toggle-play" });
   });
 
-  it("keeps Space native on button/link/video but lets K toggle there", () => {
+  it("toggles play on Space/K on button/link/video targets too", () => {
     for (const targetKind of ["button", "link", "video"] as const) {
-      // Space activates the focused element natively: stay out.
-      expect(playerKeyAction(ev({ key: " ", targetKind }))).toBeNull();
-      // K has no native activation: it must toggle everywhere.
+      // The shortcut handler preventDefaults keydown and suppresses
+      // the keyup activation, so Space toggles play everywhere
+      // non-editable instead of re-pressing the focused control.
+      expect(playerKeyAction(ev({ key: " ", targetKind }))).toEqual({
+        type: "toggle-play",
+      });
       expect(playerKeyAction(ev({ key: "k", targetKind }))).toEqual({
         type: "toggle-play",
       });

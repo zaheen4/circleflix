@@ -180,6 +180,9 @@ func registerImports(api huma.API, s *Server) {
 		Summary:     "Commit Import",
 		Tags:        []string{"import"},
 	}, func(ctx context.Context, in *commitInput) (*commitOutput, error) {
+		if msg := libraryUsableErr(s.deps.Config.LibraryPath); msg != "" {
+			return nil, errUnprocessable(msg)
+		}
 		results := make([]ImportCommitResultOut, 0, len(in.Body.Items))
 		for _, item := range in.Body.Items {
 			results = append(results, s.commitOne(ctx, item))

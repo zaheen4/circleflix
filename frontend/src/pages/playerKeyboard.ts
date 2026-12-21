@@ -53,19 +53,10 @@ export function playerKeyAction(
   }
 
   if (key === " " || key === "k" || key === "K") {
-    // Space activates a focused button/link/video natively — acting
-    // here too would double-toggle, so Space stays native there.
-    // K has no native activation anywhere, so it toggles on every
-    // non-editable target (including buttons and the seek slider,
-    // whose focus previously made both keys feel dead).
-    if (
-      key === " " &&
-      (e.targetKind === "button" ||
-        e.targetKind === "link" ||
-        e.targetKind === "video")
-    ) {
-      return null;
-    }
+    // Space always toggles play on non-editable targets: the handler
+    // preventDefaults keydown and suppresses the keyup activation a
+    // focused button/link/video would otherwise fire, so there is no
+    // double-toggle. (K never had native activation anywhere.)
     action = { type: "toggle-play" };
   } else if (key === "ArrowLeft" || key === "j" || key === "J") {
     action = { type: "seek-by", seconds: -10 };

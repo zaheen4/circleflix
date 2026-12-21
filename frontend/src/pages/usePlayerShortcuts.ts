@@ -93,6 +93,20 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
       });
       if (!action) return;
       event.preventDefault();
+      if (event.key === " ") {
+        // Button/link/video Space activation fires on keyup; swallow
+        // it so the toggle-play above is the only effect.
+        event.view?.addEventListener(
+          "keyup",
+          (up) => {
+            if (up.key === " ") {
+              up.preventDefault();
+              up.stopImmediatePropagation();
+            }
+          },
+          { once: true, capture: true },
+        );
+      }
 
       // The resume gate owns the stage: behind it only toggle-play
       // (resume), Esc (handled by the gate), and help may act. Every

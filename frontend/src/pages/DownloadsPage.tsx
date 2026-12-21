@@ -112,7 +112,7 @@ const STATUS_BAR: Record<DownloadJobOut["status"], string> = {
  * only while the kbps field exactly equals its value, so manual edits
  * clear the highlight with no separate state. */
 const SPEED_PRESETS = [
-  { value: "0", label: "Unlimited" },
+  { value: "0", label: "No limit" },
   { value: "2", label: "2 MB/s" },
   { value: "5", label: "5 MB/s" },
   { value: "10", label: "10 MB/s" },
@@ -352,14 +352,25 @@ function JobCard({
       {showGrip ? (
         <button
           type="button"
-          aria-label={`Drag to reorder ${moveCode}, or use arrow keys`}
+          aria-label={`Drag to reorder ${moveCode}${queuePosition != null ? ` (position ${queuePosition})` : ""}, or use arrow keys`}
+          data-grip-job={job.id}
           title="Drag or use arrow keys to reorder"
           disabled={busy || priorityDirection != null}
           onKeyDown={(event) => {
             if (busy || priorityDirection != null) return;
+            const afterMove = () => {
+              // Keep keyboard focus on THIS job's grip after the list
+              // reorders (mirrors the Settings language lists).
+              requestAnimationFrame(() => {
+                document
+                  .querySelector<HTMLElement>(`[data-grip-job="${job.id}"]`)
+                  ?.focus({ preventScroll: true });
+              });
+            };
             if (event.key === "ArrowUp" && queuePosition != null && queuePosition > 1) {
               event.preventDefault();
               onPriority(job, "up");
+              afterMove();
             } else if (
               event.key === "ArrowDown" &&
               queuePosition != null &&
@@ -368,6 +379,7 @@ function JobCard({
             ) {
               event.preventDefault();
               onPriority(job, "down");
+              afterMove();
             }
           }}
           onPointerDown={(event) => {
@@ -775,9 +787,9 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
   };
 
   const inputClass =
-    "h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text [appearance:textfield] focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none sm:h-10";
+    "h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text [appearance:textfield] focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none ";
   const selectClass =
-    "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 sm:h-10";
+    "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 ";
   const labelClass = "block text-meta font-medium text-muted";
 
   return (
@@ -806,7 +818,7 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
               value={activePreset}
               onChange={(value) => setMbps(value)}
               ariaLabel="Speed limit presets"
-              className="grid w-full grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-2"
+              className="grid w-full grid-cols-4 gap-1"
             />
           </div>
           <div className="grid grid-cols-2 gap-4 @md:grid-cols-3 lg:grid-cols-3">
@@ -1585,7 +1597,7 @@ export function DownloadsPage() {
     inProgressJobs.length + pausedJobs.length + displayedFinishedJobs.length;
 
   return (
-    <section className="space-y-6">
+    <section className="@container space-y-6">
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-lg font-semibold text-text">Downloads</h1>
@@ -1669,7 +1681,7 @@ export function DownloadsPage() {
         </div>
       ) : null}
 
-      <div className="grid gap-6 @container @min-[60rem]:grid-cols-[minmax(0,1fr)_20rem] @min-[60rem]:[grid-template-areas:'main_rail'_'main_rail'_'main_rail'] @min-[75rem]:grid-cols-[minmax(0,1fr)_22.5rem]">
+      <div className="grid gap-6 @min-[60rem]:grid-cols-[minmax(0,1fr)_20rem] @min-[60rem]:[grid-template-areas:'main_rail'_'main_rail'_'main_rail'] @min-[75rem]:grid-cols-[minmax(0,1fr)_22.5rem]">
         <div
           id="downloads-rail"
           className="order-2 min-w-0 scroll-mt-6 @min-[60rem]:order-none @min-[60rem]:[grid-area:rail] @min-[60rem]:sticky @min-[60rem]:top-6 @min-[60rem]:self-start"

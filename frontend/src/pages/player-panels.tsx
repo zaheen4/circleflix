@@ -323,7 +323,7 @@ export function ChaptersPanel({
         <Button
           variant="ghost"
           size="sm"
-          className="min-h-11 min-w-11 px-2"
+          className="min-h-11 min-w-11 rounded-full px-2"
           onClick={onClose}
           aria-label="Close chapters"
           icon={<X aria-hidden="true" className="size-5 shrink-0" />}
@@ -402,7 +402,7 @@ export function ShortcutsPanel({
           <Button
             variant="ghost"
             size="sm"
-            className="min-h-11 min-w-11 px-2"
+            className="min-h-11 min-w-11 rounded-full px-2"
             onClick={onClose}
             aria-label="Close keyboard shortcuts"
             icon={<X aria-hidden="true" className="size-5 shrink-0" />}
@@ -432,21 +432,43 @@ export function ResumePrompt({
   target,
   onResume,
   onStartOver,
+  backdropSrc,
+  remainingLabel,
 }: {
   /** Absolute saved position (seconds), displayed in the prompt. */
   target: number;
   onResume: () => void;
   onStartOver: () => void;
+  /** Poster/backdrop shown blurred behind the card (no black void). */
+  backdropSrc?: string | null;
+  /** e.g. "52m left" — runtime context under the question. */
+  remainingLabel?: string | null;
 }) {
   return (
     <div
       role="dialog"
       aria-label="Resume playback"
-      className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 px-4"
+      className="absolute inset-0 z-20 flex items-center justify-center overflow-hidden px-4"
     >
-      <div className="w-full max-w-sm space-y-3 rounded-xl border border-border bg-surface px-5 py-4 text-center">
+      {backdropSrc ? (
+        <>
+          <img
+            src={backdropSrc}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 h-full w-full scale-110 object-cover opacity-50 blur-md"
+          />
+          <div aria-hidden="true" className="absolute inset-0 bg-black/55" />
+        </>
+      ) : (
+        <div aria-hidden="true" className="absolute inset-0 bg-black/60" />
+      )}
+      <div className="relative w-full max-w-sm space-y-3 rounded-xl border border-border bg-surface px-5 py-4 text-center">
         <p className="text-sm font-medium text-text">
           Resume from {formatResumeAt(target)}?
+          {remainingLabel ? (
+            <span className="text-muted"> · {remainingLabel}</span>
+          ) : null}
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3">
           <Button variant="primary" size="sm" className="min-h-11" onClick={onResume}>
@@ -639,7 +661,6 @@ export function SettingsPopover({
   onExternalPlay,
   saveFramePending,
   onSaveFrame,
-  shortcutsExpanded,
   onToggleShortcuts,
   onClose,
   showPrevious = false,
@@ -664,7 +685,6 @@ export function SettingsPopover({
   onExternalPlay: () => void;
   saveFramePending: boolean;
   onSaveFrame: () => void;
-  shortcutsExpanded: boolean;
   onToggleShortcuts: () => void;
   onClose: () => void;
   showPrevious?: boolean;
@@ -696,14 +716,14 @@ export function SettingsPopover({
         transition: { duration: DUR.exit, ease: EASE.exit },
       }}
       transition={SPRING.dialog}
-      className="absolute inset-x-3 bottom-24 z-30 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-lg border border-border bg-surface p-4 pb-6 shadow-dialog [scrollbar-width:thin] [scrollbar-color:var(--color-border)_transparent] sm:left-auto sm:right-3 sm:w-80 max-sm:fixed max-sm:inset-x-3 max-sm:bottom-24 max-sm:top-auto max-sm:max-h-[70dvh] max-sm:w-auto"
+      className="absolute inset-x-3 bottom-24 z-30 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-lg border border-border bg-surface p-4 pb-6 shadow-dialog [scrollbar-width:thin] [scrollbar-color:var(--color-border)_transparent] sm:left-auto sm:right-3 sm:w-80"
     >
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-sm font-semibold text-text">Player settings</h2>
         <Button
           variant="ghost"
           size="sm"
-          className="min-h-11 min-w-11 px-2"
+          className="min-h-11 min-w-11 rounded-full px-2"
           onClick={onClose}
           aria-label="Close player settings"
           icon={<X aria-hidden="true" className="size-5 shrink-0" />}
@@ -778,9 +798,9 @@ export function SettingsPopover({
         <span className="text-eyebrow text-muted uppercase">Playback speed</span>
         <div className="mt-1.5 flex items-center justify-between rounded-md bg-surface2 p-0.5">
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
-            className="min-h-11 min-w-11 px-2"
+            className="min-h-11 min-w-11 border border-border bg-surface2 px-2"
             icon={<Minus aria-hidden="true" className="size-5 shrink-0" />}
             aria-label="Decrease playback speed"
             disabled={speedIndex <= 0}
@@ -794,7 +814,7 @@ export function SettingsPopover({
               onClick={() => onSpeedChange("1")}
               aria-label="Reset playback speed to 1x"
               title="Reset to 1x"
-              className="cf-numeric min-h-11 cursor-pointer rounded px-3 text-sm font-semibold text-text outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text"
+              className="cf-numeric min-h-11 cursor-pointer rounded-md border border-border bg-surface2 px-3 text-sm font-semibold text-text outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text"
             >
               {currentRate}x
             </button>
@@ -804,9 +824,9 @@ export function SettingsPopover({
             </span>
           )}
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
-            className="min-h-11 min-w-11 px-2"
+            className="min-h-11 min-w-11 border border-border bg-surface2 px-2"
             icon={<Plus aria-hidden="true" className="size-5 shrink-0" />}
             aria-label="Increase playback speed"
             disabled={speedIndex >= PLAYBACK_RATES.length - 1}
@@ -856,14 +876,14 @@ export function SettingsPopover({
           ) : null}
         </div>
       ) : null}
-      <div className="flex gap-1">
+      <div className="grid grid-cols-3 gap-1">
         <Button
           variant="ghost"
           size="sm"
           loading={externalPending}
           onClick={onExternalPlay}
           icon={<MonitorPlay aria-hidden="true" className="size-4 shrink-0" />}
-          className="min-h-11 flex-1 px-2 text-text"
+          className="min-h-11 min-w-0 justify-center px-2 text-text"
           aria-label="Play in your player (external player)"
         >
           <span className="truncate">
@@ -887,7 +907,6 @@ export function SettingsPopover({
           variant="ghost"
           size="sm"
           onClick={onToggleShortcuts}
-          aria-expanded={shortcutsExpanded}
           icon={<Keyboard aria-hidden="true" className="size-4 shrink-0" />}
           className="min-h-11 flex-1 px-2 text-text"
           aria-label="Keyboard shortcuts"
@@ -910,9 +929,21 @@ function TransportTip({
   label: string;
   children: ReactNode;
 }) {
+  // Hover-only: focus-return after Esc would otherwise pop the tip
+  // over the seekbar end-time (critic P3-12). Keyboard focus still
+  // gets the ring + aria-label.
+  const [hoverOpen, setHoverOpen] = useState(false);
   return (
-    <TooltipPrimitive.Root>
-      <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
+    <TooltipPrimitive.Root open={hoverOpen}>
+      <TooltipPrimitive.Trigger asChild>
+        <span
+          className="inline-flex"
+          onPointerEnter={() => setHoverOpen(true)}
+          onPointerLeave={() => setHoverOpen(false)}
+        >
+          {children}
+        </span>
+      </TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content
           side="top"
@@ -1071,11 +1102,19 @@ export function TransportBar({
           className="min-h-11 min-w-11 text-text max-lg:order-1"
           onClick={onTogglePlayback}
           icon={
-            isPaused ? (
-              <Play aria-hidden="true" className="size-5 shrink-0 fill-current" />
-            ) : (
-              <Pause aria-hidden="true" className="size-5 shrink-0" />
-            )
+            <motion.span
+              key={isPaused ? "play" : "pause"}
+              initial={{ opacity: 0, scale: 0.8 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={SPRING.dialog}
+              className="inline-flex"
+            >
+              {isPaused ? (
+                <Play aria-hidden="true" className="size-5 shrink-0 fill-current" />
+              ) : (
+                <Pause aria-hidden="true" className="size-5 shrink-0" />
+              )}
+            </motion.span>
           }
           aria-label={isPaused ? "Play" : "Pause"}
         >
@@ -1159,7 +1198,17 @@ export function TransportBar({
               size="sm"
               className="min-h-11 min-w-11 text-text"
               onClick={onToggleSubtitles}
-              icon={<Captions aria-hidden="true" className="size-5 shrink-0" />}
+              icon={
+                <span className="relative inline-flex">
+                  <Captions aria-hidden="true" className="size-5 shrink-0" />
+                  {subtitlesOn ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -bottom-1.5 left-1/2 h-[3px] w-4 -translate-x-1/2 rounded-full bg-accent"
+                    />
+                  ) : null}
+                </span>
+              }
               aria-label={subtitlesOn ? "Subtitles on (C)" : "Subtitles off (C)"}
               aria-pressed={subtitlesOn}
             >
@@ -1321,7 +1370,7 @@ export function Seekbar({
     <div className="flex items-center gap-2 sm:gap-3">
       <span
         aria-hidden="true"
-        className="cf-numeric w-11 shrink-0 text-[11px] text-text/90 sm:w-14 sm:text-[13px]"
+        className="cf-numeric w-[52px] shrink-0 text-[13px] text-text/90 sm:w-14"
       >
         {formatPlayerTime(scrubValue ?? seekValue)}
       </span>
@@ -1478,7 +1527,7 @@ export function Seekbar({
       </div>
       <span
         aria-hidden="true"
-        className="cf-numeric w-11 shrink-0 text-right text-[11px] text-text/90 sm:w-14 sm:text-[13px]"
+        className="cf-numeric w-[52px] shrink-0 text-right text-[13px] text-text/90 sm:w-14"
       >
         {seekMax > 0 ? formatPlayerTime(seekMax) : "--:--"}
       </span>
@@ -1517,9 +1566,9 @@ export function PreparingChip({
         className="size-8 animate-spin text-accent motion-reduce:animate-none"
       />
       <p className="text-sm font-medium">{heading}</p>
-      <p className="max-w-sm text-center text-xs text-white/80">{detail}</p>
+      <p className="max-w-sm text-center text-xs text-white/80 max-sm:hidden">{detail}</p>
       <PrepareProgress percent={percent} eta={eta} />
-      <p className="cf-numeric text-xs text-white/70">
+      <p className="cf-numeric text-xs text-white/70 max-sm:hidden">
         Elapsed {formatPlayerTime(elapsed)}
       </p>
       {showCancel ? (

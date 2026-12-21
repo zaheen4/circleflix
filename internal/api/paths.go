@@ -58,6 +58,22 @@ func pathWithin(child, parent string) bool {
 	return strings.HasPrefix(child, strings.TrimSuffix(parent, string(filepath.Separator))+string(filepath.Separator))
 }
 
+// libraryUsableErr reports why file-writing operations (downloads,
+// import commits) cannot proceed because the configured library path
+// is not currently usable: its nearest existing ancestor must be a
+// writable directory. Empty string means usable.
+func libraryUsableErr(libraryPath string) string {
+	ancestor := existingAncestor(libraryPath)
+	info, err := os.Stat(ancestor)
+	if err != nil || !info.IsDir() {
+		return "Library folder is not available: the path or its parent is a file or missing"
+	}
+	if !isWritableDir(ancestor) {
+		return "Library folder is not writable: " + ancestor
+	}
+	return ""
+}
+
 // isWritableDir mirrors settings._is_writable_dir's mode-bit signal.
 func isWritableDir(p string) bool {
 	info, err := os.Stat(p)
