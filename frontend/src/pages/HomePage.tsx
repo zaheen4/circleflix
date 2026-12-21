@@ -1,4 +1,4 @@
-import { Pause, Play, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import { Check, Pause, Play, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -33,7 +33,6 @@ import { ProgressBar } from "../components/ProgressBar";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { RadixSelect } from "../components/select";
 import { DialogShell } from "../components/dialog";
-import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 import { Skeleton } from "../components/Skeleton";
 import { useToast } from "../components/Toast";
 import {
@@ -576,7 +575,10 @@ export function HomePage() {
   const rotatingIdsKey = rotatingEntries.map((entry) => entry.episode.id).join(",");
   const [activeIndex, setActiveIndex] = useState(0);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  useDialogHistoryGuard(filtersOpen, () => setFiltersOpen(false));
+  // Deliberately NO useDialogHistoryGuard here: the tray writes URL
+  // params while open, and the guard's closing navigate(-1) would pop
+  // back to the pre-tray entry and silently discard the selections.
+  // Back simply reverts the params like any other URL-state change.
   useEffect(() => {
     setActiveIndex(0);
   }, [rotatingIdsKey]);
@@ -794,11 +796,6 @@ export function HomePage() {
       onRemove: () => updateSort("recent"),
     });
   }
-  const clearActiveChips = () => {
-    if (libraryFilter !== "all") updateLibraryFilter("all");
-    if (kindFilter !== "all") updateKindFilter("all");
-    if (sort !== "recent") updateSort("recent");
-  };
 
   const showRecentlyWatched =
     recentlyWatched.length >= 4 && !recentlyDuplicatesGrid;
@@ -887,14 +884,16 @@ export function HomePage() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={
-                stats.data
-                  ? `Filter these ${stats.data.title_count} ${
-                      stats.data.title_count === 1 ? "title" : "titles"
+                // Live grid count, not the library total: with a filter
+                // active the hint names the set actually being filtered.
+                titles.data && titles.data.length > 0
+                  ? `Filter these ${titles.data.length} ${
+                      titles.data.length === 1 ? "title" : "titles"
                     }…`
-                  : "Filter library"
+                  : "Filter titles…"
               }
               aria-label="Filter library"
-              className="min-h-[54px] w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+              className="min-h-[46px] w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
             />
           </div>
 
@@ -920,7 +919,7 @@ export function HomePage() {
               value={sort}
               onValueChange={(value) => updateSort(value as TitleSort)}
               ariaLabel="Sort library"
-              className="min-h-[54px] bg-surface"
+              className="min-h-[46px] bg-surface"
               options={SORT_OPTIONS.map((option) => ({
                 value: option.value,
                 label: option.label,
@@ -931,20 +930,21 @@ export function HomePage() {
           <div className="flex items-center gap-2 lg:hidden">
             <Button
               variant="secondary"
+              className="min-h-[46px]"
               onClick={() => setFiltersOpen(true)}
               icon={<SlidersHorizontal aria-hidden="true" className="size-4 shrink-0" />}
             >
               Filter &amp; sort{activeChips.length > 0 ? ` (${activeChips.length})` : ""}
             </Button>
             {activeChips.length > 0 ? (
-              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)]">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
                 {activeChips.map((chip) => (
                   <button
                     key={chip.key}
                     type="button"
                     onClick={chip.onRemove}
                     aria-label={`Remove filter ${chip.label}`}
-                    className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface2 px-3 text-xs font-medium text-text outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    className="inline-flex min-h-[46px] shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface2 px-3 text-xs font-medium text-text outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                   >
                     {chip.label}
                     <X aria-hidden="true" className="size-3.5 shrink-0" />
@@ -954,30 +954,6 @@ export function HomePage() {
             ) : null}
           </div>
         </div>
-
-        {activeChips.length > 0 ? (
-          <div className="hidden flex-wrap items-center gap-1.5 sm:flex">
-            {activeChips.map((chip) => (
-              <button
-                key={chip.key}
-                type="button"
-                onClick={chip.onRemove}
-                aria-label={`Remove filter ${chip.label}`}
-                className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border bg-surface2 px-3 text-xs font-medium text-text outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              >
-                {chip.label}
-                <X aria-hidden="true" className="size-3.5 shrink-0" />
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={clearActiveChips}
-              className="inline-flex min-h-11 items-center px-2 text-xs font-medium text-accent outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              Clear all
-            </button>
-          </div>
-        ) : null}
 
         <DialogShell
           open={filtersOpen}
@@ -1008,13 +984,37 @@ export function HomePage() {
             </div>
             <div>
               <span className="text-eyebrow text-muted uppercase">Sort</span>
-              <SegmentedControl
-                options={SORT_OPTIONS}
-                value={sort}
-                onChange={(value) => updateSort(value)}
-                ariaLabel="Sort library"
-                className="mt-1.5 flex w-full flex-wrap [&>button]:basis-1/3"
-              />
+              <div
+                role="radiogroup"
+                aria-label="Sort library"
+                className="mt-1.5 space-y-0.5"
+              >
+                {SORT_OPTIONS.map((option) => {
+                  const active = sort === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => updateSort(option.value)}
+                      className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-3 text-left text-sm outline-none transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                        active
+                          ? "bg-accent-soft font-semibold text-text"
+                          : "text-text hover:bg-surface2"
+                      }`}
+                    >
+                      {option.label}
+                      {active ? (
+                        <Check
+                          aria-hidden="true"
+                          className="size-4 shrink-0 text-accent"
+                        />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
             <Button
               variant="primary"

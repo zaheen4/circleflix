@@ -45,8 +45,8 @@ export function SegmentedControl<T extends string>({
       aria-label={ariaLabel}
       className={twMerge(
         ghost
-          ? "inline-flex rounded-lg border border-transparent bg-transparent p-1 gap-1"
-          : "inline-flex rounded-lg border border-border bg-surface p-1 gap-1",
+          ? "inline-flex rounded-lg border border-transparent bg-transparent p-0 gap-1"
+          : "inline-flex rounded-lg border border-border bg-surface p-0 gap-1",
         className,
       )}
     >
