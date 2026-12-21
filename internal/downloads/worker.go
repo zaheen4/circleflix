@@ -34,7 +34,7 @@ type Options struct {
 	LimitsPath    string
 	Now           func() time.Time
 	BatteryReader func() (*int, bool)
-	DiskUsage     func(path string) (int64, error)
+	DiskUsage     func(path string) (freeBytes, totalBytes int64, err error)
 	// Notify is the download-complete notification sink (title name,
 	// episode code); nil disables dispatch. Called off the poll loop.
 	Notify func(titleName, episodeCode *string)
@@ -141,7 +141,7 @@ func NewWorker(cfg *config.Config, q *sqlc.Queries, engine Engine, opts Options)
 		opts.BatteryReader = func() (*int, bool) { return ReadBattery("") }
 	}
 	if opts.DiskUsage == nil {
-		opts.DiskUsage = diskFreeBytes
+		opts.DiskUsage = diskSpace
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -348,32 +348,63 @@ func (w *Worker) FreeBytes(path string) (int64, error) {
 	if path == "" {
 		path = w.cfg.LibraryPath
 	}
-	return w.opts.DiskUsage(existingAncestorPath(path))
+	free, _, err := w.opts.DiskUsage(existingAncestorPath(path))
+	return free, err
 }
 
-// CheckFits mirrors worker.check_fits; size nil skips the check.
+// ReserveBytes is the always-kept-free safety margin on the library
+// volume: 1% of total capacity, floored at 1 GiB and capped at 5 GiB.
+// Downloads only start into space beyond the reserve, so the disk can
+// never be filled to a hard ENOSPC by the queue.
+func ReserveBytes(totalBytes int64) int64 {
+	const floor = int64(1) << 30
+	const ceil = int64(5) << 30
+	reserve := totalBytes / 100
+	if reserve < floor {
+		return floor
+	}
+	if reserve > ceil {
+		return ceil
+	}
+	return reserve
+}
+
+// insufficientFor reports whether size fits into free space beyond the
+// reserve; it returns the typed error when it does not.
+func insufficientFor(size, free, reserve int64) *InsufficientSpaceError {
+	if size > free-reserve {
+		return &InsufficientSpaceError{Needed: size, Free: free, Reserve: reserve}
+	}
+	return nil
+}
+
+// CheckFits mirrors worker.check_fits; size nil skips the check. A
+// known size fits only when free space stays above the reserve after
+// the download.
 func (w *Worker) CheckFits(size *int64) (int64, error) {
-	free, err := w.FreeBytes(w.cfg.LibraryPath)
+	free, total, err := w.opts.DiskUsage(existingAncestorPath(w.cfg.LibraryPath))
 	if err != nil {
 		return 0, err
 	}
-	if size != nil && *size > free {
-		return free, &InsufficientSpaceError{Needed: *size, Free: free}
+	if size != nil {
+		if ins := insufficientFor(*size, free, ReserveBytes(total)); ins != nil {
+			return free, ins
+		}
 	}
 	return free, nil
 }
 
 // AssertFits is the package-level form (auto-next without a worker).
-func AssertFits(size int64, libraryPath string, diskUsage func(string) (int64, error)) (int64, error) {
+func AssertFits(size int64, libraryPath string, diskUsage func(path string) (freeBytes, totalBytes int64, err error)) (int64, error) {
 	if diskUsage == nil {
-		diskUsage = diskFreeBytes
+		diskUsage = diskSpace
 	}
-	free, err := diskUsage(existingAncestorPath(libraryPath))
+	free, total, err := diskUsage(existingAncestorPath(libraryPath))
 	if err != nil {
 		return 0, err
 	}
-	if size > free {
-		return free, &InsufficientSpaceError{Needed: size, Free: free}
+	if ins := insufficientFor(size, free, ReserveBytes(total)); ins != nil {
+		return free, ins
 	}
 	return free, nil
 }

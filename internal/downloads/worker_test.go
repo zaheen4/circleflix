@@ -454,7 +454,7 @@ func TestWorkerRetryRescheduleThenManualRetryResets(t *testing.T) {
 func TestWorkerSpaceGuardrailPauses(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t, Options{
-		DiskUsage: func(path string) (int64, error) { return 10, nil },
+		DiskUsage: func(path string) (int64, int64, error) { return 10, 0, nil },
 	})
 	title, ep := env.seedTitleEpisode(t, "Show", "available")
 	job := env.enqueueEpisode(t, title, ep)

@@ -176,21 +176,37 @@ export function playPath(
 }
 
 /**
- * The episode's own (metadata) name when it reads as a title rather
- * than a release filename. Provider names for untitled episodes are
- * often the raw file string ("eps1.0_hellofriend.mov"); those are
- * filenames, not titles, and must not be promoted to headline copy
- * (critic H-M1/T-M3) — callers fall back to the episode code and
- * demote the filename to meta.
+ * Release-junk markers in a stored episode name: an episode code,
+ * quality/source/codec tokens, or bracketed release groups. A name
+ * carrying any of these is a release filename, not a title, and must
+ * not be promoted to headline copy (critic H-M1/T-M3) — callers fall
+ * back to the episode code and demote the filename to meta.
  */
-export function episodeCleanName(
-  episode: Pick<EpisodeOut, "name">,
-): string | null {
+const RELEASE_JUNK_RE =
+  /\bs\d{1,2}[\s._-]*e\d{1,3}\b|\b(?:480p|720p|1080p|1440p|2160p|4k|8k)\b|blu-?ray|web-?dl|webrip|hdrip|bdrip|dvdrip|\bh\.?26[45]\b|\bx26[45]\b|\bhevc\b|\bamzn\b|\[/i;
+
+/**
+ * The episode's own (metadata) name when it reads as a title rather
+ * than a release filename. Dots, underscores and a trailing extension
+ * alone do not disqualify: Mr. Robot's real episode titles are
+ * stylized filenames ("eps1.0_hellofriend.mov",
+ * "eps2.1_k3rnel-pan1c.ksd") and must still headline. A name that is
+ * exactly the episode's filename (or its stem) is the raw-file-string
+ * fallback for untitled episodes and is rejected as junk too.
+ */
+export function episodeCleanName(episode: {
+  name?: string | null;
+  filename?: string | null;
+}): string | null {
   const name = episode.name?.trim();
   if (!name) return null;
-  const filenameLike =
-    /\.[a-z0-9]{2,4}$/i.test(name) || name.includes("_") || /\.[^ ]+\./.test(name);
-  return filenameLike ? null : name;
+  if (RELEASE_JUNK_RE.test(name)) return null;
+  const filename = episode.filename?.trim();
+  if (filename) {
+    const stem = filename.replace(/\.[a-z0-9]{2,4}$/i, "");
+    if (name === filename || name === stem) return null;
+  }
+  return name;
 }
 
 export function episodeDisplayName(

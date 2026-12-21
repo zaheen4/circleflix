@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { useLocation } from "react-router-dom";
 
 import { DialogShell } from "./dialog";
@@ -36,6 +37,7 @@ function ShortcutRows({ rows }: { rows: { keys: string; action: string }[] }) {
  */
 export function ShortcutsDialog() {
   const [open, setOpen] = useState(false);
+  const [secondaryOpen, setSecondaryOpen] = useState(false);
   const location = useLocation();
   const onPlayer = location.pathname.startsWith("/play/");
 
@@ -81,6 +83,7 @@ export function ShortcutsDialog() {
       onClose={() => setOpen(false)}
       title="Keyboard shortcuts"
       description="Player shortcuts apply while playing; navigation keys apply in grids and lists."
+      className="max-w-2xl"
     >
       {/* Two columns on wide dialogs so all rows fit without an
           invisible scroll; phones keep one column with a bottom fade
@@ -91,17 +94,25 @@ export function ShortcutsDialog() {
             <h3 className="text-section mb-1">{primary.label}</h3>
             <ShortcutRows rows={primary.rows} />
           </section>
-          <details className="sm:contents" open={false}>
-            <summary className="cursor-pointer text-section text-muted">
-              {secondary.label} shortcuts ({secondary.rows.length})
-            </summary>
-            <section
-              aria-label={secondary.label}
-              className="mt-2 sm:mt-0"
-            >
-              <ShortcutRows rows={secondary.rows} />
-            </section>
-          </details>
+          <button
+            type="button"
+            aria-expanded={secondaryOpen}
+            onClick={() => setSecondaryOpen((v) => !v)}
+            className="flex min-h-11 items-center gap-1.5 text-section text-muted outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:hidden"
+          >
+            <ChevronDown
+              aria-hidden="true"
+              className={`size-4 transition-transform duration-[var(--dur-hover)] motion-reduce:transition-none ${secondaryOpen ? "rotate-180" : ""}`}
+            />
+            {secondary.label} shortcuts ({secondary.rows.length})
+          </button>
+          <section
+            aria-label={secondary.label}
+            className={secondaryOpen ? "block sm:block" : "hidden sm:block"}
+          >
+            <h3 className="text-section mb-1 max-sm:hidden">{secondary.label}</h3>
+            <ShortcutRows rows={secondary.rows} />
+          </section>
         </div>
         <div
           aria-hidden="true"

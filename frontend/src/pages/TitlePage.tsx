@@ -1148,18 +1148,8 @@ export function TitlePage() {
     playNextEpisode && data.kind === "tv"
       ? episodeCode(playNextEpisode)
       : "";
-  // The season suffix replaces the old hint line under the buttons
-  // (which appeared only when the play-next episode was in another
-  // season, shrinking the hero on the matching season tab).
-  const playNextSeasonSuffix =
-    playNextEpisode &&
-    data.kind === "tv" &&
-    playNextEpisode.season_number != null &&
-    playNextEpisode.season_number !== activeSeason
-      ? ` (S${playNextEpisode.season_number})`
-      : "";
   const playNextLabel = playNextEpisode
-    ? `${playNextEpisode.progress_seconds > 0 ? "Resume" : "Play"}${playNextCode ? ` ${playNextCode}` : ""}${playNextSeasonSuffix} in ${externalPlayerLabel}`
+    ? `${playNextEpisode.progress_seconds > 0 ? "Resume" : "Play"}${playNextCode ? ` ${playNextCode}` : ""} in ${externalPlayerLabel}`
     : "Play";
 
   // Play season: downloaded episodes of the active season, episode order.

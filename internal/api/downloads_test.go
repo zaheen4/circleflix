@@ -245,22 +245,25 @@ func TestDownloadsCreateCompletes(t *testing.T) {
 	}
 }
 
-func TestDownloadsCreateNotFoundAndSpace409(t *testing.T) {
+func TestDownloadsCreateNotFoundAndOversizeEnqueues(t *testing.T) {
 	t.Parallel()
 	env := newDownloadsEnv(t, downloads.Options{
-		DiskUsage: func(path string) (int64, error) { return 10, nil },
+		DiskUsage: func(path string) (int64, int64, error) { return 10, 0, nil },
 	})
 	rec := doJSON(env.handler, http.MethodPost, "/api/downloads", `{"episode_ids":[999]}`)
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "Episode 999 not found") {
 		t.Errorf("unknown episode = %d (%s)", rec.Code, rec.Body.String())
 	}
+	// Oversize enqueue is unconditional: the job is created (201) and
+	// the worker pauses it at the space guardrail instead of the API
+	// refusing the whole batch with 409.
 	_, ep := env.seedEpisode(t, "available", 100)
 	rec = doJSON(env.handler, http.MethodPost, "/api/downloads", fmt.Sprintf(`{"episode_ids":[%d]}`, ep.ID))
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("oversized = %d (%s), want 409", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("oversized = %d (%s), want 201 with job created", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "insufficient space: needs 100 bytes, free 10 bytes") {
-		t.Errorf("409 body = %s", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), `"free_bytes":10`) {
+		t.Errorf("create body = %s, want free_bytes reported as 10", rec.Body.String())
 	}
 }
 
@@ -523,7 +526,7 @@ func TestDownloadsActiveOnlyFilter(t *testing.T) {
 func TestDownloadsUnknownSizeGuardrail(t *testing.T) {
 	t.Parallel()
 	env := newDownloadsEnv(t, downloads.Options{
-		DiskUsage: func(path string) (int64, error) { return 10, nil },
+		DiskUsage: func(path string) (int64, int64, error) { return 10, 0, nil },
 	})
 	ctx := context.Background()
 	title, _ := env.seedEpisode(t, "available", 100)
@@ -551,15 +554,28 @@ func TestDownloadsUnknownSizeGuardrail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Mixed known-oversized + unknown -> 409 on known bytes alone.
+	// Mixed known-oversized + unknown -> both enqueue (201); the
+	// worker pauses the oversized one at its start guardrail.
 	rec := doJSON(env.handler, http.MethodPost, "/api/downloads",
 		fmt.Sprintf(`{"episode_ids":[%d,%d]}`, big.ID, unknownEp.ID))
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("mixed oversized = %d (%s), want 409", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("mixed oversized = %d (%s), want 201 (enqueue, guardrail pauses)", rec.Code, rec.Body.String())
 	}
-	// Unknown alone -> 201 with estimated_bytes null.
+	// Unknown alone (fresh episode: the mixed create above already
+	// queued unknownEp) -> 201 with estimated_bytes null.
+	unknown2, err := env.queries.InsertEpisode(ctx, sqlc.InsertEpisodeParams{
+		TitleID: title.ID, SeasonNumber: sql.NullInt64{Int64: 1, Valid: true},
+		Number:   sql.NullInt64{Int64: 4, Valid: true},
+		Name:     sql.NullString{String: "Unknown2", Valid: true},
+		Filename: sql.NullString{String: "unknown2.mkv", Valid: true},
+		FileUrl:  sql.NullString{String: "http://ftp6.circleftp.net/FILE/unknown2.mkv", Valid: true},
+		Status:   "available",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	rec = doJSON(env.handler, http.MethodPost, "/api/downloads",
-		fmt.Sprintf(`{"episode_ids":[%d]}`, unknownEp.ID))
+		fmt.Sprintf(`{"episode_ids":[%d]}`, unknown2.ID))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("unknown-only = %d (%s), want 201", rec.Code, rec.Body.String())
 	}

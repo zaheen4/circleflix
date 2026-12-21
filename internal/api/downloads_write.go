@@ -220,14 +220,13 @@ func registerDownloadsWrite(api huma.API, s *Server) {
 			}
 		}
 		estimated := downloads.EstimateSize(sizes)
-		needed := downloads.KnownSizeTotal(sizes)
-		free, err := w.CheckFits(&needed)
+		// Enqueue is unconditional: oversize sets land queued and the
+		// worker pauses each job that does not fit beyond the reserve,
+		// so users can queue now and free space (delete watched files)
+		// before resuming. Free bytes is still reported for the UI.
+		free, err := w.FreeBytes("")
 		if err != nil {
-			var insufficient *downloads.InsufficientSpaceError
-			if errors.As(err, &insufficient) {
-				return nil, httpErr(http.StatusConflict, err.Error())
-			}
-			return nil, internalErr(s, "check fits", err)
+			return nil, internalErr(s, "free bytes", err)
 		}
 		if len(episodes) == 0 {
 			return &createDownloadsOutput{Body: DownloadCreateOut{Jobs: []DownloadJobOut{}, EstimatedBytes: estimated, FreeBytes: free}}, nil

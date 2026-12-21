@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { playPath, slugify, titlePath, titleSegment } from "./format";
+import {
+  episodeCleanName,
+  playPath,
+  slugify,
+  titlePath,
+  titleSegment,
+} from "./format";
 
 describe("slugify", () => {
   it("strips diacritics", () => {
@@ -60,6 +66,69 @@ describe("titlePath", () => {
 
   it("falls back to the bare numeric path when there is no slug", () => {
     expect(titlePath({ id: 3, name: "!!!", year: null })).toBe("/title/3");
+  });
+});
+
+describe("episodeCleanName", () => {
+  it("keeps plain metadata names", () => {
+    expect(episodeCleanName({ name: "Good News About Hell" })).toBe(
+      "Good News About Hell",
+    );
+    expect(episodeCleanName({ name: "Geheimnisse" })).toBe("Geheimnisse");
+  });
+
+  it("keeps Mr. Robot's filename-stylized titles", () => {
+    expect(episodeCleanName({ name: "eps1.0_hellofriend.mov" })).toBe(
+      "eps1.0_hellofriend.mov",
+    );
+    expect(episodeCleanName({ name: "eps2.0_unm4sk-pt1.tc" })).toBe(
+      "eps2.0_unm4sk-pt1.tc",
+    );
+    expect(episodeCleanName({ name: "eps2.1_k3rnel-pan1c.ksd" })).toBe(
+      "eps2.1_k3rnel-pan1c.ksd",
+    );
+  });
+
+  it("rejects release filenames carrying junk tokens", () => {
+    expect(
+      episodeCleanName({
+        name: "Mr.Robot.S01E01.eps1.0_hellofriend.mov.1080p.AMZN.WEB-DL.DD+5.1.H.264-Telly.mkv",
+      }),
+    ).toBeNull();
+    expect(
+      episodeCleanName({
+        name: "Dune Part Two (2024) 1080p BluRay [Dual Audio] [Hindi+English] x264",
+      }),
+    ).toBeNull();
+    expect(episodeCleanName({ name: "Some Show S02E03 720p" })).toBeNull();
+  });
+
+  it("rejects a name that is exactly the episode filename or its stem", () => {
+    expect(
+      episodeCleanName({
+        name: "mr.robot.s01e01.1080p.bluray.x264-rovers.mkv",
+        filename: "mr.robot.s01e01.1080p.bluray.x264-rovers.mkv",
+      }),
+    ).toBeNull();
+    expect(
+      episodeCleanName({
+        name: "some.raw.filename",
+        filename: "some.raw.filename.mkv",
+      }),
+    ).toBeNull();
+    // Same name against a *different* release file is a real title.
+    expect(
+      episodeCleanName({
+        name: "eps1.0_hellofriend.mov",
+        filename: "mr.robot.s01e01.1080p.bluray.x264-rovers.mkv",
+      }),
+    ).toBe("eps1.0_hellofriend.mov");
+  });
+
+  it("returns null for missing or blank names", () => {
+    expect(episodeCleanName({ name: null })).toBeNull();
+    expect(episodeCleanName({ name: "  " })).toBeNull();
+    expect(episodeCleanName({})).toBeNull();
   });
 });
 

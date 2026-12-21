@@ -14,13 +14,18 @@ import (
 	"strings"
 )
 
-// InsufficientSpaceError mirrors worker.InsufficientSpaceError.
+// InsufficientSpaceError mirrors worker.InsufficientSpaceError. Reserve
+// is the always-kept-free margin inside Free (0 when unknown).
 type InsufficientSpaceError struct {
-	Needed int64
-	Free   int64
+	Needed  int64
+	Free    int64
+	Reserve int64
 }
 
 func (e *InsufficientSpaceError) Error() string {
+	if e.Reserve > 0 {
+		return fmt.Sprintf("insufficient space: needs %d bytes, free %d bytes (%d bytes kept free)", e.Needed, e.Free, e.Reserve)
+	}
 	return fmt.Sprintf("insufficient space: needs %d bytes, free %d bytes", e.Needed, e.Free)
 }
 

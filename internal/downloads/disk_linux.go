@@ -8,10 +8,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func diskFreeBytes(path string) (int64, error) {
+func diskSpace(path string) (freeBytes, totalBytes int64, err error) {
 	var stat unix.Statfs_t
 	if err := unix.Statfs(path, &stat); err != nil {
-		return 0, fmt.Errorf("statfs %s: %w", path, err)
+		return 0, 0, fmt.Errorf("statfs %s: %w", path, err)
 	}
-	return int64(stat.Bavail * uint64(stat.Bsize)), nil
+	return int64(stat.Bavail * uint64(stat.Bsize)),
+		int64(stat.Blocks * uint64(stat.Bsize)), nil
 }

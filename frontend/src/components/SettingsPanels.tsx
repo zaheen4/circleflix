@@ -25,6 +25,7 @@ import {
   storedSubtitleLangPrefs,
 } from "../pages/playerTimeline";
 import { Button } from "./Button";
+import { Checkbox } from "./Checkbox";
 import { DialogShell } from "./dialog";
 import { RadixSelect } from "./select";
 import { useToast } from "./Toast";
@@ -66,6 +67,7 @@ const DETECTED_PLAYER_LABEL: Record<string, string> = {
 
 export function PlayerPanel() {
   const settingsQuery = useSettings();
+  const detectionsQuery = usePlayerDetections();
   const updatePlayer = useUpdatePlayer();
   const testPlayer = useTestPlayer();
   const [synced, setSynced] = useState(false);
@@ -147,6 +149,16 @@ export function PlayerPanel() {
   const playerPathPlaceholder = detected?.binary ?? "Path to player executable";
   // Dirty-only amber (critic S-B1): a clean panel's Save stays a
   // quiet secondary; only unsaved edits earn the accent fill.
+  // Tracked modes are only selectable when the live probe found the
+  // player (or a custom path is entered, which detection honours
+  // first). While detections are loading/errored, nothing is blocked:
+  // an unknown probe must not lock the menu. Auto stays untouched, so
+  // non-listed players (OS default, custom path) keep working.
+  const trackedEnabled = (mode: string): boolean => {
+    if (playerPath.trim() !== "") return true;
+    const candidate = detectionsQuery.data?.find((c) => c.mode === mode);
+    return candidate ? candidate.found : true;
+  };
   const playerDirty =
     synced &&
     settingsQuery.data != null &&
@@ -178,9 +190,9 @@ export function PlayerPanel() {
                   className={selectClass}
                   options={[
                     { value: "auto", label: "Auto" },
-                    { value: "vlc", label: "VLC" },
-                    { value: "mpv", label: "mpv" },
-                    { value: "mpc", label: "MPC" },
+                    { value: "vlc", label: "VLC", disabled: !trackedEnabled("vlc") },
+                    { value: "mpv", label: "mpv", disabled: !trackedEnabled("mpv") },
+                    { value: "mpc", label: "MPC", disabled: !trackedEnabled("mpc") },
                     { value: "none", label: "None" },
                   ]}
                 />
@@ -904,11 +916,10 @@ export function AudioLanguagePanel() {
             Add
           </Button>
           <label className="flex min-h-11 items-center gap-2 text-sm text-text">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={addToTop}
-              onChange={(event) => setAddToTop(event.target.checked)}
-              className="size-4 accent-[var(--color-accent)]"
+              onCheckedChange={setAddToTop}
+              ariaLabel="Add new language to the top"
             />
             Add to top
           </label>
@@ -1000,11 +1011,10 @@ export function SubtitleLanguagePanel() {
             Add
           </Button>
           <label className="flex min-h-11 items-center gap-2 text-sm text-text">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={addToTop}
-              onChange={(event) => setAddToTop(event.target.checked)}
-              className="size-4 accent-[var(--color-accent)]"
+              onCheckedChange={setAddToTop}
+              ariaLabel="Add new language to the top"
             />
             Add to top
           </label>
