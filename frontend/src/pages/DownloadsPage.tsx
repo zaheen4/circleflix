@@ -551,6 +551,7 @@ function JobCard({
               size="sm"
               loading={pendingAction === "cancel"}
               disabled={busy}
+              className="hover:bg-danger/10 hover:text-danger"
               onClick={() => onCancel(job)}
               icon={<X aria-hidden="true" className="size-4" />}
               aria-label={`Cancel download of ${heading}`}
@@ -1708,61 +1709,11 @@ export function DownloadsPage() {
             />
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                {aggregateSpeedBps > 0 || remainingBytes > 0 ? (
-                  <span className="text-meta text-muted tabular-nums">
-                    {aggregateSpeedBps > 0 ? `${formatSpeed(aggregateSpeedBps)}` : null}
-                    {aggregateSpeedBps > 0 && remainingBytes > 0 ? " · " : null}
-                    {remainingBytes > 0
-                      ? `${formatBytes(remainingBytes)} left`
-                      : null}
-                  </span>
-                ) : null}
-                <div className="ml-auto flex flex-wrap items-center gap-2">
-                {!hasPausable && hasResumable ? (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    loading={resumeAll.isPending}
-                    disabled={resumeAll.isPending}
-                    onClick={handleResumeAll}
-                    icon={
-                      <Play
-                        aria-hidden="true"
-                        className="size-4 shrink-0 fill-current"
-                      />
-                    }
-                  >
-                    Resume all ({pausedJobs.length})
-                  </Button>
-                ) : (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    loading={pauseAll.isPending}
-                    disabled={pauseAll.isPending || !hasPausable}
-                    onClick={handlePauseAll}
-                    icon={<Pause aria-hidden="true" className="size-4" />}
-                  >
-                    Pause all{hasPausable ? ` (${inProgressJobs.length})` : ""}
-                  </Button>
-                )}
-                {finishedJobs.length > 0 ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    loading={clearFinished.isPending}
-                    disabled={clearFinished.isPending}
-                    onClick={handleClearFinished}
-                  >
-                    Clear finished
-                  </Button>
-                ) : null}
-                </div>
-              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
               <SegmentedControl
                 ghost
-                className="flex max-w-full overflow-x-auto max-sm:[mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)]"
+                compact
+                className="flex min-w-0 max-w-full overflow-x-auto max-sm:[mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)]"
                 ariaLabel="Filter downloads by state"
                 value={tab}
                 onChange={(value) => setTab(value as DownloadsTab)}
@@ -1813,6 +1764,63 @@ export function DownloadsPage() {
                   },
                 ]}
               />
+                {aggregateSpeedBps > 0 || remainingBytes > 0 ? (
+                  <span className="text-meta text-muted tabular-nums">
+                    {aggregateSpeedBps > 0 ? `${formatSpeed(aggregateSpeedBps)}` : null}
+                    {aggregateSpeedBps > 0 && remainingBytes > 0 ? " · " : null}
+                    {remainingBytes > 0
+                      ? `${formatBytes(remainingBytes)} left`
+                      : null}
+                  </span>
+                ) : null}
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                {!hasPausable && hasResumable ? (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={resumeAll.isPending}
+                    disabled={resumeAll.isPending}
+                    className="px-2.5"
+                    onClick={handleResumeAll}
+                    icon={
+                      <Play
+                        aria-hidden="true"
+                        className="size-4 shrink-0 fill-current"
+                      />
+                    }
+                  >
+                    <span className="sm:hidden">Resume all</span>
+                    <span className="hidden sm:inline">
+                      Resume all ({pausedJobs.length})
+                    </span>
+                  </Button>
+                ) : hasPausable ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={pauseAll.isPending}
+                    disabled={pauseAll.isPending}
+                    className="px-2.5"
+                    onClick={handlePauseAll}
+                    icon={<Pause aria-hidden="true" className="size-4" />}
+                  >
+                    Pause all ({inProgressJobs.length})
+                  </Button>
+                ) : null}
+                {finishedJobs.length > 0 ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    loading={clearFinished.isPending}
+                    disabled={clearFinished.isPending}
+                    className="px-2.5"
+                    onClick={handleClearFinished}
+                  >
+                    Clear finished
+                  </Button>
+                ) : null}
+                </div>
+              </div>
               {tab === "all" ? (
                 <>
                   {inProgressJobs.length > 0 ? (
@@ -1931,9 +1939,17 @@ export function DownloadsPage() {
         pending={cancelJob.isPending}
         title="Cancel this download?"
         description={
-          pendingCancelJob
-            ? `${serverHeading(pendingCancelJob).heading} — the partial file (${formatBytes(pendingCancelJob.bytes_downloaded)}) will be deleted. The title and your watch history in the library stay.`
-            : undefined
+          pendingCancelJob ? (
+            <>
+              <span className="block font-medium text-text">
+                {serverHeading(pendingCancelJob).heading}
+              </span>
+              <span className="mt-1 block">
+                The partial file ({formatBytes(pendingCancelJob.bytes_downloaded)}) will
+                be deleted. Your library entry and watch history stay.
+              </span>
+            </>
+          ) : undefined
         }
       >
         <div className="flex flex-wrap justify-end gap-2">

@@ -29,6 +29,8 @@ export interface SegmentedControlProps<T extends string> {
    * track border (speed-limit presets). Track grows 6px taller.
    */
   padded?: boolean;
+  /** Smaller option text/padding (13px) for dense rows like the Downloads state tabs. */
+  compact?: boolean;
 }
 
 /**
@@ -43,6 +45,7 @@ export function SegmentedControl<T extends string>({
   className,
   ghost = false,
   padded = false,
+  compact = false,
 }: SegmentedControlProps<T>) {
   const thumbId = useId();
   return (
@@ -66,7 +69,7 @@ export function SegmentedControl<T extends string>({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(option.value)}
-            className={`relative inline-flex min-h-11 items-center justify-center rounded-md px-3 text-sm font-medium whitespace-nowrap transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
+            className={`relative inline-flex min-h-11 items-center justify-center rounded-md ${compact ? "px-2.5 text-[13px]" : "px-3 text-sm"} font-medium whitespace-nowrap transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
               active
                 ? ghost
                   ? "font-medium text-text focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-text"

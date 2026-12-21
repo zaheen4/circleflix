@@ -1,6 +1,5 @@
 import {
   AlertCircle,
-  AlertTriangle,
   Check,
   ChevronDown,
   Eye,
@@ -8,6 +7,7 @@ import {
   FileX,
   Film,
   ImageDown,
+  Info,
   ListVideo,
   Pause,
   Play,
@@ -1073,7 +1073,8 @@ export function TitlePage() {
         : `Season ${activeSeason} download pending`;
     return null;
   })();
-  const missingButtonLabel = "Download missing episodes";
+  const missingButtonLabel =
+    data.kind === "movie" ? "Download movie" : "Download missing episodes";
 
   // Movie hero facts: runtime + size of the movie episode when known,
   // instead of episode/season counts.
@@ -1122,6 +1123,13 @@ export function TitlePage() {
   // remains the final check.
   const freeBytes = statsQuery.data?.free_bytes ?? null;
   // Hero oversize judged on the fixed hero set only (T-8).
+  const missingNoun =
+    data.kind === "movie"
+      ? "movie"
+      : allDownloadable.length === 1
+        ? "episode"
+        : "episodes";
+  const missingVerb = allDownloadable.length === 1 ? "needs" : "need";
   const missingOversize =
     freeBytes != null &&
     missingSize.knownCount > 0 &&
@@ -1687,30 +1695,32 @@ export function TitlePage() {
             missingOversize && freeBytes != null ? (
               <p
                 role="status"
-                className="flex basis-full items-center gap-1.5 text-meta text-accent"
+                className="flex basis-full items-start gap-1.5 text-meta text-muted"
               >
-                <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
-                <span>
-                  {allDownloadable.length}{" "}
-                  {data.kind === "movie"
-                    ? "movie"
-                    : allDownloadable.length === 1
-                      ? "episode"
-                      : "episodes"}{" "}
-                  · needs {formatBytes(missingSize.knownBytes)} ·{" "}
-                  {formatBytes(freeBytes)} free (
-                  {formatBytes(missingSize.knownBytes - freeBytes)} short)
+                <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                <span className="cf-numeric">
+                  {allDownloadable.length} {missingNoun} {missingVerb}{" "}
+                  {formatBytes(missingSize.knownBytes)} — that&apos;s{" "}
+                  {formatBytes(missingSize.knownBytes - freeBytes)} more than
+                  the {formatBytes(freeBytes)} free
                 </span>
               </p>
             ) : (
-              <p className="basis-full text-meta text-muted">
-                {allDownloadable.length}{" "}
-                {data.kind === "movie"
-                  ? "movie"
-                  : allDownloadable.length === 1
-                    ? "episode"
-                    : "episodes"}{" "}
-                · {missingSize.label}
+              <p className="cf-numeric basis-full text-meta text-muted">
+                {missingSize.knownCount === 0 ? (
+                  <>
+                    {allDownloadable.length === 1 ? "Size" : "Sizes"} unknown
+                    for {allDownloadable.length} {missingNoun}
+                  </>
+                ) : (
+                  <>
+                    {allDownloadable.length} {missingNoun} {missingVerb}{" "}
+                    {formatBytes(missingSize.knownBytes)}
+                    {missingSize.unknownCount > 0
+                      ? ` · size unknown for ${missingSize.unknownCount} more`
+                      : ""}
+                  </>
+                )}
               </p>
             )
           ) : null}
