@@ -98,6 +98,7 @@ type Worker struct {
 	migrationMu     sync.Mutex
 	migration       MigrationStatus
 	migrationCancel context.CancelFunc
+	migrationDone   chan struct{}
 
 	mu      sync.Mutex
 	startMu sync.Mutex
@@ -294,9 +295,14 @@ func (w *Worker) UpdateLimits(ctx context.Context, patch LimitsPatch) (Limits, e
 		w.limitsMu.Unlock()
 		return Limits{}, err
 	}
+	prev := w.limits
 	w.limits = updated
 	w.limitsMu.Unlock()
 	if err := w.saveLimits(); err != nil {
+		// Roll back: live state must never diverge from disk.
+		w.limitsMu.Lock()
+		w.limits = prev
+		w.limitsMu.Unlock()
 		return Limits{}, fmt.Errorf("save download limits: %w", err)
 	}
 	w.applyLimitsLive(ctx)
@@ -306,9 +312,13 @@ func (w *Worker) UpdateLimits(ctx context.Context, patch LimitsPatch) (Limits, e
 
 func (w *Worker) setQueuePaused(paused bool) {
 	w.limitsMu.Lock()
+	prev := w.limits.QueuePaused
 	w.limits.QueuePaused = paused
 	w.limitsMu.Unlock()
 	if err := w.saveLimits(); err != nil {
+		w.limitsMu.Lock()
+		w.limits.QueuePaused = prev
+		w.limitsMu.Unlock()
 		w.logger().Warn("save queue_paused failed", "error", err)
 	}
 }
@@ -392,6 +402,58 @@ func (w *Worker) CheckFits(size *int64) (int64, error) {
 	}
 	if size != nil {
 		if ins := insufficientFor(*size, free, ReserveBytes(total)); ins != nil {
+			return free, ins
+		}
+	}
+	return free, nil
+}
+
+// committedBytes sums the not-yet-downloaded bytes of active jobs:
+// sizes the queue has already committed to this volume. tryStart is
+// serialized, so samples are consistent.
+func (w *Worker) committedBytes(ctx context.Context) (int64, error) {
+	rows, err := w.queries.ListDownloadJobs(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, job := range rows {
+		if job.Status != "active" {
+			continue
+		}
+		var size int64
+		if job.TotalBytes.Valid {
+			size = job.TotalBytes.Int64
+		} else if job.EpisodeID.Valid {
+			if ep, err := w.queries.GetEpisode(ctx, job.EpisodeID.Int64); err == nil && ep.SizeBytes.Valid {
+				size = ep.SizeBytes.Int64
+			}
+		}
+		if size > job.BytesDownloaded {
+			total += size - job.BytesDownloaded
+		}
+	}
+	return total, nil
+}
+
+// checkFitsCommitted is CheckFits against space left after the
+// reserve AND bytes already committed to active downloads, so
+// concurrent starts cannot collectively starve the reserve.
+func (w *Worker) checkFitsCommitted(ctx context.Context, size *int64) (int64, error) {
+	free, total, err := w.opts.DiskUsage(existingAncestorPath(w.cfg.LibraryPath))
+	if err != nil {
+		return 0, err
+	}
+	if size != nil {
+		committed, cerr := w.committedBytes(ctx)
+		if cerr != nil {
+			return 0, fmt.Errorf("compute committed download bytes: %w", cerr)
+		}
+		available := free - committed
+		if available < 0 {
+			available = 0
+		}
+		if ins := insufficientFor(*size, available, ReserveBytes(total)); ins != nil {
 			return free, ins
 		}
 	}
@@ -493,6 +555,23 @@ func (w *Worker) Stop(ctx context.Context) error {
 		case <-ctx.Done():
 		}
 	}
+	// A library migration outlives the scheduler in its own goroutine:
+	// cancel it and wait (bounded by ctx) so the DB is never closed
+	// under an in-flight copy and a replacement process cannot race
+	// the same plan file.
+	w.migrationMu.Lock()
+	migCancel := w.migrationCancel
+	migDone := w.migrationDone
+	w.migrationMu.Unlock()
+	if migCancel != nil {
+		migCancel()
+	}
+	if migDone != nil {
+		select {
+		case <-migDone:
+		case <-ctx.Done():
+		}
+	}
 	w.mu.Lock()
 	w.started = false
 	w.pollCancels = map[int64]*pollEntry{}
@@ -580,6 +659,17 @@ func (w *Worker) Snapshot(ctx context.Context) ([]JobSnapshot, error) {
 		out = append(out, jobSnapshotFrom(r, positions))
 	}
 	return out, nil
+}
+
+// InitialSnapshot registers a subscriber and builds the initial
+// snapshot under the broadcast lock, so no broadcast can slip a
+// stale snapshot into the queue between subscribe and snapshot.
+func (w *Worker) InitialSnapshot(ctx context.Context) (*Subscriber, []JobSnapshot, error) {
+	w.broadcastMu.Lock()
+	defer w.broadcastMu.Unlock()
+	sub := w.Subscribe()
+	snap, err := w.Snapshot(ctx)
+	return sub, snap, err
 }
 
 // Subscribe registers a snapshot subscriber (bounded queue).

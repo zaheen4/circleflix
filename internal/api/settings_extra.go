@@ -373,8 +373,14 @@ func stripLeadingV(version string) string {
 func (s *Server) performUpdateCheck(ctx context.Context) UpdateCheckOut {
 	cfg := s.deps.Config
 	path := cfg.UpdateCheckPath()
-	priorLatest, _ := readUpdateCheckState(path)
 	checkedAt := time.Now().UTC().Format("2006-01-02T15:04:05.999999+00:00")
+	if s.deps.AppVersion == "dev" {
+		// Dev builds never touch the network for update checks.
+		out := s.updateCheckPayload()
+		out.CheckedAt = &checkedAt
+		return out
+	}
+	priorLatest, _ := readUpdateCheckState(path)
 	latest, releaseURL, err := s.fetchLatestRelease(ctx)
 	if err != nil {
 		if writeErr := writeUpdateCheckState(path, checkedAt, priorLatest); writeErr != nil {

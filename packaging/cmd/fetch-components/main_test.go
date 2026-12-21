@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"archive/zip"
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestRelativeMemberMap(t *testing.T) {
 	t.Parallel()
@@ -26,5 +31,64 @@ func TestRelativeMemberMap(t *testing.T) {
 		{"b/bin/x", []byte("same")},
 	}); err != nil {
 		t.Errorf("identical duplicate: %v", err)
+	}
+}
+
+func TestContainedJoinRejectsEscape(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	for _, rel := range []string{"../escape", "a/../../escape", "/etc/passwd"} {
+		if _, err := containedJoin(base, rel); err == nil {
+			t.Errorf("containedJoin(%q) = nil error, want escape rejection", rel)
+		}
+	}
+	got, err := containedJoin(base, "sub/file.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(base, "sub", "file.txt"); got != want {
+		t.Errorf("containedJoin = %q, want %q", got, want)
+	}
+}
+
+func TestFetchVerifiedRejectsEmptyPin(t *testing.T) {
+	t.Parallel()
+	err := fetchVerified("http://127.0.0.1:1/unused", filepath.Join(t.TempDir(), "x.bin"), "")
+	if err == nil {
+		t.Fatal("empty sha pin: want error, got nil")
+	}
+}
+
+func TestStageAria2RejectsDuplicateBasenameConflict(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "aria2.zip")
+	f, err := os.Create(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	for name, content := range map[string]string{
+		"a/aria2c.exe": "one",
+		"b/aria2c.exe": "two",
+		"a/COPYING":    " MIT ",
+	} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m := component{ArchiveMember: archiveMembers{Binary: "aria2c.exe", Licenses: []string{"COPYING"}}}
+	if _, err := stageAria2(archive, m, filepath.Join(dir, "staging")); err == nil {
+		t.Fatal("conflicting duplicate basename: want error, got nil")
 	}
 }

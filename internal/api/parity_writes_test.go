@@ -61,7 +61,10 @@ func newParityEnv(t *testing.T) *parityEnv {
 	t.Cleanup(func() { _ = worker.Stop(context.Background()) })
 	srv := NewServer(Deps{
 		Port: 18765, Config: cfg, Queries: queries, Worker: worker, DB: sqldb,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		// Parity fixtures simulate a released build (never the dev
+		// sentinel, which suppresses update checks entirely).
+		AppVersion: "0.2.0",
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 		DetectPlayer: func(mode, playerPath string) playback.Detected {
 			if mode == "vlc" {
 				return playback.Detected{Tracked: true, Binary: playbackStrp("/usr/bin/vlc"), Source: playbackStrp("path")}

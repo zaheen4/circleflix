@@ -297,6 +297,23 @@ func Load(opts Options) (*Config, error) {
 	return cfg, nil
 }
 
+// LegacyConfigFiles lists pre-Go config files (.env / settings.json)
+// present in configDir when no config.json exists yet. Load ignores
+// them; callers surface them so an old install's settings being
+// skipped is never silent.
+func LegacyConfigFiles(configDir string) []string {
+	if fileExists(filepath.Join(configDir, "config.json")) {
+		return nil
+	}
+	var out []string
+	for _, name := range []string{".env", "settings.json"} {
+		if fileExists(filepath.Join(configDir, name)) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil

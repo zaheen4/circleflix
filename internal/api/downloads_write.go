@@ -401,10 +401,9 @@ func (s *Server) downloadsStreamHandler(w http.ResponseWriter, r *http.Request) 
 		notFoundStdlib(w, r)
 		return
 	}
-	sub := worker.Subscribe()
+	sub, initial, err := worker.InitialSnapshot(r.Context())
 	defer worker.Unsubscribe(sub)
 
-	initial, err := worker.Snapshot(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, notFoundBody{Detail: "Internal Server Error"})
 		return

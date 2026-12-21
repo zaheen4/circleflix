@@ -163,3 +163,76 @@ func TestRunRestartCompletesBeforeReturn(t *testing.T) {
 		t.Error("Run returned before the restart handoff completed")
 	}
 }
+
+// Concurrent restart requests (tray double-click racing the signal
+// goroutine) must run the relaunch exactly once and never panic on
+// the restartDone close.
+func TestRunConcurrentRestartRunsOnce(t *testing.T) {
+	t.Parallel()
+	tray := newRestartTray()
+	var probeCalls atomic.Int64
+	probe := func(context.Context, int) ProbeStatus {
+		if probeCalls.Add(1) <= 2 {
+			return ProbeFree
+		}
+		return ProbeCircleFlix
+	}
+	var restartCalls atomic.Int64
+	release := make(chan struct{})
+	signal := make(chan struct{}, 1)
+	app := New(Options{
+		Mode:            ModeDefault,
+		Host:            "127.0.0.1",
+		Port:            0,
+		Guard:           &fakeGuard{},
+		Probe:           probe,
+		Tray:            tray,
+		OpenURL:         func(string) bool { return true },
+		OpenPath:        func(string) bool { return true },
+		ReadyTimeout:    2 * time.Second,
+		ReadyPoll:       time.Millisecond,
+		ShutdownTimeout: time.Second,
+		RestartSignal:   signal,
+		Restart: func() error {
+			restartCalls.Add(1)
+			<-release
+			return nil
+		},
+		Logger: testLogger(),
+	})
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- app.Run(context.Background(), func(int) (http.Handler, func(context.Context)) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("/api/health", func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"status":"ok"}`))
+			})
+			return mux, nil
+		})
+	}()
+	select {
+	case <-tray.ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("tray never started")
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); tray.actions.Restart() }()
+	}
+	wg.Add(1)
+	go func() { defer wg.Done(); signal <- struct{}{} }()
+	wg.Wait()
+	close(release)
+	select {
+	case err := <-runDone:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after Restart completed")
+	}
+	if got := restartCalls.Load(); got != 1 {
+		t.Errorf("Restart invoked %d times, want exactly 1", got)
+	}
+}

@@ -66,8 +66,7 @@ const configureUsage = `usage: circleflix configure [--library <path> | --print-
 // runConfigure implements the configure subcommand. It returns the
 // process exit code: 0 on success, 1 on load/save errors, 2 on usage
 // errors. Loading uses config.Load, so directory resolution (env
-// overrides, portable marker), legacy conversion, and env precedence
-// match server startup.
+// overrides, portable marker) and env precedence match server startup.
 // printTo writes formatted output, ignoring write errors (closed pipes
 // from the calling installer are not actionable here).
 func printTo(w io.Writer, format string, args ...any) {
@@ -216,6 +215,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			}
 			serverLogger = slog.New(slog.NewTextHandler(out, nil))
 			cleanups = append(cleanups, func(context.Context) { _ = logWriter.Close() })
+		}
+		if legacy := config.LegacyConfigFiles(cfg.ConfigDir); len(legacy) > 0 {
+			serverLogger.Warn("legacy config files ignored (settings now live in config.json / environment); migrate values in Settings or env vars",
+				"files", legacy, "config_dir", cfg.ConfigDir)
 		}
 		openedDB, err := db.Open(ctx, cfg.DBPath)
 		if err != nil {

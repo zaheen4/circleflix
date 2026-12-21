@@ -26,7 +26,7 @@ func TestMoveLibraryFile(t *testing.T) {
 	dst := filepath.Join(root, "b", "file.mkv")
 	writeTestFile(t, src, "hello-migration")
 
-	if err := moveLibraryFile(src, dst); err != nil {
+	if err := moveLibraryFile(context.Background(), src, dst); err != nil {
 		t.Fatalf("move: %v", err)
 	}
 	data, err := os.ReadFile(dst)
@@ -47,16 +47,26 @@ func TestMoveLibraryFileCollisionAndResume(t *testing.T) {
 
 	// Different-size destination: collision error, both copies intact.
 	writeTestFile(t, dst, "other")
-	if err := moveLibraryFile(src, dst); err == nil {
+	if err := moveLibraryFile(context.Background(), src, dst); err == nil {
 		t.Fatal("move into different-size dst = nil, want collision error")
 	}
 	if _, err := os.Stat(src); err != nil {
 		t.Fatalf("src lost after collision: %v", err)
 	}
 
+	// Same-size but different content: collision error, source kept
+	// (size alone must never prove the destination is the same file).
+	writeTestFile(t, dst, "HELLO-MIGRATION")
+	if err := moveLibraryFile(context.Background(), src, dst); err == nil {
+		t.Fatal("move into same-size different-content dst = nil, want collision error")
+	}
+	if _, err := os.Stat(src); err != nil {
+		t.Fatalf("src lost after same-size collision: %v", err)
+	}
+
 	// Same-size destination counts as already moved (resume path).
 	writeTestFile(t, dst, "hello-migration")
-	if err := moveLibraryFile(src, dst); err != nil {
+	if err := moveLibraryFile(context.Background(), src, dst); err != nil {
 		t.Fatalf("resume move: %v", err)
 	}
 	if _, err := os.Stat(src); !os.IsNotExist(err) {
@@ -146,11 +156,19 @@ func TestRunLibraryMigrationCollisionKeepsSource(t *testing.T) {
 	env.worker.RunLibraryMigration(ctx)
 
 	st := env.worker.MigrationStatus()
-	if st.State != "done" || len(st.Failures) != 1 {
-		t.Fatalf("status = %+v, want done with 1 failure", st)
+	if st.State != "failed" || len(st.Failures) != 1 {
+		t.Fatalf("status = %+v, want failed with 1 failure", st)
 	}
 	if _, err := os.Stat(src); err != nil {
 		t.Fatalf("source lost on collision: %v", err)
+	}
+	// The plan must survive a failed run so a later restart retries
+	// the unmoved file instead of abandoning it in the old library.
+	if _, err := env.worker.pendingMigration(); err != nil || st.State != "failed" {
+		t.Fatalf("plan lost after failed migration: %v", err)
+	}
+	if plan, _ := env.worker.pendingMigration(); plan == nil {
+		t.Fatal("pending plan deleted after failed migration")
 	}
 }
 

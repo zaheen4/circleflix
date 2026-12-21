@@ -405,6 +405,16 @@ type ActiveSubscriber struct {
 
 const activeSubscriberQueueMaxSize = 64
 
+// InitialActive registers a subscriber and reads the current
+// snapshot under the broadcast lock, so no broadcast can slip a
+// stale snapshot into the queue between subscribe and snapshot.
+func (s *Service) InitialActive() (*ActiveSubscriber, *SessionSnapshot) {
+	s.broadcastMu.Lock()
+	defer s.broadcastMu.Unlock()
+	sub := s.Subscribe()
+	return sub, s.Active()
+}
+
 // Subscribe registers an active-session snapshot subscriber.
 func (s *Service) Subscribe() *ActiveSubscriber {
 	sub := &ActiveSubscriber{

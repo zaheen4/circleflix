@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+
+	"github.com/zaheen4/circleflix/internal/config"
 )
 
 // markRestartRequired records that a settings PATCH changed values the
@@ -19,10 +21,16 @@ func (s *Server) systemStatusHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, notFoundBody{Detail: "Method not allowed"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	status := map[string]any{
 		"restart_required":  s.restartRequired.Load(),
 		"restart_available": s.deps.Restart != nil,
-	})
+	}
+	if s.deps.Config != nil {
+		if legacy := config.LegacyConfigFiles(s.deps.Config.ConfigDir); len(legacy) > 0 {
+			status["legacy_config_ignored"] = legacy
+		}
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 // systemRestartHandler serves POST /api/system/restart: relaunches the

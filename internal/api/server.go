@@ -36,7 +36,8 @@ type Deps struct {
 	Config  *config.Config
 	Queries *sqlc.Queries
 	Logger  *slog.Logger
-	// AppVersion mirrors the Python package version (pyproject).
+	// AppVersion is the tag-stamped build version ("dev" sentinel
+	// for unstamped dev builds, which never prompt for updates).
 	AppVersion string
 	// Platform mirrors sys.platform ("linux", "win32", ...).
 	Platform    string
@@ -96,6 +97,12 @@ type Server struct {
 	detectVal playback.Detected
 	detectOK  bool
 	detectAt  time.Time
+	// detectSeq/detectStoredSeq order concurrent probes: a probe
+	// that started earlier must never overwrite a fresher result.
+	detectSeq          uint64
+	detectStoredSeq    uint64
+	detectAllSeq       uint64
+	detectAllStoredSeq uint64
 
 	// detectAllCache memoizes the probe-all list for the settings
 	// detections endpoint under the same TTL; keyed by player path.
@@ -112,7 +119,7 @@ func NewServer(deps Deps) *Server {
 		s.deps.Logger = slog.Default()
 	}
 	if s.deps.AppVersion == "" {
-		s.deps.AppVersion = "0.2.0"
+		s.deps.AppVersion = "dev"
 	}
 	if s.deps.Platform == "" {
 		s.deps.Platform = platformName()
@@ -486,23 +493,44 @@ const detectPlayerTTL = 60 * time.Second
 func (s *Server) detectPlayerCached(mode, playerPath string) playback.Detected {
 	key := mode + "\x00" + playerPath
 	s.detectMu.Lock()
-	defer s.detectMu.Unlock()
 	if s.detectOK && s.detectKey == key && time.Since(s.detectAt) < detectPlayerTTL {
-		return s.detectVal
+		v := s.detectVal
+		s.detectMu.Unlock()
+		return v
 	}
+	s.detectSeq++
+	mySeq := s.detectSeq
+	s.detectMu.Unlock()
+
 	v := s.deps.DetectPlayer(mode, playerPath)
-	s.detectKey, s.detectVal, s.detectOK, s.detectAt = key, v, true, time.Now()
+
+	s.detectMu.Lock()
+	if mySeq >= s.detectStoredSeq {
+		s.detectKey, s.detectVal, s.detectOK, s.detectAt = key, v, true, time.Now()
+		s.detectStoredSeq = mySeq
+	}
+	s.detectMu.Unlock()
 	return v
 }
 
 // detectPlayerFresh always re-probes and refreshes the cache —
 // used by the settings "test player" action, whose purpose is a
-// fresh probe.
+// fresh probe. Probe runs outside the lock; the sequence guard
+// keeps an older in-flight probe from overwriting this result.
 func (s *Server) detectPlayerFresh(mode, playerPath string) playback.Detected {
-	v := s.deps.DetectPlayer(mode, playerPath)
 	key := mode + "\x00" + playerPath
 	s.detectMu.Lock()
-	s.detectKey, s.detectVal, s.detectOK, s.detectAt = key, v, true, time.Now()
+	s.detectSeq++
+	mySeq := s.detectSeq
+	s.detectMu.Unlock()
+
+	v := s.deps.DetectPlayer(mode, playerPath)
+
+	s.detectMu.Lock()
+	if mySeq >= s.detectStoredSeq {
+		s.detectKey, s.detectVal, s.detectOK, s.detectAt = key, v, true, time.Now()
+		s.detectStoredSeq = mySeq
+	}
 	s.detectMu.Unlock()
 	return v
 }

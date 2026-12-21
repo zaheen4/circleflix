@@ -148,7 +148,7 @@ func (w *Worker) tryStart(ctx context.Context, jobID int64) (bool, error) {
 		return false, nil
 	}
 
-	if _, err := w.CheckFits(needed); err != nil {
+	if _, err := w.checkFitsCommitted(ctx, needed); err != nil {
 		var insufficient *InsufficientSpaceError
 		if errors.As(err, &insufficient) {
 			fresh, ferr := w.queries.GetDownloadJob(ctx, jobID)

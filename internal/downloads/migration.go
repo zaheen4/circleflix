@@ -2,6 +2,7 @@ package downloads
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -93,6 +94,15 @@ func (w *Worker) MigrationStatus() MigrationStatus {
 	status := w.migration
 	cancelSet := w.migrationCancel != nil
 	w.migrationMu.Unlock()
+	if status.State == "done" || status.State == "failed" {
+		if pending, perr := w.pendingMigration(); perr == nil && pending != nil &&
+			(pending.FromPath != status.FromPath || pending.ToPath != status.ToPath) {
+			return MigrationStatus{
+				State: "pending", FromPath: pending.FromPath, ToPath: pending.ToPath,
+				Failures: []MigrationFailure{},
+			}
+		}
+	}
 	if status.State != "" {
 		if status.Failures == nil {
 			status.Failures = []MigrationFailure{}
@@ -141,17 +151,27 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 	if err != nil || pending == nil {
 		return
 	}
-	runCtx, cancel := context.WithCancel(ctx)
+	parent := ctx
+	w.mu.Lock()
+	if w.lifeCtx != nil {
+		parent = w.lifeCtx
+	}
+	w.mu.Unlock()
+	runCtx, cancel := context.WithCancel(parent)
+	doneCh := make(chan struct{})
 	w.migrationMu.Lock()
 	w.migrationCancel = cancel
+	w.migrationDone = doneCh
 	w.migration = MigrationStatus{
 		State: "running", FromPath: pending.FromPath, ToPath: pending.ToPath,
 		Failures: []MigrationFailure{},
 	}
 	w.migrationMu.Unlock()
+	defer close(doneCh)
 	defer func() {
 		w.migrationMu.Lock()
 		w.migrationCancel = nil
+		w.migrationDone = nil
 		w.migrationMu.Unlock()
 		cancel()
 	}()
@@ -201,7 +221,7 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 		w.migrationMu.Lock()
 		w.migration.Current = filepath.Base(dst)
 		w.migrationMu.Unlock()
-		if err := moveLibraryFile(src, dst); err != nil {
+		if err := moveLibraryFile(runCtx, src, dst); err != nil {
 			failures = append(failures, MigrationFailure{Filename: epFilename(ep), Error: err.Error()})
 			continue
 		}
@@ -248,11 +268,11 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 			w.migrationMu.Unlock()
 			failed := false
 			if _, err := os.Stat(fresh.DestPath); err == nil {
-				if err := moveLibraryFile(fresh.DestPath, newDest); err != nil {
+				if err := moveLibraryFile(runCtx, fresh.DestPath, newDest); err != nil {
 					failures = append(failures, MigrationFailure{Filename: filepath.Base(fresh.DestPath), Error: err.Error()})
 					failed = true
 				} else if _, err := os.Stat(fresh.DestPath + ".aria2"); err == nil {
-					if err := moveLibraryFile(fresh.DestPath+".aria2", newDest+".aria2"); err != nil {
+					if err := moveLibraryFile(runCtx, fresh.DestPath+".aria2", newDest+".aria2"); err != nil {
 						// Partial moved but its resume state did not:
 						// the job still retargets and restarts cleanly.
 						failures = append(failures, MigrationFailure{Filename: filepath.Base(fresh.DestPath) + ".aria2", Error: err.Error()})
@@ -284,8 +304,22 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 		w.migrationMu.Unlock()
 	} else {
 		w.logger().Warn("library migration: list jobs for partial carry failed", "error", err)
+		failures = append(failures, MigrationFailure{Filename: "", Error: err.Error()})
 	}
 
+	if len(failures) > 0 {
+		// Keep the plan file: a later run resumes from it and retries
+		// only the files that did not move. Deleting it here would
+		// silently abandon the failed files in the old library.
+		w.setMigration(MigrationStatus{
+			State: "failed", FromPath: pending.FromPath, ToPath: pending.ToPath,
+			Total: total, Done: done, Failures: failures,
+		})
+		w.logger().Warn("library migration finished with failures; plan kept for retry",
+			"from", pending.FromPath, "to", pending.ToPath,
+			"moved", done, "failures", len(failures))
+		return
+	}
 	w.setMigration(MigrationStatus{
 		State: "done", FromPath: pending.FromPath, ToPath: pending.ToPath,
 		Total: total, Done: done, Failures: failures,
@@ -348,7 +382,7 @@ func (w *Worker) updateJobDests(ctx context.Context, episodeID int64, oldDest, n
 // place, then remove the source. An existing destination of the same
 // size counts as already moved (resume idempotence); a different-size
 // destination is a collision error and nothing is touched.
-func moveLibraryFile(src, dst string) error {
+func moveLibraryFile(ctx context.Context, src, dst string) error {
 	info, err := os.Stat(src)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -358,7 +392,16 @@ func moveLibraryFile(src, dst string) error {
 	}
 	if dstInfo, err := os.Stat(dst); err == nil {
 		if dstInfo.Size() == info.Size() {
-			return os.Remove(src)
+			// Same size is not same content: verify before dropping
+			// the source, or a colliding file would lose its copy.
+			same, err := sameFileContent(ctx, src, dst)
+			if err != nil {
+				return err
+			}
+			if same {
+				return os.Remove(src)
+			}
+			return fmt.Errorf("destination already exists with different content: %s", filepath.Base(dst))
 		}
 		return fmt.Errorf("destination already exists with a different size: %s", filepath.Base(dst))
 	}
@@ -369,7 +412,7 @@ func moveLibraryFile(src, dst string) error {
 		return nil
 	}
 	tmp := dst + ".migrating"
-	if err := copyFile(src, tmp); err != nil {
+	if err := copyFile(ctx, src, tmp); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
@@ -389,7 +432,19 @@ func moveLibraryFile(src, dst string) error {
 	return os.Remove(src)
 }
 
-func copyFile(src, dst string) error {
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+func copyFile(ctx context.Context, src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -399,9 +454,35 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
+	if _, err := io.Copy(out, ctxReader{ctx: ctx, r: in}); err != nil {
 		_ = out.Close()
 		return err
 	}
 	return out.Close()
+}
+
+func sameFileContent(ctx context.Context, a, b string) (bool, error) {
+	hashOf := func(p string) ([sha256.Size]byte, error) {
+		f, err := os.Open(p)
+		if err != nil {
+			return [sha256.Size]byte{}, err
+		}
+		defer func() { _ = f.Close() }()
+		h := sha256.New()
+		if _, err := io.Copy(h, ctxReader{ctx: ctx, r: f}); err != nil {
+			return [sha256.Size]byte{}, err
+		}
+		var sum [sha256.Size]byte
+		copy(sum[:], h.Sum(nil))
+		return sum, nil
+	}
+	ha, err := hashOf(a)
+	if err != nil {
+		return false, err
+	}
+	hb, err := hashOf(b)
+	if err != nil {
+		return false, err
+	}
+	return ha == hb, nil
 }

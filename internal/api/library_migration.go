@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/zaheen4/circleflix/internal/downloads"
@@ -49,6 +50,45 @@ func (s *Server) libraryMigrationHandler(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, http.StatusUnprocessableEntity, notFoundBody{Detail: "from_path and to_path must differ"})
 			return
 		}
+		// Same containment rules as the library settings PATCH: a
+		// move touching config/state dirs (or nesting from/to) could
+		// relocate the app's own state.
+		resolveMigrationPath := func(raw string) (string, string) {
+			resolved := resolvePath(expandHome(raw))
+			if resolved == "" {
+				return "", "Library migration path cannot be resolved: " + raw
+			}
+			for _, base := range []string{s.deps.Config.ConfigDir, s.deps.Config.StateDir} {
+				baseResolved := resolvePath(base)
+				if baseResolved != "" && (resolved == baseResolved || pathWithin(resolved, baseResolved)) {
+					return "", "Library migration path cannot be inside the config/state directory: " + resolved
+				}
+			}
+			ancestor := existingAncestor(resolved)
+			if info, err := os.Stat(ancestor); err != nil || !info.IsDir() {
+				return "", "Nearest existing parent of the library migration path is a file, not a directory: " + ancestor
+			}
+			return resolved, ""
+		}
+		fromResolved, derr := resolveMigrationPath(from)
+		if derr != "" {
+			writeJSON(w, http.StatusUnprocessableEntity, notFoundBody{Detail: derr})
+			return
+		}
+		toResolved, derr := resolveMigrationPath(to)
+		if derr != "" {
+			writeJSON(w, http.StatusUnprocessableEntity, notFoundBody{Detail: derr})
+			return
+		}
+		if info, err := os.Stat(fromResolved); err != nil || !info.IsDir() {
+			writeJSON(w, http.StatusUnprocessableEntity, notFoundBody{Detail: "from_path must be an existing directory: " + fromResolved})
+			return
+		}
+		if pathWithin(toResolved, fromResolved) || pathWithin(fromResolved, toResolved) {
+			writeJSON(w, http.StatusUnprocessableEntity, notFoundBody{Detail: "from_path and to_path must not contain one another"})
+			return
+		}
+		from, to = fromResolved, toResolved
 		plan := downloads.LibraryMigration{FromPath: from, ToPath: to}
 		if err := downloads.WritePendingMigration(s.deps.Config.LibraryMigrationPath(), plan); err != nil {
 			writeJSON(w, http.StatusInternalServerError, notFoundBody{Detail: "Internal Server Error"})

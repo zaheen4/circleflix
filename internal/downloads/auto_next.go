@@ -135,7 +135,7 @@ func (w *Worker) MaybeEnqueueNext(ctx context.Context, titleID int64) (*int64, e
 		}
 	}
 	if episode.SizeBytes.Valid {
-		if _, err := w.CheckFits(&episode.SizeBytes.Int64); err != nil {
+		if _, err := w.checkFitsCommitted(ctx, &episode.SizeBytes.Int64); err != nil {
 			var insufficient *InsufficientSpaceError
 			if errors.As(err, &insufficient) {
 				w.logger().Info("auto-next skipped: insufficient space", "title_id", titleID, "episode_id", episode.ID)

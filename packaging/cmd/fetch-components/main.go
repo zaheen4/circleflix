@@ -23,6 +23,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -42,6 +43,31 @@ import (
 )
 
 const downloadTimeout = 300 * time.Second
+
+// Size bounds: pinned artifacts are tens to hundreds of MB; anything
+// beyond these caps is a bad mirror or a corrupt lockfile, not a
+// bigger real component.
+const (
+	maxArchiveBytes = 2 << 30
+	maxMemberBytes  = 1 << 30
+	maxTextBytes    = 16 << 20
+	extractTimeout  = 10 * time.Minute
+)
+
+// containedJoin joins rel onto base, rejecting absolute paths and
+// anything that would escape base via ".." segments.
+func containedJoin(base, rel string) (string, error) {
+	clean := filepath.Clean(filepath.FromSlash(rel))
+	if filepath.IsAbs(clean) {
+		return "", fmt.Errorf("path %q escapes %s", rel, base)
+	}
+	joined := filepath.Join(base, clean)
+	r, err := filepath.Rel(base, joined)
+	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes %s", rel, base)
+	}
+	return joined, nil
+}
 
 type archiveMembers struct {
 	Binary   string   `json:"binary"`
@@ -123,9 +149,15 @@ func download(url, dest string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, resp.Body); err != nil {
+	n, err := io.Copy(out, io.LimitReader(resp.Body, maxArchiveBytes+1))
+	if err != nil {
 		_ = out.Close()
 		return fmt.Errorf("write %s: %w", tmp, err)
+	}
+	if n > maxArchiveBytes {
+		_ = out.Close()
+		_ = os.Remove(tmp)
+		return fmt.Errorf("download %s exceeds %d byte limit; refusing", url, maxArchiveBytes)
 	}
 	if err := out.Close(); err != nil {
 		return err
@@ -137,6 +169,9 @@ func download(url, dest string) error {
 }
 
 func fetchVerified(url, dest, wantSHA string) error {
+	if wantSHA == "" {
+		return fmt.Errorf("component %s has no sha256 pin in components.lock.json; refusing to fetch", filepath.Base(dest))
+	}
 	if got, err := sha256File(dest); err == nil {
 		if got == wantSHA {
 			fmt.Printf("cache hit (verified): %s\n", filepath.Base(dest))
@@ -144,7 +179,7 @@ func fetchVerified(url, dest, wantSHA string) error {
 		}
 		fmt.Printf("cache hash mismatch, re-downloading: %s\n", filepath.Base(dest))
 		if err := os.Remove(dest); err != nil {
-			return err
+			return fmt.Errorf("remove stale cache %s: %w", dest, err)
 		}
 	}
 	fmt.Printf("downloading %s\n", url)
@@ -162,7 +197,10 @@ func fetchVerified(url, dest, wantSHA string) error {
 		_ = os.Remove(dest)
 		return fmt.Errorf("SHA256 mismatch for %s: expected %s, got %s; refusing to stage", filepath.Base(dest), wantSHA, got)
 	}
-	st, _ := os.Stat(dest)
+	st, err := os.Stat(dest)
+	if err != nil {
+		return fmt.Errorf("stat %s: %w", dest, err)
+	}
 	fmt.Printf("downloaded and verified: %s (%d bytes)\n", filepath.Base(dest), st.Size())
 	return nil
 }
@@ -185,9 +223,12 @@ func fetchTextVerified(url, dest, wantSHA string) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("download %s: status %s", url, resp.Status)
 	}
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxTextBytes+1))
 	if err != nil {
 		return err
+	}
+	if len(data) > maxTextBytes {
+		return fmt.Errorf("license text from %s exceeds %d byte limit; refusing", url, maxTextBytes)
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
 		return fmt.Errorf("empty license text downloaded from %s", url)
@@ -234,10 +275,16 @@ func readZipMembers(archive string) (map[string][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		data, err := io.ReadAll(rc)
+		data, err := io.ReadAll(io.LimitReader(rc, maxMemberBytes+1))
 		_ = rc.Close()
 		if err != nil {
 			return nil, err
+		}
+		if int64(len(data)) > maxMemberBytes {
+			return nil, fmt.Errorf("%s: member %s exceeds %d byte limit", archive, f.Name, maxMemberBytes)
+		}
+		if prev, ok := out[f.Name]; ok && !bytes.Equal(prev, data) {
+			return nil, fmt.Errorf("%s: duplicate member %s with differing content", archive, f.Name)
 		}
 		out[f.Name] = data
 	}
@@ -274,9 +321,20 @@ func stageAria2(archive string, m component, staging string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	byBase := map[string]string{}
+	names := make([]string, 0, len(members))
 	for name := range members {
-		byBase[path.Base(filepath.ToSlash(name))] = name
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	byBase := map[string]string{}
+	for _, name := range names {
+		base := path.Base(filepath.ToSlash(name))
+		if prev, dup := byBase[base]; dup && !bytes.Equal(members[prev], members[name]) {
+			return nil, fmt.Errorf("%s: duplicate basename %s with differing content", filepath.Base(archive), base)
+		}
+		if _, dup := byBase[base]; !dup {
+			byBase[base] = name
+		}
 	}
 	binDir := filepath.Join(staging, "aria2c")
 	licDir := filepath.Join(staging, "licenses")
@@ -288,6 +346,9 @@ func stageAria2(archive string, m component, staging string) ([]string, error) {
 	var staged []string
 	wanted := append([]string{m.ArchiveMember.Binary}, m.ArchiveMember.Licenses...)
 	for _, w := range wanted {
+		if w != path.Base(filepath.ToSlash(w)) || w == "." || w == ".." {
+			return nil, fmt.Errorf("aria2 member name %q is not a plain basename", w)
+		}
 		member, ok := byBase[w]
 		if !ok {
 			return nil, fmt.Errorf("%s: member %s not found", filepath.Base(archive), w)
@@ -319,8 +380,11 @@ func stageMPV(archive string, m component, staging string) error {
 	if err := os.MkdirAll(extractDir, 0o755); err != nil {
 		return err
 	}
+	defer func() { _ = os.RemoveAll(extractDir) }()
 	fmt.Printf("extracting %s with %s\n", filepath.Base(archive), sevenZ)
-	cmd := exec.Command(sevenZ, "x", "-y", "-o"+extractDir, archive)
+	ctx, cancel := context.WithTimeout(context.Background(), extractTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, sevenZ, "x", "-y", "-o"+extractDir, archive)
 	cmd.Stdout = io.Discard
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -332,7 +396,10 @@ func stageMPV(archive string, m component, staging string) error {
 		return err
 	}
 	for _, rel := range m.RuntimeFiles {
-		src := filepath.Join(extractDir, filepath.FromSlash(rel))
+		src, err := containedJoin(extractDir, rel)
+		if err != nil {
+			return err
+		}
 		st, err := os.Stat(src)
 		if err != nil || st.IsDir() {
 			return fmt.Errorf("%s: runtime file %s not found after extraction", filepath.Base(archive), rel)
@@ -348,7 +415,7 @@ func stageMPV(archive string, m component, staging string) error {
 		r, _ := filepath.Rel(staging, dest)
 		fmt.Printf("staged %s (%d bytes)\n", r, len(data))
 	}
-	return os.RemoveAll(extractDir)
+	return nil
 }
 
 func stageFFmpegMembers(members map[string][]byte, m component, staging, destName string) (string, error) {
@@ -429,9 +496,12 @@ func stageFFmpegTarXZ(archive string, m component, staging string) (string, erro
 		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
-		data, err := io.ReadAll(tr)
+		data, err := io.ReadAll(io.LimitReader(tr, maxMemberBytes+1))
 		if err != nil {
 			return "", err
+		}
+		if int64(len(data)) > maxMemberBytes {
+			return "", fmt.Errorf("%s: member %s exceeds %d byte limit", archive, hdr.Name, maxMemberBytes)
 		}
 		named = append(named, memberPair{hdr.Name, data})
 	}
@@ -491,7 +561,10 @@ func run() error {
 		return fmt.Errorf("parse components.lock.json: %w", err)
 	}
 	cacheDir := filepath.Join(dir, ".cache-components")
-	staging := filepath.Join(dir, "staging")
+	stagingFinal := filepath.Join(dir, "staging")
+	// Stage into a sibling temp tree and swap into place only on full
+	// success: a failed run never destroys a previously staged tree.
+	staging := filepath.Join(dir, ".staging-tmp")
 
 	for _, c := range []component{m.Aria2, m.MPV, m.FFmpeg, m.FFmpegLinux} {
 		if err := fetchVerified(c.URL, filepath.Join(cacheDir, c.File), c.SHA256); err != nil {
@@ -499,12 +572,15 @@ func run() error {
 		}
 	}
 
-	// Deterministic staging: clear previously staged component dirs.
-	for _, stale := range []string{"aria2c", "mpv", "ffmpeg", "ffmpeg-linux", "licenses"} {
-		if err := os.RemoveAll(filepath.Join(staging, stale)); err != nil {
-			return err
-		}
+	if err := os.RemoveAll(staging); err != nil {
+		return err
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.RemoveAll(staging)
+		}
+	}()
 
 	aria2Staged, err := stageAria2(filepath.Join(cacheDir, m.Aria2.File), m.Aria2, staging)
 	if err != nil {
@@ -523,7 +599,10 @@ func run() error {
 
 	var indexed []indexedLicense
 	for _, e := range m.LicenseTexts {
-		dest := filepath.Join(staging, "licenses", e.Dest)
+		dest, err := containedJoin(filepath.Join(staging, "licenses"), e.Dest)
+		if err != nil {
+			return err
+		}
 		if err := fetchTextVerified(e.URL, dest, e.SHA256); err != nil {
 			return err
 		}
@@ -532,6 +611,13 @@ func run() error {
 	if err := writeNoticeIndex(staging, indexed, aria2Staged, ffmpegLicense); err != nil {
 		return err
 	}
+	if err := os.RemoveAll(stagingFinal); err != nil {
+		return fmt.Errorf("replace staging: %w", err)
+	}
+	if err := os.Rename(staging, stagingFinal); err != nil {
+		return fmt.Errorf("install staging: %w", err)
+	}
+	committed = true
 	fmt.Println("components staged under packaging/staging/")
 	return nil
 }

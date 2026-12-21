@@ -292,7 +292,9 @@ func (a *App) Run(ctx context.Context, build Handler) error {
 	// exactly what the Python shell does. The server is stopped first so
 	// the replacement's probe sees a free port.
 	restart := func() {
-		restarting.Store(true)
+		if !restarting.CompareAndSwap(false, true) {
+			return
+		}
 		shutdown()
 		if opts.Restart != nil {
 			if err := opts.Restart(); err != nil {
