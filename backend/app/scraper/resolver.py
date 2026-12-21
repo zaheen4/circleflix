@@ -24,7 +24,7 @@ bundle (``/static/js/main.c4cd587c.js``) sets the API base to
   ``{"indexLinks": [{"name": ..., "link": ..., "children": [...]}, ...]}``
 * ``GET http://new.circleftp.net:5000/api/posts/73467`` -> **200 JSON**,
   contrary to the earlier planning assumption. The post is
-  ``Mr. Robot (TV Series 2015-2019) [Dual Audio] [Hin+Eng]`` with
+  ``Example Title (TV Series 2015-2019) [Dual Audio] [Hin+Eng]`` with
   ``content: [{seasonName, episodes: [{link, title}, ...]}, ...]`` whose
   links point at ``ftp16.circleftp.net`` dubbed season folders
   (Seasons 1-3 only; no Season 4 in this post).

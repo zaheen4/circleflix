@@ -505,7 +505,7 @@ export function AddPage() {
   // modal). Back then lands on the previous entry without the param —
   // the param-absent effect below clears the pick and the layout effect
   // closes the dialog; Forward returns to the ?post= entry and the
-  // deep-link effect reopens it. Deep-link arrivals pass
+  // deep-link effect reopens it. Deep-link Example Titles pass
   // pushParam: false because their entry already carries the param.
   const handlePickResult = (
     post: PostSummaryOut,
@@ -777,7 +777,7 @@ export function AddPage() {
                 type="search"
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Search CircleFTP (e.g. Breaking Bad)"
+                placeholder="Search CircleFTP (e.g. Example Title)"
                 className="w-full rounded-md border border-border bg-surface py-2.5 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
               />
             </span>
@@ -791,7 +791,7 @@ export function AddPage() {
             <div className="rounded-lg border border-border bg-surface px-4 py-6 text-center">
               <p className="text-sm font-medium text-text">Nothing searched yet</p>
               <p className="mt-1 text-sm text-muted">
-                Try &ldquo;Breaking Bad&rdquo;, or start from the archive.
+                Try &ldquo;Example Title&rdquo;, or start from the archive.
               </p>
               <div className="mt-3 flex flex-wrap justify-center gap-2">
                 <Button variant="secondary" size="sm" to="/browse">

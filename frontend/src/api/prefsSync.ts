@@ -16,6 +16,7 @@ export interface UserPrefsBlob {
   subtitleLangPrefs?: string[];
   subtitlePref?: string | null;
   sidebarCollapsed?: boolean;
+  autoplayNext?: boolean;
   dismissedUpdate?: string;
 }
 
@@ -27,6 +28,7 @@ const LS_KEYS = {
   subtitleLangPrefs: "circleflix-player-subtitle-lang-prefs",
   subtitlePref: "circleflix-player-subtitle-pref",
   sidebarCollapsed: "circleflix-sidebar-collapsed",
+  autoplayNext: "circleflix-player-autoplay-next",
 } as const;
 
 const DISMISSED_UPDATE_PREFIX = "circleflix-dismissed-update=";
@@ -72,6 +74,9 @@ export function readLocalUserPrefs(): UserPrefsBlob {
   if (localStorage.getItem(LS_KEYS.sidebarCollapsed) != null) {
     blob.sidebarCollapsed =
       localStorage.getItem(LS_KEYS.sidebarCollapsed) === "1";
+  }
+  if (localStorage.getItem(LS_KEYS.autoplayNext) != null) {
+    blob.autoplayNext = localStorage.getItem(LS_KEYS.autoplayNext) === "1";
   }
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
@@ -120,6 +125,16 @@ export function applyUserPrefs(blob: UserPrefsBlob): void {
     localStorage.setItem(
       LS_KEYS.sidebarCollapsed,
       blob.sidebarCollapsed ? "1" : "0",
+    );
+  // Same first-run rule as the sidebar: never enable another
+  // device's autoplay choice here until this device toggles it.
+  if (
+    blob.autoplayNext !== undefined &&
+    localStorage.getItem(LS_KEYS.autoplayNext) != null
+  )
+    localStorage.setItem(
+      LS_KEYS.autoplayNext,
+      blob.autoplayNext ? "1" : "0",
     );
   if (blob.dismissedUpdate !== undefined) {
     for (let i = localStorage.length - 1; i >= 0; i--) {

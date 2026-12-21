@@ -112,10 +112,12 @@ import {
   type HlsActivation,
   type PendingRestore,
   type PlayerStreamState,
+  persistAutoplayNext,
   persistSubtitlePref,
   preferredSubtitleFromLangPrefs,
   preferredSubtitleValue,
   storedSubtitleLangPrefs,
+  storedAutoplayNext,
   storedSubtitlePref,
   subtitlePrefKey,
   trackDisplayLabel,
@@ -651,6 +653,9 @@ export function PlayerPage() {
     startY: number;
     startVolume: number;
     swipeActive: boolean;
+    scrubActive: boolean;
+    scrubStartTime: number;
+    scrubTarget: number;
   }>({
     tracking: false,
     timer: null,
@@ -661,6 +666,9 @@ export function PlayerPage() {
     startY: 0,
     startVolume: 1,
     swipeActive: false,
+    scrubActive: false,
+    scrubStartTime: 0,
+    scrubTarget: 0,
   });
 
   const [streamState, setStreamState] = useState<PlayerStreamState>({
@@ -744,6 +752,17 @@ export function PlayerPage() {
     bufferedEnd: 0,
   }));
   const [pipAvailable, setPipAvailable] = useState(false);
+  const [loop, setLoop] = useState(false);
+  const [aspect, setAspect] = useState("auto");
+  const [autoplayNext, setAutoplayNext] = useState(() => storedAutoplayNext());
+  const [scrubPreview, setScrubPreview] = useState<{
+    delta: number;
+    target: number;
+  } | null>(null);
+  const [videoBox, setVideoBox] = useState<{ w: number; h: number } | null>(
+    null,
+  );
+  const lastPointerTypeRef = useRef("");
 
   const showHint = useCallback((text: string) => {
     setKeyHint(text);
@@ -806,6 +825,7 @@ export function PlayerPage() {
         lp.timer = null;
       }
       lp.tracking = false;
+      lp.scrubActive = false;
       if (lp.active) {
         lp.active = false;
         setLongPressSpeed(false);
@@ -907,7 +927,35 @@ export function PlayerPage() {
         Math.abs(dy) > Math.abs(dx)
       ) {
         lp.swipeActive = true;
+      } else if (
+        !lp.scrubActive &&
+        event.pointerType !== "mouse" &&
+        resumeChoice == null &&
+        Math.abs(dx) >= 12 &&
+        Math.abs(dx) > Math.abs(dy)
+      ) {
+        const video = videoRef.current;
+        if (video) {
+          lp.scrubActive = true;
+          lp.scrubStartTime = video.currentTime;
+        }
       }
+    }
+    if (lp.scrubActive) {
+      const video = videoRef.current;
+      if (!video) return;
+      const dur = video.duration;
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (Number.isFinite(dur) && dur > 0 && rect.width > 0) {
+        const delta = (dx / rect.width) * dur * 0.5;
+        const target = Math.min(
+          Math.max(0, lp.scrubStartTime + delta),
+          dur,
+        );
+        lp.scrubTarget = target;
+        setScrubPreview({ delta: target - lp.scrubStartTime, target });
+      }
+      return;
     }
     if (lp.swipeActive) {
       const video = videoRef.current;
@@ -1016,11 +1064,13 @@ export function PlayerPage() {
     prevOpenPanelKeyRef.current = openPanelKey;
   }, [openPanelKey]);
 
-  // Auto-advance to the next episode when the title opted in via
-  // auto_download_next; replay (handlePlay) clears isEnded below,
-  // which disables the countdown through `enabled`.
+  // Auto-advance to the next episode when the player's own
+  // autoplay-next setting is on (decoupled from the title's
+  // auto-download-next, which only guarantees the file exists);
+  // replay (handlePlay) clears isEnded below, which disables the
+  // countdown through `enabled`.
   const upNext = useUpNextCountdown({
-    enabled: isEnded && !!nextEpisode && !!title?.auto_download_next,
+    enabled: isEnded && !!nextEpisode && autoplayNext,
     episodeKey: nextEpisode ? `${episodeId}->${nextEpisode.id}` : null,
     onFire: () => {
       if (nextEpisode && title)
@@ -1440,6 +1490,79 @@ export function PlayerPage() {
     }
   }, []);
 
+  const handleToggleLoop = useCallback(() => {
+    const next = !loop;
+    setLoop(next);
+    showHint(next ? "Loop on" : "Loop off");
+  }, [loop, showHint]);
+
+  const handleAutoplayNextChange = useCallback((value: boolean) => {
+    setAutoplayNext(value);
+    persistAutoplayNext(value);
+  }, []);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video) video.loop = loop;
+  }, [loop, episodeId, streamState.key]);
+
+  // Forced aspect: JS-sized video box centered in the stage
+  // (ResizeObserver tracks stage/fullscreen resizes).
+  useEffect(() => {
+    if (aspect === "auto") {
+      setVideoBox(null);
+      return;
+    }
+    const stage = stageRef.current;
+    if (!stage) return;
+    const update = () => {
+      const [aw, ah] = aspect.split(":").map(Number);
+      if (!aw || !ah) return;
+      const scale = Math.min(stage.clientWidth / aw, stage.clientHeight / ah);
+      setVideoBox({
+        w: Math.max(1, Math.round(aw * scale)),
+        h: Math.max(1, Math.round(ah * scale)),
+      });
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, [aspect, episodeId]);
+
+  // Mouse wheel over the bare stage = volume (YouTube parity);
+  // chrome/panels keep the wheel, and the resume gate owns input
+  // while it is up. Native non-passive listener so the page
+  // does not scroll while adjusting.
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const onWheel = (event: WheelEvent) => {
+      if (resumeChoice) return;
+      if (
+        (event.target as HTMLElement).closest(
+          'button, select, input, [role="dialog"], [data-player-chrome]',
+        )
+      ) {
+        return;
+      }
+      const video = videoRef.current;
+      if (!video) return;
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 300 : 1;
+      const volume = Math.min(
+        1,
+        Math.max(0, video.volume - (event.deltaY * unit) / 1000),
+      );
+      video.volume = volume;
+      if (volume > 0) video.muted = false;
+      persistVolume(volume);
+      showHint(`Volume ${Math.round(volume * 100)}%`);
+    };
+    stage.addEventListener("wheel", onWheel, { passive: false });
+    return () => stage.removeEventListener("wheel", onWheel);
+  }, [resumeChoice, showHint]);
+
   // Keyboard shortcuts (see playerKeyboard.ts for the keymap);
   // the listener wiring lives in usePlayerShortcuts.
   const [savingFrame, setSavingFrame] = useState(false);
@@ -1497,6 +1620,7 @@ export function PlayerPage() {
     showHint,
     onSeekFeedback: showSeekFeedback,
     onToggleFullscreen: handleToggleFullscreen,
+    onToggleLoop: handleToggleLoop,
     onToggleCaptions: handleToggleCaptions,
     onToggleShortcuts: handleToggleShortcutsPanel,
     onSaveFrame: handleSaveFrame,
@@ -1751,6 +1875,7 @@ export function PlayerPage() {
   // stage click that follows each such tap is suppressed meanwhile.
   // Mouse and centre taps toggle immediately via the stage click.
   const handleVideoPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    lastPointerTypeRef.current = event.pointerType;
     if (
       (event.target as HTMLElement).closest(
         'button, select, input, [role="dialog"], [data-player-chrome]',
@@ -1772,6 +1897,7 @@ export function PlayerPage() {
     lp.tracking = true;
     lp.active = false;
     lp.swipeActive = false;
+    lp.scrubActive = false;
     lp.element = video;
     lp.startX = event.clientX;
     lp.startY = event.clientY;
@@ -1799,12 +1925,23 @@ export function PlayerPage() {
   };
 
   const handleVideoPointerCancel = () => {
+    setScrubPreview(null);
     tapDownRef.current = null;
     cancelPendingEdgeTap();
     finishLongPress(true);
   };
 
   const handleVideoPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    const lp = longPressRef.current;
+    if (lp.scrubActive) {
+      const target = lp.scrubTarget;
+      lp.scrubActive = false;
+      setScrubPreview(null);
+      tapDownRef.current = null;
+      finishLongPress(true);
+      seekToAbsolute(target);
+      return;
+    }
     finishLongPress(true);
     const down = tapDownRef.current;
     tapDownRef.current = null;
@@ -2606,6 +2743,11 @@ export function PlayerPage() {
           onPointerUp={handleVideoPointerUp}
           onPointerCancel={handleVideoPointerCancel}
           onPointerMove={handleStagePointerMove}
+          onDoubleClick={() => {
+            if (lastPointerTypeRef.current === "mouse") {
+              handleToggleFullscreen();
+            }
+          }}
           onPointerLeave={() => {
             if (!chromePinnedByState && !transportPinnedRef.current) {
               if (chromeTimeoutRef.current != null) {
@@ -2642,7 +2784,14 @@ export function PlayerPage() {
             key={`${episodeId}:${streamState.key}`}
             ref={videoRef}
             aria-label={episodeLabel}
-            className="h-full w-full bg-black"
+            className={
+              videoBox ? "absolute inset-0 m-auto bg-black" : "h-full w-full bg-black"
+            }
+            style={
+              videoBox
+                ? { width: videoBox.w, height: videoBox.h }
+                : undefined
+            }
             src={
               streamState.format === "hls"
                 ? undefined
@@ -2693,6 +2842,20 @@ export function PlayerPage() {
               className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
             >
               <Loader2 className="size-10 animate-spin text-white drop-shadow motion-reduce:animate-none" />
+            </div>
+          ) : null}
+          {scrubPreview ? (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/70 px-4 py-2 text-center text-white backdrop-blur-sm"
+            >
+              <span className="cf-numeric block text-lg leading-tight font-semibold">
+                {formatDuration(scrubPreview.target)}
+              </span>
+              <span className="cf-numeric block text-xs text-white/80">
+                {scrubPreview.delta >= 0 ? "+" : ""}
+                {Math.round(scrubPreview.delta)}s
+              </span>
             </div>
           ) : null}
           {isPaused && !resumeChoice && !gestureHintDismissed ? (
@@ -2894,6 +3057,12 @@ export function PlayerPage() {
                   }}
                   pipAvailable={pipAvailable}
                   onTogglePip={handleTogglePip}
+                  loop={loop}
+                  onToggleLoop={handleToggleLoop}
+                  aspect={aspect}
+                  onAspectChange={setAspect}
+                  autoplayNext={autoplayNext}
+                  onAutoplayNextChange={handleAutoplayNextChange}
                 />
               ) : null}
               </AnimatePresence>

@@ -4,7 +4,7 @@ Examples seen in the wild (ftp6/ftp16 fixtures):
 
 * ``mr.robot.s01e01.1080p.bluray.x264-rovers.mkv``
 * ``Mr.Robot.S01.1080p.BluRay.x264-ROVERS[rartv]`` (season folder)
-* ``Mr. Robot (TV Series 2015-2019)`` (show folder)
+* ``Example Title (TV Series 2015-2019)`` (show folder)
 * ``Season 1 1080p`` (ftp16 season folder)
 """
 
@@ -86,7 +86,7 @@ def parse_quality(filename: str) -> str | None:
 def parse_show_folder(name: str) -> tuple[str, int | None]:
     """Split a show folder name into (title, first_year).
 
-    ``"Mr. Robot (TV Series 2015-2019)" -> ("Mr. Robot", 2015)``. Trailing
+    ``"Example Title (TV Series 2015-2019)" -> ("Example Title", 2015)``. Trailing
     bracket groups such as ``[Dual Audio]`` after the year parenthetical are
     dropped; names without a parenthesised year return ``(name, None)``.
     """
@@ -107,7 +107,7 @@ def parse_season_number(name: str) -> int | None:
     """Season number encoded in a season folder name, if any.
 
     Handles ``Season 1 1080p`` and ``Mr.Robot.S01.1080p...``. Show folders
-    such as ``Mr. Robot (TV Series 2015-2019)`` deliberately do not match:
+    such as ``Example Title (TV Series 2015-2019)`` deliberately do not match:
     they carry a year range, not a season number.
     """
     cleaned = unquote(name).rstrip("/")

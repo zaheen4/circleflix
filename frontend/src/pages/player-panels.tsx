@@ -645,6 +645,25 @@ function SettingsSegmentedRow({
   );
 }
 
+function SettingsToggleRow({
+  label,
+  pressed,
+  onToggle,
+}: {
+  label: string;
+  pressed: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-sm text-text">{label}</span>
+      <Button variant="secondary" size="sm" aria-pressed={pressed} onClick={onToggle}>
+        {pressed ? "On" : "Off"}
+      </Button>
+    </div>
+  );
+}
+
 export function SettingsPopover({
   popoverRef,
   audioTracks,
@@ -657,6 +676,12 @@ export function SettingsPopover({
   onSubtitleSizeChange,
   currentRate,
   onSpeedChange,
+  loop,
+  onToggleLoop,
+  aspect,
+  onAspectChange,
+  autoplayNext,
+  onAutoplayNextChange,
   externalPending,
   onExternalPlay,
   saveFramePending,
@@ -681,6 +706,12 @@ export function SettingsPopover({
   onSubtitleSizeChange: (value: string) => void;
   currentRate: number;
   onSpeedChange: (value: string) => void;
+  loop: boolean;
+  onToggleLoop: () => void;
+  aspect: string;
+  onAspectChange: (value: string) => void;
+  autoplayNext: boolean;
+  onAutoplayNextChange: (value: boolean) => void;
   externalPending: boolean;
   onExternalPlay: () => void;
   saveFramePending: boolean;
@@ -876,6 +907,26 @@ export function SettingsPopover({
           ) : null}
         </div>
       ) : null}
+            <SettingsSegmentedRow
+        label="Aspect"
+        ariaLabel="Aspect ratio"
+        forceSegmented
+        value={aspect}
+        onChange={onAspectChange}
+        options={[
+          { value: "auto", label: "Auto" },
+          { value: "16:9", label: "16:9" },
+          { value: "4:3", label: "4:3" },
+          { value: "21:9", label: "21:9" },
+          { value: "1:1", label: "1:1" },
+        ]}
+      />
+      <SettingsToggleRow label="Loop" pressed={loop} onToggle={onToggleLoop} />
+      <SettingsToggleRow
+        label="Autoplay next episode"
+        pressed={autoplayNext}
+        onToggle={() => onAutoplayNextChange(!autoplayNext)}
+      />
       <div className="grid grid-cols-3 gap-1">
         <Button
           variant="ghost"

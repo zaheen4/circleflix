@@ -119,9 +119,9 @@ describe("playerKeyAction seek and volume", () => {
       type: "seek-by",
       seconds: 10,
     });
+    // Shift+L is loop (plain l above stays seek-forward).
     expect(playerKeyAction(ev({ key: "L" }))).toEqual({
-      type: "seek-by",
-      seconds: 10,
+      type: "toggle-loop",
     });
   });
 
@@ -203,15 +203,15 @@ describe("playerKeyAction toggles, speed, episodes, help", () => {
 
 describe("nextPlaybackRate", () => {
   it("steps within the rate list", () => {
-    expect(PLAYBACK_RATES).toEqual([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
+    expect(PLAYBACK_RATES).toEqual([0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
     expect(nextPlaybackRate(1, 1)).toBe(1.25);
     expect(nextPlaybackRate(1, -1)).toBe(0.75);
     expect(nextPlaybackRate(1.5, 1)).toBe(1.75);
     expect(nextPlaybackRate(1.5, -1)).toBe(1.25);
   });
 
-  it("clamps at 0.5 and 2", () => {
-    expect(nextPlaybackRate(0.5, -1)).toBe(0.5);
+  it("clamps at 0.25 and 2", () => {
+    expect(nextPlaybackRate(0.25, -1)).toBe(0.25);
     expect(nextPlaybackRate(2, 1)).toBe(2);
   });
 
@@ -219,7 +219,7 @@ describe("nextPlaybackRate", () => {
     expect(nextPlaybackRate(1.1, 1)).toBe(1.25);
     expect(nextPlaybackRate(1.1, -1)).toBe(1);
     expect(nextPlaybackRate(0.25, 1)).toBe(0.5);
-    expect(nextPlaybackRate(0.25, -1)).toBe(0.5);
+    expect(nextPlaybackRate(0.3, -1)).toBe(0.25);
     expect(nextPlaybackRate(2.5, 1)).toBe(2);
     expect(nextPlaybackRate(2.5, -1)).toBe(2);
   });

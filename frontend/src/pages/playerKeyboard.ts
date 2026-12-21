@@ -11,7 +11,8 @@ export type PlayerKeyAction =
   | { type: "speed-step"; direction: 1 | -1 }
   | { type: "next-episode" }
   | { type: "prev-episode" }
-  | { type: "toggle-help" };
+  | { type: "toggle-help" }
+  | { type: "toggle-loop" };
 
 export interface PlayerKeyEventLike {
   key: string;
@@ -60,7 +61,11 @@ export function playerKeyAction(
     action = { type: "toggle-play" };
   } else if (key === "ArrowLeft" || key === "j" || key === "J") {
     action = { type: "seek-by", seconds: -10 };
-  } else if (key === "ArrowRight" || key === "l" || key === "L") {
+  } else if (key === "L") {
+    // Shift+L: plain l is seek-forward (YouTube convention), so
+    // loop rides the shifted chord (same pattern as Shift+N prev).
+    action = { type: "toggle-loop" };
+  } else if (key === "ArrowRight" || key === "l") {
     action = { type: "seek-by", seconds: 10 };
   } else if (key === "ArrowUp") {
     action = { type: "volume-step", delta: 0.1 };
@@ -95,7 +100,7 @@ export function playerKeyAction(
   return action;
 }
 
-export const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+export const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
 export function nextPlaybackRate(current: number, direction: 1 | -1): number {
   const index = PLAYBACK_RATES.indexOf(current);
@@ -117,6 +122,7 @@ export const SHORTCUT_HELP: { keys: string; action: string }[] = [
   { keys: "Space / K", action: "Play / pause" },
   { keys: "ArrowLeft / J", action: "Seek back 10 seconds" },
   { keys: "ArrowRight / L", action: "Seek forward 10 seconds" },
+  { keys: "Shift + L", action: "Loop on / off" },
   { keys: "ArrowUp", action: "Volume up" },
   { keys: "ArrowDown", action: "Volume down" },
   { keys: "0–9", action: "Seek to 0%–90% of the video" },

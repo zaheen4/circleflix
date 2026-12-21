@@ -27,6 +27,7 @@ export interface PlayerShortcutsDeps {
   showHint: (text: string) => void;
   onSeekFeedback: (deltaSeconds: number) => void;
   onToggleFullscreen: () => void;
+  onToggleLoop: () => void;
   onToggleCaptions: () => void;
   onToggleShortcuts: () => void;
   onSaveFrame: () => void;
@@ -52,6 +53,7 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
     showHint,
     onSeekFeedback,
     onToggleFullscreen,
+    onToggleLoop,
     onToggleCaptions,
     onToggleShortcuts,
     onSaveFrame,
@@ -199,6 +201,10 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
           onToggleFullscreen();
           break;
         }
+        case "toggle-loop": {
+          onToggleLoop();
+          break;
+        }
         case "toggle-captions": {
           onToggleCaptions();
           break;
@@ -234,6 +240,7 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
     onResumeChoice,
     onToggleCaptions,
     onToggleFullscreen,
+    onToggleLoop,
     navigate,
     nextEpisode,
     prevEpisode,

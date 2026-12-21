@@ -201,7 +201,7 @@ def _humanize_filename(filename: str) -> tuple[str, int | None]:
 def derive_identity(folders: list[SourceFolder], preview) -> tuple[str, int | None]:
     """Suggested (name, year) for a resolved source (preview + add-title)."""
     # Common ancestor segment with a parenthesised year, e.g. the series
-    # root "Mr. Robot (TV Series 2015-2019)" above the S01-S04 leaf folders.
+    # root "Example Title (TV Series 2015-2019)" above the S01-S04 leaf folders.
     segment_lists = [
         [s for s in unquote(urlsplit(f.base_url).path).split("/") if s] for f in folders
     ]

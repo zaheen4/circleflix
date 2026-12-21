@@ -32,6 +32,7 @@ export function fullDurationSeconds(
 
 const SPEED_STORAGE_KEY = "circleflix-player-speed";
 const VOLUME_STORAGE_KEY = "circleflix-player-volume";
+const AUTOPLAY_NEXT_STORAGE_KEY = "circleflix-player-autoplay-next";
 
 /** Persisted playback rate (localStorage), validated against PLAYBACK_RATES. */
 export function storedPlaybackRate(): number {
@@ -56,6 +57,23 @@ export function storedVolume(): number {
     return Number.isFinite(value) && value >= 0 && value <= 1 ? value : 1;
   } catch {
     return 1;
+  }
+}
+
+export function storedAutoplayNext(): boolean {
+  try {
+    return localStorage.getItem(AUTOPLAY_NEXT_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function persistAutoplayNext(enabled: boolean) {
+  try {
+    localStorage.setItem(AUTOPLAY_NEXT_STORAGE_KEY, enabled ? "1" : "0");
+    scheduleUserPrefsSync();
+  } catch {
+    // Storage unavailable: setting still applies for this session.
   }
 }
 
