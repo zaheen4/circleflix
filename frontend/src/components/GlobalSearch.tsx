@@ -2,10 +2,10 @@ import {
   AlertCircle,
   Download,
   Film,
+  FolderOpen,
   Home,
   Image as ImageIcon,
   Import,
-  LayoutGrid,
   Loader2,
   Plus,
   Search,
@@ -132,9 +132,8 @@ function RemoteThumb({ post }: { post: PostSummaryOut }) {
 
 const PAGE_ACTIONS = [
   { label: "Home", to: "/", icon: Home },
-  { label: "All titles", to: "/", icon: LayoutGrid },
   { label: "Downloads", to: "/downloads", icon: Download },
-  { label: "Browse archive", to: "/browse", icon: LayoutGrid },
+  { label: "Browse archive", to: "/browse", icon: FolderOpen },
   { label: "Import", to: "/import", icon: Import },
   { label: "Settings", to: "/settings", icon: Settings },
   { label: "Add title", to: "/add", icon: Plus },
@@ -187,16 +186,18 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
   // Empty query preselects nothing: Cmd+K then Enter must never start
   // playback on its own (audit G3). A typed query still seeds its first
   // hit so type -> Enter keeps working.
+  // A no-match sentinel (not ""/undefined): cmdk highlights the first
+  // item when the controlled value is empty or uncontrolled, which
+  // made Cmd+K+Enter start playback. The sentinel matches no item, so
+  // nothing is selected until the user types or arrows.
   const firstItemValue = shortQuery
-    ? undefined
+    ? "__no-selection__"
     : library[0]
       ? `library ${library[0].name} ${library[0].year ?? ""}`
       : remote[0]
         ? `circleftp ${remote[0].name ?? remote[0].post_id} ${remote[0].year ?? ""}`
-        : undefined;
-  const [selectedValue, setSelectedValue] = useState<string | undefined>(
-    undefined,
-  );
+        : "__no-selection__";
+  const [selectedValue, setSelectedValue] = useState<string>("__no-selection__");
   useEffect(() => {
     if (open) setSelectedValue(firstItemValue);
   }, [open, firstItemValue]);
@@ -275,8 +276,8 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
           className="min-h-11 w-full rounded-md border border-border bg-surface py-2 pr-14 pl-9 text-left text-sm text-muted transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:border-border-strong hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text disabled:cursor-not-allowed disabled:opacity-50"
         >
           Search…
-          <kbd className="absolute top-1/2 right-3 -translate-y-1/2 rounded border border-border bg-surface2 px-2 py-1 text-xs font-medium text-muted">
-            ⌘K
+          <kbd className="absolute top-1/2 right-3 -translate-y-1/2 rounded border border-border bg-surface2 px-2 py-1 text-sm font-semibold text-text">
+            <span aria-hidden="true" className="align-[-0.12em] text-base leading-none">⌘</span>K
           </kbd>
         </button>
       </div>

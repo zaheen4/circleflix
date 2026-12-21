@@ -70,7 +70,7 @@ export function DownloadButton({
       icon={<Download aria-hidden="true" className="size-4 shrink-0" />}
       className={`max-w-full ${className}`}
     >
-      <span className="min-w-0 text-center">
+      <span className="min-w-0 text-center whitespace-nowrap">
         {enqueue.isPending ? (
           "Starting..."
         ) : shortLabel ? (

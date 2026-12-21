@@ -2421,17 +2421,23 @@ export function PlayerPage() {
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    const line = chromeVisibleEffective ? 80 : 90;
-    for (const track of Array.from(video.textTracks)) {
-      if (track.kind !== "subtitles" && track.kind !== "captions") continue;
-      const cues = track.cues;
-      if (!cues) continue;
-      for (let i = 0; i < cues.length; i++) {
-        const cue = cues[i] as VTTCue;
-        cue.line = line;
-        cue.lineAlign = "center";
+    const apply = () => {
+      const line = chromeVisibleEffective ? 80 : 90;
+      for (const track of Array.from(video.textTracks)) {
+        if (track.kind !== "subtitles" && track.kind !== "captions") continue;
+        const cues = track.cues;
+        if (!cues) continue;
+        for (let i = 0; i < cues.length; i++) {
+          const cue = cues[i] as VTTCue;
+          cue.line = line;
+          cue.lineAlign = "center";
+        }
       }
-    }
+    };
+    apply();
+    // Cues arrive asynchronously (HLS text tracks): reapplies on load.
+    video.addEventListener("loadeddata", apply);
+    return () => video.removeEventListener("loadeddata", apply);
   }, [chromeVisibleEffective]);
 
   // The element timeline is absolute (full-length VOD playlist):

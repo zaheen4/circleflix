@@ -11,6 +11,7 @@ import {
   ListVideo,
   Pause,
   Play,
+  Upload,
   Search,
   Star,
   Trash2,
@@ -732,6 +733,7 @@ export function TitlePage() {
   const setTitleWatched = useSetTitleWatched();
   const deleteFiles = useDeleteFiles();
   const [synopsisExpanded, setSynopsisExpanded] = useState(false);
+  const [backdropOk, setBackdropOk] = useState(false);
   const [deleteFilesScope, setDeleteFilesScope] =
     useState<DeleteFilesScope | null>(null);
   const [removeTitleOpen, setRemoveTitleOpen] = useState(false);
@@ -1040,6 +1042,7 @@ export function TitlePage() {
   const seasonSize = summarizeSizes(seasonDownloadable.map((e) => e.size_bytes));
   const missingSize = summarizeSizes(allDownloadable.map((e) => e.size_bytes));
   const backdrop = backdropUrl(data);
+  const heroPoster = posterUrl(data);
   const needsMatch = data.tvmaze_id == null && data.tmdb_id == null;
   // Movies can only match via TMDB; without a configured token the
   // initial panel's search is guaranteed empty, so hide it entirely
@@ -1428,46 +1431,41 @@ export function TitlePage() {
   return (
     <section className="space-y-6">
       {/* Hero */}
-      <div
-        className={`relative overflow-hidden rounded-lg border border-border bg-surface ${
-          backdrop ? "min-h-[20rem] sm:min-h-[23.75rem]" : ""
-        }`}
-      >
+      <div className="relative overflow-hidden rounded-lg border border-border bg-surface">
         <div aria-hidden="true" className="absolute inset-0 overflow-hidden rounded-lg">
-          {backdrop ? (
+          {/* Poster wash base: visible until a landscape backdrop
+              validates on load (portrait/low-res TMDB images are
+              rejected instead of being sliced into close-ups). */}
+          {heroPoster ? (
             <img
-              src={backdrop}
+              src={heroPoster}
               alt=""
-              className="absolute inset-0 h-full w-full object-cover"
+              className="absolute inset-0 h-full w-full scale-110 object-cover opacity-40 blur-xl"
             />
           ) : null}
           {backdrop ? (
-            <>
-              <div className="absolute inset-0" style={{ background: "var(--scrim-wash)" }} />
-              <div className="absolute inset-0" style={{ backgroundImage: "var(--scrim-hero)" }} />
-              <div className="absolute inset-0" style={{ backgroundImage: "var(--scrim-left)" }} />
-            </>
+            <img
+              key={backdrop}
+              src={backdrop}
+              alt=""
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                setBackdropOk(
+                  img.naturalWidth >= 1024 &&
+                    img.naturalHeight > 0 &&
+                    img.naturalWidth / img.naturalHeight >= 1.4,
+                );
+              }}
+              onError={() => setBackdropOk(false)}
+              className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-[var(--dur-enter)] ${backdropOk ? "opacity-100" : "opacity-0"}`}
+            />
           ) : null}
+          <div className="absolute inset-0" style={{ background: "var(--scrim-wash)" }} />
+          <div className="absolute inset-0" style={{ backgroundImage: "var(--scrim-hero)" }} />
+          <div className="absolute inset-0" style={{ backgroundImage: "var(--scrim-left)" }} />
         </div>
-        <div
-          className={`relative flex flex-col p-5 sm:p-6 ${
-            backdrop ? "min-h-[20rem] justify-end sm:min-h-[23.75rem]" : ""
-          }`}
-        >
-        <div className="flex flex-col gap-4 sm:flex-row sm:gap-5">
-          {!backdrop ? (
-            <motion.div
-              layoutId={`poster-${data.id}`}
-              transition={{ layout: { duration: DUR.shared, ease: EASE.expoOut } }}
-              className="max-sm:aspect-[21/9] max-sm:w-full max-sm:shrink-0 max-sm:overflow-hidden max-sm:rounded-poster sm:w-32 sm:shrink-0 sm:overflow-hidden lg:w-36"
-            >
-              <div className="h-full w-full sm:aspect-[2/3]">
-                <PosterArtwork title={data} className="h-full w-full object-cover" />
-              </div>
-            </motion.div>
-          ) : null}
-          <div className="grid min-w-0 flex-1 gap-x-8 gap-y-2 lg:grid-cols-[minmax(0,1fr)_minmax(260px,380px)]">
-            <div className="flex min-w-0 flex-col gap-2">
+        <div className="relative z-10 flex min-h-[300px] flex-col justify-end gap-2 p-5 sm:min-h-[340px] sm:p-8">
+          <div className="flex min-w-0 flex-col gap-2">
             <p className="order-1 text-eyebrow truncate text-accent uppercase">
               {data.kind === "tv" ? "TV series" : "Movie"}
               {data.year ? ` · ${data.year}` : ""}
@@ -1507,6 +1505,19 @@ export function TitlePage() {
                 : "max-sm:[&>*]:min-w-0 max-sm:[&>*]:flex-1"
             }`}
           >
+          {data.kind === "movie" &&
+          matchedEpisodes[0]?.watched_at != null &&
+          matchedEpisodes[0]?.status !== "downloaded" ? (
+            <Button
+              variant="secondary"
+              size="lg"
+              to="/import"
+              icon={<Upload aria-hidden="true" className="size-4 shrink-0" />}
+              className="w-full justify-center whitespace-nowrap sm:w-auto"
+            >
+              Import from Downloads/Videos
+            </Button>
+          ) : null}
           {allDownloadable.length === 0 ? (
             seasonStatusText ? (
               <p className="flex min-h-11 items-center gap-1.5 text-sm text-muted">
@@ -1518,7 +1529,7 @@ export function TitlePage() {
             <DownloadButton
               size="lg"
               label={missingButtonLabel}
-              shortLabel="Download missing"
+              shortLabel="Download"
               episodeIds={allDownloadable.map((e) => e.id)}
               className="w-full justify-center sm:w-auto"
               variant={playNextEpisode ? "secondary" : "primary"}
@@ -1666,7 +1677,7 @@ export function TitlePage() {
             missingOversize && freeBytes != null ? (
               <p
                 role="status"
-                className="flex basis-full items-center gap-1.5 text-xs text-accent"
+                className="flex basis-full items-center gap-1.5 text-meta text-accent"
               >
                 <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
                 <span>
@@ -1676,12 +1687,13 @@ export function TitlePage() {
                     : allDownloadable.length === 1
                       ? "episode"
                       : "episodes"}{" "}
-                  · {missingSize.label} — needs {formatBytes(missingSize.knownBytes)} ·{" "}
-                  {formatBytes(freeBytes)} free
+                  · needs {formatBytes(missingSize.knownBytes)} ·{" "}
+                  {formatBytes(freeBytes)} free (
+                  {formatBytes(missingSize.knownBytes - freeBytes)} short)
                 </span>
               </p>
             ) : (
-              <p className="basis-full text-xs text-muted">
+              <p className="basis-full text-meta text-muted">
                 {allDownloadable.length}{" "}
                 {data.kind === "movie"
                   ? "movie"
@@ -1694,7 +1706,7 @@ export function TitlePage() {
           ) : null}
         </div>
             {heroMetaLine || data.rating != null || heroGenres.length > 0 ? (
-              <p className="cf-numeric order-3 flex flex-wrap items-center gap-x-1.5 text-meta text-muted">
+              <p className="cf-numeric order-3 flex flex-wrap items-center gap-x-1.5 text-meta text-muted sm:text-sm">
                 {heroMetaLine ? <span className="shrink-0">{heroMetaLine}</span> : null}
                 {data.rating != null ? (
                   <span className="inline-flex shrink-0 items-center gap-1 font-medium whitespace-nowrap text-text">
@@ -1706,24 +1718,38 @@ export function TitlePage() {
                   </span>
                 ) : null}
                 {heroGenres.length > 0 ? (
-                  <span className="shrink-0 whitespace-nowrap">
-                    {heroMetaLine || data.rating != null ? "· " : ""}
+                  <>
+                    {heroMetaLine || data.rating != null ? (
+                      <span aria-hidden="true" className="shrink-0">·</span>
+                    ) : null}
+                    <span className="shrink-0 whitespace-nowrap">
                     {heroGenres.slice(0, 3).join(" · ")}
                     {heroGenres.length > 3
                       ? ` · +${heroGenres.length - 3} more`
                       : ""}
-                  </span>
+                    </span>
+                  </>
                 ) : null}
               </p>
             ) : null}
             </div>
-            {data.synopsis ? (
-              <div className="order-5 lg:col-start-2 lg:row-start-1 lg:pt-1">
+            {data.kind === "movie" &&
+            matchedEpisodes[0]?.watched_at != null &&
+            matchedEpisodes[0]?.status !== "downloaded" ? (
+              <p className="order-6 basis-full text-sm text-muted">
+                Watched, but the file isn&apos;t in your library yet.
+              </p>
+            ) : null}
+        </div>
+      </div>
+
+      {data.synopsis ? (
+              <div className="max-w-3xl">
                 <p
                   className={`text-sm text-text/90 ${
                     synopsisExpanded || data.synopsis.length <= 220
                       ? ""
-                      : "line-clamp-3 lg:line-clamp-none"
+                      : "line-clamp-3"
                   }`}
                 >
                   {data.synopsis}
@@ -1733,31 +1759,13 @@ export function TitlePage() {
                     type="button"
                     onClick={() => setSynopsisExpanded((v) => !v)}
                     aria-expanded={synopsisExpanded}
-                    className="mt-1 inline-flex min-h-11 items-center text-xs font-medium text-accent outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:hidden"
+                    className="mt-1 inline-flex min-h-11 items-center text-xs font-medium text-accent outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                   >
                     {synopsisExpanded ? "Show less" : "Show more"}
                   </button>
                 ) : null}
               </div>
             ) : null}
-            {data.kind === "movie" &&
-            matchedEpisodes[0]?.watched_at != null &&
-            matchedEpisodes[0]?.status !== "downloaded" ? (
-              <p className="order-6 text-xs text-muted">
-                Watched, but the file isn&apos;t in your library yet —{" "}
-                <Link
-                  to="/import"
-                  className="text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent"
-                >
-                  import it from Downloads/Videos
-                </Link>
-                .
-              </p>
-            ) : null}
-          </div>
-          </div>
-        </div>
-      </div>
 
       {showInitialPanel || showRematch ? (
         <MatchMetadataSection
