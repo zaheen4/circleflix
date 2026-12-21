@@ -111,7 +111,12 @@ export function applyUserPrefs(blob: UserPrefsBlob): void {
       localStorage.setItem(LS_KEYS.subtitlePref, blob.subtitlePref);
     }
   }
-  if (blob.sidebarCollapsed !== undefined)
+  // Only adopt the synced collapse pref once this device has toggled
+  // it itself: first run elsewhere always opens the wide sidebar.
+  if (
+    blob.sidebarCollapsed !== undefined &&
+    localStorage.getItem(LS_KEYS.sidebarCollapsed) != null
+  )
     localStorage.setItem(
       LS_KEYS.sidebarCollapsed,
       blob.sidebarCollapsed ? "1" : "0",

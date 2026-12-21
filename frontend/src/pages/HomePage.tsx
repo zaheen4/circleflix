@@ -327,7 +327,7 @@ function ContinueWatchingBillboard({
         ) : null}
         <div className="min-w-0 flex-1 space-y-2">
           <h2
-            className="cf-display line-clamp-2 text-[length:var(--text-display)] leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text transition-colors group-hover:text-accent"
+            className="cf-display line-clamp-2 text-2xl leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text transition-colors group-hover:text-accent sm:text-3xl lg:text-4xl"
             title={entry.title.name}
           >
             {entry.title.name}
@@ -889,7 +889,7 @@ const isFiltered =
         <h2 className="text-lg font-semibold text-text">Library</h2>
 
         {stats.data ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1">
             <p className="cf-numeric text-xs text-muted">
               {isFiltered ? (
                 <>
@@ -913,7 +913,17 @@ const isFiltered =
               >
                 Clear all
               </button>
-            ) : null}
+            ) : (
+              // Invisible twin of the button above: reserves the exact
+              // slot so toggling a filter never changes the row height
+              // (and shoves the search row + poster grid up/down).
+              <span
+                aria-hidden="true"
+                className="invisible inline-flex min-h-11 items-center text-xs font-medium"
+              >
+                Clear all
+              </span>
+            )}
           </div>
         ) : null}
 

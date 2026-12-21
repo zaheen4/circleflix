@@ -1,5 +1,5 @@
 import { FolderSearch, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   AudioLanguagePanel,
@@ -348,6 +348,17 @@ function OrphanFilesPanel() {
 
 export function SettingsPage() {
   const settingsQuery = useSettings();
+  const chipsNavRef = useRef<HTMLElement | null>(null);
+  const [chipsOverflow, setChipsOverflow] = useState(false);
+  useEffect(() => {
+    const el = chipsNavRef.current;
+    if (!el) return;
+    const measure = () =>
+      setChipsOverflow(el.scrollWidth > el.clientWidth + 1);
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [settingsQuery.isPending]);
   const [limitsError, setLimitsError] = useState<string | null>(null);
   const updateQuery = useUpdateCheck();
   const settings = settingsQuery.data;
@@ -377,48 +388,65 @@ export function SettingsPage() {
     reportParams.length ? `&${reportParams.join("&")}` : ""
   }`;
 
-  // Scrollspy for the section rail: the section crossing the upper
-  // band of the viewport carries the active state. The band starts
-  // high (-15%) so the highlight tracks the section actually at the
-  // top instead of lagging one section behind (critic S-m1).
+  // Scrollspy for the section rail: the last section whose top has
+  // crossed a line 30% down the viewport carries the active state;
+  // reaching the page bottom activates the final section. Driven by
+  // scroll position (rAF-throttled) instead of an IntersectionObserver
+  // band, which fast flings could jump over entirely and which never
+  // fired for a short final section at max scroll.
   const [activeSection, setActiveSection] = useState<string>("playback");
+  const activeSectionRef = useRef("playback");
   useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            setActiveSection(entry.target.id);
-            // Keep the active mobile chip in view (S-n2). Scroll only
-            // the strip container: element scrollIntoView also scrolls
-            // the window, which fought click-to-section smooth scrolls
-            // and overshot the target section.
-            if (window.innerWidth < 1024) {
-              const nav = document.querySelector(
-                'nav[aria-label="Settings sections"]',
-              );
-              const chip = nav?.querySelector<HTMLAnchorElement>(
-                `a[href="#${entry.target.id}"]`,
-              );
-              if (nav && chip) {
-                nav.scrollTo({
-                  behavior: settingsScrollBehavior(),
-                  left: Math.max(
-                    0,
-                    chip.offsetLeft - (nav.clientWidth - chip.clientWidth) / 2,
-                  ),
-                });
-              }
-            }
-          }
+    if (settingsQuery.isPending) return;
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const atBottom =
+        window.scrollY + window.innerHeight >=
+        document.documentElement.scrollHeight - 2;
+      let current = SETTINGS_SECTIONS[SETTINGS_SECTIONS.length - 1].id;
+      if (!atBottom) {
+        const line = window.scrollY + window.innerHeight * 0.3;
+        current = SETTINGS_SECTIONS[0].id;
+        for (const { id } of SETTINGS_SECTIONS) {
+          const el = document.getElementById(id);
+          if (!el) continue;
+          const top = el.getBoundingClientRect().top + window.scrollY;
+          if (top <= line) current = id;
+          else break;
         }
-      },
-      { rootMargin: "-15% 0px -70% 0px" },
-    );
-    for (const { id } of SETTINGS_SECTIONS) {
-      const el = document.getElementById(id);
-      if (el) observer.observe(el);
-    }
-    return () => observer.disconnect();
+      }
+      if (current === activeSectionRef.current) return;
+      activeSectionRef.current = current;
+      setActiveSection(current);
+      // Keep the active mobile chip in view. Instant (not smooth) so
+      // the strip tracks manual scrolling without lagging behind it.
+      if (window.innerWidth < 1024) {
+        const nav = chipsNavRef.current;
+        const chip = nav?.querySelector<HTMLAnchorElement>(
+          `a[href="#${current}"]`,
+        );
+        if (nav && chip) {
+          nav.scrollTo({
+            left: Math.max(
+              0,
+              chip.offsetLeft - (nav.clientWidth - chip.clientWidth) / 2,
+            ),
+          });
+        }
+      }
+    };
+    const onScroll = () => {
+      if (!raf) raf = window.requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (raf) window.cancelAnimationFrame(raf);
+    };
   }, [settingsQuery.isPending]);
 
   return (
@@ -438,9 +466,11 @@ export function SettingsPage() {
         <div className="lg:flex lg:items-start lg:gap-10">
           {/* Stick offset per shell: phone header is static (top-0);
               the sticky desktop strip is 57px incl. border (md+). */}
+          <div className="sticky top-0 z-10 -mx-4 mb-6 md:top-[57px] lg:top-24 lg:mx-0 lg:mb-0 lg:w-56 lg:shrink-0">
           <nav
+            ref={chipsNavRef}
             aria-label="Settings sections"
-            className="sticky top-0 z-10 -mx-4 mb-6 overflow-x-auto bg-bg px-4 py-2 max-lg:[mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)] md:top-[57px] lg:top-24 lg:mx-0 lg:mb-0 lg:w-56 lg:shrink-0 lg:overflow-visible lg:bg-transparent lg:px-0 lg:py-0"
+            className="overflow-x-auto bg-bg px-4 py-2 lg:overflow-visible lg:bg-transparent lg:px-0 lg:py-0"
           >
             <ul className="flex gap-1 lg:flex-col">
               {SETTINGS_SECTIONS.map((section) => {
@@ -455,6 +485,20 @@ export function SettingsPage() {
                         // instant jump; hash still updates for deep links.
                         event.preventDefault();
                         setActiveSection(section.id);
+                        activeSectionRef.current = section.id;
+                        const nav = chipsNavRef.current;
+                        if (nav) {
+                          nav.scrollTo({
+                            behavior: settingsScrollBehavior(),
+                            left: Math.max(
+                              0,
+                              event.currentTarget.offsetLeft -
+                                (nav.clientWidth -
+                                  event.currentTarget.clientWidth) /
+                                  2,
+                            ),
+                          });
+                        }
                         document
                           .getElementById(section.id)
                           ?.scrollIntoView({
@@ -476,6 +520,13 @@ export function SettingsPage() {
               })}
             </ul>
           </nav>
+          {chipsOverflow ? (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-bg to-transparent max-lg:block hidden"
+            />
+          ) : null}
+          </div>
           <div className="min-w-0 max-w-[45rem] flex-1 space-y-10">
           <section id="playback" aria-label="Playback settings" className="scroll-mt-32 space-y-3 max-lg:rounded-lg max-lg:border max-lg:border-border max-lg:bg-surface max-lg:p-4 lg:border-t lg:border-border lg:pt-8 lg:first:border-t-0 lg:first:pt-0 lg:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Playback</h2>

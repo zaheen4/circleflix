@@ -193,7 +193,7 @@ export function UpNextBar({
           }}
           transition={SPRING.toast}
           style={{ transformOrigin: "bottom right" }}
-          className="absolute right-3 bottom-6 z-[var(--z-menu)] w-[min(320px,calc(100vw-2rem))] rounded-lg border border-border bg-surface p-3 shadow-dialog sm:right-4 sm:bottom-full sm:mb-3"
+          className="absolute right-3 bottom-full z-[var(--z-menu)] mb-3 w-[min(320px,calc(100vw-2rem))] rounded-lg border border-border bg-surface p-3 shadow-dialog sm:right-4"
         >
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1 space-y-1">
@@ -316,7 +316,7 @@ export function ChaptersPanel({
         transition: { duration: DUR.exit, ease: EASE.exit },
       }}
       transition={SPRING.dialog}
-      className="absolute inset-x-3 bottom-24 z-30 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-lg border border-border bg-surface p-4 shadow-dialog sm:left-3 sm:right-auto sm:w-80 max-sm:fixed max-sm:inset-x-3 max-sm:bottom-24 max-sm:top-auto max-sm:max-h-[70dvh] max-sm:w-auto"
+      className="absolute inset-x-3 bottom-24 z-30 max-h-[calc(100%-9rem)] space-y-3 overflow-y-auto rounded-lg border border-border bg-surface p-4 shadow-dialog sm:left-3 sm:right-auto sm:w-80"
     >
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-sm font-semibold text-text">Chapters</h2>

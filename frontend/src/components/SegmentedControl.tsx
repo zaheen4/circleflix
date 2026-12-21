@@ -24,6 +24,11 @@ export interface SegmentedControlProps<T extends string> {
    * action (design spec §2.3/§3: season = ghost, filter = filled).
    */
   ghost?: boolean;
+  /**
+   * Inset the track by 3px so the active thumb never touches the
+   * track border (speed-limit presets). Track grows 6px taller.
+   */
+  padded?: boolean;
 }
 
 /**
@@ -37,6 +42,7 @@ export function SegmentedControl<T extends string>({
   ariaLabel,
   className,
   ghost = false,
+  padded = false,
 }: SegmentedControlProps<T>) {
   const thumbId = useId();
   return (
@@ -46,7 +52,9 @@ export function SegmentedControl<T extends string>({
       className={twMerge(
         ghost
           ? "inline-flex rounded-lg border border-transparent bg-transparent p-0 gap-1"
-          : "inline-flex rounded-lg border border-border bg-surface p-0 gap-1",
+          : `inline-flex rounded-lg border border-border bg-surface gap-1 ${
+              padded ? "p-[3px]" : "p-0"
+            }`,
         className,
       )}
     >

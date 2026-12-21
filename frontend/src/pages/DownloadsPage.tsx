@@ -814,6 +814,7 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
               Speed preset
             </span>
             <SegmentedControl
+              padded
               options={[...SPEED_PRESETS]}
               value={activePreset}
               onChange={(value) => setMbps(value)}
@@ -925,34 +926,65 @@ function LibraryStorageCard({
   const otherPct = pctOfDisk(otherBytes);
   const watchedCount = stats?.watched_downloaded_count ?? 0;
   const unwatchedCount = stats?.unwatched_downloaded_count ?? 0;
+  const cacheBytes = stats?.stream_cache_bytes ?? 0;
 
-  const storageRow = (
+  // Hovering (or focusing) a category row spotlights its bar segment.
+  const [hotSegment, setHotSegment] = useState<string | null>(null);
+  const segmentClass = (key: string) =>
+    `h-full transition-opacity duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
+      hotSegment && hotSegment !== key ? "opacity-35" : ""
+    }`;
+  const hotProps = (key: string) => ({
+    onMouseEnter: () => setHotSegment(key),
+    onMouseLeave: () => setHotSegment((cur) => (cur === key ? null : cur)),
+    onFocus: () => setHotSegment(key),
+    onBlur: () => setHotSegment((cur) => (cur === key ? null : cur)),
+  });
+
+  const deleteButton = (triggerId: string, onDelete: () => void) => (
+    <Button
+      id={triggerId}
+      variant="ghost"
+      size="sm"
+      icon={<FileX aria-hidden="true" className="size-4" />}
+      onClick={onDelete}
+      className="shrink-0 text-danger hover:bg-danger/10 hover:text-danger"
+    >
+      Delete
+    </Button>
+  );
+
+  const categoryRow = (
+    key: string,
+    dotClass: string,
     label: string,
-    count: number,
-    bytes: number,
-    triggerId: string,
-    onDelete: () => void,
+    detail: string,
+    action?: ReactNode,
+    muted = false,
   ) => (
-    <div className="flex items-center gap-3">
-      <div className="min-w-0 flex-1">
-        <span className="block truncate text-sm text-text" title={label}>
+    <li
+      {...hotProps(key)}
+      className="flex items-center gap-2.5 py-1.5"
+    >
+      <span
+        aria-hidden="true"
+        className={`size-2.5 shrink-0 rounded-sm ${dotClass}`}
+      />
+      <span className="min-w-0 flex-1">
+        <span
+          className={`block truncate text-sm ${
+            muted ? "text-muted" : "text-text"
+          }`}
+          title={label}
+        >
           {label}
         </span>
         <span className="block text-meta text-muted tabular-nums">
-          {count} {count === 1 ? "file" : "files"} · {formatBytes(bytes)}
+          {detail}
         </span>
-      </div>
-      <Button
-        id={triggerId}
-        variant="ghost"
-        size="sm"
-        icon={<FileX aria-hidden="true" className="size-4" />}
-        onClick={onDelete}
-        className="shrink-0 text-danger hover:bg-danger/10 hover:text-danger"
-      >
-        Delete
-      </Button>
-    </div>
+      </span>
+      {action}
+    </li>
   );
 
   return (
@@ -960,90 +992,87 @@ function LibraryStorageCard({
       <div className="flex items-center gap-2">
         <HardDrive aria-hidden="true" className="size-5 text-accent" />
         <h2 className="text-base font-semibold text-text">Library storage</h2>
+        {stats && totalBytes > 0 ? (
+          <span className="ml-auto text-meta text-muted tabular-nums">
+            {formatBytes(totalBytes)} disk
+          </span>
+        ) : null}
       </div>
       {stats ? (
         <>
-          <p className="text-meta text-muted tabular-nums">
-            {formatBytes(stats.library_bytes)} in library ·{" "}
-            {formatBytes(stats.free_bytes)} free
-            {totalBytes > 0 ? ` of ${formatBytes(totalBytes)} disk` : ""}
-          </p>
           <div
             aria-hidden="true"
             className="flex h-2 w-full overflow-hidden rounded-full bg-surface2"
           >
-            <div className="h-full bg-accent" style={{ width: `${watchedPct}%` }} />
-            <div className="h-full bg-success" style={{ width: `${unwatchedPct}%` }} />
-            <div className="h-full bg-text/30" style={{ width: `${otherPct}%` }} />
+            <div
+              className={`${segmentClass("watched")} bg-accent`}
+              style={{ width: `${watchedPct}%` }}
+            />
+            <div
+              className={`${segmentClass("unwatched")} bg-success`}
+              style={{ width: `${unwatchedPct}%` }}
+            />
+            <div
+              className={`${segmentClass("other")} bg-text/30`}
+              style={{ width: `${otherPct}%` }}
+            />
           </div>
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-meta text-muted tabular-nums">
-            {watchedBytes > 0 ? (
-              <span className="flex items-center gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className="size-2.5 rounded-sm bg-accent"
-                />
-                Watched {formatBytes(watchedBytes)}
-              </span>
-            ) : null}
-            {unwatchedBytes > 0 ? (
-              <span className="flex items-center gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className="size-2.5 rounded-sm bg-success"
-                />
-                Unwatched {formatBytes(unwatchedBytes)}
-              </span>
-            ) : null}
-            {otherBytes > 0 ? (
-              <span className="flex items-center gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className="size-2.5 rounded-sm bg-text/30"
-                />
-                Other files {formatBytes(otherBytes)}
-              </span>
-            ) : null}
-            {totalBytes > 0 ? (
-              <span className="flex items-center gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className="size-2.5 rounded-sm bg-surface2 ring-1 ring-border"
-                />
-                Free {formatBytes(stats.free_bytes)}
-              </span>
-            ) : null}
-          </div>
-          <div className="space-y-3">
-            {watchedCount > 0
-              ? storageRow(
-                  "Watched files",
-                  watchedCount,
-                  stats.watched_downloaded_bytes ?? 0,
-                  "delete-watched-files-trigger",
-                  onDeleteWatched,
+          <ul className="divide-y divide-border">
+            {watchedCount > 0 || watchedBytes > 0
+              ? categoryRow(
+                  "watched",
+                  "bg-accent",
+                  "Watched",
+                  `${watchedCount} ${watchedCount === 1 ? "file" : "files"} · ${formatBytes(watchedBytes)}`,
+                  watchedCount > 0
+                    ? deleteButton(
+                        "delete-watched-files-trigger",
+                        onDeleteWatched,
+                      )
+                    : undefined,
                 )
               : null}
-            {unwatchedCount > 0
-              ? storageRow(
-                  "Unwatched downloaded files",
-                  unwatchedCount,
-                  stats.unwatched_downloaded_bytes ?? 0,
-                  "delete-unwatched-files-trigger",
-                  onDeleteUnwatched,
+            {unwatchedCount > 0 || unwatchedBytes > 0
+              ? categoryRow(
+                  "unwatched",
+                  "bg-success",
+                  "Unwatched",
+                  `${unwatchedCount} ${unwatchedCount === 1 ? "file" : "files"} · ${formatBytes(unwatchedBytes)}`,
+                  unwatchedCount > 0
+                    ? deleteButton(
+                        "delete-unwatched-files-trigger",
+                        onDeleteUnwatched,
+                      )
+                    : undefined,
                 )
               : null}
-          </div>
-          {(stats.stream_cache_bytes ?? 0) > 0 ? (
-            <p className="cf-numeric text-meta text-muted">
-              Browser player cache: {formatBytes(stats.stream_cache_bytes ?? 0)}{" "}
-              · unused files are cleaned up automatically
-            </p>
-          ) : null}
-          <p className="text-meta text-muted">
-            Deleting files keeps your library entries and watch history. Files
-            can be downloaded again any time.
-          </p>
+            {otherBytes > 0
+              ? categoryRow(
+                  "other",
+                  "bg-text/30",
+                  "Other files",
+                  formatBytes(otherBytes),
+                )
+              : null}
+            {totalBytes > 0
+              ? categoryRow(
+                  "free",
+                  "bg-surface2 ring-1 ring-border",
+                  "Free",
+                  `${formatBytes(stats.free_bytes)} free`,
+                )
+              : null}
+            {cacheBytes > 0
+              ? categoryRow(
+                  "cache",
+                  "bg-muted/40",
+                  "Player cache",
+                  `${formatBytes(cacheBytes)} · auto-cleaned`,
+                  undefined,
+                  true,
+                )
+              : null}
+          </ul>
         </>
       ) : (
         <Skeleton className="h-16 w-full" />
@@ -1051,7 +1080,6 @@ function LibraryStorageCard({
     </section>
   );
 }
-
 
 function SectionHeading({ title, count }: { title: string; count: number }) {
   return (

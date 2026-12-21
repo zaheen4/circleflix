@@ -35,6 +35,14 @@ import { useToast } from "../components/Toast";
 import { Skeleton } from "../components/Skeleton";
 import { formatBytes, titlePath } from "../lib/format";
 
+/** Backend transport errors read as Go dumps; say it plainly. */
+function humanResolveError(message: string): string {
+  if (/deadline|timed ?out|timeout/i.test(message)) {
+    return "CircleFTP took too long to respond. Check your connection and try again.";
+  }
+  return message;
+}
+
 function detailOf(error: unknown, fallback: string): string {
   return error instanceof ApiError
     ? error.detail
@@ -237,53 +245,28 @@ function QualityChooser({
   );
 }
 
-const RESOLVE_STEPS = ["Contacting CircleFTP", "Loading folder", "Reading posts"] as const;
 
-/**
- * Staged resolve-wait storytelling (design spec §3 Add): the resolve
- * request is a single opaque fetch, so steps advance on elapsed time
- * while pending (mounted only for the request's lifetime — the
- * interval never runs at idle). Completed steps check off, the
- * current step spins, upcoming steps stay muted; a 30% hairline
- * pulses until the server reports real sizes in the preview.
- */
-function ResolveSteps() {
-  const [step, setStep] = useState(0);
+function ResolveSteps({ onCancel }: { onCancel?: () => void }) {
+  const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
     const started = Date.now();
     const timer = window.setInterval(() => {
-      const elapsed = Date.now() - started;
-      setStep(elapsed < 700 ? 0 : elapsed < 1800 ? 1 : 2);
-    }, 200);
+      setElapsed(Math.floor((Date.now() - started) / 1000));
+    }, 250);
     return () => window.clearInterval(timer);
   }, []);
   return (
-    <div className="space-y-2">
-      <ol className="space-y-1" aria-label="Resolve progress">
-        {RESOLVE_STEPS.map((label, index) => (
-          <li
-            key={label}
-            className={`flex items-center gap-2 text-sm ${
-              index <= step ? "text-text" : "text-muted"
-            }`}
-          >
-            {index < step ? (
-              <Check aria-hidden="true" className="size-4 shrink-0 text-success" />
-            ) : index === step ? (
-              <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin" />
-            ) : (
-              <span aria-hidden="true" className="size-4 shrink-0 text-center">·</span>
-            )}
-            {label}
-          </li>
-        ))}
-      </ol>
-      <span role="status" className="sr-only">
-        {RESOLVE_STEPS[step]}…
-      </span>
-      <div aria-hidden="true" className="h-0.5 w-full overflow-hidden rounded-full bg-surface2">
-        <div className="cf-skeleton h-full w-[30%] rounded-full bg-accent motion-reduce:animate-none" />
-      </div>
+    <div className="flex items-center gap-3" role="status">
+      <Loader2 aria-hidden="true" className="size-5 shrink-0 animate-spin text-accent" />
+      <p className="min-w-0 flex-1 text-sm text-text">
+        Contacting CircleFTP…
+        <span className="cf-numeric text-muted"> {elapsed}s</span>
+      </p>
+      {onCancel ? (
+        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
+          Cancel
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -582,6 +565,15 @@ export function AddPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedPostId]);
 
+  // Local cancel of the waiting state; the in-flight fetch is
+  // ignored when it lands because preview selection was cleared.
+  const handleCancelResolve = useCallback(() => {
+    resolveSource.reset();
+    setResolveError(null);
+    setPreview(null);
+    setSelectedPost(null);
+  }, [resolveSource]);
+
   const handleRetryResolve = () => {
     if (!selectedPost) return;
     const contentUrl = `http://new.circleftp.net/content/${selectedPost.post_id}`;
@@ -821,10 +813,10 @@ export function AddPage() {
               aria-label="Searching CircleFTP"
               className="space-y-1"
             >
-              <p className="text-xs text-muted">Searching CircleFTP…</p>
+              <p className="text-meta text-muted">Searching CircleFTP…</p>
               {[0, 1, 2].map((i) => (
                 <div key={i} className="flex items-center gap-3 py-2">
-                  <Skeleton className="h-10 w-14 shrink-0 rounded" />
+                  <Skeleton className="h-18 w-12 shrink-0 rounded-md" />
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <Skeleton className="h-3.5 w-2/3" />
                     <Skeleton className="h-3 w-1/3" />
@@ -911,7 +903,7 @@ export function AddPage() {
       <div ref={previewRef} className="scroll-mt-4 space-y-5">
         {tab === "url" && resolveSource.isPending ? (
           <div aria-busy="true" aria-label="Resolving source" className="space-y-3">
-            <ResolveSteps />
+            <ResolveSteps onCancel={handleCancelResolve} />
             <Skeleton className="h-24 w-full" />
             <Skeleton className="h-16 w-full" />
             <Skeleton className="h-16 w-full" />
@@ -919,7 +911,7 @@ export function AddPage() {
         ) : null}
 
         {tab === "url" && resolveError ? (
-          <ErrorState message={resolveError} />
+          <ErrorState message={humanResolveError(resolveError)} />
         ) : null}
 
       {tab === "url" && preview && !resolveSource.isPending ? (
@@ -1012,58 +1004,60 @@ export function AddPage() {
             <UnmatchedFilesNote filenames={preview.unmatched_filenames} />
           ) : null}
 
-          <QualityChooser
-              preview={preview}
-              qualityIndex={qualityIndex}
-              onChange={setQualityIndex}
-              radioName="quality"
-              defaultTotalBytes={displayTotalBytes}
-            />
+          <div className="sticky bottom-0 z-10 -mx-1 space-y-3 bg-bg/95 px-1 py-2 backdrop-blur-sm">
+            <QualityChooser
+                preview={preview}
+                qualityIndex={qualityIndex}
+                onChange={setQualityIndex}
+                radioName="quality"
+                defaultTotalBytes={displayTotalBytes}
+              />
 
-          {addError ? (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-md border border-danger bg-surface2 px-3 py-2 text-sm text-danger"
-            >
-              <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-              <span>{addError}</span>
-            </div>
-          ) : null}
+            {addError ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-md border border-danger bg-surface2 px-3 py-2 text-sm text-danger"
+              >
+                <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                <span>{addError}</span>
+              </div>
+            ) : null}
 
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="button"
-              variant="primary"
-              loading={addTitle.isPending}
-              disabled={preview.episode_count === 0 || qualityIndex < -1}
-              onClick={() => handleAdd(false)}
-              icon={<Plus aria-hidden="true" className="size-4" />}
-            >
-              {addTitle.isPending ? "Adding…" : "Add to library"}
-            </Button>
-            {preview.possible_duplicate ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                variant="primary"
+                loading={addTitle.isPending}
+                disabled={preview.episode_count === 0 || qualityIndex < -1}
+                onClick={() => handleAdd(false)}
+                icon={<Plus aria-hidden="true" className="size-4" />}
+              >
+                {addTitle.isPending ? "Adding…" : "Add to library"}
+              </Button>
+              {preview.possible_duplicate ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  loading={addTitle.isPending}
+                  disabled={preview.episode_count === 0 || qualityIndex < -1}
+                  onClick={() => handleAdd(true)}
+                >
+                  Add as separate title
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="secondary"
-                loading={addTitle.isPending}
-                disabled={preview.episode_count === 0 || qualityIndex < -1}
-                onClick={() => handleAdd(true)}
+                onClick={() => {
+                  setPreview(null);
+                  setSelectedPost(null);
+                  setAddError(null);
+                  setQualityIndex(-1);
+                }}
               >
-                Add as separate title
+                ← Edit URL
               </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => {
-                setPreview(null);
-                setSelectedPost(null);
-                setAddError(null);
-                setQualityIndex(-1);
-              }}
-            >
-              ← Edit URL
-            </Button>
+          </div>
           </div>
         </div>
         ) : null}
@@ -1088,7 +1082,9 @@ export function AddPage() {
                   id="search-preview-title"
                   className="truncate text-base font-semibold text-text"
                 >
-                  {selectedPost.name || `Post ${selectedPost.post_id}`}
+                  {resolveError
+                    ? "Preview unavailable"
+                    : selectedPost.name || `Post ${selectedPost.post_id}`}
                 </h2>
                 <p className="text-sm text-muted">{postMeta(selectedPost)}</p>
                 {selectedPost.categories.length > 0 ? (
@@ -1119,7 +1115,7 @@ export function AddPage() {
                   className="space-y-3"
                 >
                   <div id="search-preview-summary">
-                    <ResolveSteps />
+                    <ResolveSteps onCancel={handleCancelResolve} />
                   </div>
                   <Skeleton className="h-16 w-full" />
                   <Skeleton className="h-24 w-full" />
@@ -1136,7 +1132,7 @@ export function AddPage() {
                     className="flex items-start gap-2 rounded-md border border-danger bg-surface2 px-3 py-2 text-sm text-danger"
                   >
                     <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-                    <span>{resolveError}</span>
+                    <span>{humanResolveError(resolveError)}</span>
                   </div>
                   <Button
                     type="button"
@@ -1258,13 +1254,13 @@ export function AddPage() {
                 </div>
               ) : (
                 <div id="search-preview-summary">
-                  <ResolveSteps />
+                  <ResolveSteps onCancel={handleCancelResolve} />
                 </div>
               )}
             </div>
 
             <div className="flex shrink-0 items-center justify-end gap-3 border-t border-border bg-surface px-5 py-3">
-              {preview?.possible_duplicate ? (
+              {!resolveError && preview?.possible_duplicate ? (
                 <Button
                   type="button"
                   variant="secondary"
@@ -1282,22 +1278,24 @@ export function AddPage() {
               >
                 Cancel
               </Button>
-              <Button
-                type="button"
-                variant="primary"
-                loading={addTitle.isPending}
-                onClick={() => handleAdd(false)}
-                disabled={
-                  !preview || modalResolving || preview.episode_count === 0
-                }
-                icon={<Check aria-hidden="true" className="size-4" />}
-              >
-                {modalResolving
-                  ? "Resolving…"
-                  : addTitle.isPending
-                    ? "Adding…"
-                    : "Add to library"}
-              </Button>
+              {!resolveError ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  loading={addTitle.isPending}
+                  onClick={() => handleAdd(false)}
+                  disabled={
+                    !preview || modalResolving || preview.episode_count === 0
+                  }
+                  icon={<Check aria-hidden="true" className="size-4" />}
+                >
+                  {modalResolving
+                    ? "Resolving…"
+                    : addTitle.isPending
+                      ? "Adding…"
+                      : "Add to library"}
+                </Button>
+              ) : null}
             </div>
           </div>
         ) : null}

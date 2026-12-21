@@ -345,7 +345,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
                       <span className="block truncate text-sm font-medium text-text">
                         {topContinue.title.name}
                       </span>
-                      <span className="block truncate text-xs text-muted">
+                      <span className="block truncate text-meta text-muted">
                         {topContinueMeta}
                       </span>
                     </span>
@@ -405,7 +405,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
                         <span className="block truncate text-sm font-medium text-text">
                           {title.name}
                         </span>
-                        <span className="block truncate text-xs text-muted">
+                        <span className="block truncate text-meta text-muted">
                           {libraryMeta(title)}
                         </span>
                       </span>
@@ -435,7 +435,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
                         <span className="block truncate text-sm font-medium text-text">
                           {post.name || `Post ${post.post_id}`}
                         </span>
-                        <span className="block truncate text-xs text-muted">
+                        <span className="block truncate text-meta text-muted">
                           {remoteMeta(post)}
                         </span>
                       </span>
@@ -446,7 +446,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
             </>
           )}
         </Command.List>
-        <div className="flex items-center gap-3 border-t border-border px-3 py-2 text-xs text-muted max-sm:hidden">
+        <div className="flex items-center gap-3 border-t border-border px-3 py-2 text-meta text-muted max-sm:hidden">
           <span>↑↓ navigate</span>
           <span aria-hidden="true">·</span>
           <span>↵ open</span>

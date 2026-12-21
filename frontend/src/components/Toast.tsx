@@ -156,7 +156,7 @@ function ToastCard({
         <Button
           variant="ghost"
           size="sm"
-          className="-my-1 px-2"
+          className="min-h-11 px-2"
           onClick={() => {
             toast.action?.onClick();
             onDismiss(toast.id);
@@ -170,7 +170,7 @@ function ToastCard({
         size="sm"
         onClick={() => onDismiss(toast.id)}
         aria-label="Dismiss notification"
-        className="-my-1 -mr-2 min-w-11 px-0"
+        className="-mr-2 min-h-11 min-w-11 px-0"
         icon={<X aria-hidden="true" className="size-4" />}
       />
       {sticky ? null : (

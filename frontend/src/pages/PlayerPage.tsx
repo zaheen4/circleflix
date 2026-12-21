@@ -1777,7 +1777,7 @@ export function PlayerPage() {
       clearTimeout(lp.timer);
       lp.timer = null;
     }
-    if (video && !video.paused && !resumeChoice) {
+    if (event.pointerType !== "mouse" && video && !video.paused && !resumeChoice) {
       lp.prevRate = video.playbackRate;
       lp.timer = setTimeout(() => {
         lp.timer = null;

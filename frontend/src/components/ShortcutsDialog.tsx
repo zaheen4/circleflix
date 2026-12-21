@@ -6,7 +6,7 @@ import { DialogShell } from "./dialog";
 import { SHORTCUT_HELP } from "../pages/playerKeyboard";
 
 const NAVIGATION_ROWS: { keys: string; action: string }[] = [
-  { keys: "⌘K / Ctrl+K or /", action: "Search library and CircleFTP" },
+  { keys: "⌘K or /", action: "Search library and CircleFTP" },
   { keys: "?", action: "This shortcuts dialog" },
   { keys: "Arrow keys", action: "Move within grids and lists" },
   { keys: "Home / End", action: "First / last item in grid or list" },
@@ -98,7 +98,7 @@ export function ShortcutsDialog() {
             type="button"
             aria-expanded={secondaryOpen}
             onClick={() => setSecondaryOpen((v) => !v)}
-            className="flex min-h-11 items-center gap-1.5 text-section text-muted outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:hidden"
+            className="flex min-h-11 w-full items-center gap-1.5 rounded-md border border-border bg-surface2 px-3 text-section text-muted outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:hidden"
           >
             <ChevronDown
               aria-hidden="true"

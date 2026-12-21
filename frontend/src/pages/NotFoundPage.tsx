@@ -17,10 +17,17 @@ export function NotFoundPage() {
     <section className="space-y-4">
       <EmptyState
         icon={Compass}
-        title={`No page at ${attempted}`}
+        title="Page not found"
         message="The link may be mistyped or outdated."
         action={
-          <div className="flex flex-wrap justify-center gap-2">
+          <div className="flex flex-col items-center gap-3">
+            <p
+              className="max-w-md font-mono text-sm break-all text-muted"
+              title={attempted}
+            >
+              {attempted}
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
             <Button variant="primary" to="/">
               Back to Home
             </Button>
@@ -32,6 +39,7 @@ export function NotFoundPage() {
             >
               Search titles (⌘K)
             </Button>
+            </div>
           </div>
         }
       />

@@ -35,7 +35,7 @@ export function PosterArtwork({ title, className = "" }: PosterArtworkProps) {
       aria-hidden="true"
       className={`relative overflow-hidden bg-surface2 ${className}`}
     >
-      <span className="cf-display absolute bottom-2 left-3 text-[var(--text-display)] leading-none font-semibold text-text/40">
+      <span className="cf-display absolute bottom-2 left-3 text-4xl leading-none font-semibold text-text/40">
         {initial}
       </span>
     </div>

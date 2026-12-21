@@ -1,5 +1,5 @@
 import { AlertCircle, Check, FolderSearch, Search, Upload } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { ApiError, type ImportScanItemOut } from "../api/client";
 import { useImportCommit, usePickLibraryFolder, useScanImport } from "../api/hooks";
@@ -181,6 +181,12 @@ function ImportRow({ item }: ImportRowProps) {
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1 space-y-1">
           <p className="text-sm font-medium break-words text-text">
+            {parsedDisplay.display}
+          </p>
+          <p
+            className="cf-numeric truncate text-xs text-muted"
+            title={item.path}
+          >
             {basename(item.path)}
           </p>
           {parsedBadge || parsedDisplay.year || parsedDisplay.quality ? (
@@ -278,6 +284,11 @@ function ImportRow({ item }: ImportRowProps) {
           <Button
             variant="primary"
             size="sm"
+            className={
+              canImport || commit.isPending
+                ? undefined
+                : "border border-border bg-surface2 text-muted hover:shadow-none hover:brightness-100"
+            }
             loading={commit.isPending}
             onClick={handleImport}
             disabled={!canImport}
@@ -286,9 +297,9 @@ function ImportRow({ item }: ImportRowProps) {
             {commit.isPending ? "Moving…" : "Move & import"}
           </Button>
           {!isNewMovie && selection === "" ? (
-            <p className="text-xs text-muted">Choose a match or New movie.</p>
+            <p className="text-meta text-muted">Choose a match or New movie.</p>
           ) : (
-            <p className="text-xs text-muted">
+            <p className="text-meta text-muted">
               Moves the file into your library folder.
             </p>
           )}
@@ -304,6 +315,15 @@ export function ImportPage() {
   const [items, setItems] = useState<ImportScanItemOut[] | null>(null);
   const [resolvedPath, setResolvedPath] = useState<string | null>(null);
   const pickFolder = usePickLibraryFolder();
+  const [showPickerHint, setShowPickerHint] = useState(false);
+  useEffect(() => {
+    if (!pickFolder.isPending) {
+      setShowPickerHint(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setShowPickerHint(true), 1500);
+    return () => window.clearTimeout(timer);
+  }, [pickFolder.isPending]);
   const toast = useToast();
   const [scanError, setScanError] = useState<string | null>(null);
 
@@ -381,7 +401,12 @@ export function ImportPage() {
             {scan.isPending ? "Scanning…" : "Scan"}
           </Button>
         </div>
-        <p className="text-xs text-muted">
+        {pickFolder.isPending && showPickerHint ? (
+          <p role="status" className="text-meta text-muted">
+            Waiting for the folder picker on this machine…
+          </p>
+        ) : null}
+        <p className="text-meta text-muted">
           {resolvedPath ? (
             <span className="font-mono">
               Scanned {resolvedPath.replace(/^\/home\/[^/]+/, "~")}
@@ -406,6 +431,9 @@ export function ImportPage() {
 
       {scan.isPending ? (
         <div aria-busy="true" aria-label="Scanning folder" className="space-y-3">
+          <p role="status" className="text-meta text-muted">
+            Scanning your folder…
+          </p>
           <Skeleton className="h-28 w-full" />
           <Skeleton className="h-28 w-full" />
           <Skeleton className="h-28 w-full" />

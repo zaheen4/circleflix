@@ -264,7 +264,7 @@ export function BrowsePage() {
                     {isLast ? (
                       <span
                         aria-current="page"
-                        className="max-w-56 truncate font-medium text-text sm:max-w-md"
+                        className="min-w-0 truncate font-medium text-text sm:max-w-md"
                         title={crumb.label}
                       >
                         {middleEllipsis(crumb.label, 44)}
@@ -315,7 +315,7 @@ export function BrowsePage() {
                 Add this folder
               </Button>
               {!canAddFolder ? (
-                <p className="text-sm text-muted">
+                <p className="min-w-0 basis-full text-sm text-muted sm:basis-auto">
                   Open a series or season folder to add it.
                 </p>
               ) : null}
@@ -382,7 +382,7 @@ export function BrowsePage() {
                   ) : null}
                 </div>
                 {filterQuery.trim() !== "" ? (
-                  <p aria-live="polite" className="text-xs text-muted">
+                  <p aria-live="polite" className="text-meta text-muted">
                     {filteredEntries.length}{" "}
                     {filteredEntries.length === 1 ? "match" : "matches"}
                   </p>
@@ -418,7 +418,7 @@ export function BrowsePage() {
                   </Link>
                 </li>
               ) : (
-                <li key={entry.url} className="flex min-h-11 cursor-default items-center gap-3 px-3 py-2.5 sm:min-h-0">
+                <li key={entry.url} className="flex min-h-11 cursor-default items-center gap-3 px-3 py-2.5">
                   <Film aria-hidden="true" className="size-4 shrink-0 text-muted" />
                   <span className="min-w-0 flex-1 truncate text-sm text-text" title={entry.name}>
                     {entry.name}
@@ -479,7 +479,7 @@ export function BrowsePage() {
           const expanded = expandedGroups[group] ?? false;
           return (
             <div key={group} className="space-y-2">
-              <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
+              <ul id={`root-group-${group}`} className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
                 <li>
                   <button
                     type="button"
@@ -507,10 +507,10 @@ export function BrowsePage() {
                 </li>
                 {expanded
                   ? roots.map((root) => (
-                      <li key={root.url} id={`root-group-${group}`}>
+                      <li key={root.url}>
                         <Link
                           to={browseHref(root.url)}
-                          className="flex min-h-11 items-center gap-3 px-3 py-2.5 pl-[60px] transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
+                          className="flex min-h-11 items-center gap-3 px-3 py-2.5 pl-9 transition-colors sm:pl-[60px] transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
                         >
                           <span className="min-w-0 flex-1 truncate font-mono text-sm text-text" title={root.name}>
                             {hostOf(root.url)}

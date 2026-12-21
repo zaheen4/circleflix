@@ -28,7 +28,6 @@ import {
   useLibraryMigration,
   useRestartServer,
   useSystemStatus,
-  useTitle,
   useUpdateCheck,
 } from "./api/hooks";
 import { scheduleUserPrefsSync } from "./api/prefsSync";
@@ -51,7 +50,7 @@ interface NavItem {
 
 const BOTTOM_ITEMS: NavItem[] = [
   { to: "/", label: "Home", icon: Home, end: true },
-  { to: "/browse", label: "Browse archive", icon: FolderOpen },
+  { to: "/browse", label: "Browse", icon: FolderOpen },
   { to: "/add", label: "Add", icon: Plus },
   { to: "/downloads", label: "Downloads", icon: Download },
   { to: "/settings", label: "Settings", icon: Settings },
@@ -246,7 +245,7 @@ function MigrationBanner() {
   return (
     <div className="border-b border-border bg-surface2">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-2">
-        <p className="min-w-0 flex-1 truncate text-sm text-text">
+        <p className="min-w-0 flex-1 text-sm break-words text-text">
           {status.state === "pending" ? (
             <>
               Library files will move to the new location after restart.{" "}
@@ -259,7 +258,10 @@ function MigrationBanner() {
               Moving your library… {status.done}/{status.total} files
               {pct > 0 ? ` (${pct}%)` : ""}
               {status.current ? (
-                <span className="text-muted"> · {status.current}</span>
+                <>
+                  <br />
+                  <span className="font-mono text-xs text-muted">{status.current}</span>
+                </>
               ) : null}
             </>
           )}
@@ -685,26 +687,60 @@ function Sidebar({
 
 // Slim desktop strip: contextual page label left, the single GlobalSearch
 // right. Label is plain text (the page H1 stays the heading).
-/** One page-name map for every shell (desktop strip, mobile header). */
+const SETTINGS_SECTION_LABELS: Record<string, string> = {
+  playback: "Playback",
+  "audio-language": "Audio language",
+  "subtitle-language": "Subtitle language",
+  library: "Library",
+  "library-files": "Library files",
+  metadata: "Metadata",
+  downloads: "Downloads",
+  updates: "Updates",
+  about: "About",
+};
+
+/**
+ * Context label for the strip/mobile header — never a verbatim copy of
+ * the page H1 (B3G-14). Returns null when the route has no context
+ * beyond its heading (the strip then shows search only).
+ */
 function pageLabel(
   pathname: string,
   search: string,
-  titleName: string | null,
-): string {
-  if (/^\/title\/\d+/.test(pathname)) return titleName ?? "Title";
+  hash: string,
+): string | null {
+  if (/^\/title\/\d+/.test(pathname)) return null;
   if (pathname === "/") {
     const filter = new URLSearchParams(search).get("filter");
     return filter === "downloaded"
       ? "Library · Downloaded"
       : filter === "unwatched"
         ? "Library · Unwatched"
-        : "Home";
+        : null;
   }
-  if (pathname.startsWith("/downloads")) return "Downloads";
-  if (pathname.startsWith("/browse")) return "Browse archive";
+  if (pathname.startsWith("/downloads")) return null;
+  if (pathname.startsWith("/browse")) {
+    const url = new URLSearchParams(search).get("url") ?? "";
+    const last = url.split("/").filter(Boolean).pop();
+    if (!last) return null;
+    let decoded = last;
+    try {
+      decoded = decodeURIComponent(last);
+    } catch {
+      // Keep the raw segment when it is not valid percent-encoding.
+    }
+    return `Browse · ${decoded}`;
+  }
   if (pathname.startsWith("/import")) return "Import";
-  if (pathname.startsWith("/add")) return "Add title";
-  if (pathname.startsWith("/settings")) return "Settings";
+  if (pathname.startsWith("/add")) {
+    return new URLSearchParams(search).get("tab") === "url"
+      ? "Paste a folder URL"
+      : null;
+  }
+  if (pathname.startsWith("/settings")) {
+    const section = SETTINGS_SECTION_LABELS[hash.replace(/^#/, "")];
+    return section ? `Settings · ${section}` : null;
+  }
   if (pathname.startsWith("/play/")) return "Now playing";
   return "Not found";
 }
@@ -712,14 +748,8 @@ function pageLabel(
 /** Mobile header page label: same map as the desktop strip. */
 function MobilePageLabel() {
   const location = useLocation();
-  const match = location.pathname.match(/^\/title\/(\d+)/);
-  const titleQuery = useTitle(match ? Number(match[1]) : null);
-  const label = pageLabel(
-    location.pathname,
-    location.search,
-    titleQuery.data?.name ?? null,
-  );
-  if (label === "Home") return null;
+  const label = pageLabel(location.pathname, location.search, location.hash);
+  if (!label) return null;
   return (
     <span
       className="min-w-0 truncate text-xs text-muted"
@@ -732,23 +762,18 @@ function MobilePageLabel() {
 
 function DesktopHeaderStrip() {
   const location = useLocation();
-  const titleMatch = location.pathname.match(/^\/title\/(\d+)/);
-  const titleId = titleMatch ? Number(titleMatch[1]) : null;
-  const titleQuery = useTitle(titleId);
-  const label = pageLabel(
-    location.pathname,
-    location.search,
-    titleQuery.data?.name ?? null,
-  );
+  const label = pageLabel(location.pathname, location.search, location.hash);
 
   return (
     <div className="sticky top-0 z-30 flex h-14 items-center gap-4 border-b border-border bg-surface px-4">
-      <span
-        className="min-w-0 flex-1 truncate text-sm font-medium text-text"
-        title={label}
-      >
-        {label}
-      </span>
+      {label ? (
+        <span
+          className="min-w-0 flex-1 truncate text-sm font-medium text-text"
+          title={label}
+        >
+          {label}
+        </span>
+      ) : null}
       <div className="ml-auto w-full max-w-md shrink-0">
         <GlobalSearch />
       </div>

@@ -1464,13 +1464,29 @@ export function TitlePage() {
           <div className="absolute inset-0" style={{ backgroundImage: "var(--scrim-hero)" }} />
           <div className="absolute inset-0" style={{ backgroundImage: "var(--scrim-left)" }} />
         </div>
-        <div className="relative z-10 flex min-h-[300px] flex-col justify-end gap-2 p-5 sm:min-h-[340px] sm:p-8">
-          <div className="flex min-w-0 flex-col gap-2">
+        <div className="relative z-10 flex items-start gap-4 p-5 sm:gap-6 sm:p-8">
+          {heroPoster ? (
+            <img
+              src={heroPoster}
+              alt=""
+              width={144}
+              height={216}
+              className="w-20 shrink-0 self-start rounded-md border border-border object-cover shadow-menu [aspect-ratio:2/3] sm:w-28 lg:w-36"
+            />
+          ) : (
+            <div
+              aria-hidden="true"
+              className="flex w-20 shrink-0 items-center justify-center rounded-md border border-border bg-surface2 text-muted [aspect-ratio:2/3] sm:w-28 lg:w-36"
+            >
+              <Film className="size-6" />
+            </div>
+          )}
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
             <p className="order-1 text-eyebrow truncate text-accent uppercase">
               {data.kind === "tv" ? "TV series" : "Movie"}
               {data.year ? ` · ${data.year}` : ""}
             </p>
-            <h1 className="order-2 cf-display line-clamp-2 text-[length:var(--text-display)] leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text">
+            <h1 className="order-2 cf-display line-clamp-2 text-[1.75rem] leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text sm:text-4xl lg:text-[3rem]">
               {data.name}
             </h1>
         <div className="order-4 mt-1 flex flex-col items-stretch gap-3 sm:mt-3 sm:flex-row sm:flex-wrap sm:items-center">
@@ -1498,13 +1514,7 @@ export function TitlePage() {
               )}
             </Button>
           ) : null}
-          <div
-            className={`flex gap-3 sm:contents ${
-              allDownloadable.length === 0
-                ? "max-sm:flex-col"
-                : "max-sm:[&>*]:min-w-0 max-sm:[&>*]:flex-1"
-            }`}
-          >
+          <div className="flex flex-col gap-3 sm:contents">
           {data.kind === "movie" &&
           matchedEpisodes[0]?.watched_at != null &&
           matchedEpisodes[0]?.status !== "downloaded" ? (
@@ -1707,7 +1717,7 @@ export function TitlePage() {
         </div>
             {heroMetaLine || data.rating != null || heroGenres.length > 0 ? (
               <p className="cf-numeric order-3 flex flex-wrap items-center gap-x-1.5 text-meta text-muted sm:text-sm">
-                {heroMetaLine ? <span className="shrink-0">{heroMetaLine}</span> : null}
+                {heroMetaLine ? <span className="min-w-0">{heroMetaLine}</span> : null}
                 {data.rating != null ? (
                   <span className="inline-flex shrink-0 items-center gap-1 font-medium whitespace-nowrap text-text">
                     <Star
@@ -1718,33 +1728,29 @@ export function TitlePage() {
                   </span>
                 ) : null}
                 {heroGenres.length > 0 ? (
-                  <>
+                  <span className="min-w-0 max-sm:basis-full">
                     {heroMetaLine || data.rating != null ? (
-                      <span aria-hidden="true" className="shrink-0">·</span>
+                      <span aria-hidden="true" className="max-sm:hidden">
+                        ·{" "}
+                      </span>
                     ) : null}
-                    <span className="shrink-0 whitespace-nowrap">
                     {heroGenres.slice(0, 3).join(" · ")}
                     {heroGenres.length > 3
                       ? ` · +${heroGenres.length - 3} more`
                       : ""}
-                    </span>
-                  </>
+                  </span>
                 ) : null}
               </p>
             ) : null}
-            </div>
             {data.kind === "movie" &&
             matchedEpisodes[0]?.watched_at != null &&
             matchedEpisodes[0]?.status !== "downloaded" ? (
-              <p className="order-6 basis-full text-sm text-muted">
+              <p className="order-5 mt-1 text-sm text-muted">
                 Watched, but the file isn&apos;t in your library yet.
               </p>
             ) : null}
-        </div>
-      </div>
-
-      {data.synopsis ? (
-              <div className="max-w-3xl">
+            {data.synopsis ? (
+              <div className="order-6 mt-2 max-w-3xl">
                 <p
                   className={`text-sm text-text/90 ${
                     synopsisExpanded || data.synopsis.length <= 220
@@ -1766,6 +1772,9 @@ export function TitlePage() {
                 ) : null}
               </div>
             ) : null}
+          </div>
+        </div>
+      </div>
 
       {showInitialPanel || showRematch ? (
         <MatchMetadataSection
