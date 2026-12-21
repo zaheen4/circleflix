@@ -636,10 +636,6 @@ func registerSources(api huma.API, s *Server) {
 	}, func(ctx context.Context, in *resolveInput) (*resolveOutput, error) {
 		folders, err := s.deps.Scraper.ResolveSourceURL(ctx, in.Body.URL)
 		if err != nil {
-			var unres *scraper.UnresolvableSourceError
-			if errors.As(err, &unres) {
-				return nil, errUnprocessable(err.Error())
-			}
 			return nil, errUnprocessable(err.Error())
 		}
 		preview := buildPreview(folders, in.Body.URL)
@@ -813,9 +809,15 @@ func (s *Server) thumbHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	cacheFile := filepath.Join(s.deps.Config.StateDir, "thumb-cache", *image)
 	var data []byte
-	if cached, err := os.ReadFile(cacheFile); err == nil {
-		data = cached
-	} else {
+	cacheDir := filepath.Dir(cacheFile)
+	cachedOK := false
+	if withinResolvedDir(cacheDir, cacheFile) {
+		if cached, err := os.ReadFile(cacheFile); err == nil {
+			data = cached
+			cachedOK = true
+		}
+	}
+	if !cachedOK {
 		fetched, ok := s.deps.Scraper.FetchPosterBytes(r.Context(), *image)
 		if !ok {
 			writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "Thumbnail not found"})

@@ -547,7 +547,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...init, headers });
 
   if (!response.ok) {
-    let detail = `Request failed with status ${response.status}`;
+    let detail = "Something went wrong. Please try again.";
     let serverDetail: string | null = null;
     try {
       const body: unknown = await response.json();
@@ -557,7 +557,8 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
         detail = parsed;
       }
     } catch {
-      // Non-JSON error body: keep the status-based fallback detail.
+      // Non-JSON error body: keep the plain-language fallback detail
+      // (the numeric status stays available on error.status).
     }
     // Status-only failures carry an empty message so callers' plain
     // fallbacks ("Could not load downloads.") become the heading and the

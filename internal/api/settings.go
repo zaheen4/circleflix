@@ -500,6 +500,9 @@ func (s *Server) updateCheckPayload() UpdateCheckOut {
 			checkedAt = state.LastCheckedAt
 		}
 	}
+	s.settingsMu.Lock()
+	enabled := cfg.UpdateCheckEnabled
+	s.settingsMu.Unlock()
 	var releaseURL *string
 	if latest != nil && strings.TrimSpace(*latest) != "" {
 		tag := strings.TrimSpace(*latest)
@@ -510,7 +513,7 @@ func (s *Server) updateCheckPayload() UpdateCheckOut {
 		releaseURL = &u
 	}
 	return UpdateCheckOut{
-		Enabled:         cfg.UpdateCheckEnabled,
+		Enabled:         enabled,
 		CurrentVersion:  s.deps.AppVersion,
 		LatestVersion:   latest,
 		UpdateAvailable: isNewerVersion(latest, s.deps.AppVersion),

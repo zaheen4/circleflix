@@ -191,13 +191,25 @@ export async function hydrateUserPrefs(): Promise<void> {
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Debounced upload of the current localStorage prefs snapshot. */
+let pagehideRegistered = false;
+
+function flushUserPrefsSync(): void {
+  if (syncTimer == null) return;
+  clearTimeout(syncTimer);
+  syncTimer = null;
+  void putUserPrefs(readLocalUserPrefs()).catch(() => {
+    // Server unreachable: local cache still applies this session.
+  });
+}
+
 export function scheduleUserPrefsSync(): void {
   if (typeof fetch === "undefined") return;
+  if (!pagehideRegistered) {
+    pagehideRegistered = true;
+    // A toggle followed quickly by tab close must still reach the
+    // server: flush the pending debounced write on pagehide.
+    window.addEventListener("pagehide", flushUserPrefsSync);
+  }
   if (syncTimer != null) clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => {
-    syncTimer = null;
-    void putUserPrefs(readLocalUserPrefs()).catch(() => {
-      // Server unreachable: local cache still applies this session.
-    });
-  }, 400);
+  syncTimer = setTimeout(flushUserPrefsSync, 400);
 }

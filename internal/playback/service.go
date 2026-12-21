@@ -322,12 +322,12 @@ func freeLoopbackPort() (int, error) {
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
-func tokenString(nbytes int) string {
+func tokenString(nbytes int) (string, error) {
 	buf := make([]byte, nbytes)
 	if _, err := rand.Read(buf); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
+		return "", fmt.Errorf("generate random token: %w", err)
 	}
-	return base64.RawURLEncoding.EncodeToString(buf)
+	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
 // Service is the single tracked host-playback session service.
@@ -677,7 +677,10 @@ func (s *Service) buildSession(mode, binary string, resume int64, episodeIDs []i
 		if err != nil {
 			return nil, err
 		}
-		password := tokenString(16)
+		password, err := tokenString(16)
+		if err != nil {
+			return nil, err
+		}
 		argv := VLCArgv(binary, port, password, int(resume), paths...)
 		proc, err := s.opts.Spawn(argv)
 		if err != nil {
@@ -700,7 +703,10 @@ func (s *Service) buildSession(mode, binary string, resume int64, episodeIDs []i
 		common.Player = "mpc"
 		common.Proc = proc
 	default: // mpv
-		socketPath := MPVSocketPath()
+		socketPath, err := MPVSocketPath()
+		if err != nil {
+			return nil, err
+		}
 		proc, err := s.opts.Spawn(MPVArgv(binary, socketPath, int(resume), paths...))
 		if err != nil {
 			return nil, err

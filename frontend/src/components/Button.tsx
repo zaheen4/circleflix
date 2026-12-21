@@ -95,6 +95,21 @@ export function Button({
   );
 
   if (href) {
+    if (disabled || loading) {
+      return (
+        <a
+          aria-disabled="true"
+          tabIndex={-1}
+          className={classes}
+          aria-label={ariaLabel}
+          aria-busy={loading ? true : ariaBusy}
+          aria-current={ariaCurrent}
+          title={title}
+        >
+          {content}
+        </a>
+      );
+    }
     return (
       <a
         href={href}

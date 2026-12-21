@@ -224,3 +224,19 @@ describe("nextPlaybackRate", () => {
     expect(nextPlaybackRate(2.5, -1)).toBe(2);
   });
 });
+
+describe("radio targets", () => {
+  it("leaves arrow keys native on radio-pattern controls", () => {
+    for (const key of ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]) {
+      expect(playerKeyAction(ev({ key, targetKind: "radio" }))).toBeNull();
+    }
+  });
+
+  it("still toggles loop on Shift+L only", () => {
+    expect(playerKeyAction(ev({ key: "L" }))).toEqual({ type: "toggle-loop" });
+    expect(playerKeyAction(ev({ key: "l" }))).toEqual({
+      type: "seek-by",
+      seconds: 10,
+    });
+  });
+});

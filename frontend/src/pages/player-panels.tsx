@@ -304,6 +304,7 @@ export function ChaptersPanel({
   );
   return (
     <motion.div
+      id="player-chapters-panel"
       ref={panelRef}
       role="dialog"
       aria-label="Chapters"
@@ -342,6 +343,7 @@ export function ChaptersPanel({
                   ? "bg-accent-soft font-medium text-text hover:bg-accent-soft"
                   : ""
               }`}
+              aria-current={chapterPos === currentChapterIndex ? "true" : undefined}
               onClick={() => onSeek(chapter.start_seconds)}
             >
               <span className="cf-numeric">
@@ -364,70 +366,6 @@ export function ChaptersPanel({
   );
 }
 
-export function ShortcutsPanel({
-  onClose,
-  panelRef,
-}: {
-  onClose: () => void;
-  panelRef?: RefObject<HTMLDivElement | null>;
-}) {
-  return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center p-3">
-      <div
-        aria-hidden="true"
-        className="absolute inset-0"
-        onPointerDown={(event) => {
-          event.stopPropagation();
-          onClose();
-        }}
-        onClick={(event) => event.stopPropagation()}
-      />
-      <motion.div
-        ref={panelRef}
-        role="dialog"
-        aria-label="Keyboard shortcuts"
-        style={{ transformOrigin: "center" }}
-        initial={{ opacity: 0, scale: 0.97, y: 4 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{
-          opacity: 0,
-          scale: 0.97,
-          transition: { duration: DUR.exit, ease: EASE.exit },
-        }}
-        transition={SPRING.dialog}
-        className="relative max-h-full w-full max-w-xl space-y-3 overflow-y-auto rounded-lg border border-border bg-surface p-4 shadow-dialog"
-      >
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-text">Keyboard shortcuts</h2>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="min-h-11 min-w-11 rounded-full px-2"
-            onClick={onClose}
-            aria-label="Close keyboard shortcuts"
-            icon={<X aria-hidden="true" className="size-5 shrink-0" />}
-          >
-            <span className="sr-only">Close</span>
-          </Button>
-        </div>
-        <ul className="space-y-2">
-          {SHORTCUT_HELP.map((row) => (
-            <li
-              key={row.keys}
-              className="flex flex-wrap items-center gap-2 text-sm text-text"
-            >
-              <kbd className="rounded border border-border bg-surface2 px-1.5 py-0.5 font-mono text-xs text-text">
-                {row.keys}
-              </kbd>
-              <span>{row.action}</span>
-            </li>
-          ))}
-        </ul>
-      </motion.div>
-    </div>
-  );
-}
-
 export function ResumePrompt({
   target,
   onResume,
@@ -444,6 +382,14 @@ export function ResumePrompt({
   /** e.g. "52m left" — runtime context under the question. */
   remainingLabel?: string | null;
 }) {
+  const promptRef = useRef<HTMLDivElement | null>(null);
+  // The transport chrome goes inert while the prompt is up; move
+  // focus into the prompt explicitly instead of dropping to body.
+  useEffect(() => {
+    promptRef.current
+      ?.querySelector<HTMLElement>("button")
+      ?.focus({ preventScroll: true });
+  }, []);
   return (
     <div
       role="dialog"
@@ -463,7 +409,10 @@ export function ResumePrompt({
       ) : (
         <div aria-hidden="true" className="absolute inset-0 bg-black/60" />
       )}
-      <div className="relative w-full max-w-sm space-y-3 rounded-xl border border-border bg-surface px-5 py-4 text-center">
+      <div
+        ref={promptRef}
+        className="relative w-full max-w-sm space-y-3 rounded-xl border border-border bg-surface px-5 py-4 text-center"
+      >
         <p className="text-sm font-medium text-text">
           Resume from {formatResumeAt(target)}?
           {remainingLabel ? (
@@ -735,6 +684,7 @@ export function SettingsPopover({
   };
   return (
     <motion.div
+      id="player-settings-panel"
       ref={popoverRef}
       role="dialog"
       aria-label="Player settings"
@@ -1280,6 +1230,7 @@ export function TransportBar({
                 icon={<List aria-hidden="true" className="size-5 shrink-0" />}
                 aria-label="Chapters"
                 aria-expanded={showChapters}
+                aria-controls="player-chapters-panel"
               >
                 <span className="sr-only">Chapters</span>
               </Button>
@@ -1298,6 +1249,7 @@ export function TransportBar({
               }
               aria-label="Player settings"
               aria-expanded={showSettings}
+              aria-controls="player-settings-panel"
             >
               <span className="sr-only">Player settings</span>
             </Button>

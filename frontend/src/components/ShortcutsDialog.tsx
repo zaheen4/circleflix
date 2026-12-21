@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useLocation } from "react-router-dom";
 
@@ -40,10 +40,12 @@ export function ShortcutsDialog() {
   const [secondaryOpen, setSecondaryOpen] = useState(false);
   const location = useLocation();
   const onPlayer = location.pathname.startsWith("/play/");
+  const onPlayerRef = useRef(onPlayer);
+  onPlayerRef.current = onPlayer;
 
   // Settings (and anything else) can open the dialog without the "?" key.
   useEffect(() => {
-    const onOpen = () => setOpen(true);
+    const onOpen = () => setOpen((v) => !v);
     window.addEventListener("circleflix:shortcuts", onOpen);
     return () => window.removeEventListener("circleflix:shortcuts", onOpen);
   }, []);
@@ -61,8 +63,12 @@ export function ShortcutsDialog() {
       ) {
         return;
       }
+      // On the player page usePlayerShortcuts owns "?" and
+      // dispatches the toggle event; handling it here too would
+      // toggle twice (net no-op).
+      if (onPlayerRef.current) return;
       event.preventDefault();
-      setOpen(true);
+      setOpen((v) => !v);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);

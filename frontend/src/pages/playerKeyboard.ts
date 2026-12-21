@@ -24,6 +24,7 @@ export interface PlayerKeyEventLike {
     | "editable"
     | "select"
     | "button"
+    | "radio"
     | "link"
     | "video"
     | "range"
@@ -46,6 +47,11 @@ export function playerKeyAction(
   let action: PlayerKeyAction | null = null;
   const { key } = e;
 
+  if (e.targetKind === "radio" && key.startsWith("Arrow")) {
+    // Radio-pattern controls own the arrow keys (selection
+    // movement); volume/seek must not hijack them.
+    return null;
+  }
   if (e.targetKind === "range" && key.startsWith("Arrow")) {
     // The focused slider owns the arrow keys natively (its change
     // events drive the same seek path); acting here too would

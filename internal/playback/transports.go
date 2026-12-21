@@ -74,12 +74,12 @@ func MPCArgv(binary string, paths ...string) []string {
 	return argv
 }
 
-func randomToken(nbytes int) string {
+func randomToken(nbytes int) (string, error) {
 	buf := make([]byte, nbytes)
 	if _, err := rand.Read(buf); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
+		return "", fmt.Errorf("generate random token: %w", err)
 	}
-	return base64.RawURLEncoding.EncodeToString(buf)
+	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
 // VLCClient polls the VLC lua HTTP interface.
@@ -196,7 +196,7 @@ func (c *VLCClient) getBytes(ctx context.Context, url string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("vlc http %s: status %d", url, resp.StatusCode)
 	}
-	return io.ReadAll(resp.Body)
+	return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 }
 
 // Status mirrors _default_vlc_status_fetcher.
@@ -404,7 +404,7 @@ func (c *MPCClient) Status(ctx context.Context) (Position, error) {
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("mpc http %s: status %d", url, resp.StatusCode)
 		}
-		return io.ReadAll(resp.Body)
+		return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	}
 	if body, err := get(c.baseURL() + "/variables.html"); err == nil {
 		pos := ParseMPCVariablesHTML(string(body))

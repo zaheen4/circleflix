@@ -37,11 +37,19 @@ case "${GOOS:-$(go env GOOS)}" in
     # Embed icon + FileVersion/ProductVersion resources from the
     # stamped version (leading X.Y.Z; anything else stamps 0.0.0).
     VER="${VERSION#v}"
+    case "$VER" in *[!0-9A-Za-z.+-]*) VER="dev" ;; esac
     MAJOR="${VER%%.*}"; REST="${VER#*.}"
-    MINOR="${REST%%.*}"; PATCH="${REST#*.}"; PATCH="${PATCH%%-*}"; PATCH="${PATCH%%.*}"
+    MINOR="${REST%%.*}"
+    case "$REST" in
+      *.*) PATCH="${REST#*.}"; PATCH="${PATCH%%-*}"; PATCH="${PATCH%%.*}" ;;
+      *) PATCH=0 ;;
+    esac
     case "$MAJOR" in *[!0-9]*|"") MAJOR=0 ;; esac
     case "$MINOR" in *[!0-9]*|"") MINOR=0 ;; esac
     case "$PATCH" in *[!0-9]*|"") PATCH=0 ;; esac
+    if [ "$MAJOR" -gt 65535 ]; then MAJOR=65535; fi
+    if [ "$MINOR" -gt 65535 ]; then MINOR=65535; fi
+    if [ "$PATCH" -gt 65535 ]; then PATCH=65535; fi
     VERJSON="$(mktemp)"
     trap 'rm -f cmd/circleflix/resource.syso "$VERJSON"' EXIT
     cat > "$VERJSON" <<EOF

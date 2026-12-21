@@ -123,6 +123,7 @@ export function PosterCard({ title, to, children, className = "", sharedPoster =
 
   return (
     <Link
+      data-rove=""
       to={href}
       aria-label={ariaLabel}
       className={`group block transition-transform duration-[var(--dur-hover)] ease-[var(--ease-expo-out)] hover:-translate-y-0.5 motion-reduce:transition-none motion-reduce:hover:translate-y-0 focus-visible:outline-none ${className}`}

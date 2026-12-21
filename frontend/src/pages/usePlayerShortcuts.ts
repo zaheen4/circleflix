@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import type { NavigateFunction } from "react-router-dom";
 
 import type { EpisodeOut, TitleOut } from "../api/client";
@@ -40,6 +40,7 @@ export interface PlayerShortcutsDeps {
  * handling, so playback never double-toggles).
  */
 export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
+  const swallowRef = useRef<{ view: Window; handler: (e: KeyboardEvent) => void } | null>(null);
   const {
     videoRef,
     episode,
@@ -77,6 +78,8 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
           targetKind = "editable";
         } else if (target.tagName === "SELECT") {
           targetKind = "select";
+        } else if (target.tagName === "BUTTON" && target.getAttribute("role") === "radio") {
+          targetKind = "radio";
         } else if (target.tagName === "BUTTON") {
           targetKind = "button";
         } else if (target.tagName === "A") {
@@ -97,17 +100,19 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
       event.preventDefault();
       if (event.key === " ") {
         // Button/link/video Space activation fires on keyup; swallow
-        // it so the toggle-play above is the only effect.
-        event.view?.addEventListener(
-          "keyup",
-          (up) => {
-            if (up.key === " ") {
-              up.preventDefault();
-              up.stopImmediatePropagation();
-            }
-          },
-          { once: true, capture: true },
-        );
+        // it so the toggle-play above is the only effect. Tracked so
+        // unmount cleanup can remove a never-fired swallow listener.
+        const view = event.view ?? window;
+        const onUp = (up: KeyboardEvent) => {
+          if (up.key === " ") {
+            up.preventDefault();
+            up.stopImmediatePropagation();
+          }
+          view.removeEventListener("keyup", onUp, { capture: true });
+          if (swallowRef.current?.handler === onUp) swallowRef.current = null;
+        };
+        swallowRef.current = { view, handler: onUp };
+        view.addEventListener("keyup", onUp, { once: true, capture: true });
       }
 
       // The resume gate owns the stage: behind it only toggle-play
@@ -234,7 +239,14 @@ export function usePlayerShortcuts(deps: PlayerShortcutsDeps) {
       }
     };
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      const swallow = swallowRef.current;
+      if (swallow) {
+        swallow.view.removeEventListener("keyup", swallow.handler, { capture: true });
+        swallowRef.current = null;
+      }
+    };
   }, [
     episode,
     onResumeChoice,

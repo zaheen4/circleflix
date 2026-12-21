@@ -723,6 +723,11 @@ export function PlayerPage() {
   const panelDismissedAtRef = useRef(0);
   const settingsPopoverRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
+  const handleStageRef = useCallback((el: HTMLDivElement | null) => {
+    stageRef.current = el;
+    setStageEl(el);
+  }, []);
   const chaptersTriggerRef = useRef<HTMLSpanElement | null>(null);
   const chaptersPanelRef = useRef<HTMLDivElement | null>(null);
   const settingsTriggerRef = useRef<HTMLSpanElement | null>(null);
@@ -1535,7 +1540,7 @@ export function PlayerPage() {
   // while it is up. Native non-passive listener so the page
   // does not scroll while adjusting.
   useEffect(() => {
-    const stage = stageRef.current;
+    const stage = stageEl;
     if (!stage) return;
     const onWheel = (event: WheelEvent) => {
       if (resumeChoice) return;
@@ -1561,7 +1566,10 @@ export function PlayerPage() {
     };
     stage.addEventListener("wheel", onWheel, { passive: false });
     return () => stage.removeEventListener("wheel", onWheel);
-  }, [resumeChoice, showHint]);
+    // stageEl flips when the stage actually mounts (showPlayer
+    // gates it): without this dependency the effect runs once
+    // against a null stage and the listener never attaches.
+  }, [resumeChoice, showHint, stageEl]);
 
   // Keyboard shortcuts (see playerKeyboard.ts for the keymap);
   // the listener wiring lives in usePlayerShortcuts.
@@ -2464,22 +2472,6 @@ export function PlayerPage() {
     reloadStream(currentPosition(), { wasPlaying: false });
   };
 
-  if (!episodeIdValid) {
-    return (
-      <section>
-        <EmptyState
-          title={title?.kind === "movie" ? "Movie not found" : "Episode not found"}
-          message="This link is invalid."
-          action={
-            <Button variant="secondary" to="/">
-              Go home
-            </Button>
-          }
-        />
-      </section>
-    );
-  }
-
   // Missing ffmpeg/ffprobe is a prerequisite problem, not a codec
   // problem: the backend names the tool in the 503 detail, and the UI
   // shows install guidance instead of a codec-style failure + Retry.
@@ -2665,6 +2657,22 @@ export function PlayerPage() {
     PLAYBACK_RATES[0],
   );
 
+  if (!episodeIdValid) {
+    return (
+      <section>
+        <EmptyState
+          title={title?.kind === "movie" ? "Movie not found" : "Episode not found"}
+          message="This link is invalid."
+          action={
+            <Button variant="secondary" to="/">
+              Go home
+            </Button>
+          }
+        />
+      </section>
+    );
+  }
+
   return (
     <section className="space-y-5">
       <div className="flex items-start justify-between gap-4">
@@ -2734,7 +2742,7 @@ export function PlayerPage() {
         />
       ) : showPlayer ? (
         <div
-          ref={stageRef}
+          ref={handleStageRef}
           className={`player-stage relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:rounded-none max-sm:border-x-0 lg:mx-auto lg:max-w-5xl${chromeHidden ? " cursor-none" : ""}`}
           style={
             { "--subtitle-size": subtitleSizeCue(subtitleSize) } as CSSProperties
@@ -3078,8 +3086,7 @@ export function PlayerPage() {
                 />
               ) : null}
               </AnimatePresence>
-              <AnimatePresence>
-              </AnimatePresence>
+              
             </>
           ) : null}
         </div>

@@ -815,9 +815,11 @@ function PreferenceRow({
         onKeyDown={(event) => {
           if (event.key === "ArrowUp") {
             event.preventDefault();
+            event.stopPropagation();
             onMoveByKey(code, -1);
           } else if (event.key === "ArrowDown") {
             event.preventDefault();
+            event.stopPropagation();
             onMoveByKey(code, 1);
           }
         }}

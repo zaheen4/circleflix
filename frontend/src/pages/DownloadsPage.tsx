@@ -373,6 +373,7 @@ function JobCard({
             };
             if (event.key === "ArrowUp" && queuePosition != null && queuePosition > 1) {
               event.preventDefault();
+              event.stopPropagation();
               onPriority(job, "up");
               afterMove();
             } else if (
@@ -382,6 +383,7 @@ function JobCard({
               queuePosition < queueTotal
             ) {
               event.preventDefault();
+              event.stopPropagation();
               onPriority(job, "down");
               afterMove();
             }
@@ -426,6 +428,7 @@ function JobCard({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <Link
+              data-rove=""
               to={title ? titlePath(title) : `/title/${job.title_id}`}
               className="block text-sm font-medium break-words text-text hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent line-clamp-2 sm:truncate"
               title={heading}
@@ -728,9 +731,12 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
   const [connections, setConnections] = useState("");
   const [validation, setValidation] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  // Once the user edits a field, background refetches (window focus)
+  // must not clobber the in-progress values.
+  const editedRef = useRef(false);
 
   useEffect(() => {
-    if (limitsQuery.data) {
+    if (limitsQuery.data && !editedRef.current) {
       setMbps(kbpsToMbps(limitsQuery.data.max_overall_download_limit_kbps));
       setConcurrent(String(limitsQuery.data.max_concurrent_downloads));
       setConnections(String(limitsQuery.data.connections_per_file));
@@ -787,6 +793,7 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
       },
       {
         onSuccess: () => {
+          editedRef.current = false;
           setSavedMessage("Download limits saved.");
         },
         onError: (error) =>
@@ -830,7 +837,10 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
               padded
               options={[...SPEED_PRESETS]}
               value={activePreset}
-              onChange={(value) => setMbps(value)}
+              onChange={(value) => {
+                editedRef.current = true;
+                setMbps(value);
+              }}
               ariaLabel="Speed limit presets"
               className="grid w-full grid-cols-4 gap-1"
             />
@@ -846,7 +856,10 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
                   step="any"
                   inputMode="decimal"
                   value={mbps}
-                  onChange={(event) => setMbps(event.target.value)}
+                  onChange={(event) => {
+                    editedRef.current = true;
+                    setMbps(event.target.value);
+                  }}
                   className={`${inputClass} pr-12`}
                 />
                 <span
@@ -863,7 +876,10 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
               <span className="relative mt-1 block">
                 <RadixSelect
                   value={concurrent}
-                  onValueChange={setConcurrent}
+                  onValueChange={(v) => {
+                    editedRef.current = true;
+                    setConcurrent(v);
+                  }}
                   ariaLabel="Concurrent downloads"
                   className={selectClass}
                   options={[1, 2, 3, 4].map((value) => ({
@@ -879,7 +895,10 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
               <span className="relative mt-1 block">
                 <RadixSelect
                   value={connections}
-                  onValueChange={setConnections}
+                  onValueChange={(v) => {
+                    editedRef.current = true;
+                    setConnections(v);
+                  }}
                   ariaLabel="Connections per file"
                   className={selectClass}
                   options={Array.from({ length: 16 }, (_, i) => i + 1).map(
@@ -1723,7 +1742,7 @@ export function DownloadsPage() {
                     label: (
                       <>
                         All{" "}
-                        <span className="cf-numeric opacity-70 max-sm:hidden">
+                        <span className="cf-numeric max-sm:hidden">
                           · {totalJobCount}
                         </span>
                       </>
@@ -1734,7 +1753,7 @@ export function DownloadsPage() {
                     label: (
                       <>
                         In progress{" "}
-                        <span className="cf-numeric opacity-70 max-sm:hidden">
+                        <span className="cf-numeric max-sm:hidden">
                           · {inProgressJobs.length}
                         </span>
                       </>
@@ -1745,7 +1764,7 @@ export function DownloadsPage() {
                     label: (
                       <>
                         Paused{" "}
-                        <span className="cf-numeric opacity-70 max-sm:hidden">
+                        <span className="cf-numeric max-sm:hidden">
                           · {pausedJobs.length}
                         </span>
                       </>
@@ -1756,7 +1775,7 @@ export function DownloadsPage() {
                     label: (
                       <>
                         Finished{" "}
-                        <span className="cf-numeric opacity-70 max-sm:hidden">
+                        <span className="cf-numeric max-sm:hidden">
                           · {displayedFinishedJobs.length}
                         </span>
                       </>

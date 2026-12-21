@@ -31,6 +31,7 @@ import {
   useUpdateCheck,
 } from "./api/hooks";
 import { scheduleUserPrefsSync } from "./api/prefsSync";
+import { safeHttpsUrl } from "./lib/format";
 import { LiveJobsProvider, useLiveJobs } from "./api/liveJobs";
 import { PlaybackLiveProvider } from "./api/livePlayback";
 import { Button } from "./components/Button";
@@ -314,11 +315,11 @@ function UpdateBanner() {
           CircleFlix {latest} available{" "}
           <span className="text-muted">(you have {data.current_version})</span>
         </p>
-        {data.release_url ? (
+        {safeHttpsUrl(data.release_url) ? (
           <Button
             variant="ghost"
             size="sm"
-            href={data.release_url}
+            href={safeHttpsUrl(data.release_url)!}
             target="_blank"
             rel="noopener noreferrer"
             className="shrink-0 text-accent hover:bg-accent/10 hover:text-accent"
@@ -434,8 +435,6 @@ function SidebarWideContent({
             <p className="px-3 pt-4 pb-1 text-xs font-medium tracking-wide text-muted uppercase">
               Library
             </p>
-          </li>
-          <li>
           </li>
           <li>
             <SidebarLink
@@ -874,19 +873,17 @@ export function App() {
     }
   });
   const toggleSidebarCollapsed = () => {
-    setSidebarCollapsed((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(
-          "circleflix-sidebar-collapsed",
-          next ? "1" : "0",
-        );
-        scheduleUserPrefsSync();
-      } catch {
-        // Best-effort persistence only.
-      }
-      return next;
-    });
+    const next = !sidebarCollapsed;
+    setSidebarCollapsed(next);
+    try {
+      window.localStorage.setItem(
+        "circleflix-sidebar-collapsed",
+        next ? "1" : "0",
+      );
+      scheduleUserPrefsSync();
+    } catch {
+      // Best-effort persistence only.
+    }
   };
   const collapsedRail = isWide && sidebarCollapsed;
   const sidebarRailMode = isRail || collapsedRail;

@@ -14,12 +14,15 @@ import (
 
 // MPVSocketPath mirrors _mpv_socket_path (named pipe on Windows,
 // temp unix socket elsewhere).
-func MPVSocketPath() string {
-	token := randomToken(8)
-	if runtime.GOOS == "windows" {
-		return `\\.\pipe\circleflix-mpv-` + token
+func MPVSocketPath() (string, error) {
+	token, err := randomToken(8)
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(os.TempDir(), "circleflix-mpv-"+token+".sock")
+	if runtime.GOOS == "windows" {
+		return `\\.\pipe\circleflix-mpv-` + token, nil
+	}
+	return filepath.Join(os.TempDir(), "circleflix-mpv-"+token+".sock"), nil
 }
 
 const mpvPipePrefix = `\\.\pipe\`

@@ -97,3 +97,19 @@ func expandHome(p string) string {
 	}
 	return p
 }
+
+// withinResolvedDir reports whether target, after resolving symlinks
+// on both paths, lies inside root. A resolution failure reads as not
+// contained (fail closed).
+func withinResolvedDir(root, target string) bool {
+	rroot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	rtarget, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(rroot, rtarget)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}

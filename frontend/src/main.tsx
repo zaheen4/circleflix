@@ -29,17 +29,18 @@ if (!rootElement) {
   throw new Error("Root element #root not found");
 }
 
-// Hydrate server-synced user prefs into the localStorage cache
-// before first render so player/panel readers see cross-browser
-// values; failures fall through to local/defaults (never blocks).
-void hydrateUserPrefs().finally(() => {
-  createRoot(rootElement).render(
-    <StrictMode>
-      <QueryClientProvider client={queryClient}>
-        <MotionConfig reducedMotion="user">
-          <RouterProvider router={router} />
-        </MotionConfig>
-      </QueryClientProvider>
-    </StrictMode>,
-  );
-});
+// Render immediately from the localStorage cache (read
+// synchronously by the player/panel readers); server-synced prefs
+// hydrate in the background and land in localStorage for the next
+// load. Blocking first paint on the network would blank the app
+// for seconds whenever /api/user-prefs is slow.
+createRoot(rootElement).render(
+  <StrictMode>
+    <QueryClientProvider client={queryClient}>
+      <MotionConfig reducedMotion="user">
+        <RouterProvider router={router} />
+      </MotionConfig>
+    </QueryClientProvider>
+  </StrictMode>,
+);
+void hydrateUserPrefs();

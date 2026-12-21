@@ -41,6 +41,10 @@ func (s *Server) playerDetectionsHandler(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusOK, map[string]any{"candidates": cached})
 		return
 	}
+	s.detectAllSeq++
+	mySeq := s.detectAllSeq
+	s.detectMu.Unlock()
+
 	detect := s.deps.DetectAllPlayers
 	if detect == nil {
 		detect = func(p string) []playback.PlayerCandidate {
@@ -48,8 +52,13 @@ func (s *Server) playerDetectionsHandler(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	candidates := detect(playerPath)
-	s.detectAllKey, s.detectAllVal, s.detectAllOK, s.detectAllAt =
-		playerPath, candidates, true, time.Now()
+
+	s.detectMu.Lock()
+	if mySeq >= s.detectAllStoredSeq {
+		s.detectAllKey, s.detectAllVal, s.detectAllOK, s.detectAllAt =
+			playerPath, candidates, true, time.Now()
+		s.detectAllStoredSeq = mySeq
+	}
 	s.detectMu.Unlock()
 
 	if fresh && s.deps.DetectPlayer != nil {

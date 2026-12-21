@@ -252,7 +252,7 @@ function ResolveSteps({ onCancel }: { onCancel?: () => void }) {
     const started = Date.now();
     const timer = window.setInterval(() => {
       setElapsed(Math.floor((Date.now() - started) / 1000));
-    }, 250);
+    }, 1000);
     return () => window.clearInterval(timer);
   }, []);
   return (
@@ -411,6 +411,10 @@ export function AddPage() {
   // Index into preview.qualities, or -1 for "any quality".
   const [qualityIndex, setQualityIndex] = useState<number>(-1);
   const autoResolvedRef = useRef(false);
+  // Monotonic resolve token: only the latest resolve/cancel may
+  // write preview state; a slow earlier response landing last is
+  // dropped instead of overwriting the current selection.
+  const resolveSeqRef = useRef(0);
   const [selectedPost, setSelectedPost] = useState<PostSummaryOut | null>(null);
   const [showAllResults, setShowAllResults] = useState(false);
   const previewRef = useRef<HTMLDivElement | null>(null);
@@ -420,6 +424,7 @@ export function AddPage() {
     (value: string) => {
       const trimmed = value.trim();
       if (!trimmed) return;
+      const mySeq = ++resolveSeqRef.current;
       setResolveError(null);
       setAddError(null);
       setPreview(null);
@@ -427,11 +432,14 @@ export function AddPage() {
         { url: trimmed },
         {
           onSuccess: (data) => {
+            if (resolveSeqRef.current !== mySeq) return;
             setPreview(data);
             setQualityIndex(data.qualities.length === 1 ? 0 : -1);
           },
-          onError: (error) =>
-            setResolveError(detailOf(error, "Could not resolve that URL.")),
+          onError: (error) => {
+            if (resolveSeqRef.current !== mySeq) return;
+            setResolveError(detailOf(error, "Could not resolve that URL."));
+          },
         },
       );
     },
@@ -565,9 +573,10 @@ export function AddPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedPostId]);
 
-  // Local cancel of the waiting state; the in-flight fetch is
-  // ignored when it lands because preview selection was cleared.
+  // Local cancel of the waiting state; bumping the sequence token
+  // makes any in-flight resolve callback a no-op when it lands.
   const handleCancelResolve = useCallback(() => {
+    resolveSeqRef.current++;
     resolveSource.reset();
     setResolveError(null);
     setPreview(null);

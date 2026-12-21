@@ -60,9 +60,21 @@ export function DialogShell({
   }, [open, title, description]);
   const shownTitle = open ? title : settledTitle;
   const shownDescription = open ? description : settledDescription;
+  const [settledChildren, setSettledChildren] = useState(children);
+  useEffect(() => {
+    if (open) setSettledChildren(children);
+  }, [open, children]);
 
   useEffect(() => {
-    if (open) lastFocusedRef.current = document.activeElement;
+    if (!open) return;
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      contentRef.current &&
+      !contentRef.current.contains(active)
+    ) {
+      lastFocusedRef.current = active;
+    }
   }, [open]);
 
   const requestClose = () => {
@@ -82,6 +94,14 @@ export function DialogShell({
           ref={contentRef}
           tabIndex={-1}
           onOpenAutoFocus={(event) => {
+            const active = document.activeElement;
+            if (
+              active instanceof HTMLElement &&
+              contentRef.current &&
+              !contentRef.current.contains(active)
+            ) {
+              lastFocusedRef.current = active;
+            }
             if (onOpenAutoFocus) {
               onOpenAutoFocus(event);
               return;
@@ -96,7 +116,7 @@ export function DialogShell({
             ].find(
               (button) =>
                 !button.disabled &&
-                ["Keep downloading", "Cancel"].includes(
+                ["Keep downloading", "Cancel", "Keep key"].includes(
                   button.textContent?.trim() ?? "",
                 ),
             );
@@ -155,7 +175,7 @@ export function DialogShell({
                 Dialog
               </DialogPrimitive.Description>
             )}
-            {children}
+            {open ? children : settledChildren}
           </div>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

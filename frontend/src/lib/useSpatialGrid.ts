@@ -21,14 +21,21 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 function visibleCandidates(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(CANDIDATE_SELECTOR)).filter(
-    (el) => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return false;
-      // checkVisibility excludes display:none / visibility:hidden subtrees.
-      return typeof el.checkVisibility !== "function" || el.checkVisibility();
-    },
-  );
+  const visible = (el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return false;
+    // checkVisibility excludes display:none / visibility:hidden subtrees.
+    return typeof el.checkVisibility !== "function" || el.checkVisibility();
+  };
+  // Containers whose cards carry [data-rove] primaries (poster/job
+  // title links) rove only among those, leaving secondary controls
+  // (pause/cancel/grip/menu) in the natural Tab order. Containers
+  // without any [data-rove] keep the legacy all-controls roving.
+  const primaries = Array.from(
+    container.querySelectorAll<HTMLElement>("[data-rove]"),
+  ).filter(visible);
+  if (primaries.length > 0) return primaries;
+  return Array.from(container.querySelectorAll<HTMLElement>(CANDIDATE_SELECTOR)).filter(visible);
 }
 
 function setRoving(container: HTMLElement, active: HTMLElement) {
@@ -106,9 +113,11 @@ export function useSpatialGrid<T extends HTMLElement>() {
   const onFocusIn = useCallback((event: { target: EventTarget }) => {
     const container = ref.current;
     if (!container) return;
-    if (event.target instanceof HTMLElement && container.contains(event.target)) {
-      setRoving(container, event.target);
-    }
+    if (!(event.target instanceof HTMLElement) || !container.contains(event.target)) return;
+    // Only primaries participate in roving; focus landing on a
+    // secondary control leaves tabindex state untouched.
+    if (!visibleCandidates(container).includes(event.target)) return;
+    setRoving(container, event.target);
   }, []);
 
   const onKeyDown = useCallback((event: ReactKeyboardEvent) => {
@@ -132,8 +141,16 @@ export function useSpatialGrid<T extends HTMLElement>() {
     const candidates = visibleCandidates(container);
     if (candidates.length === 0) return;
     let target: HTMLElement | null = null;
-    if (key === "Home") target = candidates[0];
-    else if (key === "End") target = candidates[candidates.length - 1];
+    if (key === "Home" || key === "End") {
+      // Row-scoped: first/last candidate sharing the current row band.
+      const cur = current.getBoundingClientRect();
+      const row = candidates.filter((el) => {
+        const r = el.getBoundingClientRect();
+        return Math.min(cur.bottom, r.bottom) - Math.max(cur.top, r.top) > 0 || el === current;
+      });
+      const pool = row.length > 0 ? row : candidates;
+      target = key === "Home" ? pool[0] : pool[pool.length - 1];
+    }
     else target = pickDirectional(current, candidates, key);
     if (!target) return; // Preserve native scrolling at boundaries.
     event.preventDefault();

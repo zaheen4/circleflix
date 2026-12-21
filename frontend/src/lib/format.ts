@@ -8,6 +8,15 @@ export function artworkUrl(relpath: string | null | undefined): string | null {
   return `/posters/${encodeURIComponent(base)}`;
 }
 
+export function safeHttpsUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    return new URL(value).protocol === "https:" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export function posterUrl(title: Pick<TitleOut, "poster_relpath">): string | null {
   return artworkUrl(title.poster_relpath);
 }

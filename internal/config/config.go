@@ -82,7 +82,6 @@ func (c *Config) UpdateCheckPath() string {
 // UserPrefsPath is the browser-independent store for player/UI
 // preferences (volume, speed, language lists) so they survive
 // browser changes and site-data clears. Go-only (no Python parity
-// counterpart: the Python build kept these in localStorage).
 // LibraryMigrationPath is the pending library-move plan written when
 // the user changes the library path with "move files" requested; the
 // migration runs after the restart that applies the new path.

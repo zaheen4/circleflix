@@ -1,6 +1,7 @@
 import { FolderSearch, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 
 import {
   AudioLanguagePanel,
@@ -349,6 +350,7 @@ function OrphanFilesPanel() {
 }
 
 export function SettingsPage() {
+  const navigate = useNavigate();
   const settingsQuery = useSettings();
   const chipsNavRef = useRef<HTMLElement | null>(null);
   const [chipsOverflow, setChipsOverflow] = useState(false);
@@ -363,6 +365,8 @@ export function SettingsPage() {
       );
     };
     measure();
+    // Late webfont loads change chip widths; re-measure once ready.
+    void document.fonts?.ready.then(measure).catch(() => {});
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
   }, [settingsQuery.isPending]);
@@ -530,7 +534,7 @@ export function SettingsPage() {
                             behavior: settingsScrollBehavior(),
                             block: "start",
                           });
-                        window.history.pushState(null, "", `#${section.id}`);
+                        navigate(`#${section.id}`, { replace: true });
                       }}
                       className={`relative flex min-h-11 items-center justify-center @min-[52rem]:justify-start rounded-full px-2.5 text-sm whitespace-nowrap transition-[color,transform] duration-[var(--dur-hover)] ease-[var(--ease-standard)] active:scale-[0.96] motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text sm:px-3 @min-[52rem]:rounded-none @min-[52rem]:border-l-2 @min-[52rem]:pl-3 ${
                         active
@@ -669,7 +673,7 @@ export function SettingsPage() {
                   href={SECURITY_ADVISORY_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-h-11 items-center text-xs font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-9"
+                  className="inline-flex min-h-11 items-center text-xs font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
                   Report a vulnerability privately
                 </a>

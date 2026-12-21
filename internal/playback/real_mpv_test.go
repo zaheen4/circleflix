@@ -39,7 +39,10 @@ func TestRealMPVSpawnIPCResponsive(t *testing.T) {
 		t.Fatalf("generating clip: %v\n%s", err, out)
 	}
 
-	sock := MPVSocketPath()
+	sock, err := MPVSocketPath()
+	if err != nil {
+		t.Fatal(err)
+	}
 	proc, err := defaultSpawn([]string{mpv, "--input-ipc-server=" + sock, "--start=2", media})
 	if err != nil {
 		t.Fatal(err)

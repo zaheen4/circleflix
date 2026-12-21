@@ -408,7 +408,7 @@ func registerPosters(mux *http.ServeMux, s *Server) {
 		}
 		full := filepath.Join(root, name)
 		info, err := os.Stat(full)
-		if err != nil || info.IsDir() {
+		if err != nil || info.IsDir() || !withinResolvedDir(root, full) {
 			notFoundStdlib(w, r)
 			return
 		}

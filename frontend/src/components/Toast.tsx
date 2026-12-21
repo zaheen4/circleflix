@@ -15,6 +15,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -197,18 +198,32 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     (message: string, type: ToastType = "success", action?: ToastAction) => {
       const id = nextId.current;
       nextId.current += 1;
-      setToasts((current) => [...current.slice(-3), { id, message, type, action }]);
+      setToasts((current) => {
+        // Errors are sticky and must never be evicted by newer toasts;
+        // cap only the auto-dismissing ones.
+        const keepErrors = current.filter((t) => t.type === "error");
+        const keepOthers = current.filter((t) => t.type !== "error").slice(-3);
+        return [...keepErrors, ...keepOthers, { id, message, type, action }].sort(
+          (a, b) => a.id - b.id,
+        );
+      });
     },
     [],
   );
 
-  const value: ToastContextValue = {
-    push,
-    success: (message, action) => push(message, "success", action),
-    error: (message) => push(message, "error"),
-    info: (message, action) => push(message, "info", action),
-    warning: (message, action) => push(message, "warning", action),
-  };
+  // Memoized: a fresh object per render would retrigger every
+  // consumer effect keyed on the toast API (notably the downloads
+  // SSE subscription) on each toast push/dismiss.
+  const value = useMemo<ToastContextValue>(
+    () => ({
+      push,
+      success: (message, action) => push(message, "success", action),
+      error: (message) => push(message, "error"),
+      info: (message, action) => push(message, "info", action),
+      warning: (message, action) => push(message, "warning", action),
+    }),
+    [push],
+  );
 
   return (
     <ToastContext.Provider value={value}>

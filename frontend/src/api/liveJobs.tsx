@@ -44,12 +44,11 @@ function isNewer(candidate: DownloadJobOut, current: DownloadJobOut): boolean {
  * and replaced wholesale by each SSE snapshot (array replace). No polling:
  * the EventSource is closed on unmount.
  *
- * Newest source wins: the seed query is used whenever its data is newer
- * than the latest SSE snapshot. Mutation-triggered refetches (dataUpdatedAt
- * advances) therefore surface immediately even after the first snapshot —
- * a missed/raced broadcast must never freeze the UI on stale SSE state —
- * and the next snapshot (which stamps the ref at arrival) takes over again.
- * Purely derived during render; the ref only moves in subscribe callbacks.
+ * The seed query only covers the gap before the first SSE snapshot.
+ * Once a snapshot has arrived it is authoritative (the server sends a
+ * fresh initial snapshot on every (re)connect, and its initial-snapshot
+ * path is atomic under the broadcast lock), so a late-completing seed
+ * refetch can never resurrect older state over a terminal transition.
  */
 export function LiveJobsProvider({ children }: { children: ReactNode }) {
   const seedQuery = useDownloads();
@@ -57,14 +56,10 @@ export function LiveJobsProvider({ children }: { children: ReactNode }) {
   const toast = useToast();
   const navigate = useNavigate();
   const [liveJobs, setLiveJobs] = useState<DownloadJobOut[] | null>(null);
-  // Date.now() at each SSE snapshot — same epoch clock as react-query's
-  // dataUpdatedAt, so the two timestamps are directly comparable.
-  const lastSnapshotAtRef = useRef(0);
   const prevJobsRef = useRef<DownloadJobOut[] | null>(null);
 
   useEffect(() => {
     const unsubscribe = subscribeDownloads((jobs) => {
-      lastSnapshotAtRef.current = Date.now();
       // A job landing in a terminal state changes title/home/stats
       // surfaces that no mutation invalidates (worker-side
       // completion, adoption); refresh them off the SSE transition.
@@ -109,11 +104,7 @@ export function LiveJobsProvider({ children }: { children: ReactNode }) {
     return unsubscribe;
   }, [queryClient, toast, navigate]);
 
-  const jobs: DownloadJobOut[] =
-    seedQuery.data != null &&
-    seedQuery.dataUpdatedAt > lastSnapshotAtRef.current
-      ? seedQuery.data
-      : (liveJobs ?? seedQuery.data ?? []);
+  const jobs: DownloadJobOut[] = liveJobs ?? seedQuery.data ?? [];
 
   const value = useMemo<LiveJobsValue>(() => {
     const byEpisodeId = new Map<number, DownloadJobOut>();
