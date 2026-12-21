@@ -95,7 +95,7 @@ func sha256File(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", fmt.Errorf("hash %s: %w", p, err)
@@ -114,7 +114,7 @@ func download(url, dest string) error {
 	if err != nil {
 		return fmt.Errorf("download %s: %w", url, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("download %s: status %s", url, resp.Status)
 	}
@@ -124,7 +124,7 @@ func download(url, dest string) error {
 		return err
 	}
 	if _, err := io.Copy(out, resp.Body); err != nil {
-		out.Close()
+		_ = out.Close()
 		return fmt.Errorf("write %s: %w", tmp, err)
 	}
 	if err := out.Close(); err != nil {
@@ -181,7 +181,7 @@ func fetchTextVerified(url, dest, wantSHA string) error {
 	if err != nil {
 		return fmt.Errorf("download %s: %w", url, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("download %s: status %s", url, resp.Status)
 	}
@@ -224,7 +224,7 @@ func readZipMembers(archive string) (map[string][]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", archive, err)
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	out := map[string][]byte{}
 	for _, f := range r.File {
 		if f.FileInfo().IsDir() {
@@ -235,7 +235,7 @@ func readZipMembers(archive string) (map[string][]byte, error) {
 			return nil, err
 		}
 		data, err := io.ReadAll(rc)
-		rc.Close()
+		_ = rc.Close()
 		if err != nil {
 			return nil, err
 		}
@@ -409,7 +409,7 @@ func stageFFmpegTarXZ(archive string, m component, staging string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	// The pinned ffmpeg tar.xz uses a 256 MiB dictionary, above the
 	// reader default cap of 128 MiB.
 	xr, err := xz.ReaderConfig{DictCap: 512 << 20}.NewReader(f)

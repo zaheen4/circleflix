@@ -6,17 +6,6 @@ import (
 	"testing"
 )
 
-func candidateOf(t *testing.T, got []PlayerCandidate, mode string) PlayerCandidate {
-	t.Helper()
-	for _, c := range got {
-		if c.Mode == mode {
-			return c
-		}
-	}
-	t.Fatalf("no candidate for mode %q in %+v", mode, got)
-	return PlayerCandidate{}
-}
-
 func TestDetectAll(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
