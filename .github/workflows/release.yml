@@ -11,6 +11,13 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    # Dry run: builds everything, skips the publish job (tag-gated).
+    inputs:
+      reason:
+        description: "Dry-run reason (shows in the run log only)"
+        required: false
+        default: "pre-tag verification"
 
 permissions:
   contents: read
@@ -41,12 +48,12 @@ jobs:
         shell: bash
         run: bash packaging/stage-frontend.sh
       - name: Fetch pinned components (aria2, mpv, ffmpeg, licenses)
-        run: python packaging/download_components.py
+        run: go run ./packaging/cmd/fetch-components
       - name: Build Go binary
         shell: bash
         env:
           GOOS: windows
-          CIRCLEFLIX_VERSION: ${{ github.ref_name }}
+          CIRCLEFLIX_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'dev' }}
           # systray's Windows backend is pure Go (no cgo); keep the
           # shipped binary static.
           CGO_ENABLED: "0"
@@ -60,7 +67,7 @@ jobs:
       - name: Build portable zip
         shell: bash
         env:
-          CIRCLEFLIX_VERSION: ${{ github.ref_name }}
+          CIRCLEFLIX_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'dev' }}
         run: bash packaging/windows/build-portable.sh
       - name: Portable zip smoke (extract, launch, health)
         shell: pwsh
@@ -188,15 +195,15 @@ jobs:
       - name: Stage frontend into the Go embed tree
         run: bash packaging/stage-frontend.sh
       - name: Fetch pinned components (licenses, ffmpeg, aria2 for the portable zip)
-        run: python3 packaging/download_components.py
+        run: go run ./packaging/cmd/fetch-components
       - name: Build Go binary
         env:
-          CIRCLEFLIX_VERSION: ${{ github.ref_name }}
+          CIRCLEFLIX_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'dev' }}
           CGO_ENABLED: "0"
         run: bash packaging/build-go.sh dist/CircleFlix
       - name: Build portable zip
         env:
-          CIRCLEFLIX_VERSION: ${{ github.ref_name }}
+          CIRCLEFLIX_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'dev' }}
         run: bash packaging/windows/build-portable.sh
       - name: Name the Linux release asset
         # install.sh downloads CircleFlix-linux-amd64. The local build keeps
@@ -214,6 +221,7 @@ jobs:
 
   release:
     name: create GitHub release
+    if: startsWith(github.ref, 'refs/tags/')
     needs: [windows, linux]
     permissions:
       contents: write
@@ -228,17 +236,44 @@ jobs:
       - name: Checksums
         run: |
           cd assets
-          sha256sum * > SHA256SUMS.txt
+          sha256sum -- * > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: 'assets/*'
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          version="${TAG#v}"
+          awk -v ver="$version" '
+            $0 ~ "^## \\[" ver "\\]" {capture=1; next}
+            /^## / {if (capture) exit}
+            capture {print}
+          ' CHANGELOG.md > release-notes.md
+          sed -i '1{/^$/d}' release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "::error::CHANGELOG.md has no section for $TAG; refusing to publish notes-less release" >&2
+            exit 1
+          fi
+          printf '\nFull changelog: https://github.com/%s/blob/%s/CHANGELOG.md\n' "$REPO" "$TAG" >> release-notes.md
+          case "$TAG" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+          cat release-notes.md
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          PRERELEASE: ${{ steps.notes.outputs.prerelease }}
         run: |
-          gh release create "${{ github.ref_name }}" assets/* \
-            --repo "${{ github.repository }}" \
-            --title "CircleFlix ${{ github.ref_name }}" \
-            --generate-notes
+          args=(--repo "$REPO" --title "CircleFlix $TAG" --notes-file release-notes.md)
+          if [ "$PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$TAG" assets/* "${args[@]}"

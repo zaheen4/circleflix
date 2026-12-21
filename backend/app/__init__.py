@@ -1,1 +1,0 @@
-"""CircleFlix backend application package."""

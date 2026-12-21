@@ -3,8 +3,8 @@
 ; Build inputs (produced before compiling):
 ;   - dist\CircleFlix.exe          Go binary (frontend + tray icon embedded)
 ;   - packaging\staging\aria2c\    aria2c.exe download engine
-;   - packaging\staging\mpv\       bundled mpv runtime files (download_components.py)
-;   - packaging\staging\ffmpeg\    bundled ffmpeg/ffprobe binaries (download_components.py)
+;   - packaging\staging\mpv\       bundled mpv runtime files (fetch-components)
+;   - packaging\staging\ffmpeg\    bundled ffmpeg/ffprobe binaries (fetch-components)
 ;   - packaging\staging\licenses\  third-party license texts + NOTICE.txt
 ; Compile with ISCC.exe (Windows CI job). This script has been compiled
 ; and silent-installed end-to-end (ISCC 6.7.4 under Wine, plus the

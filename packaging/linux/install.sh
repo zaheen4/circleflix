@@ -107,12 +107,6 @@ if [ "$DRY_RUN" = "0" ]; then
   fi
 fi
 
-# python3 only backs the port bind-test below; the app itself is a single
-# static binary.
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "error: required tool not found: python3 (used for the port pre-check)" >&2
-  exit 1
-fi
 if [ -z "$BINARY_ARG" ] && ! command -v curl >/dev/null 2>&1; then
   echo "error: required tool not found: curl (used to download the binary; or pass --binary)" >&2
   exit 1
@@ -148,23 +142,12 @@ if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; 
   esac
 fi
 
-# Port pre-check: bind-test the loopback port; a healthy existing
-# CircleFlix (upgrade path) is fine, anything else busy is fatal.
+# Port pre-check: probe the loopback port with a bash TCP connect;
+# a healthy existing CircleFlix (upgrade path) is fine, anything else
+# listening is fatal. A refused connect means the port is free (a
+# lingering TIME_WAIT without a listener also refuses, correctly).
 port_is_free() {
-  python3 - "$PORT" <<'PY'
-import socket
-import sys
-
-with socket.socket() as sock:
-    # SO_REUSEADDR mirrors the Go server listener on Linux (net.Listen
-    # sets it): a just-closed listener's TIME_WAIT must not read as busy,
-    # an active listener still fails.
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        sock.bind(("127.0.0.1", int(sys.argv[1])))
-    except OSError:
-        sys.exit(1)
-PY
+  ! (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null
 }
 
 health_answers_ok() {

@@ -7,7 +7,7 @@
 #
 # Prerequisites: the Go binary has been built (dist/CircleFlix on Linux,
 # dist/CircleFlix.exe on Windows, frontend staged and embedded before the
-# build) and packaging/download_components.py has staged licenses, aria2c
+# build) and packaging/cmd/fetch-components has staged licenses, aria2c
 # and ffmpeg (mpv optional, Windows only). The version comes from
 # CIRCLEFLIX_VERSION or the git tag/describe.
 set -euo pipefail
@@ -42,7 +42,7 @@ case "$BINARY" in
 esac
 
 if [ ! -f packaging/staging/licenses/NOTICE.txt ]; then
-  echo "error: packaging/staging/licenses/NOTICE.txt missing; run packaging/download_components.py first" >&2
+  echo "error: packaging/staging/licenses/NOTICE.txt missing; run packaging/cmd/fetch-components first" >&2
   exit 1
 fi
 
@@ -66,7 +66,7 @@ case "$EXE_NAME" in
       cp -R packaging/staging/mpv/. "$STAGE/mpv/"
     fi
     if [ ! -d packaging/staging/ffmpeg ]; then
-      echo "error: packaging/staging/ffmpeg missing; run packaging/download_components.py first" >&2
+      echo "error: packaging/staging/ffmpeg missing; run packaging/cmd/fetch-components first" >&2
       exit 1
     fi
     mkdir -p "$STAGE/ffmpeg"
@@ -77,7 +77,7 @@ case "$EXE_NAME" in
     ;;
   *)
     if [ ! -d packaging/staging/ffmpeg-linux ]; then
-      echo "error: packaging/staging/ffmpeg-linux missing; run packaging/download_components.py first" >&2
+      echo "error: packaging/staging/ffmpeg-linux missing; run packaging/cmd/fetch-components first" >&2
       exit 1
     fi
     mkdir -p "$STAGE/ffmpeg"

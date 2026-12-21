@@ -1,5 +1,0 @@
-# Synthetic CircleFlix parity fixture -- NOT a real TMDB key.
-# Go tests must assert this fake value round-trips legacy .env ->
-# config.json and is never printed by any API response.
-CIRCLEFLIX_LIBRARY=/srv/circleflix/library-dotenv
-CIRCLEFLIX_TMDB_API_KEY=parity-fake-tmdb-key-not-a-real-secret-0000000000

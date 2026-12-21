@@ -7,7 +7,7 @@
 # so no separate security-update key is set here.
 version: 2
 updates:
-  - package-ecosystem: "uv"
+  - package-ecosystem: "gomod"
     directory: "/"
     schedule:
       interval: "cron"
@@ -15,7 +15,7 @@ updates:
     cooldown:
       default-days: 3
     groups:
-      uv:
+      gomod:
         patterns:
           - "*"
 

@@ -209,8 +209,7 @@ Options (`bash packaging/linux/install.sh --help`):
 | `--dry-run` | Print every action and file contents without changes |
 
 `curl` is required only when downloading the release binary (pass
-`--binary` to skip it); `python3` is used solely for the port
-pre-check. If `aria2c` is missing, the script prints a distribution
+`--binary` to skip it). If `aria2c` is missing, the script prints a distribution
 install hint (it does not install aria2 for you); the app still runs,
 and downloads return `503` until aria2 is installed. The built-in
 browser player additionally needs `ffmpeg`/`ffprobe` from your

@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/getlantern/systray v1.2.2
+	github.com/ulikunitz/xz v0.5.18
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.64.0
 )

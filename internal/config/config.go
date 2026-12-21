@@ -389,7 +389,7 @@ func syncDir(dir string) {
 type keyDef struct {
 	name      string   // canonical config.json key
 	envVars   []string // env aliases in Python AliasChoices order
-	jsonNames []string // extra settings.json/config.json names (field names)
+	jsonNames []string // extra config.json names (field names)
 	apply     func(raw string) (handled bool, err error)
 	value     func() any
 }
