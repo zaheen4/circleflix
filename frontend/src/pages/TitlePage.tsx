@@ -1471,12 +1471,12 @@ export function TitlePage() {
               alt=""
               width={144}
               height={216}
-              className="w-20 shrink-0 self-start rounded-md border border-border object-cover shadow-menu [aspect-ratio:2/3] sm:w-28 lg:w-36"
+              className="w-[clamp(5rem,14vw,9rem)] shrink-0 self-start rounded-md border border-border object-cover shadow-menu [aspect-ratio:2/3]"
             />
           ) : (
             <div
               aria-hidden="true"
-              className="flex w-20 shrink-0 items-center justify-center rounded-md border border-border bg-surface2 text-muted [aspect-ratio:2/3] sm:w-28 lg:w-36"
+              className="flex w-[clamp(5rem,14vw,9rem)] shrink-0 items-center justify-center rounded-md border border-border bg-surface2 text-muted [aspect-ratio:2/3]"
             >
               <Film className="size-6" />
             </div>

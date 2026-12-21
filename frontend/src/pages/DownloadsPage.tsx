@@ -38,7 +38,6 @@ import {
   type TitleOut,
 } from "../api/client";
 import {
-  resumeSuccessMessage,
   titleQueryKey,
   useCancelJob,
   useClearFinished,
@@ -346,6 +345,11 @@ function JobCard({
 
   const showGrip =
     isReorderable && queueTotal != null && queueTotal > 1 && inReorderGroup;
+  // Queue cards (active or waiting) always reserve the grip column so
+  // a job starting/finishing never shifts the card content sideways;
+  // finished/error cards live in a separate list and keep no slot.
+  const showGhostGrip =
+    !showGrip && job.status !== "complete" && job.status !== "error";
   const body = (
     <>
       <div className="flex gap-3 sm:gap-4">
@@ -387,14 +391,21 @@ function JobCard({
             onDragStart?.();
             void dragControls.start(event);
           }}
-          className="-ml-1 flex min-h-11 min-w-11 shrink-0 touch-none cursor-grab items-center justify-center self-center rounded-md text-muted transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text active:cursor-grabbing"
+          className="-ml-2 flex min-h-11 min-w-11 shrink-0 touch-none cursor-grab sm:-ml-1 sm:min-w-12 items-center justify-center self-stretch rounded-md text-muted transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text active:cursor-grabbing"
         >
-          <GripVertical aria-hidden="true" className="size-5 shrink-0" />
+          <GripVertical aria-hidden="true" className="size-6 shrink-0" />
         </button>
+      ) : showGhostGrip ? (
+        <span
+          aria-hidden="true"
+          className="-ml-2 flex min-w-11 shrink-0 items-center justify-center self-stretch text-muted opacity-40 sm:-ml-1 sm:min-w-12"
+        >
+          <GripVertical className="size-6 shrink-0" />
+        </span>
       ) : null}
       <div
         aria-hidden="true"
-        className="hidden aspect-video w-20 shrink-0 self-start overflow-hidden rounded-md bg-surface2 min-[430px]:block sm:w-28"
+        className="aspect-video w-[clamp(3.5rem,8vw,6rem)] shrink-0 self-start overflow-hidden rounded-md bg-surface2"
       >
         {thumbSrc && !thumbError ? (
           <img
@@ -501,7 +512,7 @@ function JobCard({
       </div>
       </div>
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2">
           {job.status === "active" && (
             <Button
               variant="secondary"
@@ -542,8 +553,9 @@ function JobCard({
               disabled={busy}
               onClick={() => onCancel(job)}
               icon={<X aria-hidden="true" className="size-4" />}
+              aria-label={`Cancel download of ${heading}`}
             >
-              Cancel download
+              Cancel
             </Button>
           )}
           {job.status === "error" && (
@@ -1096,7 +1108,7 @@ function JobCardSkeleton() {
       className="rounded-lg border border-border bg-surface p-3 sm:p-4"
     >
       <div className="flex gap-3 sm:gap-4">
-        <Skeleton className="aspect-video w-24 shrink-0 sm:w-28" />
+        <Skeleton className="aspect-video w-[clamp(3.5rem,8vw,6rem)] shrink-0" />
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex items-start justify-between gap-3">
             <Skeleton className="h-5 w-1/2" />
@@ -1239,6 +1251,7 @@ export function DownloadsPage() {
   const finishedGrid = useSpatialGrid<HTMLUListElement>();
   const tabGrid = useSpatialGrid<HTMLUListElement>();
   const [tab, setTab] = useState<DownloadsTab>("all");
+  const [railOpen, setRailOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const pauseJob = usePauseJob();
   const resumeJob = useResumeJob();
@@ -1445,17 +1458,8 @@ export function DownloadsPage() {
 
   const handleResumeAll = () => {
     setActionError(null);
-    resumeAll.mutate(undefined, {
-      onSuccess: (result) => {
-        const resumed = result.resumed ?? 0;
-        toast.success(
-          resumed > 0
-            ? `Queue resumed · ${resumed} resumed`
-            : "Queue resumed",
-        );
-      },
-      onError: handleControlError,
-    });
+    // No success toast: the cards changing state is the feedback.
+    resumeAll.mutate(undefined, { onError: handleControlError });
   };
 
   const handlePriority = (
@@ -1551,13 +1555,7 @@ export function DownloadsPage() {
         priorityDirection={priorityDirection}
         onPause={(j) => pauseJob.mutate(j.id, { onError: handleControlError })}
         onResume={(j) =>
-          resumeJob.mutate(j.id, {
-            onSuccess: (result) =>
-              toast.success(
-                resumeSuccessMessage(result, serverHeading(result).heading),
-              ),
-            onError: handleControlError,
-          })
+          resumeJob.mutate(j.id, { onError: handleControlError })
         }
         onCancel={(j) => setPendingCancelJob(j)}
         onRetry={(j) => retryJob.mutate(j.id, { onError: handleControlError })}
@@ -1627,67 +1625,25 @@ export function DownloadsPage() {
   return (
     <section className="@container space-y-6">
       <div className="space-y-1.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-lg font-semibold text-text">Downloads</h1>
-          <div className="flex flex-wrap items-center gap-2">
-            {aggregateSpeedBps > 0 || remainingBytes > 0 ? (
-              <span className="text-meta text-muted tabular-nums">
-                {aggregateSpeedBps > 0 ? `${formatSpeed(aggregateSpeedBps)}` : null}
-                {aggregateSpeedBps > 0 && remainingBytes > 0 ? " · " : null}
-                {remainingBytes > 0
-                  ? `${formatBytes(remainingBytes)} left`
-                  : null}
-              </span>
-            ) : null}
-            {!hasPausable && hasResumable ? (
-              <Button
-                variant="primary"
-                size="sm"
-                loading={resumeAll.isPending}
-                disabled={resumeAll.isPending}
-                onClick={handleResumeAll}
-                icon={
-                  <Play
-                    aria-hidden="true"
-                    className="size-4 shrink-0 fill-current"
-                  />
-                }
-              >
-                Resume all ({pausedJobs.length})
-              </Button>
-            ) : (
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={pauseAll.isPending}
-                disabled={pauseAll.isPending || !hasPausable}
-                onClick={handlePauseAll}
-                icon={<Pause aria-hidden="true" className="size-4" />}
-              >
-                Pause all{hasPausable ? ` (${inProgressJobs.length})` : ""}
-              </Button>
-            )}
-            {finishedJobs.length > 0 ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                loading={clearFinished.isPending}
-                disabled={clearFinished.isPending}
-                onClick={handleClearFinished}
-              >
-                Clear finished
-              </Button>
-            ) : null}
-          </div>
-        </div>
+        <h1 className="text-lg font-semibold text-text">Downloads</h1>
         {stats ? (
-          <a
-            href="#downloads-rail"
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text @min-[60rem]:hidden"
+          <button
+            type="button"
+            aria-expanded={railOpen}
+            aria-controls="downloads-rail"
+            onClick={() => setRailOpen((v) => !v)}
+            className="flex min-h-11 w-full items-center gap-2 rounded-md border border-border bg-surface px-3 text-sm text-text outline-none transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text @min-[60rem]:hidden"
           >
-            Storage · {formatBytes(stats.free_bytes)} free
-            <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
-          </a>
+            <HardDrive aria-hidden="true" className="size-4 shrink-0 text-muted" />
+            <span>Storage &amp; limits</span>
+            <span className="ml-auto text-meta text-muted tabular-nums">
+              {formatBytes(stats.free_bytes)} free
+            </span>
+            <ChevronDown
+              aria-hidden="true"
+              className={`size-4 shrink-0 transition-transform duration-[var(--dur-hover)] motion-reduce:transition-none ${railOpen ? "rotate-180" : ""}`}
+            />
+          </button>
         ) : null}
         {queuePaused ? (
           <p
@@ -1712,7 +1668,9 @@ export function DownloadsPage() {
       <div className="grid gap-6 @min-[60rem]:grid-cols-[minmax(0,1fr)_20rem] @min-[60rem]:[grid-template-areas:'main_rail'_'main_rail'_'main_rail'] @min-[75rem]:grid-cols-[minmax(0,1fr)_22.5rem]">
         <div
           id="downloads-rail"
-          className="order-2 min-w-0 scroll-mt-6 @min-[60rem]:order-none @min-[60rem]:[grid-area:rail] @min-[60rem]:sticky @min-[60rem]:top-6 @min-[60rem]:self-start"
+          className={`min-w-0 scroll-mt-6 @min-[60rem]:[grid-area:rail] @min-[60rem]:sticky @min-[60rem]:top-6 @min-[60rem]:self-start ${
+            railOpen ? "block" : "hidden @min-[60rem]:block"
+          }`}
         >
           <section
             aria-label="Storage and download limits"
@@ -1750,6 +1708,58 @@ export function DownloadsPage() {
             />
           ) : (
             <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {aggregateSpeedBps > 0 || remainingBytes > 0 ? (
+                  <span className="text-meta text-muted tabular-nums">
+                    {aggregateSpeedBps > 0 ? `${formatSpeed(aggregateSpeedBps)}` : null}
+                    {aggregateSpeedBps > 0 && remainingBytes > 0 ? " · " : null}
+                    {remainingBytes > 0
+                      ? `${formatBytes(remainingBytes)} left`
+                      : null}
+                  </span>
+                ) : null}
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                {!hasPausable && hasResumable ? (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={resumeAll.isPending}
+                    disabled={resumeAll.isPending}
+                    onClick={handleResumeAll}
+                    icon={
+                      <Play
+                        aria-hidden="true"
+                        className="size-4 shrink-0 fill-current"
+                      />
+                    }
+                  >
+                    Resume all ({pausedJobs.length})
+                  </Button>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={pauseAll.isPending}
+                    disabled={pauseAll.isPending || !hasPausable}
+                    onClick={handlePauseAll}
+                    icon={<Pause aria-hidden="true" className="size-4" />}
+                  >
+                    Pause all{hasPausable ? ` (${inProgressJobs.length})` : ""}
+                  </Button>
+                )}
+                {finishedJobs.length > 0 ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    loading={clearFinished.isPending}
+                    disabled={clearFinished.isPending}
+                    onClick={handleClearFinished}
+                  >
+                    Clear finished
+                  </Button>
+                ) : null}
+                </div>
+              </div>
               <SegmentedControl
                 ghost
                 className="flex max-w-full overflow-x-auto max-sm:[mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)]"

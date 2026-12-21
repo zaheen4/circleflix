@@ -327,7 +327,7 @@ function ContinueWatchingBillboard({
         ) : null}
         <div className="min-w-0 flex-1 space-y-2">
           <h2
-            className="cf-display line-clamp-2 text-2xl leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text transition-colors group-hover:text-accent sm:text-3xl lg:text-4xl"
+            className="cf-display line-clamp-2 text-[length:var(--text-display)] leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text transition-colors group-hover:text-accent"
             title={entry.title.name}
           >
             {entry.title.name}
