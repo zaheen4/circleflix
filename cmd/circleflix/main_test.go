@@ -112,7 +112,7 @@ func TestConfigureLibraryFreshDirsRoundTrip(t *testing.T) {
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Errorf("config.json perm = %o, want 600", perm)
 	}
-	loaded, _, err := config.Load(opts)
+	loaded, err := config.Load(opts)
 	if err != nil {
 		t.Fatalf("Load after configure: %v", err)
 	}
@@ -129,89 +129,13 @@ func TestConfigureLibraryExpandsTilde(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit = %d (stderr %q)", code, stderr)
 	}
-	loaded, _, err := config.Load(opts)
+	loaded, err := config.Load(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := filepath.Join(fixture.home, "Videos", "Shows")
 	if loaded.LibraryPath != want {
 		t.Errorf("library = %q, want expanded %q", loaded.LibraryPath, want)
-	}
-}
-
-func TestConfigureLegacyConversionAndOverride(t *testing.T) {
-	t.Parallel()
-	fixture := newConfigureFixture(t)
-	legacyDir := filepath.Join("..", "..", "testdata", "parity", "legacy-db")
-	settingsData, err := os.ReadFile(filepath.Join(legacyDir, "settings-legacy.json"))
-	if err != nil {
-		t.Skipf("legacy fixtures unavailable: %v", err)
-	}
-	dotenvData, err := os.ReadFile(filepath.Join(legacyDir, "dotEnv-legacy.txt"))
-	if err != nil {
-		t.Skipf("legacy fixtures unavailable: %v", err)
-	}
-	if err := os.MkdirAll(fixture.configDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	settingsPath := filepath.Join(fixture.configDir, "settings.json")
-	dotenvPath := filepath.Join(fixture.configDir, ".env")
-	if err := os.WriteFile(settingsPath, settingsData, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(dotenvPath, dotenvData, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	opts := fixture.options(nil)
-	override := filepath.Join(fixture.root, "override-library")
-	code, _, stderr := runConfigureCaptured(t, []string{"--library", override}, opts)
-	if code != 0 {
-		t.Fatalf("exit = %d, want 0 (stderr %q)", code, stderr)
-	}
-
-	// Backups created; originals byte-preserved.
-	for _, pair := range []struct{ original, backup string }{
-		{settingsPath, settingsPath + ".bak-go-migration"},
-		{dotenvPath, dotenvPath + ".bak-go-migration"},
-	} {
-		original, err := os.ReadFile(pair.original)
-		if err != nil {
-			t.Fatalf("original %s: %v", pair.original, err)
-		}
-		backup, err := os.ReadFile(pair.backup)
-		if err != nil {
-			t.Fatalf("backup %s: %v", pair.backup, err)
-		}
-		if !bytes.Equal(original, backup) {
-			t.Errorf("%s differs from its backup after conversion", filepath.Base(pair.original))
-		}
-	}
-	settingsAfter, _ := os.ReadFile(settingsPath)
-	if !bytes.Equal(settingsAfter, settingsData) {
-		t.Error("settings.json original was modified")
-	}
-	dotenvAfter, _ := os.ReadFile(dotenvPath)
-	if !bytes.Equal(dotenvAfter, dotenvData) {
-		t.Error(".env original was modified")
-	}
-
-	// The flag override wins in the saved config.
-	loaded, _, err := config.Load(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if loaded.LibraryPath != override {
-		t.Errorf("saved library = %q, want override %q", loaded.LibraryPath, override)
-	}
-
-	// --print-library prints the override.
-	code, stdout, stderr := runConfigureCaptured(t, []string{"--print-library"}, opts)
-	if code != 0 {
-		t.Fatalf("print exit = %d (stderr %q)", code, stderr)
-	}
-	if stdout != override+"\n" {
-		t.Errorf("print stdout = %q, want %q", stdout, override+"\n")
 	}
 }
 

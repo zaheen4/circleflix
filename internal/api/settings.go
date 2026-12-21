@@ -449,6 +449,9 @@ func versionParts(v string) []int {
 }
 
 func isNewerVersion(latest *string, current string) bool {
+	if current == "dev" {
+		return false
+	}
 	if latest == nil || strings.TrimSpace(*latest) == "" {
 		return false
 	}

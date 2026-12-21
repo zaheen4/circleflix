@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## 0.2.0 — 2026-12-16
+## [0.2.0] — 2026-12-16
 
 ### Added
 
@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Windows uninstaller aborted immediately (`CreateInputOptionPage` cannot be called during uninstall), so uninstalling removed nothing. The data-wipe choice is now an explicit confirmation prompt defaulting to **No** (silent uninstalls always preserve data).
 
-## 0.1.0 — 2026-12-14
+## [0.1.0] — 2026-12-14
 
 ### Added
 
@@ -80,5 +80,6 @@ Development before the 0.1.0 release:
 - Fixed remove-title dialog placement, thumbnail placeholders, preview totals, and candidate poster fallback on mobile.
 - Tracked VLC playback spawned with `--no-one-instance` to prevent forwarding into an untracked instance.
 
-[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/zaheen4/circleflix/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/zaheen4/circleflix/releases/tag/v0.1.0

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -161,26 +160,6 @@ func (o Options) exeDir() string {
 	return filepath.Dir(exe)
 }
 
-// Source identifies which legacy layer supplied a converted key.
-type Source string
-
-const (
-	SourceEnv          Source = "env"
-	SourceDotEnv       Source = ".env"
-	SourceSettingsJSON Source = "settings.json"
-	SourceConfigJSON   Source = "config.json"
-)
-
-// ConversionReport describes a one-time legacy conversion performed by
-// Load. Converted is false when config.json already existed or no legacy
-// files were present.
-type ConversionReport struct {
-	Converted bool
-	Keys      []string
-	Sources   map[string]Source
-	Backups   []string
-}
-
 var portableTruthy = map[string]bool{"1": true, "true": true, "yes": true, "on": true}
 
 func isPortable(lookup func(string) (string, bool), exeDir string) bool {
@@ -281,57 +260,41 @@ func defaults(configDir, stateDir, home string) *Config {
 // Load resolves the effective Config.
 //
 // Directory resolution comes first (see resolveDirs) and decides where
-// config.json lives. File layering then applies: an existing config.json
-// wins outright (legacy files are not read); when config.json is absent
-// but legacy .env/settings.json exist in the config dir, a one-time
-// conversion computes effective values under the OLD Python precedence
-// (OS env > .env > settings.json > defaults) for supported keys only,
-// writes them sparsely to config.json (0600, atomic), and copies the
-// originals to *.bak-go-migration backups (originals never moved or
-// deleted). A malformed settings.json errors before anything is written,
-// mirroring Python's fail-fast startup.
+// config.json lives. An existing config.json is applied next; without
+// one, defaults stand alone. No file is written until Save is called.
 //
 // Env overrides are applied at Load after the file layer, so
 // CIRCLEFLIX_* environment variables always beat config.json values.
 // (Directory env vars additionally decide where config.json was loaded
-// from, exactly as in Python.)
-func Load(opts Options) (*Config, ConversionReport, error) {
+// from.)
+func Load(opts Options) (*Config, error) {
 	lookup := opts.lookup()
 	home, err := opts.home()
 	if err != nil {
-		return nil, ConversionReport{}, err
+		return nil, err
 	}
 	configDir, stateDir := resolveDirs(opts, lookup, home)
 	cfg := defaults(configDir, stateDir, home)
-	report := ConversionReport{Sources: map[string]Source{}}
 
 	configPath := filepath.Join(configDir, "config.json")
 	if fileExists(configPath) {
 		data, err := os.ReadFile(configPath)
 		if err != nil {
-			return nil, ConversionReport{}, fmt.Errorf("read %s: %w", configPath, err)
+			return nil, fmt.Errorf("read %s: %w", configPath, err)
 		}
 		values, err := parseJSONObject(data, configPath)
 		if err != nil {
-			return nil, ConversionReport{}, err
+			return nil, err
 		}
 		if err := applyJSONLayer(cfg, home, values); err != nil {
-			return nil, ConversionReport{}, fmt.Errorf("apply %s: %w", configPath, err)
+			return nil, fmt.Errorf("apply %s: %w", configPath, err)
 		}
-	} else if fileExists(filepath.Join(configDir, ".env")) || fileExists(filepath.Join(configDir, "settings.json")) {
-		conv, err := convertLegacy(cfg, home, configDir, lookup)
-		if err != nil {
-			return nil, ConversionReport{}, err
-		}
-		report = conv
 	}
-	// Fresh install (no config.json, no legacy files): defaults (+ env
-	// below); no file is written until Save is called.
 
 	if err := applyEnvLayer(cfg, home, lookup); err != nil {
-		return nil, ConversionReport{}, err
+		return nil, err
 	}
-	return cfg, report, nil
+	return cfg, nil
 }
 
 func fileExists(p string) bool {
@@ -424,12 +387,11 @@ func syncDir(dir string) {
 // ---- key registry -------------------------------------------------------
 
 type keyDef struct {
-	name        string   // canonical config.json key
-	envVars     []string // env aliases in Python AliasChoices order
-	jsonNames   []string // extra settings.json/config.json names (field names)
-	apply       func(raw string) (handled bool, err error)
-	value       func() any
-	skipConvert bool // dirs: resolved before files are read, never converted
+	name      string   // canonical config.json key
+	envVars   []string // env aliases in Python AliasChoices order
+	jsonNames []string // extra settings.json/config.json names (field names)
+	apply     func(raw string) (handled bool, err error)
+	value     func() any
 }
 
 func keyDefs(cfg *Config, home string) []keyDef {
@@ -491,8 +453,8 @@ func keyDefs(cfg *Config, home string) []keyDef {
 	}
 
 	return []keyDef{
-		{name: "config_dir", envVars: []string{"CIRCLEFLIX_CONFIG_DIR"}, apply: str(&cfg.ConfigDir, true), value: func() any { return cfg.ConfigDir }, skipConvert: true},
-		{name: "state_dir", envVars: []string{"CIRCLEFLIX_STATE_DIR"}, apply: str(&cfg.StateDir, true), value: func() any { return cfg.StateDir }, skipConvert: true},
+		{name: "config_dir", envVars: []string{"CIRCLEFLIX_CONFIG_DIR"}, apply: str(&cfg.ConfigDir, true), value: func() any { return cfg.ConfigDir }},
+		{name: "state_dir", envVars: []string{"CIRCLEFLIX_STATE_DIR"}, apply: str(&cfg.StateDir, true), value: func() any { return cfg.StateDir }},
 		{name: "db_path", envVars: []string{"CIRCLEFLIX_DB_PATH", "CIRCLEFLIX_DATABASE_PATH", "CIRCLEFLIX_DB"}, apply: str(&cfg.DBPath, true), value: func() any { return cfg.DBPath }},
 		{name: "library_path", envVars: []string{"CIRCLEFLIX_LIBRARY", "CIRCLEFLIX_LIBRARY_PATH"}, apply: str(&cfg.LibraryPath, true), value: func() any { return cfg.LibraryPath }},
 		{name: "port", envVars: []string{"CIRCLEFLIX_PORT"}, apply: integer(&cfg.Port, 0, 1<<31-1), value: func() any { return cfg.Port }},
@@ -604,173 +566,6 @@ func applyEnvLayer(cfg *Config, home string, lookup func(string) (string, bool))
 		}
 	}
 	return nil
-}
-
-// ---- legacy conversion --------------------------------------------------
-
-func convertLegacy(cfg *Config, home, configDir string, lookup func(string) (string, bool)) (ConversionReport, error) {
-	report := ConversionReport{Sources: map[string]Source{}}
-	settingsPath := filepath.Join(configDir, "settings.json")
-	dotenvPath := filepath.Join(configDir, ".env")
-
-	// Parse (and fail on malformed settings.json) before writing anything.
-	var settingsValues map[string]any
-	if fileExists(settingsPath) {
-		data, err := os.ReadFile(settingsPath)
-		if err != nil {
-			return report, fmt.Errorf("read %s: %w", settingsPath, err)
-		}
-		settingsValues, err = parseJSONObject(data, settingsPath)
-		if err != nil {
-			return report, err
-		}
-	}
-	var dotenvValues map[string]string
-	if fileExists(dotenvPath) {
-		data, err := os.ReadFile(dotenvPath)
-		if err != nil {
-			return report, fmt.Errorf("read %s: %w", dotenvPath, err)
-		}
-		dotenvValues = parseDotEnv(string(data))
-	}
-
-	converted := map[string]any{}
-	for _, def := range keyDefs(cfg, home) {
-		if def.skipConvert {
-			continue
-		}
-		layers := []struct {
-			source Source
-			find   func() (string, bool, error)
-		}{
-			{SourceEnv, func() (string, bool, error) {
-				for _, e := range def.envVars {
-					if v, ok := lookup(e); ok {
-						return v, true, nil
-					}
-				}
-				return "", false, nil
-			}},
-			{SourceDotEnv, func() (string, bool, error) {
-				for _, e := range def.envVars {
-					if v, ok := dotenvValues[e]; ok {
-						return v, true, nil
-					}
-				}
-				return "", false, nil
-			}},
-			{SourceSettingsJSON, func() (string, bool, error) {
-				if settingsValues == nil {
-					return "", false, nil
-				}
-				for _, name := range def.candidates() {
-					if v, ok := settingsValues[name]; ok {
-						s, err := jsonValueToString(v)
-						if err != nil {
-							return "", false, fmt.Errorf("key %s: %w", name, err)
-						}
-						return s, true, nil
-					}
-				}
-				return "", false, nil
-			}},
-		}
-		for _, layer := range layers {
-			raw, found, findErr := layer.find()
-			if findErr != nil {
-				return report, fmt.Errorf("convert key %s from %s: %w", def.name, layer.source, findErr)
-			}
-			if !found {
-				continue
-			}
-			handled, err := def.apply(raw)
-			if err != nil {
-				return report, fmt.Errorf("convert key %s from %s: %w", def.name, layer.source, err)
-			}
-			if !handled {
-				continue
-			}
-			v := def.value()
-			if v == nil || v == "" {
-				break
-			}
-			converted[def.name] = v
-			report.Sources[def.name] = layer.source
-			break
-		}
-	}
-
-	// Same rule as Save: a db_path equal to the default-layout path
-	// is a resolution output, not a conversion; a custom value is
-	// preserved in the sparse config.json.
-	if v, ok := converted["db_path"]; ok {
-		if s, ok := v.(string); ok && s == filepath.Join(cfg.StateDir, "circleflix.db") {
-			delete(converted, "db_path")
-			delete(report.Sources, "db_path")
-		}
-	}
-
-	// Backups first (copies only; originals are never moved/deleted, and
-	// an existing backup is never clobbered), then the sparse config.json.
-	for _, src := range []string{settingsPath, dotenvPath} {
-		if !fileExists(src) {
-			continue
-		}
-		backup := src + ".bak-go-migration"
-		if fileExists(backup) {
-			continue
-		}
-		data, err := os.ReadFile(src)
-		if err != nil {
-			return report, fmt.Errorf("read %s for backup: %w", src, err)
-		}
-		if err := writeFileAtomic(backup, data); err != nil {
-			return report, fmt.Errorf("write backup %s: %w", backup, err)
-		}
-		report.Backups = append(report.Backups, backup)
-	}
-
-	data, err := json.MarshalIndent(converted, "", "  ")
-	if err != nil {
-		return report, fmt.Errorf("marshal converted config: %w", err)
-	}
-	data = append(data, '\n')
-	configPath := filepath.Join(configDir, "config.json")
-	if err := writeFileAtomic(configPath, data); err != nil {
-		return report, fmt.Errorf("write %s: %w", configPath, err)
-	}
-
-	report.Converted = true
-	for k := range converted {
-		report.Keys = append(report.Keys, k)
-	}
-	sort.Strings(report.Keys)
-	sort.Strings(report.Backups)
-	return report, nil
-}
-
-func parseDotEnv(content string) map[string]string {
-	out := map[string]string{}
-	for _, line := range strings.Split(content, "\n") {
-		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		line = strings.TrimPrefix(line, "export ")
-		key, value, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		key = strings.TrimSpace(key)
-		value = strings.TrimSpace(value)
-		if len(value) >= 2 {
-			if (value[0] == '"' && value[len(value)-1] == '"') || (value[0] == '\'' && value[len(value)-1] == '\'') {
-				value = value[1 : len(value)-1]
-			}
-		}
-		out[key] = value
-	}
-	return out
 }
 
 func parseJSONObject(data []byte, path string) (map[string]any, error) {

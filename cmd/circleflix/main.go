@@ -36,9 +36,9 @@ import (
 const defaultPort = 18765
 
 // version is stamped at build time by packaging/build-go.sh
-// (-X main.version=<release tag or git describe>). The default
-// keeps unstamped builds and tests at the Python package version.
-var version = "0.2.0"
+// (-X main.version=<release tag>). Unstamped dev builds report
+// the sentinel "dev" and never prompt for updates.
+var version = "dev"
 
 // appVersion returns the stamped version without a leading "v"
 // (release tags are vX.Y.Z; the API reports bare X.Y.Z).
@@ -106,7 +106,7 @@ func runConfigure(args []string, loadOpts config.Options, stdout, stderr io.Writ
 		return 2
 	}
 
-	cfg, _, err := config.Load(loadOpts)
+	cfg, err := config.Load(loadOpts)
 	if err != nil {
 		printTo(stderr, "configure: load config: %v\n", err)
 		return 1
@@ -181,7 +181,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 
-	cfg, _, err := config.Load(config.Options{})
+	cfg, err := config.Load(config.Options{})
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}

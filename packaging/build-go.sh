@@ -18,8 +18,15 @@ mkdir -p "$(dirname "$OUT")"
 
 # Stamp the app version (release tag in CI, git describe locally)
 # so Settings/update-check report the shipped build, not the
-# in-source default. Mirrors build-portable.sh's version source.
-VERSION="${CIRCLEFLIX_VERSION:-$(git describe --tags --always 2>/dev/null || echo 0.2.0)}"
+# in-source sentinel default. Mirrors build-portable.sh's version source.
+VERSION="${CIRCLEFLIX_VERSION:-}"
+if [ -z "$VERSION" ]; then
+  DESCRIBE="$(git describe --tags --always 2>/dev/null || true)"
+  case "$DESCRIBE" in
+    v[0-9]*.[0-9]*.[0-9]*) VERSION="$DESCRIBE" ;;
+    *) VERSION="dev" ;;
+  esac
+fi
 
 LDFLAGS="-s -w -X main.version=$VERSION"
 case "${GOOS:-$(go env GOOS)}" in
@@ -27,6 +34,50 @@ case "${GOOS:-$(go env GOOS)}" in
     # GUI subsystem: no console window when launched from shortcuts,
     # autostart, or the tray. --console still logs to the state-dir file.
     LDFLAGS="$LDFLAGS -H=windowsgui"
+    # Embed icon + FileVersion/ProductVersion resources from the
+    # stamped version (leading X.Y.Z; anything else stamps 0.0.0).
+    VER="${VERSION#v}"
+    MAJOR="${VER%%.*}"; REST="${VER#*.}"
+    MINOR="${REST%%.*}"; PATCH="${REST#*.}"; PATCH="${PATCH%%-*}"; PATCH="${PATCH%%.*}"
+    case "$MAJOR" in *[!0-9]*|"") MAJOR=0 ;; esac
+    case "$MINOR" in *[!0-9]*|"") MINOR=0 ;; esac
+    case "$PATCH" in *[!0-9]*|"") PATCH=0 ;; esac
+    VERJSON="$(mktemp)"
+    trap 'rm -f cmd/circleflix/resource.syso "$VERJSON"' EXIT
+    cat > "$VERJSON" <<EOF
+{
+  "FixedFileInfo": {
+    "FileVersion": {"Major": $MAJOR, "Minor": $MINOR, "Patch": $PATCH, "Build": 0},
+    "ProductVersion": {"Major": $MAJOR, "Minor": $MINOR, "Patch": $PATCH, "Build": 0},
+    "FileFlagsMask": "3f",
+    "FileFlags": "00",
+    "FileOS": "040004",
+    "FileType": "01",
+    "FileSubType": "00"
+  },
+  "StringFileInfo": {
+    "Comments": "",
+    "CompanyName": "",
+    "FileDescription": "CircleFlix local media library",
+    "FileVersion": "$VER",
+    "InternalName": "CircleFlix",
+    "LegalCopyright": "",
+    "LegalTrademarks": "",
+    "OriginalFilename": "CircleFlix.exe",
+    "PrivateBuild": "",
+    "ProductName": "CircleFlix",
+    "ProductVersion": "$VER",
+    "SpecialBuild": ""
+  },
+  "VarFileInfo": {
+    "Translation": {"LangID": "0409", "CharsetID": "04B0"}
+  }
+}
+EOF
+    go tool goversioninfo -64 \
+      -icon=packaging/assets/circleflix.ico \
+      -o cmd/circleflix/resource.syso \
+      "$VERJSON"
     ;;
 esac
 

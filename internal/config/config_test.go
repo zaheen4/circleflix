@@ -1,8 +1,6 @@
 package config
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -62,13 +60,11 @@ func writeFile(t *testing.T, path, content string) {
 func TestLoadDefaultsAndPrecedence(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name         string
-		env          map[string]string
-		dotenv       string
-		settingsJSON string
-		wantPort     int
-		wantPlayer   string
-		wantSource   Source // expected conversion source for port ("" if none)
+		name       string
+		env        map[string]string
+		configJSON string
+		wantPort   int
+		wantPlayer string
 	}{
 		{
 			name:       "defaults only",
@@ -76,50 +72,29 @@ func TestLoadDefaultsAndPrecedence(t *testing.T) {
 			wantPlayer: "auto",
 		},
 		{
-			name:         "settings json alias keys",
-			settingsJSON: `{"CIRCLEFLIX_PORT": 21001, "CIRCLEFLIX_PLAYER": "MPV"}`,
-			wantPort:     21001,
-			wantPlayer:   "mpv",
-			wantSource:   SourceSettingsJSON,
+			name:       "config alias keys",
+			configJSON: `{"CIRCLEFLIX_PORT": 21001, "CIRCLEFLIX_PLAYER": "MPV"}`,
+			wantPort:   21001,
+			wantPlayer: "mpv",
 		},
 		{
-			name:         "settings json field names",
-			settingsJSON: `{"port": 21002, "player": "vlc"}`,
-			wantPort:     21002,
-			wantPlayer:   "vlc",
-			wantSource:   SourceSettingsJSON,
-		},
-		{
-			name:       "dotenv only",
-			dotenv:     "CIRCLEFLIX_PORT=21003\nCIRCLEFLIX_PLAYER=mpc\n",
-			wantPort:   21003,
-			wantPlayer: "mpc",
-			wantSource: SourceDotEnv,
+			name:       "config field names",
+			configJSON: `{"port": 21002, "player": "vlc"}`,
+			wantPort:   21002,
+			wantPlayer: "vlc",
 		},
 		{
 			name:       "env only",
 			env:        map[string]string{"CIRCLEFLIX_PORT": "21004", "CIRCLEFLIX_PLAYER": " VLC "},
 			wantPort:   21004,
 			wantPlayer: "vlc",
-			// No legacy files: no conversion happens, env applies at Load.
-			wantSource: "",
 		},
 		{
-			name:         "precedence env over dotenv over settings",
-			env:          map[string]string{"CIRCLEFLIX_PORT": "21011"},
-			dotenv:       "CIRCLEFLIX_PORT=21013\n",
-			settingsJSON: `{"CIRCLEFLIX_PORT": 21012}`,
-			wantPort:     21011,
-			wantPlayer:   "auto",
-			wantSource:   SourceEnv,
-		},
-		{
-			name:         "precedence dotenv over settings",
-			dotenv:       "CIRCLEFLIX_PORT=21023\n",
-			settingsJSON: `{"CIRCLEFLIX_PORT": 21022}`,
-			wantPort:     21023,
-			wantPlayer:   "auto",
-			wantSource:   SourceDotEnv,
+			name:       "precedence env over config",
+			env:        map[string]string{"CIRCLEFLIX_PORT": "21011"},
+			configJSON: `{"CIRCLEFLIX_PORT": 21012}`,
+			wantPort:   21011,
+			wantPlayer: "auto",
 		},
 		{
 			name:       "bogus player coerces to auto",
@@ -133,13 +108,10 @@ func TestLoadDefaultsAndPrecedence(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			d := newTestDirs(t)
-			if tt.dotenv != "" {
-				writeFile(t, filepath.Join(d.configDir, ".env"), tt.dotenv)
+			if tt.configJSON != "" {
+				writeFile(t, filepath.Join(d.configDir, "config.json"), tt.configJSON)
 			}
-			if tt.settingsJSON != "" {
-				writeFile(t, filepath.Join(d.configDir, "settings.json"), tt.settingsJSON)
-			}
-			cfg, report, err := Load(d.options(tt.env))
+			cfg, err := Load(d.options(tt.env))
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
@@ -156,36 +128,32 @@ func TestLoadDefaultsAndPrecedence(t *testing.T) {
 			if cfg.DBPath != filepath.Join(d.stateDir, "circleflix.db") {
 				t.Errorf("DBPath = %q, want %q", cfg.DBPath, filepath.Join(d.stateDir, "circleflix.db"))
 			}
-			if tt.wantSource != "" {
-				if !report.Converted {
-					t.Fatalf("expected conversion, got report %+v", report)
-				}
-				if got := report.Sources["port"]; got != tt.wantSource {
-					t.Errorf("port source = %q, want %q (all: %v)", got, tt.wantSource, report.Sources)
-				}
-			}
 		})
 	}
 }
 
-func TestInstallerDotenvShadowsSettingsJSON(t *testing.T) {
+// Legacy .env/settings.json files are ignored entirely: Load reads
+// only config.json (+ env), writes nothing, and never modifies them.
+func TestLegacyFilesIgnored(t *testing.T) {
 	t.Parallel()
 	d := newTestDirs(t)
-	seededLib := filepath.Join(d.root, "installer-seeded-library")
-	inappLib := filepath.Join(d.root, "inapp-library")
+	seededLib := filepath.Join(d.root, "seeded-library")
 	writeFile(t, filepath.Join(d.configDir, ".env"), "CIRCLEFLIX_LIBRARY="+seededLib+"\n")
 	writeFile(t, filepath.Join(d.configDir, "settings.json"),
-		`{"CIRCLEFLIX_LIBRARY": "`+inappLib+`", "CIRCLEFLIX_PORT": 21041}`)
+		`{"CIRCLEFLIX_LIBRARY": "`+seededLib+`", "CIRCLEFLIX_PORT": 21041}`)
 
-	cfg, _, err := Load(d.options(nil))
+	cfg, err := Load(d.options(nil))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.LibraryPath != seededLib {
-		t.Errorf("LibraryPath = %q, want installer-seeded %q", cfg.LibraryPath, seededLib)
+	if cfg.Port != 18765 {
+		t.Errorf("Port = %d, want default 18765 (settings.json ignored)", cfg.Port)
 	}
-	if cfg.Port != 21041 {
-		t.Errorf("Port = %d, want 21041 (settings.json applies per-field)", cfg.Port)
+	if want := filepath.Join(d.home, "Videos", "CircleLibrary"); cfg.LibraryPath != want {
+		t.Errorf("LibraryPath = %q, want default %q (.env ignored)", cfg.LibraryPath, want)
+	}
+	if _, statErr := os.Stat(filepath.Join(d.configDir, "config.json")); !os.IsNotExist(statErr) {
+		t.Errorf("config.json written by Load (stat err = %v), want none", statErr)
 	}
 }
 
@@ -194,7 +162,7 @@ func TestLibraryAliasPrecedence(t *testing.T) {
 	d := newTestDirs(t)
 	first := filepath.Join(d.root, "alias-library")
 	second := filepath.Join(d.root, "alias-library-path")
-	cfg, _, err := Load(d.options(map[string]string{
+	cfg, err := Load(d.options(map[string]string{
 		"CIRCLEFLIX_LIBRARY":      first,
 		"CIRCLEFLIX_LIBRARY_PATH": second,
 	}))
@@ -206,127 +174,21 @@ func TestLibraryAliasPrecedence(t *testing.T) {
 	}
 }
 
-func TestMalformedSettingsJSONFailsFast(t *testing.T) {
+func TestMalformedConfigJSONFailsFast(t *testing.T) {
 	t.Parallel()
 	d := newTestDirs(t)
-	writeFile(t, filepath.Join(d.configDir, "settings.json"), "{ not json")
+	writeFile(t, filepath.Join(d.configDir, "config.json"), "{ not json")
 
-	_, _, err := Load(d.options(nil))
-	if err == nil {
-		t.Fatal("Load with malformed settings.json: want error, got nil")
-	}
-	if _, statErr := os.Stat(filepath.Join(d.configDir, "config.json")); !os.IsNotExist(statErr) {
-		t.Errorf("config.json written despite malformed settings.json (stat err = %v)", statErr)
-	}
-	if _, statErr := os.Stat(filepath.Join(d.configDir, "settings.json.bak-go-migration")); !os.IsNotExist(statErr) {
-		t.Errorf("backup written despite malformed settings.json (stat err = %v)", statErr)
-	}
-}
-
-func TestConversionBackupsAndPreservation(t *testing.T) {
-	t.Parallel()
-	d := newTestDirs(t)
-	settingsContent := `{"CIRCLEFLIX_PORT": 21051, "CIRCLEFLIX_TMDB_API_KEY": "test-token", "unknown_key": 1}` + "\n"
-	dotenvContent := "CIRCLEFLIX_PLAYER=mpv\nCIRCLEFLIX_PORT=21052\n"
-	writeFile(t, filepath.Join(d.configDir, "settings.json"), settingsContent)
-	writeFile(t, filepath.Join(d.configDir, ".env"), dotenvContent)
-
-	cfg, report, err := Load(d.options(nil))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if !report.Converted {
-		t.Fatalf("report.Converted = false, want true (%+v)", report)
-	}
-	if cfg.Port != 21052 || cfg.PlayerMode != "mpv" || cfg.TMDBAPIKey != "test-token" {
-		t.Errorf("converted cfg = port %d player %q tmdb %q", cfg.Port, cfg.PlayerMode, cfg.TMDBAPIKey)
-	}
-	if got := report.Sources["port"]; got != SourceDotEnv {
-		t.Errorf("port source = %q, want .env", got)
-	}
-	if got := report.Sources["tmdb_api_key"]; got != SourceSettingsJSON {
-		t.Errorf("tmdb source = %q, want settings.json", got)
-	}
-	for _, k := range []string{"port", "player_mode", "tmdb_api_key"} {
-		found := false
-		for _, got := range report.Keys {
-			if got == k {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("report.Keys %v missing %q", report.Keys, k)
-		}
-	}
-
-	// config.json written, mode 0600, sparse (no unknown_key, no dirs).
-	configPath := filepath.Join(d.configDir, "config.json")
-	info, err := os.Stat(configPath)
-	if err != nil {
-		t.Fatalf("stat config.json: %v", err)
-	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Errorf("config.json perm = %o, want 600", perm)
-	}
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var written map[string]any
-	if err := json.Unmarshal(data, &written); err != nil {
-		t.Fatalf("config.json not valid JSON: %v", err)
-	}
-	if _, ok := written["unknown_key"]; ok {
-		t.Errorf("config.json contains unsupported unknown_key: %s", data)
-	}
-	if _, ok := written["config_dir"]; ok {
-		t.Errorf("config.json contains config_dir (dirs must not be converted): %s", data)
-	}
-	if written["port"] != float64(21052) {
-		t.Errorf("config.json port = %v, want 21052", written["port"])
-	}
-
-	// Backups created with identical content; originals preserved exactly.
-	for name, want := range map[string]string{
-		"settings.json":                  settingsContent,
-		".env":                           dotenvContent,
-		"settings.json.bak-go-migration": settingsContent,
-		".env.bak-go-migration":          dotenvContent,
-	} {
-		got, err := os.ReadFile(filepath.Join(d.configDir, name))
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		if string(got) != want {
-			t.Errorf("%s = %q, want %q (originals/backups must be preserved byte-for-byte)", name, got, want)
-		}
-	}
-	if len(report.Backups) != 2 {
-		t.Errorf("report.Backups = %v, want 2 entries", report.Backups)
-	}
-
-	// Second Load: config.json now exists, no reconversion, legacy edits ignored.
-	writeFile(t, filepath.Join(d.configDir, ".env"), "CIRCLEFLIX_PORT=21999\n")
-	cfg2, report2, err := Load(d.options(nil))
-	if err != nil {
-		t.Fatalf("second Load: %v", err)
-	}
-	if report2.Converted {
-		t.Errorf("second Load reconverted: %+v", report2)
-	}
-	if cfg2.Port != 21052 {
-		t.Errorf("second Load Port = %d, want 21052 from config.json", cfg2.Port)
+	if _, err := Load(d.options(nil)); err == nil {
+		t.Fatal("Load with malformed config.json: want error, got nil")
 	}
 }
 
 func TestEnvOverridesAfterConfigJSON(t *testing.T) {
 	t.Parallel()
 	d := newTestDirs(t)
-	writeFile(t, filepath.Join(d.configDir, "settings.json"), `{"CIRCLEFLIX_PORT": 21061}`)
-	if _, _, err := Load(d.options(nil)); err != nil {
-		t.Fatalf("conversion Load: %v", err)
-	}
-	cfg, _, err := Load(d.options(map[string]string{"CIRCLEFLIX_PORT": "21062", "TMDB_API_KEY": "env-token"}))
+	writeFile(t, filepath.Join(d.configDir, "config.json"), `{"CIRCLEFLIX_PORT": 21061}`)
+	cfg, err := Load(d.options(map[string]string{"CIRCLEFLIX_PORT": "21062", "TMDB_API_KEY": "env-token"}))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -341,7 +203,7 @@ func TestEnvOverridesAfterConfigJSON(t *testing.T) {
 func TestSaveRoundTrip(t *testing.T) {
 	t.Parallel()
 	d := newTestDirs(t)
-	cfg, _, err := Load(d.options(nil))
+	cfg, err := Load(d.options(nil))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -357,7 +219,7 @@ func TestSaveRoundTrip(t *testing.T) {
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Errorf("config.json perm = %o, want 600", perm)
 	}
-	loaded, _, err := Load(d.options(nil))
+	loaded, err := Load(d.options(nil))
 	if err != nil {
 		t.Fatalf("reload: %v", err)
 	}
@@ -376,7 +238,7 @@ func TestSaveRoundTrip(t *testing.T) {
 func TestSaveDoesNotPersistResolvedDirs(t *testing.T) {
 	t.Parallel()
 	d := newTestDirs(t)
-	cfg, _, err := Load(d.options(nil))
+	cfg, err := Load(d.options(nil))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -410,7 +272,7 @@ func TestSaveDoesNotPersistResolvedDirs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(d2.configDir, "config.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	moved, _, err := Load(d2.options(nil))
+	moved, err := Load(d2.options(nil))
 	if err != nil {
 		t.Fatalf("Load after move: %v", err)
 	}
@@ -432,7 +294,7 @@ func TestSaveDoesNotPersistResolvedDirs(t *testing.T) {
 func TestSavePreservesCustomDBPath(t *testing.T) {
 	t.Parallel()
 	d := newTestDirs(t)
-	cfg, _, err := Load(d.options(nil))
+	cfg, err := Load(d.options(nil))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -452,7 +314,7 @@ func TestSavePreservesCustomDBPath(t *testing.T) {
 	if persisted["db_path"] != custom {
 		t.Errorf("persisted db_path = %v, want custom %q preserved", persisted["db_path"], custom)
 	}
-	loaded, _, err := Load(d.options(nil))
+	loaded, err := Load(d.options(nil))
 	if err != nil {
 		t.Fatalf("reload: %v", err)
 	}
@@ -461,26 +323,22 @@ func TestSavePreservesCustomDBPath(t *testing.T) {
 	}
 }
 
-// TestLegacyConversionDBPathRule pins the same rule for the sparse
-// legacy-conversion write: a settings.json db_path equal to the
-// default-layout path is not converted into config.json, while a
-// custom one is preserved (and honored on the next load).
-func TestLegacyConversionDBPathRule(t *testing.T) {
+// A db_path in config.json is honored on Load (custom locations are
+// a deliberate user setting); Save-side persistence of the same rule
+// is covered by TestSavePreservesCustomDBPath.
+func TestConfigJSONDBPathHonored(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name       string
-		setValue   func(d testDirs) string
-		wantInFile bool
+		name     string
+		setValue func(d testDirs) string
 	}{
 		{
-			name:       "default-layout db_path not converted",
-			setValue:   func(d testDirs) string { return filepath.Join(d.stateDir, "circleflix.db") },
-			wantInFile: false,
+			name:     "default-layout db_path",
+			setValue: func(d testDirs) string { return filepath.Join(d.stateDir, "circleflix.db") },
 		},
 		{
-			name:       "custom db_path converted",
-			setValue:   func(d testDirs) string { return filepath.Join(d.root, "elsewhere", "mine.db") },
-			wantInFile: true,
+			name:     "custom db_path",
+			setValue: func(d testDirs) string { return filepath.Join(d.root, "elsewhere", "mine.db") },
 		},
 	}
 	for _, tc := range cases {
@@ -488,34 +346,21 @@ func TestLegacyConversionDBPathRule(t *testing.T) {
 			t.Parallel()
 			d := newTestDirs(t)
 			want := tc.setValue(d)
-			writeFile(t, filepath.Join(d.configDir, "settings.json"),
+			writeFile(t, filepath.Join(d.configDir, "config.json"),
 				`{"db_path": `+jsonQuote(want)+`, "port": 21007}`)
-			cfg, _, err := Load(d.options(nil))
+			cfg, err := Load(d.options(nil))
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
 			if cfg.DBPath != want {
 				t.Fatalf("DBPath = %q, want %q", cfg.DBPath, want)
 			}
-			data, err := os.ReadFile(filepath.Join(d.configDir, "config.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var persisted map[string]any
-			if err := json.Unmarshal(data, &persisted); err != nil {
-				t.Fatal(err)
-			}
-			_, present := persisted["db_path"]
-			if present != tc.wantInFile {
-				t.Errorf("config.json db_path present = %v, want %v (file: %s)", present, tc.wantInFile, data)
-			}
-			if present && persisted["db_path"] != want {
-				t.Errorf("persisted db_path = %v, want %q", persisted["db_path"], want)
+			if cfg.Port != 21007 {
+				t.Errorf("Port = %d, want 21007", cfg.Port)
 			}
 		})
 	}
 }
-
 func jsonQuote(s string) string {
 	data, _ := json.Marshal(s)
 	return string(data)
@@ -553,7 +398,7 @@ func TestPortableDirs(t *testing.T) {
 				}
 				return orig(key)
 			}
-			cfg, _, err := Load(opts)
+			cfg, err := Load(opts)
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
@@ -583,7 +428,7 @@ func TestPortableDirs(t *testing.T) {
 			}
 			return orig(key)
 		}
-		cfg, _, err := Load(opts)
+		cfg, err := Load(opts)
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
@@ -615,7 +460,7 @@ func TestWindowsPlatformDirs(t *testing.T) {
 		ExeDir:  d.exeDir,
 		GOOS:    "windows",
 	}
-	cfg, _, err := Load(opts)
+	cfg, err := Load(opts)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -633,7 +478,7 @@ func TestWindowsPlatformDirs(t *testing.T) {
 func TestInvalidEnvIntegerErrors(t *testing.T) {
 	t.Parallel()
 	d := newTestDirs(t)
-	_, _, err := Load(d.options(map[string]string{"CIRCLEFLIX_PORT": "not-a-port"}))
+	_, err := Load(d.options(map[string]string{"CIRCLEFLIX_PORT": "not-a-port"}))
 	if err == nil {
 		t.Fatal("want error for CIRCLEFLIX_PORT=not-a-port")
 	}
@@ -667,7 +512,7 @@ func TestStreamCacheAndNotificationEnvParsing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			d := newTestDirs(t)
-			cfg, _, err := Load(d.options(tt.env))
+			cfg, err := Load(d.options(tt.env))
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
@@ -681,64 +526,5 @@ func TestStreamCacheAndNotificationEnvParsing(t *testing.T) {
 				t.Errorf("NotificationsEnabled = %v, want %v", cfg.NotificationsEnabled, tt.wantNotify)
 			}
 		})
-	}
-}
-
-func TestLegacyFixtureConversion(t *testing.T) {
-	t.Parallel()
-	fixtureDir := filepath.Join("..", "..", "testdata", "parity", "legacy-db")
-	settingsData, err := os.ReadFile(filepath.Join(fixtureDir, "settings-legacy.json"))
-	if err != nil {
-		t.Skipf("legacy fixtures not delivered yet: %v", err)
-	}
-	dotenvData, err := os.ReadFile(filepath.Join(fixtureDir, "dotEnv-legacy.txt"))
-	if err != nil {
-		t.Skipf("legacy fixtures not delivered yet: %v", err)
-	}
-
-	d := newTestDirs(t)
-	writeFile(t, filepath.Join(d.configDir, "settings.json"), string(settingsData))
-	writeFile(t, filepath.Join(d.configDir, ".env"), string(dotenvData))
-
-	cfg, report, err := Load(d.options(nil))
-	if err != nil {
-		t.Fatalf("Load legacy fixtures: %v", err)
-	}
-	// expected.json effective values: library from .env (shadows settings),
-	// player/port from settings.json, tmdb key from .env (synthetic fake;
-	// asserted by SHA-256 from expected.json, never printed).
-	if cfg.LibraryPath != "/srv/circleflix/library-dotenv" {
-		t.Errorf("LibraryPath = %q, want /srv/circleflix/library-dotenv", cfg.LibraryPath)
-	}
-	if cfg.PlayerMode != "mpv" || cfg.Port != 18799 {
-		t.Errorf("player/port = %q/%d, want mpv/18799", cfg.PlayerMode, cfg.Port)
-	}
-	sum := sha256.Sum256([]byte(cfg.TMDBAPIKey))
-	if got := hex.EncodeToString(sum[:]); got != "882e656ea986d4b4ac6532320ae8bc4c56df54c8e5bcd639b6a7bd7fd9a11854" {
-		t.Errorf("tmdb key sha256 = %s, want fixture hash from expected.json", got)
-	}
-	wantSources := map[string]Source{
-		"library_path": SourceDotEnv,
-		"player_mode":  SourceSettingsJSON,
-		"port":         SourceSettingsJSON,
-		"tmdb_api_key": SourceDotEnv,
-	}
-	for key, want := range wantSources {
-		if got := report.Sources[key]; got != want {
-			t.Errorf("source[%s] = %q, want %q", key, got, want)
-		}
-	}
-}
-
-func TestMalformedLegacyFixtureFailsClosed(t *testing.T) {
-	t.Parallel()
-	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "parity", "legacy-db", "malformed-settings.json"))
-	if err != nil {
-		t.Skipf("legacy fixtures not delivered yet: %v", err)
-	}
-	d := newTestDirs(t)
-	writeFile(t, filepath.Join(d.configDir, "settings.json"), string(data))
-	if _, _, err := Load(d.options(nil)); err == nil {
-		t.Fatal("malformed legacy settings.json: want startup error, got nil")
 	}
 }

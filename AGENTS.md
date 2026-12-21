@@ -14,27 +14,23 @@ CONTRIBUTING.md wins.
   the installed service/tray (see [INSTALL.md](INSTALL.md)).
   Never kill by PID or port — the backend spawns children
   (download engine) that would orphan.
-- **Secrets stay out.** `.env` is local-only: never commit it or
-  print configured secret values. Settings responses must never
-  echo a configured API key.
+- **Secrets stay out.** Config files are local-only: never commit
+  them or print configured secret values. Settings responses must
+  never echo a configured API key.
 
 ## Commands
 
-- Dev run: build the frontend once (`cd frontend && npm install
-  && npm run build` — `run.sh` serves the built frontend and
-  does not build it), then `./run.sh`. Frontend-only dev:
-  `npm run dev` in `frontend/` (Vite proxies `/api` and
-  `/posters` to the backend).
-- Verify in CI order: `uv run ruff check backend/` →
-  `uv run ruff format --check backend/` →
-  `uv run pytest -q` → `npm run build` (in `frontend/`).
-  After editing Python, run `uv run ruff format <files>` first
-  or the format gate fails (Ruff hooks: `.pre-commit-config.yaml`).
-- Focused test: `uv run pytest -q backend/tests/<file>::<test>`.
-  The suite is fully offline (transports faked); the idle smoke
-  test additionally requires `RUN_IDLE_TEST=1`.
-- Pyright has a pre-existing, non-blocking CI baseline: add no new
-  errors, and do not mass-fix the baseline in feature commits.
+- Dev run: `./run.sh` (stages the frontend, builds the Go binary,
+  runs `--console`; `--lan` binds `0.0.0.0`). Frontend-only dev:
+  `npm run dev` in `frontend/` (Vite proxies `/api` and `/posters`
+  to the backend).
+- Verify: `./scripts/verify.sh` (mirrors CI: gofmt gate → vet →
+  test → race → Windows cross-build/vet → golangci-lint → frontend
+  build + test). After editing Go, run `gofmt -w`/`goimports` on
+  the touched files first or the format gate fails.
+- Focused test: `go test -run TestName ./internal/...` (add
+  `-count=1` to bypass cache). Suites are fully offline (transports
+  faked). Frontend: `npm test` in `frontend/`.
 - Docs-only pushes skip CI (`paths-ignore: **.md` in
   `.github/workflows/ci.yml`) — missing checks on a docs commit
   are expected.
@@ -42,13 +38,14 @@ CONTRIBUTING.md wins.
 ## Gotchas
 
 - Two gitignored generated frontend trees: `frontend/dist/`
-  (dev) and `backend/app/_static/` (packaged `circleflix`
-  command, staged by `packaging/build-wheel.sh`). Stale UI
+  (build output) and `frontend/embed/` (staged by
+  `packaging/stage-frontend.sh` before `go build`; restore it
+  afterwards with `git checkout -- frontend/embed`). Stale UI
   usually means a stale dist/staging, not a backend bug.
-- Settings precedence, highest first: init kwargs > OS
-  environment > `.env` > `settings.json` > defaults. File
-  locations resolve from platform config/state directories in
-  `backend/app/config.py`.
+- Settings precedence, highest first: OS environment >
+  `config.json` > defaults. Directory locations resolve from
+  platform config/state directories in `internal/config`
+  (`CIRCLEFLIX_CONFIG_DIR` / `CIRCLEFLIX_STATE_DIR` override).
 - aria2 is optional at runtime: the app boots and browses
   without it; downloads return 503 until it is installed.
 - Idle cost is an invariant: no polling loops; live updates
@@ -56,7 +53,8 @@ CONTRIBUTING.md wins.
   identified (CONTRIBUTING.md ground rule 6).
 - Parallel instances need separate config/state directories
   and ports via `CIRCLEFLIX_*` env vars; a second instance on
-  the same port fails fast by design.
+  the same port fails fast by design. Dev/test instances use
+  ports 18790+; never use 18788 (maintainer instance).
 
 ## Workflow conventions
 
@@ -73,34 +71,27 @@ or bypass them.
 
 ## Entry points
 
-- `backend/app/main.py` — `create_app()` plus `serve()` (the
-  `circleflix` console script; binds exactly as `run.sh`
-  resolves Settings)
-- `backend/app/config.py` — settings resolution, platform
-  directories, legacy-data migration
-- `backend/app/downloads/` — aria2 client, queue worker, SSE
-  snapshots; `backend/app/playback.py` — player discovery and
-  tracked-playback transports
+- `cmd/circleflix/main.go` — `serve()` (console script/tray;
+  binds exactly as `run.sh` resolves Settings)
+- `internal/config/` — settings resolution, platform
+  directories
+- `internal/api/` — HTTP API (settings, downloads, playback,
+  library); `internal/downloads/` — aria2 client, queue worker,
+  SSE snapshots; `internal/playback/` — player discovery and
+  tracked-playback transports; `internal/db/` + `migrations/` —
+  SQLite store and embedded schema migrations
 - `packaging/` — Windows installer/portable, Linux scripts;
   releases build only from `v*` tags
   (`.github/workflows/release.yml`)
 
-## Go rewrite (`experiment/go-rewrite` branch only)
+## Go rules
 
-This branch rewrites the backend in Go (see
-`~/.opencode/plan/2026-12-15-circleflix-go-switch-plan.md`).
-The Python sections above remain the parity reference until cutover.
-
-- Verify with: `go build ./...`, `go vet ./...`, `go test ./...`,
-  `golangci-lint run`. Run the touched package's tests before claiming done.
-- `gofmt`/`goimports` on every edited `.go` file; never hand-format.
-  `go mod tidy` after dependency changes; commit `go.mod`/`go.sum` together.
+- `gofmt`/`goimports` on every edited `.go` file; never
+  hand-format. `go mod tidy` after dependency changes; commit
+  `go.mod`/`go.sum` together.
 - Wrap errors with `%w`; no bare `panic` in library code;
   `context.Context` is the first parameter of blocking calls.
-- Table-driven tests. Do not edit generated files (sqlc/OpenAPI output).
-- Schema stays byte-identical through the port; migrations are embedded,
-  versioned SQL files applied fail-closed at startup.
-- Ports: Go dev instances use 18790+. Never touch 18788 (maintainer viewing
-  instance), the spike seed DBs, or the Python branches/worktrees
-  (`experiment/builtin-player`, `main`) — they belong to the original
-  session. Python parity bugs go back via the maintainer, not patched here.
+- Table-driven tests. Do not edit generated files (sqlc/OpenAPI
+  output).
+- Migrations are embedded, versioned SQL files applied
+  fail-closed at startup; released migrations are never edited.

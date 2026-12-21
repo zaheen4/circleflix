@@ -13,12 +13,10 @@ unsupported: no macOS build, CI, or fixes.
 
 Prerequisites on both platforms:
 
-- **uv** — the only Python toolchain needed. `uv run …` creates and
-  uses the project venv (Python ≥ 3.12) automatically.
-- **Python ≥ 3.12** — provided by `uv` (`pyproject.toml`
-  `requires-python`); no separate install needed.
-- **Node** — only to build/run the frontend (`frontend/`). The
-  README pins Node 24 for the frontend build.
+- **Go** — the version pinned in `go.mod`. The backend, tray/shell,
+  and packaging helpers are Go; there is no Python toolchain.
+- **Node 24** — to build/run the frontend (`frontend/`). The README
+  pins Node 24 for the frontend build.
 - **aria2c** — the download engine. The app boots and browses without
   it; downloads are unavailable (`POST /api/downloads` returns `503`)
   until aria2 is installed. Set `CIRCLEFLIX_ARIA2C_PATH` if aria2c is
@@ -28,77 +26,65 @@ Prerequisites on both platforms:
   - Windows: install aria2 and ensure `aria2c` is on `PATH`, or set
     `CIRCLEFLIX_ARIA2C_PATH` to its full path.
 
-Optional: put a TMDB Read Access Token in `.env` as
-`TMDB_API_KEY=…` to enable TMDB metadata. TVmaze (the primary source)
-needs no key. Copy `.env.example` to `.env` to override port, library,
-limits, or key — and never commit `.env` or any token (see
-`SECURITY.md`).
+Optional: put a TMDB Read Access Token in the in-app Settings panel
+(or the `CIRCLEFLIX_TMDB_API_KEY` environment variable) to enable
+TMDB metadata. TVmaze (the primary source) needs no key. Everything
+else is configured in the in-app Settings UI (persisted to
+`config.json`); `CIRCLEFLIX_*` environment variables override it.
+Never commit tokens or a filled-in config (see `SECURITY.md`).
 
 ### Setup (both platforms)
 
 ```sh
 git clone <this repository>
 cd circleflix
-cp .env.example .env        # optional; edit port/library/TMDB key as needed
-```
-
-```powershell
-git clone <this repository>
-cd circleflix
-Copy-Item .env.example .env  # optional; edit port/library/TMDB key as needed
+cd frontend && npm install && cd ..   # once, for the first frontend build
 ```
 
 ### Commands
 
 | Task | Command | Details |
 | --- | --- | --- |
-| Setup | `cp .env.example .env` (optional) | [Development setup](#development-setup) |
-| Run (dev) | `./run.sh` after one frontend build | [Run](#run) |
+| Verify (CI mirror) | `./scripts/verify.sh` | [Test and build](#test-and-build) |
+| Run (dev) | `./run.sh` | [Run](#run) |
 | Frontend dev loop | `cd frontend && npm run dev` | [Run](#run) |
-| Backend tests | `uv run pytest -q` | [Test and build](#test-and-build) |
-| Frontend build | `cd frontend && npm run build` | [Test and build](#test-and-build) |
-| Format Python | `uv run ruff format <files>` | [Test and build](#test-and-build) |
+| Focused Go test | `go test -run TestName ./internal/...` | [Test and build](#test-and-build) |
+| Format Go | `gofmt -w <files>` (plus `goimports` where imports change) | [Test and build](#test-and-build) |
 
 ## Run
 
-Build the frontend once first (`./run.sh` serves the built frontend;
-it does not build it):
+`./run.sh` is the dev lifecycle entry point: it stages the built
+frontend into the Go embed tree, builds `dist/CircleFlix`, and runs
+it in `--console` mode (pass `--lan` to bind `0.0.0.0` via
+`CIRCLEFLIX_LAN=1`). Start/stop/restart dev instances only through
+`run.sh` or the installed service/tray — never kill by PID or port
+(the backend spawns children, e.g. aria2, that would orphan).
 
 ```sh
-cd frontend && npm install && npm run build && cd ..
+./run.sh            # http://localhost:18765 (Settings defaults)
+./run.sh --lan      # LAN bind, with the startup warning
 ```
 
-Linux:
-
-```sh
-./run.sh            # http://localhost:18765
-```
-
-Windows (PowerShell, from the repository root — `127.0.0.1:18765`
-are the Settings defaults; custom `.env` values such as
-`CIRCLEFLIX_PORT` / `CIRCLEFLIX_LAN` require resolving the bind
-address from Settings, as `run.sh` does via
-`python -m app.config`):
-
-```powershell
-if ([string]::IsNullOrEmpty($env:PYTHONPATH)) { $env:PYTHONPATH = "backend" } else { $env:PYTHONPATH = "backend;$env:PYTHONPATH" }
-$bindHost, $bindPort = (uv run python -m app.config) -split ' '
-uv run uvicorn app.main:app --host $bindHost --port $bindPort
-```
+Windows: run `./run.sh` from Git Bash, or do the equivalent by hand
+after staging the frontend (`bash packaging/stage-frontend.sh`),
+then `go build -o dist/CircleFlix.exe ./cmd/circleflix` and run
+`dist/CircleFlix.exe --console`.
 
 Frontend development (either platform): `cd frontend && npm run dev`
-— the Vite dev server proxies `/api` to `:18765`.
+— the Vite dev server proxies `/api` and `/posters` to the backend.
 
 ## Test and build
 
 ```sh
-uv run pytest -q                                # backend suite (offline)
-cd frontend && npm install && npm run build     # frontend production build
+./scripts/verify.sh    # gofmt gate, vet, tests (incl. -race), Windows
+                       # cross-build+vet, golangci-lint, frontend build+test
 ```
 
-Require both `uv run pytest -q` and `npm run build` green. Tests
-are offline: fake or inject aria2, HTTP transports, and metadata
-clients.
+`scripts/verify.sh` mirrors the CI `go` and `frontend` jobs verbatim;
+run it before pushing. Focused tests while iterating:
+`go test -run TestName ./internal/...` (add `-count=1` to bypass the
+test cache) and `npm test` in `frontend/`. Tests are offline: fake or
+inject aria2, HTTP transports, and metadata clients.
 
 ## Ground rules
 
@@ -108,34 +94,65 @@ These rules are binding for this project.
    build green per commit — each commit leaves the tree green).
    Commits are small, focused, and use conventional prefixes
    (`feat:`, `fix:`, `docs:`, `build:`, `refactor:`, `test:`,
-   `chore:`). No rewriting after push. Releases are tagged `vX.Y.Z`;
-   the version is single-sourced in `pyproject.toml` — bump it there
-   only. Commit messages are factual and self-contained (see Ground
-   rule 10).
+   `chore:`). No rewriting after push. Releases are tagged `vX.Y.Z`
+   from green `main`; the tag is the single version source — release
+   builds stamp it (`-X main.version`, and the Windows version
+   resource derives from it at build time), while unstamped dev
+   builds report the sentinel `dev`. Never edit version strings to
+   prepare a release. Commit messages are factual and
+   self-contained (see Ground rule 10).
 2. **Versioning and changelog.** Semantic Versioning (the 0.x series
-   until 1.0.0 is declared stable; the current release is 0.1.0).
-   `CHANGELOG.md` follows
-   Keep a Changelog, with a standing `Unreleased` section updated for
-   every user-facing change. Data-format or library-layout changes
-   always ship with a migration.
-3. **Code standards.** All Python tooling is configured in
-   `pyproject.toml`: Ruff lint + format are enforced in CI; pyright
-   runs non-blocking against a known baseline that must not grow.
+   until 1.0.0 is declared stable; the next release is 0.5.0).
+   `CHANGELOG.md` follows Keep a Changelog, with a standing
+   `Unreleased` section updated for every user-facing change.
+   Data-format or library-layout changes always ship with a
+   migration.
+
+   Writing the changelog:
+
+   - Audience is the end user: describe the visible effect, not the
+     implementation. No commit hashes, file paths, or internal
+     codenames in entries.
+   - Add the entry to `[Unreleased]` in the same commit as the
+     user-facing change. Internal refactors, tests, and docs get no
+     entry unless a user can see the difference.
+   - Use only `Added` / `Changed` / `Deprecated` / `Removed` /
+     `Fixed` / `Security`; omit empty categories. One bullet per
+     user-visible outcome, roughly 40 words or fewer.
+   - `Removed`/`Changed` entries affecting user data or settings
+     must say what happens on upgrade and what (if anything) the
+     user must do.
+   - Security fixes name the user impact only, never exploit detail.
+   - At release: move `[Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD`,
+     add compare links for the new version and the previous one,
+     and leave `[Unreleased]` empty. The release workflow extracts
+     the tagged version's section verbatim as the GitHub release
+     notes and fails if it is missing.
+3. **Code standards.** Go tooling is configured in-repo: `gofmt`/
+   `goimports` on every edited `.go` file (never hand-format),
+   `go vet`, and `golangci-lint` at the version pinned in CI.
+   Wrap errors with `%w`; no bare `panic` in library code;
+   `context.Context` is the first parameter of blocking calls.
+   Migrations are embedded, versioned SQL files applied fail-closed
+   at startup; schema changes never edit released migrations.
+   Generated code (sqlc/OpenAPI output) is never hand-edited.
    TypeScript is strict via the build. A new dependency needs stated
-   justification and a lockfile pin; prefer stdlib, then existing
-   dependencies, then new ones.
-4. **Testing gates.** Suite + frontend build green before commit. CI
-   runs on every push and pull request on Linux and Windows
-   (docs-only pushes skip CI; checks: backend suite, lint, format,
-   frontend build). Run the same documented local checks before
-   committing. Ship tests with features and regression tests with
-   fixes; treat flakes as bugs and fix them on sight — never skip or
-   retry around a flaky test silently.
-5. **Security and secrets.** Nothing secret is committed or logged.
-   `uv.lock` is committed and installs use `--frozen`. Dependabot runs
-   twice monthly (1st and 15th; see `.github/dependabot.yml`), grouped,
-   with a 3-day cooldown; never auto-merge without green CI. See
-   `SECURITY.md`.
+   justification and a lockfile pin (`go.mod`/`go.sum` committed
+   together via `go mod tidy`, `frontend/package-lock.json`); prefer
+   stdlib, then existing dependencies, then new ones.
+4. **Testing gates.** `scripts/verify.sh` green before committing.
+   CI runs on every push and pull request on Linux and Windows
+   (docs-only pushes skip CI; jobs: Go build/vet/test incl. executed
+   Windows tests and `-race`, frontend build/test, packaging smoke,
+   workflow lint). Ship tests with features and regression tests
+   with fixes; treat flakes as bugs and fix them on sight — never
+   skip or retry around a flaky test silently.
+5. **Security and secrets.** Nothing secret is committed or logged,
+   and settings responses never echo a configured API key.
+   `config.json` is written mode `0600` atomically. Dependabot runs
+   twice monthly (1st and 15th; see `.github/dependabot.yml`:
+   `gomod`, `npm`, `github-actions`), grouped, with a 3-day
+   cooldown; never auto-merge without green CI. See `SECURITY.md`.
 6. **Performance charter.** Idle cost is near-zero (no polling loops;
    SSE/event-driven only) and CircleFTP politeness (bounded-
    concurrency network fetches capped at 4 in flight, descriptive
@@ -145,15 +162,17 @@ These rules are binding for this project.
    may use their own bounded pool (8 workers).
 7. **Design and UI.** One token system; no gradients or emoji icons;
    44px touch targets; shared `Button` primitives only. UI work is
-   verified at 1440 and 390 widths with screenshots.
+   verified with screenshots at desktop (1440px) and phone widths
+   (390px, plus 360px/414px comparisons where layout is
+   width-sensitive) before merge.
 8. **Agent collaboration.** Substantial work starts from a written
    plan. Evidence before claims: run it and show the output. Never
    put secrets in the repository, logs, or artifacts. Get explicit
    approval and a throwaway-fixture proof first for destructive or
    irreversible operations. Stop processes only via documented
-   lifecycle commands (for example, the `./run.sh`/`uvicorn`
-   launcher) — never by killing PIDs or ports, which orphans child
-   processes. Attach verification evidence to the work product.
+   lifecycle commands (`./run.sh`, the installed service/tray) —
+   never by killing PIDs or ports, which orphans child processes.
+   Attach verification evidence to the work product.
 9. **Community and support.** This file plus `CODE_OF_CONDUCT.md`
    govern contributions. Supported platforms are Windows and Linux;
    macOS is unsupported. Support is best-effort on the latest release.
@@ -167,14 +186,17 @@ These rules are binding for this project.
 
 Open a GitHub issue with:
 
-- **OS** (and version) and how CircleFlix is run (dev checkout).
+- **OS** (and version) and how CircleFlix is run (dev checkout or
+  installed).
 - **Player used** for playback (VLC / mpv / other / none), if
   the bug involves playback.
-- **CircleFlix version** (`pyproject.toml` `version`, or the commit).
+- **CircleFlix version** (Settings → About, or the commit for `dev`
+  builds).
 - **Steps to reproduce**, expected result, and actual result.
-- **Logs**: the server console output from the `./run.sh` /
-  `uvicorn` launch that produced the bug. Remove secrets before
-  posting — never attach `.env`, tokens, or the database.
+- **Logs**: the server log from the `./run.sh` console launch or the
+  state-directory log file (see INSTALL.md path tables). Remove
+  secrets before posting — never attach `config.json`, tokens, or
+  the database.
 
 For security vulnerabilities, do not open a public issue; follow
 `SECURITY.md`.
