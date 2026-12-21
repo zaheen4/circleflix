@@ -903,16 +903,16 @@ export function HomePage() {
             value={libraryFilter}
             onChange={(value) => updateLibraryFilter(value)}
             ariaLabel="Filter library"
-            className="max-sm:hidden sm:shrink-0"
+            className="max-lg:hidden lg:shrink-0"
           />
           <SegmentedControl
             options={KIND_OPTIONS}
             value={kindFilter}
             onChange={(value) => updateKindFilter(value)}
             ariaLabel="Filter by kind"
-            className="max-sm:hidden sm:shrink-0"
+            className="max-lg:hidden lg:shrink-0"
           />
-          <div className="ml-auto hidden items-center gap-2 sm:flex sm:shrink-0">
+          <div className="ml-auto hidden items-center gap-2 lg:flex lg:shrink-0">
             <span aria-hidden="true" className="text-eyebrow text-muted uppercase">
               Sort
             </span>
@@ -928,7 +928,7 @@ export function HomePage() {
             />
           </div>
 
-          <div className="flex items-center gap-2 sm:hidden">
+          <div className="flex items-center gap-2 lg:hidden">
             <Button
               variant="secondary"
               onClick={() => setFiltersOpen(true)}
@@ -1008,15 +1008,12 @@ export function HomePage() {
             </div>
             <div>
               <span className="text-eyebrow text-muted uppercase">Sort</span>
-              <RadixSelect
+              <SegmentedControl
+                options={SORT_OPTIONS}
                 value={sort}
-                onValueChange={(value) => updateSort(value as TitleSort)}
+                onChange={(value) => updateSort(value)}
                 ariaLabel="Sort library"
-                className="mt-1.5 min-h-[54px] w-full bg-surface"
-                options={SORT_OPTIONS.map((option) => ({
-                  value: option.value,
-                  label: option.label,
-                }))}
+                className="mt-1.5 flex w-full flex-wrap [&>button]:basis-1/3"
               />
             </div>
             <Button

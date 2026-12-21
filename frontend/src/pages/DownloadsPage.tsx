@@ -775,7 +775,7 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
   };
 
   const inputClass =
-    "mt-1 h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text [appearance:textfield] focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none sm:h-10";
+    "h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text [appearance:textfield] focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none sm:h-10";
   const selectClass =
     "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 sm:h-10";
   const labelClass = "block text-meta font-medium text-muted";
@@ -809,21 +809,31 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
               className="grid w-full grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-2"
             />
           </div>
-          <div className="grid grid-cols-2 gap-4 @md:grid-cols-3">
-            <label className={`${labelClass} col-span-2 @md:col-span-1`}>
-              Overall speed limit (MB/s)
-              <input
-                type="number"
-                min={0}
-                step="any"
-                inputMode="decimal"
-                value={mbps}
-                onChange={(event) => setMbps(event.target.value)}
-                className={inputClass}
-              />
+          <div className="grid grid-cols-2 gap-4 @md:grid-cols-3 lg:grid-cols-3">
+            <label className={`${labelClass} col-span-2 @md:col-span-1 lg:col-span-1`}>
+              <span className="hidden @md:inline">Overall speed limit</span>
+              <span className="@md:hidden">Speed limit</span>
+              <span className="relative mt-1 block">
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  inputMode="decimal"
+                  value={mbps}
+                  onChange={(event) => setMbps(event.target.value)}
+                  className={`${inputClass} pr-12`}
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted"
+                >
+                  MB/s
+                </span>
+              </span>
             </label>
             <label className={labelClass}>
-              Concurrent downloads
+              <span className="hidden @md:inline">Concurrent downloads</span>
+              <span className="@md:hidden">Concurrent</span>
               <span className="relative mt-1 block">
                 <RadixSelect
                   value={concurrent}
@@ -838,7 +848,8 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
               </span>
             </label>
             <label className={labelClass}>
-              Connections per file
+              <span className="hidden @md:inline">Connections per file</span>
+              <span className="@md:hidden">Connections</span>
               <span className="relative mt-1 block">
                 <RadixSelect
                   value={connections}
