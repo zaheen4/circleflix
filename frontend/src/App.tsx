@@ -6,6 +6,7 @@ import {
   Home,
   PanelLeft,
   Plus,
+  RefreshCw,
   Settings,
   Upload,
   X,
@@ -23,7 +24,13 @@ import {
   useLocation,
 } from "react-router-dom";
 
-import { useTitle, useUpdateCheck } from "./api/hooks";
+import {
+  useLibraryMigration,
+  useRestartServer,
+  useSystemStatus,
+  useTitle,
+  useUpdateCheck,
+} from "./api/hooks";
 import { scheduleUserPrefsSync } from "./api/prefsSync";
 import { LiveJobsProvider, useLiveJobs } from "./api/liveJobs";
 import { PlaybackLiveProvider } from "./api/livePlayback";
@@ -139,6 +146,132 @@ function MobileBottomNav() {
         })}
       </ul>
     </nav>
+  );
+}
+
+
+/**
+ * Restart-required strip: settings saves that only apply after a
+ * process restart (player, library path, TMDB key) surface here with
+ * a working Restart button — the web UI must offer the restart itself
+ * instead of telling the user to find a terminal/tray.
+ */
+function RestartBanner() {
+  const statusQuery = useSystemStatus();
+  const restart = useRestartServer();
+  const [restarting, setRestarting] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!restarting) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const started = Date.now();
+    const tick = async () => {
+      try {
+        const res = await fetch("/api/health");
+        if (res.ok && !cancelled) {
+          window.location.reload();
+          return;
+        }
+      } catch {
+        // Still down; keep polling within the bound.
+      }
+      if (cancelled) return;
+      if (Date.now() - started > 30000) {
+        setFailed(true);
+        setRestarting(false);
+        return;
+      }
+      timer = setTimeout(tick, 1000);
+    };
+    timer = setTimeout(tick, 800);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [restarting]);
+
+  if (!statusQuery.data?.restart_required) return null;
+  const available = statusQuery.data.restart_available;
+  return (
+    <div className="border-b border-accent/40 bg-surface2">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-2">
+        <p className="min-w-0 flex-1 text-sm break-words text-text">
+          Settings saved — restart CircleFlix to apply them.
+          {failed ? (
+            <span className="text-danger">
+              {" "}
+              The server did not come back — reload the page in a moment.
+            </span>
+          ) : null}
+        </p>
+        <Button
+          variant="primary"
+          size="sm"
+          loading={restarting || restart.isPending}
+          disabled={restarting || restart.isPending || !available}
+          onClick={() =>
+            restart.mutate(undefined, {
+              onSuccess: () => setRestarting(true),
+              onError: () => setFailed(true),
+            })
+          }
+          icon={<RefreshCw aria-hidden="true" className="size-4 shrink-0" />}
+        >
+          {restarting ? "Restarting…" : "Restart now"}
+        </Button>
+        {!available ? (
+          <p className="text-xs text-muted">
+            Restart is not available from the web UI in this run mode.
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Library-move strip: while a planned move is pending or running, show
+ * it on every page (the Downloads card carries detail and cancel).
+ */
+function MigrationBanner() {
+  const migration = useLibraryMigration();
+  const status = migration.data;
+  if (!status || (status.state !== "pending" && status.state !== "running")) {
+    return null;
+  }
+  const pct =
+    status.total > 0 ? Math.round((status.done / status.total) * 100) : 0;
+  return (
+    <div className="border-b border-border bg-surface2">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-2">
+        <p className="min-w-0 flex-1 truncate text-sm text-text">
+          {status.state === "pending" ? (
+            <>
+              Library files will move to the new location after restart.{" "}
+              <span className="text-muted">
+                Progress will appear on the Downloads page.
+              </span>
+            </>
+          ) : (
+            <>
+              Moving your library… {status.done}/{status.total} files
+              {pct > 0 ? ` (${pct}%)` : ""}
+              {status.current ? (
+                <span className="text-muted"> · {status.current}</span>
+              ) : null}
+            </>
+          )}
+        </p>
+        <Link
+          to="/downloads"
+          className="shrink-0 text-sm font-medium text-accent outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          View progress
+        </Link>
+      </div>
+    </div>
   );
 }
 
@@ -806,6 +939,8 @@ export function App() {
         ) : (
           <DesktopHeaderStrip />
         )}
+        <RestartBanner />
+        <MigrationBanner />
         <UpdateBanner />
         <main className="relative mx-auto max-w-6xl px-4 pt-6 pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] md:pb-6">
           <AnimatePresence>

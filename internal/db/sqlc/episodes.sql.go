@@ -117,6 +117,52 @@ func (q *Queries) InsertEpisode(ctx context.Context, arg InsertEpisodeParams) (E
 	return i, err
 }
 
+const listDownloadedEpisodes = `-- name: ListDownloadedEpisodes :many
+SELECT id, title_id, season_number, number, name, airdate, filename, file_url, size_bytes, quality, host, status, watched_at, progress_seconds, runtime_seconds, thumb_relpath FROM episodes
+WHERE status = 'downloaded' AND filename IS NOT NULL AND filename != ''
+ORDER BY title_id ASC, season_number ASC, number ASC, id ASC
+`
+
+func (q *Queries) ListDownloadedEpisodes(ctx context.Context) ([]Episode, error) {
+	rows, err := q.db.QueryContext(ctx, listDownloadedEpisodes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Episode
+	for rows.Next() {
+		var i Episode
+		if err := rows.Scan(
+			&i.ID,
+			&i.TitleID,
+			&i.SeasonNumber,
+			&i.Number,
+			&i.Name,
+			&i.Airdate,
+			&i.Filename,
+			&i.FileUrl,
+			&i.SizeBytes,
+			&i.Quality,
+			&i.Host,
+			&i.Status,
+			&i.WatchedAt,
+			&i.ProgressSeconds,
+			&i.RuntimeSeconds,
+			&i.ThumbRelpath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEpisodesByTitle = `-- name: ListEpisodesByTitle :many
 SELECT id, title_id, season_number, number, name, airdate, filename, file_url, size_bytes, quality, host, status, watched_at, progress_seconds, runtime_seconds, thumb_relpath FROM episodes
 WHERE title_id = ?

@@ -285,6 +285,7 @@ func registerSettings(api huma.API, s *Server) {
 			s.deps.Logger.Error("save player settings failed", "error", err)
 			return nil, httpErr(http.StatusInternalServerError, "Internal Server Error")
 		}
+		s.markRestartRequired()
 		return &playerPatchOutput{Body: PlayerPatchOut{
 			OK: true, RestartRequired: true, PlayerMode: modeValue, PlayerPath: pathValue,
 		}}, nil
@@ -336,6 +337,7 @@ func registerSettings(api huma.API, s *Server) {
 			s.deps.Logger.Error("save library settings failed", "error", err)
 			return nil, httpErr(http.StatusInternalServerError, "Internal Server Error")
 		}
+		s.markRestartRequired()
 		return &libraryPatchOutput{Body: LibraryPatchOut{
 			OK: true, RestartRequired: true, LibraryPath: resolved,
 		}}, nil
@@ -363,6 +365,7 @@ func registerSettings(api huma.API, s *Server) {
 			s.deps.Logger.Error("save tmdb settings failed", "error", err)
 			return nil, httpErr(http.StatusInternalServerError, "Internal Server Error")
 		}
+		s.markRestartRequired()
 		return &tmdbPatchOutput{Body: TMDBPatchOut{
 			OK: true, RestartRequired: true, Configured: apiKey != "",
 		}}, nil

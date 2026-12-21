@@ -229,21 +229,33 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			runCleanups(cleanups, ctx)
 			return nil, fmt.Errorf("start download worker: %w", err)
 		}
+		// A library move planned before the last restart runs now that
+		// the new path is live (no-op when nothing is pending).
+		go startedWorker.RunLibraryMigration(ctx)
 		worker = startedWorker
 		cleanups = append(cleanups, func(c context.Context) { _ = worker.Stop(c) })
 		return func(c context.Context) { runCleanups(cleanups, c) }, nil
 	}
 
+	restartCh := make(chan struct{}, 1)
+	requestRestart := func() {
+		select {
+		case restartCh <- struct{}{}:
+		default:
+		}
+	}
+
 	app := shell.New(shell.Options{
-		Mode:        mode,
-		Host:        cfg.Host(),
-		Port:        bindPort,
-		StateDir:    cfg.StateDir,
-		LogPath:     logPath,
-		LibraryPath: cfg.LibraryPath,
-		Logger:      logger,
-		Restart:     shell.DefaultRestart(os.Args[1:]),
-		Startup:     startup,
+		Mode:          mode,
+		Host:          cfg.Host(),
+		Port:          bindPort,
+		StateDir:      cfg.StateDir,
+		LogPath:       logPath,
+		LibraryPath:   cfg.LibraryPath,
+		Logger:        logger,
+		Restart:       shell.DefaultRestart(os.Args[1:]),
+		RestartSignal: restartCh,
+		Startup:       startup,
 	})
 	return app.Run(ctx, func(port int) (http.Handler, func(context.Context)) {
 		server := api.NewServer(api.Deps{
@@ -252,6 +264,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			Queries:    sqlc.New(sqldb),
 			Logger:     serverLogger,
 			Worker:     worker,
+			Restart:    requestRestart,
 			DB:         sqldb,
 			AppVersion: appVersion(),
 		})

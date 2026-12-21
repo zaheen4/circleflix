@@ -34,3 +34,8 @@ WHERE id = ?;
 UPDATE episodes
 SET watched_at = ?
 WHERE id = ?;
+
+-- name: ListDownloadedEpisodes :many
+SELECT * FROM episodes
+WHERE status = 'downloaded' AND filename IS NOT NULL AND filename != ''
+ORDER BY title_id ASC, season_number ASC, number ASC, id ASC;

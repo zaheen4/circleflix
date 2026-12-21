@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   Check,
@@ -28,6 +28,7 @@ import { Link } from "react-router-dom";
 
 import {
   ApiError,
+  api,
   apiErrorDetail,
   type DeleteFilesScope,
   type DownloadJobOut,
@@ -43,6 +44,7 @@ import {
   useClearFinished,
   useDeleteFiles,
   useDownloadLimits,
+  useLibraryMigration,
   useLibraryStats,
   useOpenEpisodeJob,
   usePauseAll,
@@ -57,6 +59,7 @@ import {
 } from "../api/hooks";
 import { useLiveJobs } from "../api/liveJobs";
 import { Button } from "../components/Button";
+import { ProgressBar } from "../components/ProgressBar";
 import { RadixSelect } from "../components/select";
 import { DeleteFilesDialog } from "../components/DeleteFilesDialog";
 import { DialogShell } from "../components/dialog";
@@ -1069,6 +1072,111 @@ function JobCardSkeleton() {
 
 type DownloadsTab = "all" | "in-progress" | "paused" | "finished";
 
+
+/** Library-move progress (Settings → Library path, "move files"):
+ * pending until the restart that applies the new path, then a
+ * background job the worker pauses the queue for. */
+function LibraryMigrationCard() {
+  const queryClient = useQueryClient();
+  const migration = useLibraryMigration();
+  const [dismissed, setDismissed] = useState(false);
+  const cancel = useMutation({
+    mutationFn: () =>
+      api("/api/library/migration/cancel", { method: "POST", body: "{}" }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["library-migration"] });
+    },
+  });
+  const status = migration.data;
+  if (!status || status.state === "idle") return null;
+  if ((status.state === "done" || status.state === "canceled") && dismissed) return null;
+  const pct = status.total > 0 ? Math.round((status.done / status.total) * 100) : 0;
+  return (
+    <section
+      aria-label="Library move"
+      className="space-y-2 rounded-lg border border-border bg-surface p-4"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold text-text">
+          {status.state === "pending" && "Library move scheduled"}
+          {status.state === "running" && "Moving your library…"}
+          {status.state === "done" && "Library moved"}
+          {status.state === "canceled" && "Library move canceled"}
+          {status.state === "error" && "Library move failed"}
+        </h2>
+        {status.state === "done" || status.state === "canceled" ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setDismissed(true)}
+            aria-label="Dismiss library move notice"
+            className="min-h-11 min-w-11 shrink-0 px-2"
+            icon={<X aria-hidden="true" className="size-4" />}
+          />
+        ) : (
+          <Button
+            variant="ghost"
+            size="sm"
+            loading={cancel.isPending}
+            disabled={cancel.isPending}
+            onClick={() => cancel.mutate()}
+          >
+            Cancel move
+          </Button>
+        )}
+      </div>
+      {status.state === "pending" ? (
+        <p className="text-sm text-muted">
+          Downloaded files will move from{" "}
+          <span className="font-mono text-xs">{status.from_path}</span> to{" "}
+          <span className="font-mono text-xs">{status.to_path}</span> after
+          CircleFlix restarts.
+        </p>
+      ) : null}
+      {status.state === "running" ? (
+        <>
+          <ProgressBar
+            percent={pct}
+            tone="accent"
+            label="Library move progress"
+          />
+          <p className="cf-numeric truncate font-mono text-xs text-muted" title={status.current}>
+            {status.done}/{status.total} files · {status.current}
+          </p>
+        </>
+      ) : null}
+      {status.state === "done" ? (
+        <p className="text-sm text-muted">
+          {status.done} of {status.total} files moved to{" "}
+          <span className="font-mono text-xs">{status.to_path}</span>.
+        </p>
+      ) : null}
+      {status.state === "canceled" ? (
+        <p className="text-sm text-muted">
+          Files already moved stay in the new location. Restart CircleFlix
+          to resume moving the rest.
+        </p>
+      ) : null}
+      {status.failures.length > 0 ? (
+        <ul className="space-y-1">
+          {status.failures.map((failure) => (
+            <li
+              key={failure.filename}
+              className="flex items-start gap-1.5 text-xs text-danger"
+            >
+              <AlertCircle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+              <span className="min-w-0">
+                <span className="font-mono">{failure.filename}</span> —{" "}
+                {failure.error}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
 export function DownloadsPage() {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -1575,6 +1683,7 @@ export function DownloadsPage() {
           </section>
         </div>
         <div className="order-1 min-w-0 space-y-6 lg:order-none lg:[grid-area:main]">
+          <LibraryMigrationCard />
           {loadError ? (
             <ErrorState
               message={loadError.message || "Could not load downloads."}

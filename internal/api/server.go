@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -50,6 +51,9 @@ type Deps struct {
 	DetectAllPlayers func(playerPath string) []playback.PlayerCandidate
 	// Worker is the downloads worker; nil disables download writes/SSE.
 	Worker *downloads.Worker
+	// Restart relaunches the process (settings that only apply after a
+	// restart); nil disables POST /api/system/restart.
+	Restart func()
 	// Playback is the host-playback service; constructed from
 	// Config/Queries/Worker when nil and Config is present.
 	Playback *playback.Service
@@ -75,6 +79,9 @@ type Server struct {
 	deps       Deps
 	humaAPI    huma.API
 	settingsMu sync.Mutex
+	// restartRequired is set by settings PATCHes that only apply after
+	// a process restart (player, library path, TMDB key).
+	restartRequired atomic.Bool
 	// metadataApplyMu serializes candidate application (collision
 	// check + write) across the match endpoint and add-time
 	// auto-match, since external IDs have no unique index to guard
@@ -205,11 +212,15 @@ func (s *Server) Handler(webFS fs.FS) http.Handler {
 		registerPosters(mux, s)
 	}
 	if s.deps.Worker != nil {
+		mux.HandleFunc("/api/library/migration", s.libraryMigrationHandler)
+		mux.HandleFunc("/api/library/migration/cancel", s.libraryMigrationCancelHandler)
 		registerDownloadsWrite(humaAPI, s)
 		mux.HandleFunc("/api/downloads/stream", s.downloadsStreamHandler)
 		mux.HandleFunc("/api/downloads/{job_id}/move-position", s.downloadMovePositionHandler)
 	}
 	if s.deps.Config != nil {
+		mux.HandleFunc("/api/system/status", s.systemStatusHandler)
+		mux.HandleFunc("/api/system/restart", s.systemRestartHandler)
 		mux.HandleFunc("/api/user-prefs", s.userPrefsHandler)
 		mux.HandleFunc("/api/settings/player/detections", s.playerDetectionsHandler)
 	}

@@ -84,6 +84,13 @@ func (c *Config) UpdateCheckPath() string {
 // preferences (volume, speed, language lists) so they survive
 // browser changes and site-data clears. Go-only (no Python parity
 // counterpart: the Python build kept these in localStorage).
+// LibraryMigrationPath is the pending library-move plan written when
+// the user changes the library path with "move files" requested; the
+// migration runs after the restart that applies the new path.
+func (c *Config) LibraryMigrationPath() string {
+	return filepath.Join(c.StateDir, "library-migration.json")
+}
+
 func (c *Config) UserPrefsPath() string {
 	return filepath.Join(c.StateDir, "user-prefs.json")
 }

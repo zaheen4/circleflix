@@ -993,6 +993,7 @@ export function useUpdatePlayer() {
             }
           : old,
       );
+      void queryClient.invalidateQueries({ queryKey: ["system-status"] });
     },
   });
 }
@@ -1029,6 +1030,72 @@ export function useTestPlayer() {
   });
 }
 
+export interface LibraryMigrationStatus {
+  state: "idle" | "pending" | "running" | "done" | "canceled" | "error";
+  from_path: string;
+  to_path: string;
+  total: number;
+  done: number;
+  current: string;
+  failures: Array<{ filename: string; error: string }>;
+}
+
+/** Library-move status. Polls only while a move is running (a
+ * user-triggered job, not idle), so there is no idle-cost loop. */
+export function useLibraryMigration() {
+  return useQuery<LibraryMigrationStatus>({
+    queryKey: ["library-migration"],
+    queryFn: () => api<LibraryMigrationStatus>("/api/library/migration"),
+    refetchInterval: (query) =>
+      query.state.data?.state === "running" ? 2000 : false,
+  });
+}
+
+/** Queue a library move to run after the restart that applies the
+ * new library path. */
+export function usePlanLibraryMigration() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    { state: string; from_path: string; to_path: string },
+    Error,
+    { fromPath: string; toPath: string }
+  >({
+    mutationFn: (plan) =>
+      api("/api/library/migration", {
+        method: "POST",
+        body: JSON.stringify({ from_path: plan.fromPath, to_path: plan.toPath }),
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["library-migration"] });
+    },
+  });
+}
+
+export interface SystemStatus {
+  restart_required: boolean;
+  restart_available: boolean;
+}
+
+/** Whether saved settings are waiting on a process restart. */
+export function useSystemStatus() {
+  return useQuery<SystemStatus>({
+    queryKey: ["system-status"],
+    queryFn: () => api<SystemStatus>("/api/system/status"),
+  });
+}
+
+/** Ask the server to relaunch itself (same path as the tray Restart
+ * item), so restart-required settings apply without the terminal. */
+export function useRestartServer() {
+  return useMutation<{ state: string }, Error, void>({
+    mutationFn: () =>
+      api<{ state: string }>("/api/system/restart", {
+        method: "POST",
+        body: "{}",
+      }),
+  });
+}
+
 export function useUpdateLibrary() {
   const queryClient = useQueryClient();
   return useMutation<LibrarySettingsPatchOut, Error, { path: string }>({
@@ -1041,6 +1108,7 @@ export function useUpdateLibrary() {
       queryClient.setQueryData<SettingsOut>(settingsQueryKey, (old) =>
         old ? { ...old, library_path: result.library_path } : old,
       );
+      void queryClient.invalidateQueries({ queryKey: ["system-status"] });
     },
   });
 }
@@ -1069,6 +1137,7 @@ export function useTmdbKey() {
       queryClient.setQueryData<SettingsOut>(settingsQueryKey, (old) =>
         old ? { ...old, tmdb_configured: result.configured } : old,
       );
+      void queryClient.invalidateQueries({ queryKey: ["system-status"] });
     },
   });
 }

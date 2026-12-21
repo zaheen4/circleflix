@@ -1,0 +1,43 @@
+package api
+
+import (
+	"net/http"
+)
+
+// markRestartRequired records that a settings PATCH changed values the
+// running process only picks up after a restart (player, library
+// path, TMDB key). Cleared implicitly by the restart itself.
+func (s *Server) markRestartRequired() {
+	s.restartRequired.Store(true)
+}
+
+// systemStatusHandler serves GET /api/system/status (runtime-only):
+// whether saved settings are waiting on a restart, and whether this
+// process can restart itself (Deps.Restart wired).
+func (s *Server) systemStatusHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, notFoundBody{Detail: "Method not allowed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"restart_required":  s.restartRequired.Load(),
+		"restart_available": s.deps.Restart != nil,
+	})
+}
+
+// systemRestartHandler serves POST /api/system/restart: relaunches the
+// process through the shell lifecycle (same path as the tray Restart
+// item), so settings saved for the next start apply immediately.
+func (s *Server) systemRestartHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, notFoundBody{Detail: "Method not allowed"})
+		return
+	}
+	if s.deps.Restart == nil {
+		writeJSON(w, http.StatusServiceUnavailable, notFoundBody{Detail: "Restart is not available in this mode"})
+		return
+	}
+	restart := s.deps.Restart
+	writeJSON(w, http.StatusAccepted, map[string]any{"state": "restarting"})
+	go restart()
+}

@@ -6,6 +6,7 @@ import { ApiError, type PlayerTestOut } from "../api/client";
 import { formatBytes } from "../lib/format";
 import {
   usePickLibraryFolder,
+  usePlanLibraryMigration,
   usePlayerDetections,
   useSettings,
   useSetUpdateCheckEnabled,
@@ -352,6 +353,8 @@ export function LibraryPanel() {
   const pickFolder = usePickLibraryFolder();
   const [synced, setSynced] = useState(false);
   const [libraryPath, setLibraryPath] = useState("");
+  const [moveFiles, setMoveFiles] = useState(false);
+  const planMigration = usePlanLibraryMigration();
   const [libraryMessage, setLibraryMessage] = useState<string | null>(null);
   const [libraryError, setLibraryError] = useState<string | null>(null);
 
@@ -379,12 +382,33 @@ export function LibraryPanel() {
     event.preventDefault();
     setLibraryMessage(null);
     setLibraryError(null);
+    const oldPath = settingsQuery.data?.library_path ?? "";
+    const newPath = libraryPath.trim();
+    const scheduleMove = moveFiles && newPath !== "" && newPath !== oldPath;
     updateLibrary.mutate(
-      { path: libraryPath.trim() },
+      { path: newPath },
       {
         onSuccess: () => {
-          setLibraryMessage(
-            "Library path saved — restart CircleFlix to apply the new location.",
+          if (!scheduleMove) {
+            setLibraryMessage(
+              "Library path saved — restart CircleFlix to apply the new location.",
+            );
+            return;
+          }
+          planMigration.mutate(
+            { fromPath: oldPath, toPath: newPath },
+            {
+              onSuccess: () => {
+                setLibraryMessage(
+                  "Library path saved — restart CircleFlix to apply the new location. Existing files will move after the restart; progress appears on the Downloads page.",
+                );
+                setMoveFiles(false);
+              },
+              onError: (error) =>
+                setLibraryError(
+                  detailOf(error, "Could not schedule the file move."),
+                ),
+            },
           );
         },
         onError: (error) => setLibraryError(detailOf(error, "Could not save the library path.")),
@@ -436,9 +460,30 @@ export function LibraryPanel() {
               </p>
             ) : null}
             {libraryMessage ? <SavedNote message={libraryMessage} /> : null}
+            {libraryDirty ? (
+              <label className="flex min-h-11 items-center gap-2 text-sm text-text">
+                <Checkbox
+                  checked={moveFiles}
+                  onCheckedChange={setMoveFiles}
+                  ariaLabel="Move existing downloaded files to the new location after restart"
+                />
+                Move existing downloaded files to the new location after
+                restart
+              </label>
+            ) : null}
             <p className="text-sm text-text">
-              Changing this only affects new downloads — existing files
-              stay where they are. Restart required.
+              {moveFiles && libraryDirty ? (
+                <>
+                  Downloaded files move in the background after restart —
+                  progress on the Downloads page. New downloads use the
+                  new location either way.
+                </>
+              ) : (
+                <>
+                  Changing this only affects new downloads — existing
+                  files stay where they are. Restart required.
+                </>
+              )}
             </p>
             <div className="flex flex-wrap gap-3">
               <Button

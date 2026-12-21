@@ -1,0 +1,52 @@
+package api
+
+import (
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/zaheen4/circleflix/internal/downloads"
+)
+
+func TestLibraryMigrationEndpoints(t *testing.T) {
+	t.Parallel()
+	env := newDownloadsEnv(t, downloads.Options{})
+
+	// Idle before any plan.
+	rec := doJSON(env.handler, http.MethodGet, "/api/library/migration", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"idle"`) {
+		t.Fatalf("GET idle = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Same from/to is rejected.
+	rec = doJSON(env.handler, http.MethodPost, "/api/library/migration",
+		`{"from_path":"/same","to_path":"/same"}`)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("same paths = %d (%s), want 422", rec.Code, rec.Body.String())
+	}
+
+	// Plan persists and reports pending.
+	rec = doJSON(env.handler, http.MethodPost, "/api/library/migration",
+		`{"from_path":"/old/lib","to_path":"/new/lib"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"pending"`) {
+		t.Fatalf("plan = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(env.cfg.LibraryMigrationPath()); err != nil {
+		t.Fatalf("pending plan file missing: %v", err)
+	}
+	rec = doJSON(env.handler, http.MethodGet, "/api/library/migration", "")
+	if !strings.Contains(rec.Body.String(), `"state":"pending"`) ||
+		!strings.Contains(rec.Body.String(), `"from_path":"/old/lib"`) {
+		t.Fatalf("GET pending = %s", rec.Body.String())
+	}
+
+	// Cancel drops the plan.
+	rec = doJSON(env.handler, http.MethodPost, "/api/library/migration/cancel", `{}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"idle"`) {
+		t.Fatalf("cancel = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(env.cfg.LibraryMigrationPath()); !os.IsNotExist(err) {
+		t.Fatalf("plan file still exists after cancel: %v", err)
+	}
+}

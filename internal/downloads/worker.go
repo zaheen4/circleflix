@@ -95,6 +95,10 @@ type Worker struct {
 	limitsMu sync.RWMutex
 	limits   Limits
 
+	migrationMu     sync.Mutex
+	migration       MigrationStatus
+	migrationCancel context.CancelFunc
+
 	mu      sync.Mutex
 	startMu sync.Mutex
 	// tryStartMu serializes tryStart: two concurrent starts for the

@@ -55,6 +55,9 @@ type Options struct {
 	OpenURL  func(string) bool
 	OpenPath func(string) bool
 	Restart  func() error
+	// RestartSignal, when set, fires the same restart as the tray item
+	// (the web UI's POST /api/system/restart sends on it).
+	RestartSignal <-chan struct{}
 	// Startup runs after the single-instance classification and before the
 	// listener (DB open, worker start, log file). A duplicate instance never
 	// reaches it, so a second launch has no state-dir side effects. The
@@ -298,6 +301,12 @@ func (a *App) Run(ctx context.Context, build Handler) error {
 		}
 		close(restartDone)
 		requestQuit()
+	}
+	if opts.RestartSignal != nil {
+		go func() {
+			<-opts.RestartSignal
+			restart()
+		}()
 	}
 	quitAction := func() {
 		requestQuit()
