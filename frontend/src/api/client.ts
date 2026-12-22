@@ -540,13 +540,49 @@ function detailFromBody(body: unknown, fallback: string): string {
   return fallback;
 }
 
+/** Per-request budget for {@link api}. Without it a request queued
+ * behind exhausted per-host browser connections (e.g. several tabs
+ * each holding SSE streams) hangs forever and surfaces as an endless
+ * loading skeleton; with it the query errors and the UI can retry. */
+export const API_TIMEOUT_MS = 15_000;
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body != null && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(path, { ...init, headers });
+  const controller = new AbortController();
+  const callerSignal = init?.signal;
+  const onCallerAbort = () => controller.abort(callerSignal?.reason);
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(
+    () =>
+      controller.abort(new DOMException("Request timed out", "TimeoutError")),
+    API_TIMEOUT_MS,
+  );
+
+  try {
+    return await apiWithSignal(path, init, headers, controller.signal);
+  } finally {
+    clearTimeout(timer);
+    callerSignal?.removeEventListener("abort", onCallerAbort);
+  }
+}
+
+async function apiWithSignal<T>(
+  path: string,
+  init: RequestInit | undefined,
+  headers: Headers,
+  signal: AbortSignal,
+): Promise<T> {
+  const response = await fetch(path, { ...init, headers, signal });
 
   if (!response.ok) {
     let detail = "Something went wrong. Please try again.";
@@ -587,11 +623,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 export function subscribeDownloads(
   onSnapshot: (jobs: DownloadJobOut[]) => void,
 ): () => void {
-  const source = new EventSource("/api/downloads/stream");
-
-  source.addEventListener("message", (event: MessageEvent<string>) => {
+  return connectWhenVisible("/api/downloads/stream", (data) => {
     try {
-      const parsed: unknown = JSON.parse(event.data);
+      const parsed: unknown = JSON.parse(data);
       if (Array.isArray(parsed)) {
         onSnapshot(parsed as DownloadJobOut[]);
       }
@@ -599,9 +633,50 @@ export function subscribeDownloads(
       // Ignore malformed payloads; the next snapshot will resync.
     }
   });
+}
 
+/**
+ * Open an SSE connection only while the tab is visible. Each open tab
+ * otherwise holds its streams forever, and with several tabs open the
+ * browser's per-host connection limit (6 for HTTP/1.1) starves ordinary
+ * fetches. Hidden tabs disconnect; becoming visible reconnects and the
+ * server's initial snapshot resyncs state.
+ */
+function connectWhenVisible(
+  path: string,
+  onData: (data: string) => void,
+): () => void {
+  let source: EventSource | null = null;
+  let stopped = false;
+  const connect = () => {
+    if (stopped || source) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    source = new EventSource(path);
+    source.addEventListener("message", (event: MessageEvent<string>) => {
+      onData(event.data);
+    });
+  };
+  const disconnect = () => {
+    source?.close();
+    source = null;
+  };
+  const onVisibilityChange = () => {
+    if (document.hidden) {
+      disconnect();
+    } else {
+      connect();
+    }
+  };
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
+  connect();
   return () => {
-    source.close();
+    stopped = true;
+    disconnect();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
   };
 }
 
@@ -619,11 +694,9 @@ export function subscribeDownloads(
 export function subscribePlaybackActive(
   onSnapshot: (data: PlaybackActiveOut) => void,
 ): () => void {
-  const source = new EventSource("/api/playback/stream");
-
-  source.addEventListener("message", (event: MessageEvent<string>) => {
+  return connectWhenVisible("/api/playback/stream", (data) => {
     try {
-      const parsed: unknown = JSON.parse(event.data);
+      const parsed: unknown = JSON.parse(data);
       if (
         parsed != null &&
         typeof parsed === "object" &&
@@ -635,8 +708,4 @@ export function subscribePlaybackActive(
       // Ignore malformed payloads; the next snapshot will resync.
     }
   });
-
-  return () => {
-    source.close();
-  };
 }
