@@ -725,6 +725,7 @@ export interface components {
     SettingsOut: {
       app_version: string;
       config_dir: string;
+      db_path: string;
       detected: components["schemas"]["DetectedOut"];
       library_info: components["schemas"]["LibraryInfoOut"];
       library_path: string;
@@ -835,9 +836,12 @@ export interface components {
       codec: string;
       convertible?: boolean;
       default: boolean;
+      forced?: boolean;
+      hearing_impaired?: boolean;
       /** Format: int64 */
       index: number;
       language: string | null;
+      original?: boolean;
       title: string | null;
     };
     TracksResult: {

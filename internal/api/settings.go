@@ -30,6 +30,7 @@ type SettingsOut struct {
 	Platform       string         `json:"platform"`
 	ConfigDir      string         `json:"config_dir"`
 	StateDir       string         `json:"state_dir"`
+	DBPath         string         `json:"db_path"`
 	LogFile        string         `json:"log_file"`
 }
 
@@ -102,6 +103,7 @@ func (s *Server) settingsSnapshot() SettingsOut {
 		Platform:       s.deps.Platform,
 		ConfigDir:      cfg.ConfigDir,
 		StateDir:       cfg.StateDir,
+		DBPath:         cfg.DBPath,
 		LogFile:        filepath.Join(cfg.StateDir, "logs", "circleflix.log"),
 	}
 }

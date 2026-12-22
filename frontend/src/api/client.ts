@@ -339,6 +339,7 @@ export type SettingsOut = Omit<
   | "platform"
   | "config_dir"
   | "state_dir"
+  | "db_path"
   | "log_file"
 > & {
   library_info?: LibraryInfoOut;
@@ -346,6 +347,7 @@ export type SettingsOut = Omit<
   platform?: string;
   config_dir?: string;
   state_dir?: string;
+  db_path?: string;
   log_file?: string;
 };
 

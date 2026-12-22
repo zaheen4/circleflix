@@ -634,10 +634,11 @@ export function SettingsPage() {
               <dl className="space-y-3 border-t border-border pt-3">
                 <AboutRow label="Config directory" value={settings?.config_dir ?? "—"} mono />
                 <AboutRow label="State directory" value={settings?.state_dir ?? "—"} mono />
+                <AboutRow label="Database" value={settings?.db_path ?? "—"} mono />
                 <AboutRow label="Logs" value={logFolder} mono />
                 <AboutRow
                   label="Install guide"
-                  value="INSTALL.md (repository root)"
+                  value="CircleFlix installation guide"
                   href={INSTALL_GUIDE_URL}
                 />
               </dl>

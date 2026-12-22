@@ -352,6 +352,7 @@
         "platform": "linux",
         "config_dir": "<TMP>/config",
         "state_dir": "<TMP>/state",
+        "db_path": "<TMP>/state/circleflix.db",
         "log_file": "<TMP>/state/logs/circleflix.log"
       }
     },

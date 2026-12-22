@@ -1971,6 +1971,9 @@
           "config_dir": {
             "type": "string"
           },
+          "db_path": {
+            "type": "string"
+          },
           "detected": {
             "$ref": "#/components/schemas/DetectedOut"
           },
@@ -2017,6 +2020,7 @@
           "platform",
           "config_dir",
           "state_dir",
+          "db_path",
           "log_file"
         ],
         "type": "object"
@@ -2422,6 +2426,12 @@
           "default": {
             "type": "boolean"
           },
+          "forced": {
+            "type": "boolean"
+          },
+          "hearing_impaired": {
+            "type": "boolean"
+          },
           "index": {
             "format": "int64",
             "type": "integer"
@@ -2431,6 +2441,9 @@
               "string",
               "null"
             ]
+          },
+          "original": {
+            "type": "boolean"
           },
           "title": {
             "type": [
@@ -2613,7 +2626,7 @@
   },
   "info": {
     "title": "CircleFlix",
-    "version": "0.2.0"
+    "version": "dev"
   },
   "openapi": "3.1.0",
   "paths": {
