@@ -15,7 +15,7 @@ From any folder, **Add this folder** jumps to the Add page with that folder's ad
 
 ## Add titles
 
-The Add page has two tabs (**Search CircleFTP** | **Paste URL**; Paste is
+The Add page has two tabs (**Search CircleFTP** | **Paste folder URL**; Paste is
 the default when you arrive with `?url=` from Browse). Search queries the site's own post search and lists
 results with poster thumbnails, year, quality, type
 (Series/Movie/Other) and categories. Picking a result feeds
@@ -97,15 +97,14 @@ On the **Downloads page**, the *Download limits* panel controls, live
 starting point next boot — env `CIRCLEFLIX_MAX_DOWNLOAD_KBPS` etc.
 only seed the defaults):
 
-- **Overall speed limit (KB/s):** `0` = unlimited, otherwise capped.
+- **Overall speed limit (MB/s):** `0` = unlimited, otherwise capped (stored server-side in KB/s).
 - **Concurrent downloads:** 1–4 (default 1).
 - **Connections per file:** 1–16 (default 8).
 
 ### Downloads page
 
-The Downloads page groups jobs into **Downloading** (active and
-paused), **Queued**, and **Finished** (complete and error, newest
-first). Each card shows artwork, the server-resolved
+The Downloads page has tabs — **All**, **In progress**,
+**Paused**, and **Finished** (complete and error, newest first). Each card shows artwork, the server-resolved
 `Title — S01E02 name` heading, a status pill, a progress bar, and
 speed/ETA/size/destination meta. Actions by state: Pause/Resume,
 Cancel (ghost — partials stay resumable), Retry (danger) on errors,
@@ -114,15 +113,14 @@ when finished jobs exist) deletes finished job *rows* only —
 downloaded files are never touched; use it to tidy test-download
 history. On wide screens the page is two columns — the queue on the
 left and a sticky rail on the right holding the **Library Storage**
-card, the limits panel, and a link to Settings; below that width,
-everything stacks storage-first, then queue, limits, and settings
-link. The storage card shows library/free space with a
+card and the limits panel; at narrower widths they collapse behind a
+**Storage & limits** disclosure above the queue. The storage card shows library/free space with a
 segmented usage bar (watched files in accent, unwatched downloaded
 files in success green) and per-scope rows with **Delete** actions
 that remove the loose files while keeping library entries and watch
 history (episodes become re-downloadable). The limits panel's speed
 presets (Unlimited / 2 / 5 / 10 MB/s) feed the same field as the manual
-KB/s input. Download state is also visible in context: episode rows
+MB/s input. Download state is also visible in context: episode rows
 show live progress with Pause/Resume/Retry inline, poster cards get a
 thin bottom progress strip while downloading, and the Continue
 Watching billboard switches to download progress while its episode
@@ -146,8 +144,9 @@ The queue runs itself within your limits; you steer it:
   slot, as usual). Aggregate speed shows in the header while anything
   is downloading.
 - **Queue order & priorities:** queued rows show their `#N in queue`
-  position; the up/down arrows reprioritise them and the scheduler
-  always starts the highest-priority queued job first.
+  position; drag a row by its grip handle to reorder it (focus the
+  grip and use the ↑/↓ arrow keys without a mouse), and the scheduler
+  always starts the highest-position queued job first.
 - **Auto-retry:** transient failures (network errors, HTTP 5xx/429,
   timeouts) retry automatically up to 3 times with 30s / 2m / 10m
   backoff — the card shows the attempt count and next-try time.
@@ -158,7 +157,7 @@ The queue runs itself within your limits; you steer it:
   switch on automatically queues the next unwatched episode (also
   after tracked playback marks an episode watched) —
   respecting the space guardrail, battery pause, and your limits.
-  Off by default; movies count as their own single episode.
+  Off by default.
 
 ## Watching (tracked playback)
 
@@ -194,9 +193,9 @@ Active downloads for the title are cancelled first, best-effort.
 ## Find titles
 
 - **Billboard Continue Watching:** the first Continue Watching item is
-  a full-width hero (key art, episode, one primary action — Play when
-  that episode is downloaded, otherwise View title; the whole banner
-  is clickable). The progress bar is **per-episode**:
+  a full-width hero (key art and episode, with one primary action —
+  Pause/Resume while its episode is downloading, Play when it is
+  downloaded, otherwise View title; the whole banner is clickable). The progress bar is **per-episode**:
   your saved position divided by the episode runtime
   (for a movie, that episode is the film itself). Runtime comes from
   TVmaze metadata — often the show average, not the exact file
@@ -207,7 +206,7 @@ Active downloads for the title are cancelled first, best-effort.
   library and CircleFTP in one grouped panel. Library hits navigate to
   the title; CircleFTP hits open the Add-page preview modal for that
   post. Esc or clicking outside closes it.
-  Remote failures degrade to library-only results with a muted note.
+  Remote failures show an error line in the panel and results fall back to library-only.
 - **Filters & sort:** library chips All/Unwatched/Downloaded and a sort
   select (Recently added, Top rated, A–Z, Year) sit beside the kind
   filter; filtering and sorting happen on the server.
@@ -217,19 +216,21 @@ Active downloads for the title are cancelled first, best-effort.
 - **Episodes:** rows show a still image and runtime (`48m`) when
   metadata has them (re-match a title to backfill). **Up Next** (TV
   only) picks the first unwatched episode (downloaded preferred) with
-  Play/Download/View actions. **More Like This** appears only when at
-  least two other library titles share a genre.
-- **Honest heroes:** title/billboard heroes use a real backdrop only
-  when one exists (from TMDB); otherwise the
-  hero is a clean solid surface with the poster as artwork anchor —
-  never a stretched poster. Adding a TMDB token (see Prerequisites)
-  unlocks real backdrops; nothing else changes.
-- **Typography:** Inter Variable is self-hosted/bundled (no webfont
-  requests leave the machine); the billboard title uses a display
-  size, section headings one consistent step.
+  Play/Download/View actions.
+- **Honest heroes:** title/billboard heroes use a real (wide)
+  backdrop only when one exists (from TMDB) and it fits; otherwise a
+  blurred, darkened poster wash sits behind the poster — never a
+  stretched poster. Adding a TMDB token (see
+  [Requirements](../INSTALL.md#requirements)) unlocks real backdrops;
+  nothing else changes.
+- **Typography:** IBM Plex Sans (interface), Newsreader (display),
+  and IBM Plex Mono (code) are self-hosted — no webfont requests leave
+  the machine; the billboard title uses a display size, section
+  headings one consistent step. Details:
+  [Design System](design-system.md).
 - **Mobile nav:** under 768px a bottom tab bar (Home · Browse ·
   raised centre Add · Downloads with a live active-download badge ·
-  Import) replaces the top links; the top bar keeps the wordmark and
+  Settings) replaces the top links; the top bar keeps the wordmark and
   search. At 768px and up a sidebar replaces the top links (full labels
   at 1100px and up, icon rail below that). Content gets bottom padding
   so nothing hides behind the bar.
@@ -251,7 +252,7 @@ directory). Movies also
   auto-try once at add time. No match or failure just leaves the poster empty; the page never errors.
 - **Lazy auto-enrichment:** opening a matched TV title whose metadata
   is incomplete (no genres/runtime/stills) triggers one background
-  enrichment in the background, once, deduped and
+  enrichment, once, in the background, deduped and
   skipped while downloads are active or the battery is low and discharging.
   Stills download four at a time. Results appear shortly after — no polling.
   Unmatched titles are never auto-matched; re-matching manually also
@@ -268,13 +269,13 @@ The **Settings** page groups configuration by area:
 - **Metadata** — your TMDB token (write-only: the page only shows whether one is configured, never the value).
 - **Downloads** — the same editable download-limits panel as the Downloads page.
 - **Updates** — the weekly automatic update check toggle (on by default) and **Check now**.
-- **About** — version, platform, config/state/log paths, and links.
+- **About** — version, platform, config/state/database/log paths, and links.
 
 Saved player, library, and TMDB changes take effect at the next restart; the update toggle and download limits apply immediately. Every key and environment variable is listed in [Configuration](configuration.md).
 
 ## Battery and idle use
 
-- **Idle is near-zero.** With nothing downloading or playing, CircleFlix does no periodic polling: updates are pushed only when something changes, and the download engine runs only while a download is active. Measured numbers and method: see [Architecture](architecture.md#idle-cost).
+- **Idle is near-zero.** With nothing downloading or playing, CircleFlix does no periodic polling: updates are pushed only when something changes, and the download engine runs only while a download is active. Measured numbers and method: see [Architecture](architecture.md#live-updates-and-idle-cost).
 - **Low-battery pause** (on by default, Linux only): while on battery below 30%, new downloads are not started; queued jobs wait and resume after charging. It never force-pauses a download already running — pause manually if needed. Battery state is read on Linux only, so the setting has no effect on Windows.
 
 ## Troubleshooting

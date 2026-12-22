@@ -95,8 +95,8 @@ checksums (`SHA256SUMS.txt`) with GitHub build-provenance attestations.
   [GitHub Discussions](https://github.com/zaheen4/circleflix/discussions).
 - Bugs and feature requests:
   [open an issue](https://github.com/zaheen4/circleflix/issues/new/choose)
-  — the templates ask for your version, platform, and logs with secrets
-  removed.
+  — bug reports ask for your version, platform, and relevant log
+  excerpts with secrets removed.
 - Vulnerabilities: please report privately via
   [GitHub security advisories](https://github.com/zaheen4/circleflix/security/advisories/new)
   (see [SECURITY.md](SECURITY.md)); do not open a public issue.

@@ -13,21 +13,23 @@ All interactive controls go through the shared primitives in
 `frontend/src/components/` — don't hand-roll button classes:
 
 - **`Button`** — variants `primary` (amber), `secondary`, `ghost`,
-  `danger`; sizes `md` (44px) and `sm` (44px on mobile, 36px desktop
-  dense rows); built-in `loading` spinner + `aria-busy`; `to` renders
-  a router link with identical styling. Press/focus/reduced-motion
-  behaviour is defined once, here.
+  `danger`; sizes `lg` (48px), `md` (44px), and `sm` (44px everywhere,
+  denser 13px label); built-in `loading` spinner + `aria-busy`; `to`
+  renders a router link with identical styling. Press/focus/
+  reduced-motion behaviour is defined once, here.
 - **`SegmentedControl`** — the single segmented style (surface track,
   amber active pill) used by kind filters, library filter chips,
   season tabs and the Add-page tabs.
 
-Button category semantics: Pause/Resume are always `secondary`;
-Retry is always `danger` (danger-outlined); Cancel (download) is
-`ghost` by design (tertiary — the partial file is retained and
-resumable); `primary` is reserved for Open, View title (hero),
-Download season, Add and Save. The hero-vs-row View title split
-(`primary` on the Continue Watching billboard, `secondary` on banner
-rows) is the one documented surface exception.
+Button category semantics: `primary` (amber) marks a surface's
+main action — hero Play/Resume/View title, the billboard's
+Pause/Resume while downloading, Resume all, and dialog confirms and
+saves. Per-job Pause/Resume are `secondary`; a pressed secondary
+toggle tints with the accent (see the pressed-state rule in
+`Button`). Retry is always `danger` (danger-outlined); Cancel
+(download) is `ghost` by design (tertiary — the partial file is
+retained and resumable). Quiet icon actions and transport chrome use
+`ghost`.
 
 Rules that fall out of the primitives: every touch target is ≥44px on
 mobile (icon-only buttons included; episode-row actions are the one

@@ -66,7 +66,7 @@ body:
     attributes:
       value: |
         > **Before pasting logs:** remove secrets first: never attach
-        > `.env`, tokens, or a database file; strip home-directory
+        > `config.json`, tokens, or a database file; strip home-directory
         > paths if present.
   - type: textarea
     id: logs

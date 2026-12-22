@@ -24,7 +24,7 @@ before enabling any network access.
 | TMDB API key (optional) | For TMDB metadata, enter your own TMDB Read Access Token in the in-app Settings panel. TVmaze needs no key. |
 | Disk space | Large. One season of 1080p TV is roughly 40–54 GiB. The storage guardrail rejects a download that needs more known bytes than the library drive has free (`409`, showing needed vs. free), and re-checks before every download starts. |
 
-macOS is unsupported in v1.
+macOS is not supported.
 
 ## Which install should I choose?
 
@@ -51,9 +51,7 @@ The wizard pages, in order:
    Defaults to `%USERPROFILE%\Videos\CircleLibrary`; the page shows
    the free space on that drive. Pick a drive with room (see
    Requirements).
-5. **Select Start Menu Folder** — the Start menu program group
-   (default `CircleFlix`).
-6. **Select Components** — two optional components, both unchecked by
+5. **Select Components** — two optional components, both unchecked by
    default:
    *Bundled mpv player (~35 MB download): tracked playback with resume
    via the mpv IPC pipe.* Check it only if you have no suitable
@@ -61,6 +59,8 @@ The wizard pages, in order:
    enables the built-in browser player (file probing and remuxing).*
    Check it only if you want to play in the browser and don't
    already have ffmpeg installed.
+6. **Select Start Menu Folder** — the Start menu program group
+   (default `CircleFlix`).
 7. **Select Additional Tasks** — under *Additional shortcuts:*, both
    *Start CircleFlix at sign-in (background tray)* and *Create a
    desktop shortcut* are checked by default; uncheck either to skip it.
@@ -172,17 +172,20 @@ Uninstall from Windows Settings ("Apps → CircleFlix → Uninstall").
 By default this removes the program, shortcuts, and the sign-in task
 only — your library, settings, and database are **kept**.
 
-The uninstaller shows one danger option, unchecked by default:
-**Delete my CircleFlix library, settings, and database (cannot be
-undone)**. Check it only if you want everything permanently deleted.
+The uninstaller asks: *"Uninstall CircleFlix? By default your
+library, settings, and database are kept. Delete them permanently as
+well? This cannot be undone."* The default answer is **No**; answer
+**Yes** only if you want everything permanently deleted. Silent
+uninstalls always keep your data.
 
 ## Linux
 
 Requires a systemd user session (the normal graphical login). The
 installer at `packaging/linux/install.sh` installs the single-file
 `circleflix` binary to `~/.local/bin`, creates a systemd **user**
-service plus a desktop entry (the applications-menu entry opens the
-app URL on the configured port, default `18765`), seeds the library
+service plus a desktop entry (the applications-menu entry launches
+CircleFlix and opens your browser at the configured port, default
+`18765`), seeds the library
 path through the binary's own `configure` command, and health-checks
 `/api/health` before finishing.
 

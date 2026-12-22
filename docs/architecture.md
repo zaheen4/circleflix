@@ -49,7 +49,7 @@ there is no polling loop for library state.
   never in process arguments.
 - **Secrets stay local.** `config.json` is written mode `0600`; settings
   responses never echo a configured API key. Database and log files
-  are owner-only (`0600`); the state directory is `0750`.
+  are owner-only (`0600`).
 - **Path containment.** Playback and file operations resolve inside
   the library folder; episode file lookup refuses destinations outside
   it.
@@ -59,7 +59,7 @@ there is no polling loop for library state.
 CircleFlix is a guest on the CircleFTP server, so fetches are bounded
 and identifiable:
 
-- Every fetch sends `User-Agent: CircleFlix/0.2 (personal local media organizer - bounded listing fetches)`.
+- CircleFTP archive fetches send `User-Agent: CircleFlix/0.2 (personal local media organizer - bounded listing fetches)`; metadata and update-check requests identify with their own `CircleFlix/<version>`-style agents.
 - At most **4 requests in flight** for listing enrichment and folder
   child counts; at most **12 folders** are enriched per post.
 - Search results cache for 5 minutes and the folder index for 1 hour
@@ -92,7 +92,7 @@ heartbeats, no polling. The one exception: while a tracked playback
 session is active, the backend reads the player position every few
 seconds to persist progress. Stopping playback ends that immediately.
 
-Measured idle cost (Linux laptop, AC power, no browser tab, update
+Measured idle cost (2026-12-22; Linux laptop, AC power, no browser tab, update
 check disabled, server started via `--console`, `/proc` sampled every
 5 s over 40 s): **0 CPU ticks** and constant RSS of **19,964 KiB**
 (≈19.5 MiB), rising only ~64 KiB after the first API request. The
@@ -109,9 +109,13 @@ is handed to the player, progress is read back while playing, and
 ≥92% watched marks the episode watched. Everything else launches
 untracked.
 
-The optional browser player remuxes a downloaded file once into a
-bounded, expiring cache (video copied, audio converted to AAC) served
-with HTTP range support, so native seeking, resume, and
+The optional browser player streams a downloaded file as
+full-timeline HLS: segment playlists are generated on demand from the
+original (video segments copied, audio converted to AAC where the
+browser needs it), with a converted MP4 fallback where HLS is
+unsupported. Seek previews come from lazily generated storyboard
+sprites (with per-slot frame fallback), all served from the bounded,
+expiring stream cache — so native seeking, resume, and
 subtitle/audio switching work in the page. Files the browser cannot
 decode are refused up front with the external-player fallback.
 

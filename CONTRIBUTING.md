@@ -14,7 +14,8 @@ unsupported: no macOS build, CI, or fixes.
 Prerequisites on both platforms:
 
 - **Go** — the version pinned in `go.mod`. The backend, tray/shell,
-  and packaging helpers are Go; there is no Python toolchain.
+  and packaging helpers are Go; running the app needs no Python
+  (portable-zip packaging uses `python3` to create the archive).
 - **Node 24** — to build/run the frontend (`frontend/`); CI and
   the frontend lockfile target Node 24.
 - **aria2c** — the download engine. The app boots and browses without
@@ -28,9 +29,13 @@ Prerequisites on both platforms:
 
 Optional: put a TMDB Read Access Token in the in-app Settings panel
 (or the `CIRCLEFLIX_TMDB_API_KEY` environment variable) to enable
-TMDB metadata. TVmaze (the primary source) needs no key. Everything
-else is configured in the in-app Settings UI (persisted to
-`config.json`); `CIRCLEFLIX_*` environment variables override it.
+TMDB metadata. TVmaze (the primary source) needs no key. Day-to-day
+settings (player, library, metadata, updates, download limits) live
+in the Settings UI; the rest (port, LAN, tool paths, cache caps,
+battery, notifications) are set in `config.json` or the environment —
+see [`docs/configuration.md`](docs/configuration.md). Environment
+variables override `config.json`, except download limits saved on
+the Downloads page.
 Never commit tokens or a filled-in config (see `SECURITY.md`).
 
 ### Setup (both platforms)
@@ -84,7 +89,9 @@ Frontend development (either platform): `cd frontend && npm run dev`
                        # cross-build+vet, golangci-lint, frontend build+test
 ```
 
-`scripts/verify.sh` mirrors the CI `go`, `frontend`, and `e2e` jobs;
+`scripts/verify.sh` mirrors the CI `go` and `frontend` jobs (its
+`e2e` step runs when the suite's dependencies and a browser are
+present and skips cleanly otherwise);
 run it before pushing. Focused tests while iterating:
 `go test -run TestName ./internal/...` (add `-count=1` to bypass the
 test cache) and `npm test` in `frontend/`. Tests are offline: fake or

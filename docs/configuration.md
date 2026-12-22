@@ -8,7 +8,7 @@ installation see [INSTALL.md](../INSTALL.md).
 
 Highest precedence first:
 
-1. **OS environment variables** (`CIRCLEFLIX_*`) — always win.
+1. **OS environment variables** (`CIRCLEFLIX_*`) — win, with one exception: download limits saved on the Downloads page (`download-limits.json`) are loaded after them at worker startup (see the note under the table).
 2. **`config.json`** in the config directory — written when you save
    in Settings (mode `0600`, since it may hold your TMDB token).
 3. **Built-in defaults.**
@@ -18,9 +18,10 @@ additionally decide *where* `config.json` is loaded from. The resolved
 directories themselves are never stored in the file.
 
 Older `.env` and `settings.json` files in the config directory are
-**ignored** (the app logs a startup warning and reports them in
-Settings → About / system status). Move any value you still need into
-`config.json` or the environment.
+**ignored**. Until a `config.json` exists, startup warns about them
+and they are listed as `legacy_config_ignored` in system status; once
+you save settings once, the warning stops. Move any value you still
+need into `config.json` or the environment.
 
 ## Where files live
 
@@ -45,26 +46,32 @@ directory overrides.
 | `port` | `CIRCLEFLIX_PORT` | `18765` | Next start |
 | `lan` | `CIRCLEFLIX_LAN` | `false` | Next start |
 | `db_path` | `CIRCLEFLIX_DB_PATH` (aliases `CIRCLEFLIX_DATABASE_PATH`, `CIRCLEFLIX_DB`) | `<state dir>/circleflix.db` | Next start |
-| `player_mode` | `CIRCLEFLIX_PLAYER` (alias `player`) | `auto` (`auto`, `vlc`, `mpv`, `mpc`, or `none`) | Next start |
+| `player_mode` | `CIRCLEFLIX_PLAYER` | `auto` (`auto`, `vlc`, `mpv`, `mpc`, or `none`) | Next start |
 | `player_path` | `CIRCLEFLIX_PLAYER_PATH` | auto-detected | Next start |
 | `tmdb_api_key` | `CIRCLEFLIX_TMDB_API_KEY` (alias `TMDB_API_KEY`) | *(empty)* | Next start |
 | `aria2c_path` | `CIRCLEFLIX_ARIA2C_PATH` | found on `PATH` | Next start |
-| `ffmpeg_path` | `CIRCLEFLIX_FFMPEG` (alias `ffmpeg`) | auto-detected or bundled | Next start |
-| `ffprobe_path` | `CIRCLEFLIX_FFPROBE` (alias `ffprobe`) | auto-detected or bundled | Next start |
+| `ffmpeg_path` | `CIRCLEFLIX_FFMPEG` | auto-detected or bundled | Next start |
+| `ffprobe_path` | `CIRCLEFLIX_FFPROBE` | auto-detected or bundled | Next start |
 | `pause_on_low_battery` | `CIRCLEFLIX_PAUSE_ON_LOW_BATTERY` | `true` | When a download starts (Linux only) |
 | `update_check_enabled` | `CIRCLEFLIX_UPDATE_CHECK_ENABLED` | `true` | Immediately |
-| `notifications_enabled` | `CIRCLEFLIX_NOTIFICATIONS` (alias `notifications`) | `true` | Immediately |
+| `notifications_enabled` | `CIRCLEFLIX_NOTIFICATIONS` | `true` | Immediately |
 | `max_download_kbps` | `CIRCLEFLIX_MAX_DOWNLOAD_KBPS` | `0` (unlimited) | Immediately via the Downloads panel¹ |
 | `max_concurrent_downloads` | `CIRCLEFLIX_MAX_CONCURRENT_DOWNLOADS` | `1` (range 1–4) | Immediately via the Downloads panel¹ |
 | `max_connections_per_file` | `CIRCLEFLIX_DOWNLOAD_CONNECTIONS_PER_FILE` | `8` (range 1–16) | Immediately via the Downloads panel¹ |
 | `stream_cache_max_bytes` | `CIRCLEFLIX_STREAM_CACHE_MAX_BYTES` | built-in cap | Next start |
 | `stream_cache_max_age_seconds` | `CIRCLEFLIX_STREAM_CACHE_MAX_AGE_SECONDS` | `604800` (7 days) | Next start |
-| `config_dir` | `CIRCLEFLIX_CONFIG_DIR` | resolved per OS (never stored) | Next start |
-| `state_dir` | `CIRCLEFLIX_STATE_DIR` | resolved per OS (never stored) | Next start |
 
 ¹ The Downloads panel persists limits to `download-limits.json` in the
-state directory, which then wins at the next boot; the environment
+state directory; those saved values are loaded after the environment
+at worker startup, so panel-saved limits win. The environment
 variables only seed the defaults when no saved limits exist.
+
+`config_dir` and `state_dir` are deliberately not in the table above:
+they are environment-only resolution outputs (which directory
+`config.json` is loaded from) and are never stored in the file.
+
+A few settings also accept a shorter name in `config.json` only:
+`player`, `ffmpeg`, `ffprobe`, and `notifications`.
 
 ## TMDB token
 
@@ -77,16 +84,18 @@ contributes nothing. Settings responses never echo a configured token.
 
 ## Download limits
 
-The Downloads page panel controls overall speed (KB/s, `0` = unlimited),
+The Downloads page panel controls overall speed (entered in MB/s and stored as KB/s; `0` = unlimited),
 concurrent downloads (1–4), and connections per file (1–16). Changes
 apply to a running download engine immediately and persist to
 `download-limits.json` in the state directory.
 
 ## Browser player cache
 
-The built-in browser player converts a file once to a temporary
-browser-playable copy (video copied, audio converted to AAC). The cache
-is bounded by `stream_cache_max_bytes` and evicted by entry age
+The built-in browser player streams a file through on-demand HLS
+segments generated from the downloaded original (with a converted MP4
+fallback where HLS is unsupported), and generates seek-preview
+storyboard images lazily while you scrub. Segment and preview caches
+are bounded by `stream_cache_max_bytes` and evicted by entry age
 (`stream_cache_max_age_seconds`, as well as least-recently-used when
 full). Usage and the cap are shown in the Downloads page Library
 Storage card.
@@ -105,6 +114,7 @@ builds never touch the network for this.
 | File (in the state dir unless noted) | Backup? | Notes |
 | --- | --- | --- |
 | `circleflix.db` | **Yes** | Titles, episodes, watch state, download jobs. Stop the app before copying (see [Backup & restore](../INSTALL.md#backup--restore)). |
+| `circleflix.lock` | No | Single-instance lock file. |
 | `backups/` | Yes | Automatic pre-upgrade snapshots (five newest kept). |
 | `config.json` (config dir) | **Yes** | All settings, including your TMDB token. |
 | `download-limits.json` | Optional | Saved Downloads panel limits. |
