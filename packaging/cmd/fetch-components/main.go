@@ -58,7 +58,8 @@ const (
 // anything that would escape base via ".." segments.
 func containedJoin(base, rel string) (string, error) {
 	clean := filepath.Clean(filepath.FromSlash(rel))
-	if filepath.IsAbs(clean) {
+	if filepath.IsAbs(clean) || filepath.VolumeName(clean) != "" ||
+		strings.HasPrefix(clean, string(filepath.Separator)) {
 		return "", fmt.Errorf("path %q escapes %s", rel, base)
 	}
 	joined := filepath.Join(base, clean)

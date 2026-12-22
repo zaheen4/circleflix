@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -807,8 +808,10 @@ func TestAria2ClientLifecycleAndRPC(t *testing.T) {
 	if !strings.Contains(confText, fmt.Sprintf("rpc-listen-port=%d", client.port)) {
 		t.Errorf("aria2 conf missing ephemeral port: %q", confText)
 	}
-	if info, err := os.Stat(filepath.Join(client.confDir, "aria2.conf")); err != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("aria2 conf perm = %v, %v; want 0600", info.Mode().Perm(), err)
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(filepath.Join(client.confDir, "aria2.conf")); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("aria2 conf perm = %v, %v; want 0600", info.Mode().Perm(), err)
+		}
 	}
 	gid, err := client.AddURI(ctx, "http://x/f.mkv", "/tmp/dir", "f.mkv", map[string]string{"max-connection-per-server": "8"})
 	if err != nil {

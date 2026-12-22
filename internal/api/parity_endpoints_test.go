@@ -110,8 +110,11 @@ func TestImportScanAndCommit(t *testing.T) {
 	}
 	// Commit of a missing source -> per-item error, batch continues.
 	rec = requestJSON(env.handler, http.MethodPost, "/api/import/commit",
-		`{"items":[{"src_path":"`+filepath.Join(home, "nope.mkv")+`","episode_id":`+fmt.Sprint(ep.ID)+`}]}`)
+		fmt.Sprintf(`{"items":[{"src_path":%q,"episode_id":%d}]}`, filepath.Join(home, "nope.mkv"), ep.ID))
 	commit = decodeBody[ImportCommitOut](t, rec)
+	if rec.Code != http.StatusOK || len(commit.Results) != 1 {
+		t.Fatalf("missing-source commit = %d (%s), want one result", rec.Code, rec.Body.String())
+	}
 	if commit.Results[0].OK || commit.Results[0].Error == nil || *commit.Results[0].Error != "Source file not found" {
 		t.Errorf("missing source result = %+v", commit.Results[0])
 	}

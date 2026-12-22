@@ -59,6 +59,20 @@ func TestDetectPlayer(t *testing.T) {
 	}
 }
 
+// stubbedProbes pins the seams the table cases assume: a non-Windows
+// platform unless the case sets one, and no OS association unless the
+// case stubs one itself. Without this the real Windows association
+// probe leaks into cases on Windows runners.
+func stubbedProbes(p Probes) Probes {
+	if p.WindowsAssociation == nil {
+		p.WindowsAssociation = func() (*string, *string) { return nil, nil }
+	}
+	if p.Platform == "" {
+		p.Platform = "linux"
+	}
+	return p
+}
+
 func fakeWhich(hits map[string]string) func(string) (string, error) {
 	return func(name string) (string, error) {
 		if hit, ok := hits[name]; ok {
@@ -146,8 +160,10 @@ func TestDetectDetailedOrdering(t *testing.T) {
 			name: "bundled mpv after PATH and probes miss",
 			mode: "auto",
 			probes: Probes{
-				Which:        fakeWhich(map[string]string{}),
-				Exists:       func(p string) bool { return strings.HasSuffix(p, "mpv/mpv") },
+				Which: fakeWhich(map[string]string{}),
+				Exists: func(p string) bool {
+					return strings.HasSuffix(p, "mpv/mpv") || strings.HasSuffix(p, `mpv\mpv`)
+				},
 				FrozenExeDir: "/opt/circleflix",
 			},
 			wantMode: "mpv", wantBinary: "/opt/circleflix/mpv/mpv", wantSource: "bundled", wantTracked: true,
@@ -166,7 +182,7 @@ func TestDetectDetailedOrdering(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := DetectDetailed(tt.mode, tt.path, tt.probes)
+			got := DetectDetailed(tt.mode, tt.path, stubbedProbes(tt.probes))
 			mode, binary, source, dp := "", "", "", ""
 			if got.Mode != nil {
 				mode = *got.Mode
@@ -184,7 +200,7 @@ func TestDetectDetailedOrdering(t *testing.T) {
 				t.Errorf("got mode=%q binary=%q source=%q dp=%q tracked=%v; want mode=%q source=%q dp=%q tracked=%v",
 					mode, binary, source, dp, got.Tracked, tt.wantMode, tt.wantSource, tt.wantDP, tt.wantTracked)
 			}
-			if tt.wantBinary != "" && binary != tt.wantBinary {
+			if tt.wantBinary != "" && strings.ReplaceAll(binary, "\\", "/") != tt.wantBinary {
 				t.Errorf("binary = %q, want %q", binary, tt.wantBinary)
 			}
 		})
@@ -255,7 +271,7 @@ func TestDetectDetailedNeverPanicsOnBrokenSeams(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := DetectDetailed("auto", "/custom/player-path", tt.probes)
+			got := DetectDetailed("auto", "/custom/player-path", stubbedProbes(tt.probes))
 			mode, binary, source := "", "", ""
 			if got.Mode != nil {
 				mode = *got.Mode

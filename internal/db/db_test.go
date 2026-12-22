@@ -177,6 +177,13 @@ func TestMigratedSchemaMatchesParitySchemaSQL(t *testing.T) {
 	if len(filtered) != len(want) {
 		t.Fatalf("object count = %d, want %d\n got: %+v\nwant: %+v", len(filtered), len(want), filtered, want)
 	}
+	normalize := func(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }
+	for i := range filtered {
+		filtered[i].SQL = normalize(filtered[i].SQL)
+	}
+	for i := range want {
+		want[i].SQL = normalize(want[i].SQL)
+	}
 	for i := range want {
 		if filtered[i] != want[i] {
 			t.Errorf("object %d (%s %s) differs:\n got: %q\nwant: %q", i, want[i].Type, want[i].Name, filtered[i].SQL, want[i].SQL)

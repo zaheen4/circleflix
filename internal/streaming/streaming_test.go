@@ -318,6 +318,9 @@ func min(a, b int) int {
 }
 
 func TestExtractSubtitlesOversizeTerminatesChild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
 	t.Parallel()
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "ffmpeg.pid")
@@ -361,6 +364,9 @@ func TestExtractSubtitlesOversizeTerminatesChild(t *testing.T) {
 }
 
 func TestExtractSubtitlesTimeoutTerminatesChild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a POSIX shell script")
+	}
 	t.Parallel()
 	dir := t.TempDir()
 	script := filepath.Join(dir, "fake-ffmpeg-slow")
