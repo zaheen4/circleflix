@@ -215,14 +215,26 @@ func TestRunConcurrentRestartRunsOnce(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("tray never started")
 	}
-	var wg sync.WaitGroup
+	// Fire three tray restarts plus the signal path concurrently.
+	// The CAS winner blocks inside Restart on <-release, so the
+	// test must NOT wait for the firing goroutines before releasing
+	// it (the winner is one of them; losers return immediately).
+	// Wait until every caller has attempted and the winner is
+	// inside the closure, then release. The exactly-once outcome
+	// is CAS-guaranteed in every interleaving.
+	var attempts atomic.Int64
 	for i := 0; i < 3; i++ {
-		wg.Add(1)
-		go func() { defer wg.Done(); tray.actions.Restart() }()
+		go func() { attempts.Add(1); tray.actions.Restart() }()
 	}
-	wg.Add(1)
-	go func() { defer wg.Done(); signal <- struct{}{} }()
-	wg.Wait()
+	go func() { attempts.Add(1); signal <- struct{}{} }()
+	deadline := time.Now().Add(5 * time.Second)
+	for attempts.Load() < 4 || restartCalls.Load() < 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("restart attempts = %d, calls = %d; want all callers attempted, winner entered",
+				attempts.Load(), restartCalls.Load())
+		}
+		time.Sleep(time.Millisecond)
+	}
 	close(release)
 	select {
 	case err := <-runDone:
