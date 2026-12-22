@@ -3,6 +3,11 @@ SELECT * FROM episodes
 WHERE title_id = ?
 ORDER BY season_number ASC, number ASC, id ASC;
 
+-- name: ListEpisodesByTitleIDs :many
+SELECT * FROM episodes
+WHERE title_id IN (sqlc.slice('title_ids'))
+ORDER BY season_number ASC, number ASC, id ASC;
+
 -- name: GetEpisode :one
 SELECT * FROM episodes
 WHERE id = ?;

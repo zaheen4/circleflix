@@ -1349,9 +1349,20 @@ func (s *Server) deleteEpisodeFiles(ctx context.Context, scope string, titleID, 
 // layout path inside the library, else a unique episode-tag match in the
 // canonical season folder).
 func (s *Server) derivedLibraryDest(ctx context.Context, ep sqlc.Episode, libraryRoot string) string {
-	title, err := s.deps.Queries.GetTitle(ctx, ep.TitleID)
-	if err != nil {
-		return ""
+	return s.derivedLibraryDestWithTitle(ctx, ep, libraryRoot, nil)
+}
+
+// derivedLibraryDestWithTitle is derivedLibraryDest with an optional
+// preloaded title row (batch callers pass one to avoid per-episode
+// GetTitle queries); nil fetches as before.
+func (s *Server) derivedLibraryDestWithTitle(ctx context.Context, ep sqlc.Episode, libraryRoot string, preloaded *sqlc.Title) string {
+	title := preloaded
+	if title == nil {
+		fetched, err := s.deps.Queries.GetTitle(ctx, ep.TitleID)
+		if err != nil {
+			return ""
+		}
+		title = &fetched
 	}
 	resolved := resolvePath(downloads.DestPathFor(libraryRoot, title.Name, int64PtrNullable(title.Year), title.Kind,
 		ep.ID, strPtrOrNil(ep.Filename), strPtrOrNil(ep.Name), strPtrOrNil(ep.FileUrl),

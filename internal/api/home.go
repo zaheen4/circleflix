@@ -72,11 +72,34 @@ func (s *Server) homePayload(ctx context.Context) (*HomeOut, error) {
 		}
 	}
 	out := HomeOut{ContinueWatching: []ContinueWatchingOut{}, RecentlyAdded: []TitleOut{}}
+	// Aggregates prove "not started" (nothing watched, downloaded, or
+	// progressed) without loading episodes; started titles' episodes
+	// load in ONE batched query instead of one per title.
+	startedIDs := []int64{}
+	startedSet := map[int64]bool{}
 	for _, title := range ordered {
-		episodes, err := s.deps.Queries.ListEpisodesByTitle(ctx, title.ID)
+		agg := aggByTitle[title.ID]
+		if agg.watched == 0 && agg.downloaded == 0 && agg.fraction == 0 {
+			continue
+		}
+		startedSet[title.ID] = true
+		startedIDs = append(startedIDs, title.ID)
+	}
+	episodesByTitle := map[int64][]sqlc.Episode{}
+	if len(startedIDs) > 0 {
+		allEpisodes, err := s.deps.Queries.ListEpisodesByTitleIDs(ctx, startedIDs)
 		if err != nil {
 			return nil, internalErr(s, "home episodes", err)
 		}
+		for _, ep := range allEpisodes {
+			episodesByTitle[ep.TitleID] = append(episodesByTitle[ep.TitleID], ep)
+		}
+	}
+	for _, title := range ordered {
+		if !startedSet[title.ID] {
+			continue
+		}
+		episodes := episodesByTitle[title.ID]
 		sort.SliceStable(episodes, func(i, j int) bool { return episodeLess(episodes[i], episodes[j]) })
 		playable := []sqlc.Episode{}
 		for _, ep := range episodes {

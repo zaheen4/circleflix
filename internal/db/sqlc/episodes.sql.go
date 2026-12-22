@@ -8,6 +8,7 @@ package sqlc
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const clearEpisodeEnrichmentByTitle = `-- name: ClearEpisodeEnrichmentByTitle :exec
@@ -171,6 +172,62 @@ ORDER BY season_number ASC, number ASC, id ASC
 
 func (q *Queries) ListEpisodesByTitle(ctx context.Context, titleID int64) ([]Episode, error) {
 	rows, err := q.db.QueryContext(ctx, listEpisodesByTitle, titleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Episode
+	for rows.Next() {
+		var i Episode
+		if err := rows.Scan(
+			&i.ID,
+			&i.TitleID,
+			&i.SeasonNumber,
+			&i.Number,
+			&i.Name,
+			&i.Airdate,
+			&i.Filename,
+			&i.FileUrl,
+			&i.SizeBytes,
+			&i.Quality,
+			&i.Host,
+			&i.Status,
+			&i.WatchedAt,
+			&i.ProgressSeconds,
+			&i.RuntimeSeconds,
+			&i.ThumbRelpath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEpisodesByTitleIDs = `-- name: ListEpisodesByTitleIDs :many
+SELECT id, title_id, season_number, number, name, airdate, filename, file_url, size_bytes, quality, host, status, watched_at, progress_seconds, runtime_seconds, thumb_relpath FROM episodes
+WHERE title_id IN (/*SLICE:title_ids*/?)
+ORDER BY season_number ASC, number ASC, id ASC
+`
+
+func (q *Queries) ListEpisodesByTitleIDs(ctx context.Context, titleIds []int64) ([]Episode, error) {
+	query := listEpisodesByTitleIDs
+	var queryParams []interface{}
+	if len(titleIds) > 0 {
+		for _, v := range titleIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:title_ids*/?", strings.Repeat(",?", len(titleIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:title_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}

@@ -367,14 +367,43 @@ func (s *Server) downloadedScopeTotals(ctx context.Context, libraryRoot string, 
 	// dests first; only when none resolves to an existing in-library file
 	// does the derived canonical dest (same resolution as delete-files)
 	// contribute. Count is the candidate episode count regardless.
-	sizes := map[string]int64{}
-	for _, ep := range episodes {
-		jobs, err := s.deps.Queries.ListCompleteJobsByEpisode(ctx, sql.NullInt64{Int64: ep.ID, Valid: true})
+	//
+	// Batched: one complete-jobs query for all candidates and one
+	// titles preload (only if a derived dest is actually needed),
+	// instead of per-episode queries.
+	jobsByEpisode := map[int64][]sqlc.DownloadJob{}
+	if len(episodes) > 0 {
+		ids := make([]sql.NullInt64, len(episodes))
+		for i, ep := range episodes {
+			ids[i] = sql.NullInt64{Int64: ep.ID, Valid: true}
+		}
+		allJobs, err := s.deps.Queries.ListCompleteJobsByEpisodeIDs(ctx, ids)
 		if err != nil {
 			return 0, 0, err
 		}
+		for _, job := range allJobs {
+			if job.EpisodeID.Valid {
+				jobsByEpisode[job.EpisodeID.Int64] = append(jobsByEpisode[job.EpisodeID.Int64], job)
+			}
+		}
+	}
+	var titlesByID map[int64]sqlc.Title
+	loadTitles := func() {
+		if titlesByID != nil {
+			return
+		}
+		titlesByID = map[int64]sqlc.Title{}
+		if all, err := s.deps.Queries.ListTitles(ctx); err == nil {
+			for _, t := range all {
+				titlesByID[t.ID] = t
+			}
+		}
+	}
+
+	sizes := map[string]int64{}
+	for _, ep := range episodes {
 		hasUsableJobDest := false
-		for _, job := range jobs {
+		for _, job := range jobsByEpisode[ep.ID] {
 			if job.DestPath == "" {
 				continue
 			}
@@ -390,7 +419,12 @@ func (s *Server) downloadedScopeTotals(ctx context.Context, libraryRoot string, 
 			sizes[resolved] = info.Size()
 		}
 		if !hasUsableJobDest {
-			derived := s.derivedLibraryDest(ctx, ep, libraryRoot)
+			loadTitles()
+			var preloaded *sqlc.Title
+			if t, ok := titlesByID[ep.TitleID]; ok {
+				preloaded = &t
+			}
+			derived := s.derivedLibraryDestWithTitle(ctx, ep, libraryRoot, preloaded)
 			if derived == "" {
 				continue
 			}
@@ -407,7 +441,6 @@ func (s *Server) downloadedScopeTotals(ctx context.Context, libraryRoot string, 
 	}
 	return int64(len(episodes)), total, nil
 }
-
 func libraryBytesOnDisk(libraryRoot string) int64 {
 	var total int64
 	_ = filepath.WalkDir(libraryRoot, func(p string, d os.DirEntry, err error) error {
