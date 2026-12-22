@@ -15,8 +15,8 @@ Prerequisites on both platforms:
 
 - **Go** — the version pinned in `go.mod`. The backend, tray/shell,
   and packaging helpers are Go; there is no Python toolchain.
-- **Node 24** — to build/run the frontend (`frontend/`). The README
-  pins Node 24 for the frontend build.
+- **Node 24** — to build/run the frontend (`frontend/`); CI and
+  the frontend lockfile target Node 24.
 - **aria2c** — the download engine. The app boots and browses without
   it; downloads are unavailable (`POST /api/downloads` returns `503`)
   until aria2 is installed. Set `CIRCLEFLIX_ARIA2C_PATH` if aria2c is
@@ -36,11 +36,14 @@ Never commit tokens or a filled-in config (see `SECURITY.md`).
 ### Setup (both platforms)
 
 ```sh
-git clone <this repository>
+git clone https://github.com/zaheen4/circleflix.git
 cd circleflix
 git config core.hooksPath .githooks   # commit-message gate (ground rule 1)
-cd frontend && npm install && cd ..   # once, for the first frontend build
+# optional: the first ./run.sh installs frontend deps itself (npm ci)
 ```
+
+New to the codebase? Start with [`docs/architecture.md`](docs/architecture.md);
+every setting is listed in [`docs/configuration.md`](docs/configuration.md).
 
 ### Commands
 
@@ -92,7 +95,7 @@ the Vitest suite pins frontend logic (player seek/HLS math, gestures,
 keyboards, formatting) in jsdom; the Playwright smoke suite in `e2e/`
 drives the built binary in a real browser (page renders without
 console errors, navigation, keyboard flow, 390px layout, plain error
-surfaces) seeded from the v1 upgrade fixture. Page-level behavior
+surfaces) seeded from the committed upgrade fixture (`testdata/upgrade/v1.db`). Page-level behavior
 belongs in `e2e/`, not in jsdom page tests with mocked fetches.
 
 ```sh
@@ -133,7 +136,8 @@ These rules are binding for this project.
    prepare a release. Commit messages are factual and
    self-contained (see Ground rule 10).
 2. **Versioning and changelog.** Semantic Versioning (the 0.x series
-   until 1.0.0 is declared stable; the next release is 0.5.0).
+   until 1.0.0 is declared stable; the exact next version is set
+   by the release tag at release time).
    `CHANGELOG.md` follows Keep a Changelog, with a standing
    `Unreleased` section updated for every user-facing change.
    Data-format or library-layout changes always ship with a
@@ -174,8 +178,8 @@ These rules are binding for this project.
 4. **Testing gates.** `scripts/verify.sh` green before committing.
    CI runs on every push and pull request on Linux and Windows
    (docs-only pushes skip CI; jobs: Go build/vet/test incl. executed
-   Windows tests and `-race`, frontend build/test, packaging smoke,
-   workflow lint). Ship tests with features and regression tests
+   Windows tests and `-race`, frontend build/test, e2e browser smoke, packaging smoke,
+   workflow lint; a weekly dependency audit runs on schedule). Ship tests with features and regression tests
    with fixes; treat flakes as bugs and fix them on sight — never
    skip or retry around a flaky test silently.
 5. **Security and secrets.** Nothing secret is committed or logged,
@@ -191,11 +195,11 @@ These rules are binding for this project.
    invariants for scheduler, scraper, and downloader changes.
    Local filesystem walks (import scan) are not network fetches and
    may use their own bounded pool (8 workers).
-7. **Design and UI.** One token system; no gradients or emoji icons;
-   44px touch targets; shared `Button` primitives only. UI work is
-   verified with screenshots at desktop (1440px) and phone widths
-   (390px, plus 360px/414px comparisons where layout is
-   width-sensitive) before merge.
+7. **Design and UI.** Follow [`docs/design-system.md`](docs/design-system.md):
+   one token system, shared `Button` primitives, 44px targets, no
+   decorative gradients or emoji icons. Verify UI work with
+   screenshots at desktop (1440px) and phone (390px) widths before
+   merge.
 8. **Agent collaboration.** Substantial work starts from a written
    plan. Evidence before claims: run it and show the output. Never
    put secrets in the repository, logs, or artifacts. Get explicit

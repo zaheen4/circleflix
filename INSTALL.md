@@ -18,7 +18,7 @@ before enabling any network access.
 
 | Requirement | Details |
 | --- | --- |
-| Operating system | Windows 10/11, or Linux on a systemd-based distribution |
+| Operating system | Windows 10/11; Linux — the script install needs a systemd user session, the portable zip runs on any Linux desktop |
 | Download engine (aria2) | Bundled in the Windows installer and portable zip. On Linux, install your distribution's `aria2` package (`sudo apt install aria2`, `sudo pacman -S aria2`, or `sudo dnf install aria2`). Without it the app opens but downloads return `503`. |
 | Video player (optional) | Any default player works for untracked playback. VLC, mpv, and MPC-HC/MPC-BE are tracked (resume position + watched state). The Windows installer can bundle mpv. The built-in browser player (episode row **More → Play in browser**) additionally needs `ffmpeg`/`ffprobe`: bundled as an optional Windows installer component and in the portable zips; on Linux script installs, install your distribution's `ffmpeg` package. Without them, external players are unaffected. |
 | TMDB API key (optional) | For TMDB metadata, enter your own TMDB Read Access Token in the in-app Settings panel. TVmaze needs no key. |
@@ -28,11 +28,12 @@ macOS is unsupported in v1.
 
 ## Which install should I choose?
 
-| | Setup.exe | Portable zip (Windows) | Linux script |
+| Install | Best for | Defaults | Needs |
 | --- | --- | --- | --- |
-| Best for | Everyday Windows use: per-user install with shortcuts and a tray icon. | Trying CircleFlix without installing, or keeping everything in one folder. | Linux desktops: runs as a systemd user service; or the no-installer `CircleFlix-Portable-<version>-linux.zip`. |
-| Defaults | Library `%USERPROFILE%\Videos\CircleLibrary` (chosen in the wizard); start-at-sign-in and desktop shortcut checked; aria2 bundled, mpv and ffmpeg tools optional components. | Config and state beside the exe under `data\`; nothing registered with Windows; no autostart or shortcuts. | systemd user service (linger reminder at install; see below); desktop entry; library default `~/Videos/CircleLibrary`. |
-| Needs | Windows 10/11; per-user install, no administrator rights needed. | Windows 10/11; unzip anywhere and run `CircleFlix.exe`. | Linux script: systemd-based Linux. Portable zip: any Linux desktop. Both need your distribution's `aria2` package — the portable zip does not bundle aria2c. |
+| Setup.exe (Windows) | Everyday Windows use: per-user install with shortcuts and a tray icon. | Library `%USERPROFILE%\Videos\CircleLibrary` (chosen in the wizard); start-at-sign-in and desktop shortcut checked; aria2 bundled, mpv and ffmpeg tools optional components. | Windows 10/11; per-user install, no administrator rights needed. |
+| Portable zip (Windows) | Trying CircleFlix without installing, or keeping everything in one folder. | Config and state beside the exe under `data\`; nothing registered with Windows; no autostart or shortcuts. | Windows 10/11; unzip anywhere and run `CircleFlix.exe`. |
+| Linux script | Linux desktops: runs as a systemd user service. | systemd user service (linger reminder at install; see below); desktop entry; library default `~/Videos/CircleLibrary`. | systemd-based Linux; your distribution's `aria2` package for downloads (the app runs without it; downloads return `503`). |
+| Linux portable zip | Try CircleFlix without the script install. | Single binary; portable mode keeps config/state under `data/` beside it. | Any Linux desktop; `ffmpeg`/`ffprobe` included for the browser player; `aria2` is **not** bundled — install your distribution's package. |
 
 ## Windows
 
@@ -126,7 +127,7 @@ Finished downloads also raise a desktop notification on Windows
 | --- | --- |
 | Program | `%LOCALAPPDATA%\Programs\CircleFlix` |
 | Config (`config.json`, in-app settings) | `%APPDATA%\CircleFlix` |
-| State (database, posters, downloaded artwork, logs, update-check record) | `%LOCALAPPDATA%\CircleFlix` (`circleflix.db`, `logs\circleflix.log` inside it) |
+| State (database, posters, caches, logs, backups) | `%LOCALAPPDATA%\CircleFlix` — full file list in [Configuration](docs/configuration.md#state-files) |
 | Media library | The folder you chose in Setup (default `%USERPROFILE%\Videos\CircleLibrary`) |
 
 Portable installs keep config and state under `<exe folder>\data\`
@@ -158,8 +159,10 @@ playback will be tracked.
 
 Download the new Setup and run it over the old install; config,
 state, and library are kept. At startup, the app checks GitHub
-Releases at most once a week and notifies you in-app and in the tray
-menu when a newer release exists — installing stays manual. Turn the
+Releases at most once a week (when enabled in Settings → Updates)
+and shows a banner in the app when a newer release exists; the
+tray's **Check for Updates** item checks on demand. Installing
+stays manual. Turn the
 check off or check immediately in **Settings → Updates** (**Check
 now**) or via the tray's **Check for Updates**.
 
@@ -208,8 +211,9 @@ Options (`bash packaging/linux/install.sh --help`):
 | `--no-autostart` | Do not enable the service at boot (it is still started once for the health smoke; stop it with `systemctl --user stop circleflix`) |
 | `--dry-run` | Print every action and file contents without changes |
 
-`curl` is required only when downloading the release binary (pass
-`--binary` to skip it). If `aria2c` is missing, the script prints a distribution
+`curl` and `sha256sum` are required only when downloading the
+release binary: the download is verified against the release SHA-256
+checksums and refused on mismatch (pass `--binary` to skip both). If `aria2c` is missing, the script prints a distribution
 install hint (it does not install aria2 for you); the app still runs,
 and downloads return `503` until aria2 is installed. The built-in
 browser player additionally needs `ffmpeg`/`ffprobe` from your
@@ -252,29 +256,6 @@ or omit it to fetch the latest release); config and library are
 preserved. The weekly in-app update check (Settings → Updates) also
 tells you when a new release exists.
 
-### Rollback / restore a backup
-
-Before a schema upgrade, CircleFlix automatically writes a consistent
-database snapshot to `<state dir>/backups/pre-migration-<timestamp>-v<N>.db`
-(the five newest are kept). If an upgrade goes wrong, or you want to
-return to the previous release:
-
-1. Stop CircleFlix (systemd service, tray Quit, or close the console
-   run). Never copy database files while it is running.
-2. Copy the newest `pre-migration-*.db` from the backups folder over
-   `circleflix.db` in the state directory, and delete any
-   `circleflix.db-wal` / `circleflix.db-shm` beside it.
-3. Re-install the previous release binary (Linux: re-run the
-   installer with `--binary <previous binary>`; Windows: run the
-   previous `CircleFlix-Setup-<version>.exe`).
-4. Start CircleFlix again. Your library files were never touched;
-   only the database reverted.
-
-Opening a newer database with an older binary is safe: the app
-opens read-only (browsing works, changes are refused with an
-explanation) instead of risking the data. Update to the newer
-release to regain write access.
-
 ### Uninstall
 
 ```sh
@@ -292,8 +273,8 @@ deleted by the uninstaller**; it prints the retained library path.
 | What | Location |
 | --- | --- |
 | Config (`config.json`, in-app settings) | `~/.config/circleflix` |
-| State (database, posters, limits) | `~/.local/state/circleflix` |
-| Logs | journald: `journalctl --user -u circleflix -f` (the Linux `serve()` entry point writes no state log file) |
+| State (database, posters, caches, logs, backups) | `~/.local/state/circleflix` — full file list in [Configuration](docs/configuration.md#state-files) |
+| Logs | `<state>/logs/circleflix.log`, plus journald for the service: `journalctl --user -u circleflix -f` |
 | Service unit | `~/.config/systemd/user/circleflix.service` |
 | Desktop entry | `~/.local/share/applications/circleflix.desktop` |
 | Media library | Chosen at install (default `~/Videos/CircleLibrary`) |
@@ -305,25 +286,45 @@ Locations follow XDG defaults. The app also honors
 exe) — config and state then live under the portable base directory
 (`data/` and `data/state/`, respectively).
 
+## Backup & restore
+
+Stop CircleFlix first (systemd service, tray Quit, or close the console
+run) — never copy database files while it is running. Then copy:
+
+- the database (`circleflix.db`) from the state directory, plus
+  `download-limits.json` and `posters/` beside it;
+- `config.json` from the config directory (it holds your settings and
+  TMDB token).
+
+Caches (`thumb-cache/`, `stream-cache/`) and logs are regenerable and
+can be skipped. The full file list is in
+[Configuration](docs/configuration.md#state-files).
+
+Before a schema upgrade, CircleFlix automatically writes a consistent
+database snapshot to `<state dir>/backups/pre-migration-<timestamp>-v<N>.db`
+(the five newest are kept). If an upgrade goes wrong, or you want to
+return to the previous release:
+
+1. Stop CircleFlix (above).
+2. Copy the newest `pre-migration-*.db` from the backups folder over
+   `circleflix.db` in the state directory, and delete any
+   `circleflix.db-wal` / `circleflix.db-shm` beside it.
+3. Re-install the previous release binary (Linux: re-run the
+   installer with `--binary <previous binary>`; Windows: run the
+   previous `CircleFlix-Setup-<version>.exe`).
+4. Start CircleFlix again. Your library files were never touched;
+   only the database reverted.
+
+Opening a newer database with an older binary is safe: the app opens
+read-only (browsing works, changes are refused with an explanation)
+instead of risking the data. Update to the newer release to regain
+write access.
+
 ## Security
 
-- **Localhost by default.** The server binds `127.0.0.1:18765` and
-  there are no accounts and no authentication. Anyone who can reach
-  the running app on this machine can use it.
-- **LAN mode is not authenticated.** Binding `0.0.0.0`
-  (`CIRCLEFLIX_LAN=1` in the environment, or `"lan": true` in
-  `config.json`, or `--lan` for dev runs)
-  makes the app usable by anyone on your network. Do not
-  port-forward it; use the literal IP address in LAN mode.
-- **Weekly update check.** At most once a week at startup, the app
-  asks the GitHub Releases API whether a newer release exists.
-  Toggle it in **Settings → Updates** or check on demand with
-  **Check now**. No library data leaves the machine.
-- **Secrets.** `config.json` may hold your TMDB token (the app
-  writes it mode `0600`). Treat the CircleFlix config
-  folder like a password store: never commit it, share it, or paste
-  its contents into bug reports. See `SECURITY.md` to report
-  vulnerabilities.
+CircleFlix binds to localhost by default and has no accounts or
+authentication. LAN mode exposes the full app to your network — read
+[SECURITY.md](SECURITY.md) before enabling it.
 
 ## Troubleshooting
 
@@ -347,20 +348,12 @@ exe) — config and state then live under the portable base directory
 - **Where are the logs?** Windows installed:
   `%LOCALAPPDATA%\CircleFlix\logs\circleflix.log` (or tray → View
   Log). Windows portable:
-  `<exe folder>\data\state\logs\circleflix.log`. Linux:
-  `journalctl --user -u circleflix -f`.
-- **Debug launch (Windows).** From the install folder, run the app in
-  the foreground without the tray:
-
-  ```powershell
-  .\CircleFlix.exe --console
-  ```
-
-  The installed build is a windowed exe with no attached console, so
-  console output may not show. Use the log file instead — written in
-  every mode: tray → **View Log**,
-  or `%LOCALAPPDATA%\CircleFlix\logs\circleflix.log` (portable:
-  `<exe folder>\data\state\logs\circleflix.log`).
+  `<exe folder>\data\state\logs\circleflix.log`. Linux: the same
+  state-directory log file, plus `journalctl --user -u circleflix -f`
+  for the systemd service.
+- **Debug launch (Windows).** From the install folder, run
+  `.\CircleFlix.exe --console` to run in the foreground. The same log
+  file is written in every mode (tray → **View Log**).
 
 - **Downloads return `503`.** aria2c is not installed or not found.
   Install your distribution's `aria2` package on Linux (the Windows
