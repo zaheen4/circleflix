@@ -74,13 +74,26 @@ func libraryUsableErr(libraryPath string) string {
 	return ""
 }
 
-// isWritableDir mirrors settings._is_writable_dir's mode-bit signal.
+// isWritableDir reports whether a file can actually be created in p.
+// A mode-bit check is not enough on Windows: shell folders such as
+// Videos carry FILE_ATTRIBUTE_READONLY, which Go surfaces as missing
+// write permission bits even though ACLs allow creating files there
+// (fresh installs then falsely block every download). Probe with a
+// real create+remove instead, which matches effective writability on
+// every platform.
 func isWritableDir(p string) bool {
 	info, err := os.Stat(p)
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	return info.Mode().Perm()&0o200 != 0
+	f, err := os.CreateTemp(p, ".circleflix-write-test-*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return true
 }
 
 func expandHome(p string) string {
