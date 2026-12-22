@@ -42,3 +42,8 @@ updates:
       npm:
         patterns:
           - "*"
+    # openapi-typescript 7.x requires a TypeScript 5 peer; this project
+    # builds with TypeScript 7, so hold it at 6.x until that changes.
+    ignore:
+      - dependency-name: "openapi-typescript"
+        update-types: ["version-update:semver-major"]
