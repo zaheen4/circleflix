@@ -177,6 +177,8 @@ the section is omitted.
 The **Import** page (`/import`) scans a local folder for video
 files and moves them into the library:
 
+![Import page with scanned files grouped by show](../packaging/assets/readme/import.png)
+
 - Scanning (default `~/Downloads/Videos`, or the path you type or pick) walks the levels you choose (default 3, up to 8), skipping hidden folders. Any folder works — including media drives and NAS mounts — except your library folder itself and system locations. Each file reports its parsed season/episode tag (S01E02 style — including bare `E05` files inside a `Season 2` folder, absolute `Ep 1187` numbering, and specials) and up to three suggested library episodes (same season/episode number plus title-token overlap with the filename/parent path, with a year bonus when the year matches).
 - Results are grouped by show. A group header can assign every file in the group at once (an existing title, a new series, or a new movie); each file's own dropdown still allows per-file overrides. Nothing is applied automatically — you confirm every file.
 - Committing takes exactly one target per file — an existing episode, a new series (name and year; season/episode from the parsed tag), or a new movie (name and year) — and moves the file into the Jellyfin layout (`TV/…/Season NN/…`, or `Movies/<Name> (<year>)/…` for new movies), recording a completed download and marking the episode downloaded. Destination-exists and other per-file problems return as per-item errors; the rest of the batch continues.
@@ -191,6 +193,10 @@ folder are removed; anything resolving outside it is left alone.
 Active downloads for the title are cancelled first, best-effort.
 
 ## Find titles
+
+![CircleFlix home screen](../packaging/assets/readme/home.png)
+
+Home — Continue Watching, recently watched, and the library grid.
 
 - **Billboard Continue Watching:** the first Continue Watching item is
   a full-width hero (key art and episode, with one primary action —
@@ -259,6 +265,8 @@ directory). Movies also
   backfills everything.
 
 ## Settings tour
+
+![Settings page showing playback detection and language preferences](../packaging/assets/readme/settings.png)
 
 The **Settings** page groups configuration by area:
 

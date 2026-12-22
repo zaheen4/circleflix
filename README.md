@@ -20,9 +20,7 @@ servers can read as-is, and remembers what you've watched and where you
 stopped. Everything runs on your own machine — no accounts, no
 telemetry, and near-zero cost when idle.
 
-![CircleFlix home screen](packaging/assets/readme/home.png)
-
-Home — Continue Watching, recently watched, and the library grid.
+![CircleFlix demo: browsing the library grid, opening a series page, and viewing downloads](packaging/assets/readme/demo.gif)
 
 ![CircleFlix title page](packaging/assets/readme/title.png)
 
