@@ -181,7 +181,7 @@ func (c *Client) SearchPosts(ctx context.Context, query string) ([]PostSummary, 
 	if resp.StatusCode != http.StatusOK {
 		return nil, &PostsAPIError{msg: fmt.Sprintf("search failed (HTTP %d from %s)", resp.StatusCode, reqURL)}
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return nil, &PostsAPIError{msg: "search failed (unexpected response)"}
 	}
@@ -223,7 +223,7 @@ func (c *Client) FetchPostDetail(ctx context.Context, postID string) (map[string
 	if resp.StatusCode != http.StatusOK {
 		return nil, &PostsAPIError{msg: fmt.Sprintf("post %s fetch failed (HTTP %d from %s)", postID, resp.StatusCode, reqURL)}
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return nil, &PostsAPIError{msg: fmt.Sprintf("post %s fetch failed (unexpected response)", postID)}
 	}

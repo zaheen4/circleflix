@@ -160,7 +160,7 @@ func doPlayback(handler http.Handler, method, path, body, remoteAddr string) *ht
 	if body != "" {
 		reader = strings.NewReader(body)
 	}
-	req := httptest.NewRequest(method, path, reader)
+	req := loopbackRequest(method, path, reader)
 	req.RemoteAddr = remoteAddr
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -357,7 +357,7 @@ func makeMediaClip(t *testing.T, dir string) string {
 func TestStreamingEndpointsEndToEnd(t *testing.T) {
 	t.Parallel()
 	env := newPlaybackEnv(t, playback.Options{}, streaming.Options{})
-	clip := makeMediaClip(t, env.root)
+	clip := makeMediaClip(t, env.cfg.LibraryPath)
 	ctx := context.Background()
 	title, ep, _ := env.seedEpisodeFile(t, "downloaded")
 	// Point the complete job at the real clip.
@@ -413,7 +413,7 @@ func TestStreamingEndpointsEndToEnd(t *testing.T) {
 		t.Fatalf("prepare-status after poll = %d (%s), want done", rec.Code, rec.Body.String())
 	}
 
-	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/playback/%d/stream.mp4", ep.ID), nil)
+	req := loopbackRequest(http.MethodGet, fmt.Sprintf("/api/playback/%d/stream.mp4", ep.ID), nil)
 	req.RemoteAddr = loopbackAddr
 	req.Header.Set("Range", "bytes=0-99")
 	streamRec := httptest.NewRecorder()

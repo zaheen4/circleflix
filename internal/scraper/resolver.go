@@ -464,7 +464,7 @@ func (c *Client) fetchIndexLinksPayload(ctx context.Context) []byte {
 	if resp.StatusCode != http.StatusOK {
 		return nil
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil || len(flattenIndexLinks(body)) == 0 {
 		return nil
 	}
@@ -558,7 +558,7 @@ func (c *Client) fetchListing(ctx context.Context, rawurl string) ([]DirEntry, e
 	if resp.StatusCode != http.StatusOK {
 		return nil, &UnresolvableSourceError{msg: fmt.Sprintf("Could not fetch folder %s (HTTP %d). %s", rawurl, resp.StatusCode, folderGuidance)}
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return nil, &UnresolvableSourceError{msg: fmt.Sprintf("Could not fetch folder %s (%v). %s", rawurl, err, folderGuidance)}
 	}
@@ -584,7 +584,7 @@ func (c *Client) FetchFolderListing(ctx context.Context, rawurl string) ([]DirEn
 	if resp.StatusCode != http.StatusOK {
 		return nil, &FolderFetchError{msg: fmt.Sprintf("Could not fetch folder %s (HTTP %d)", rawurl, resp.StatusCode)}
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return nil, &FolderFetchError{msg: fmt.Sprintf("Could not fetch folder %s: %v", rawurl, err)}
 	}

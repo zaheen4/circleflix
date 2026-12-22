@@ -63,13 +63,14 @@ func MPVArgv(binary, socketPath string, resume int, paths ...string) []string {
 	if resume != 0 {
 		argv = append(argv, fmt.Sprintf("--start=%d", resume))
 	}
+	argv = append(argv, "--")
 	argv = append(argv, paths...)
 	return argv
 }
 
 // MPCArgv mirrors the mpc spawn argv (no resume seek exists).
 func MPCArgv(binary string, paths ...string) []string {
-	argv := []string{binary}
+	argv := []string{binary, "--"}
 	argv = append(argv, paths...)
 	return argv
 }

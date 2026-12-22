@@ -52,7 +52,7 @@ func TestTrickplayEndpoints(t *testing.T) {
 	if err := os.WriteFile(fakePath, []byte(fakeTrickplayFFmpeg), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	clip := makeMediaClip(t, env.root) // 128x96, 1s
+	clip := makeMediaClip(t, env.cfg.LibraryPath) // 128x96, 1s
 	_, ep, _ := env.seedEpisodeFile(t, "downloaded")
 	ctx := context.Background()
 	if _, err := env.db.ExecContext(ctx, `UPDATE download_jobs SET dest_path=? WHERE episode_id=? AND status='complete'`, clip, ep.ID); err != nil {
@@ -162,7 +162,7 @@ func TestFrameEndpoint(t *testing.T) {
 	if err := os.WriteFile(fakePath, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	clip := makeMediaClip(t, env.root) // 1s clip
+	clip := makeMediaClip(t, env.cfg.LibraryPath) // 1s clip
 	_, ep, _ := env.seedEpisodeFile(t, "downloaded")
 	ctx := context.Background()
 	if _, err := env.db.ExecContext(ctx, `UPDATE download_jobs SET dest_path=? WHERE episode_id=? AND status='complete'`, clip, ep.ID); err != nil {
@@ -260,7 +260,7 @@ func TestFrameEndpointExact(t *testing.T) {
 	if err := os.WriteFile(fakePath, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	clip := makeMediaClip(t, env.root) // 1s clip
+	clip := makeMediaClip(t, env.cfg.LibraryPath) // 1s clip
 	_, ep, _ := env.seedEpisodeFile(t, "downloaded")
 	ctx := context.Background()
 	if _, err := env.db.ExecContext(ctx, `UPDATE download_jobs SET dest_path=? WHERE episode_id=? AND status='complete'`, clip, ep.ID); err != nil {

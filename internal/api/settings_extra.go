@@ -45,11 +45,15 @@ type playerTestInput struct {
 func registerSettingsExtra(api huma.API, s *Server) {
 	huma.Register(api, huma.Operation{
 		OperationID: "pick_library_folder_api_settings_library_pick_post",
+		Middlewares: huma.Middlewares{remoteAddrMiddleware},
 		Method:      http.MethodPost,
 		Path:        "/api/settings/library/pick",
 		Summary:     "Pick Library Folder",
 		Tags:        []string{"settings"},
 	}, func(ctx context.Context, _ *struct{}) (*pickFolderOutput, error) {
+		if err := s.openGuards(remoteAddrFromCtx(ctx)); err != nil {
+			return nil, err
+		}
 		chosen, err := s.pickFolder()
 		if err != nil {
 			var derr *detailError
@@ -63,11 +67,15 @@ func registerSettingsExtra(api huma.API, s *Server) {
 
 	huma.Register(api, huma.Operation{
 		OperationID: "test_player_api_settings_player_test_post",
+		Middlewares: huma.Middlewares{remoteAddrMiddleware},
 		Method:      http.MethodPost,
 		Path:        "/api/settings/player/test",
 		Summary:     "Test Player",
 		Tags:        []string{"settings"},
 	}, func(ctx context.Context, in *playerTestInput) (*playerTestOutput, error) {
+		if err := s.openGuards(remoteAddrFromCtx(ctx)); err != nil {
+			return nil, err
+		}
 		mode := ""
 		if in.Body.Mode != nil {
 			mode = *in.Body.Mode

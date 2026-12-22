@@ -3,6 +3,8 @@ package downloads
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -105,6 +107,8 @@ type Client struct {
 
 	mu      sync.Mutex
 	startMu sync.Mutex
+	secret  string
+	confDir string
 	proc    Process
 	http    *http.Client
 	rpcURL  string
@@ -225,15 +229,30 @@ func (c *Client) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("pick aria2 rpc port: %w", err)
 	}
+	// RPC secret lives in a 0600 conf file, never in argv (visible
+	// in /proc/<pid>/cmdline to every local user). The port is
+	// loopback-only, but unauthenticated RPC would let any local
+	// process drive arbitrary downloads.
+	secretBytes := make([]byte, 32)
+	if _, err := rand.Read(secretBytes); err != nil {
+		return fmt.Errorf("generate aria2 rpc secret: %w", err)
+	}
+	secret := hex.EncodeToString(secretBytes)
+	confDir, err := os.MkdirTemp("", "circleflix-aria2-*")
+	if err != nil {
+		return fmt.Errorf("create aria2 conf dir: %w", err)
+	}
+	confPath := filepath.Join(confDir, "aria2.conf")
+	confBody := fmt.Sprintf("enable-rpc=true\nrpc-listen-port=%d\nrpc-listen-all=false\nrpc-secret=%s\nmax-connection-per-server=8\ncontinue=true\n", port, secret)
+	if err := os.WriteFile(confPath, []byte(confBody), 0o600); err != nil {
+		_ = os.RemoveAll(confDir)
+		return fmt.Errorf("write aria2 conf: %w", err)
+	}
 	argv := []string{
 		binary,
-		"--enable-rpc",
-		fmt.Sprintf("--rpc-listen-port=%d", port),
-		"--rpc-listen-all=false",
+		"--conf-path=" + confPath,
 		"-x8",
 		"-s8",
-		"--max-connection-per-server=8",
-		"--continue=true",
 	}
 	factory := c.ProcessFactory
 	if factory == nil {
@@ -241,6 +260,7 @@ func (c *Client) Start(ctx context.Context) error {
 	}
 	proc, err := factory(argv)
 	if err != nil {
+		_ = os.RemoveAll(confDir)
 		return fmt.Errorf("spawn aria2c: %w", err)
 	}
 	httpClient := &http.Client{Timeout: 5 * time.Second}
@@ -248,6 +268,8 @@ func (c *Client) Start(ctx context.Context) error {
 		httpClient.Transport = c.Transport
 	}
 	c.mu.Lock()
+	c.secret = secret
+	c.confDir = confDir
 	c.port = port
 	c.argv = argv
 	c.rpcURL = fmt.Sprintf("http://127.0.0.1:%d/jsonrpc", port)
@@ -293,9 +315,17 @@ func (c *Client) waitUntilReady(ctx context.Context) error {
 func (c *Client) terminateProcess() error {
 	c.mu.Lock()
 	proc := c.proc
+	confDir := c.confDir
+	c.confDir = ""
+	c.secret = ""
 	c.proc = nil
 	c.running = false
 	c.mu.Unlock()
+	defer func() {
+		if confDir != "" {
+			_ = os.RemoveAll(confDir)
+		}
+	}()
 	if proc == nil {
 		return nil
 	}
@@ -360,6 +390,12 @@ func (c *Client) rpc(ctx context.Context, method string, params []any) (json.Raw
 	}
 	if params == nil {
 		params = []any{}
+	}
+	c.mu.Lock()
+	secret := c.secret
+	c.mu.Unlock()
+	if secret != "" {
+		params = append([]any{"token:" + secret}, params...)
 	}
 	body, err := json.Marshal(rpcRequest{JSONRPC: "2.0", ID: id, Method: method, Params: params})
 	if err != nil {

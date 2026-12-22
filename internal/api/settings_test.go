@@ -43,7 +43,8 @@ func doJSON(handler http.Handler, method, path, body string) *httptest.ResponseR
 	if body != "" {
 		reader = strings.NewReader(body)
 	}
-	req := httptest.NewRequest(method, path, reader)
+	req := loopbackRequest(method, path, reader)
+	req.Host = "127.0.0.1:18765"
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}

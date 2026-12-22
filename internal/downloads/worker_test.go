@@ -781,20 +781,31 @@ func TestAria2ClientLifecycleAndRPC(t *testing.T) {
 		t.Fatal("client not running after Start")
 	}
 	joined := strings.Join(argv, " ")
-	for _, want := range []string{"--enable-rpc", "--rpc-listen-endpoint", "--rpc-listen-all=false", "-x8", "-s8", "--max-connection-per-server=8", "--continue=true"} {
-		// rpc-listen-endpoint is not a real flag; check the real ones below.
-		if want == "--rpc-listen-endpoint" {
-			continue
-		}
+	for _, want := range []string{"--conf-path=", "-x8", "-s8"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("argv %q missing %q", joined, want)
 		}
 	}
-	if !strings.Contains(joined, "--rpc-listen-port=") {
-		t.Errorf("argv missing ephemeral --rpc-listen-port: %q", joined)
-	}
 	if strings.Contains(joined, "rpc-secret") {
-		t.Errorf("argv must not carry a secret (Python parity): %q", joined)
+		t.Errorf("argv must not carry a secret (/proc cmdline leak): %q", joined)
+	}
+	// RPC settings (incl. the generated secret) live in the 0600
+	// conf file, never in argv.
+	confData, err := os.ReadFile(filepath.Join(client.confDir, "aria2.conf"))
+	if err != nil {
+		t.Fatalf("read aria2 conf: %v", err)
+	}
+	confText := string(confData)
+	for _, want := range []string{"enable-rpc=true", "rpc-listen-all=false", "rpc-secret=", "max-connection-per-server=8", "continue=true"} {
+		if !strings.Contains(confText, want) {
+			t.Errorf("aria2 conf missing %q: %q", want, confText)
+		}
+	}
+	if !strings.Contains(confText, fmt.Sprintf("rpc-listen-port=%d", client.port)) {
+		t.Errorf("aria2 conf missing ephemeral port: %q", confText)
+	}
+	if info, err := os.Stat(filepath.Join(client.confDir, "aria2.conf")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("aria2 conf perm = %v, %v; want 0600", info.Mode().Perm(), err)
 	}
 	gid, err := client.AddURI(ctx, "http://x/f.mkv", "/tmp/dir", "f.mkv", map[string]string{"max-connection-per-server": "8"})
 	if err != nil {
@@ -811,10 +822,14 @@ func TestAria2ClientLifecycleAndRPC(t *testing.T) {
 		}
 	}
 	rt.mu.Unlock()
-	if len(addParams) != 2 {
-		t.Fatalf("addUri params = %v", addParams)
+	if len(addParams) != 3 {
+		t.Fatalf("addUri params = %v, want [token, uris, options]", addParams)
 	}
-	opts, _ := addParams[1].(map[string]any)
+	tokenParam, _ := addParams[0].(string)
+	if !strings.HasPrefix(tokenParam, "token:") || len(tokenParam) < 40 {
+		t.Errorf("addUri token param = %q, want token:<secret>", tokenParam)
+	}
+	opts, _ := addParams[2].(map[string]any)
 	if opts["dir"] != "/tmp/dir" || opts["out"] != "f.mkv" {
 		t.Errorf("addUri options = %v", opts)
 	}

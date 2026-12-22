@@ -93,7 +93,7 @@ func goldenServer(t *testing.T) (http.Handler, string, string, bool) {
 	}
 	t.Cleanup(func() { _ = sqldb.Close() })
 
-	mediaPath := filepath.Join(root, "media", "ParityTest.S01E01.mkv")
+	mediaPath := filepath.Join(root, "library", "ParityTest.S01E01.mkv")
 	seedFromFixture(t, sqldb, mediaPath)
 	mediaOK := generateGoldenMedia(t, mediaPath)
 
@@ -166,6 +166,29 @@ func normalizeGolden(v any, root, mediaPath string) any {
 		_, isLibraryInfo := t["is_dir"]
 		for k, val := range t {
 			switch {
+			case (k == "library_bytes" || k == "watched_downloaded_bytes" || k == "unwatched_downloaded_bytes") && isStats:
+				// The golden clip now lives inside the library (as
+				// in real installs); the Python capture had it
+				// outside, so subtract its size (and its .srt
+				// sidecar for the on-disk total) for parity.
+				if n, ok := val.(float64); ok {
+					sub := float64(0)
+					if info, err := os.Stat(mediaPath); err == nil {
+						sub = float64(info.Size())
+					}
+					if k == "library_bytes" {
+						if info, err := os.Stat(filepath.Join(filepath.Dir(mediaPath), "golden.srt")); err == nil {
+							sub += float64(info.Size())
+						}
+					}
+					adjusted := n - sub
+					if adjusted < 0 {
+						adjusted = 0
+					}
+					out[k] = adjusted
+				} else {
+					out[k] = val
+				}
 			case k == "free_bytes" && (isStats || isLibraryInfo):
 				out[k] = "<VOLATILE_FREE_BYTES>"
 			case k == "total_bytes" && isStats:
@@ -229,7 +252,7 @@ func TestGoldenParity(t *testing.T) {
 			if reason, ok := deferred[c.ID]; ok {
 				t.Skipf("deferred: %s", reason)
 			}
-			req := httptest.NewRequest(c.Method, c.Path, nil)
+			req := loopbackRequest(c.Method, c.Path, nil)
 			req.RemoteAddr = "127.0.0.1:1234"
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)

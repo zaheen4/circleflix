@@ -83,7 +83,7 @@ func TestOriginGuardMiddleware(t *testing.T) {
 			if tt.method == http.MethodGet {
 				path = "/api/titles"
 			}
-			req := httptest.NewRequest(tt.method, path, strings.NewReader("{}"))
+			req := loopbackRequest(tt.method, path, strings.NewReader("{}"))
 			req.Host = tt.host
 			if tt.origin != "" {
 				req.Header.Set("Origin", tt.origin)

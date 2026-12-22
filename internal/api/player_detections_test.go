@@ -28,7 +28,7 @@ func TestPlayerDetectionsHandler(t *testing.T) {
 	}}
 
 	rec := httptest.NewRecorder()
-	s.playerDetectionsHandler(rec, httptest.NewRequest(http.MethodGet, "/api/settings/player/detections", nil))
+	s.playerDetectionsHandler(rec, loopbackRequest(http.MethodGet, "/api/settings/player/detections", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET = %d %s", rec.Code, rec.Body.String())
 	}
@@ -43,7 +43,7 @@ func TestPlayerDetectionsHandler(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	s.playerDetectionsHandler(rec, httptest.NewRequest(http.MethodPost, "/api/settings/player/detections", nil))
+	s.playerDetectionsHandler(rec, loopbackRequest(http.MethodPost, "/api/settings/player/detections", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST = %d, want 405", rec.Code)
 	}
@@ -66,7 +66,7 @@ func TestPlayerDetectionsHandlerCachesUntilFresh(t *testing.T) {
 	get := func(url string) {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		s.playerDetectionsHandler(rec, httptest.NewRequest(http.MethodGet, url, nil))
+		s.playerDetectionsHandler(rec, loopbackRequest(http.MethodGet, url, nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s = %d %s", url, rec.Code, rec.Body.String())
 		}

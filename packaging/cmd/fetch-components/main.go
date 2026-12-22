@@ -384,6 +384,26 @@ func stageMPV(archive string, m component, staging string) error {
 	fmt.Printf("extracting %s with %s\n", filepath.Base(archive), sevenZ)
 	ctx, cancel := context.WithTimeout(context.Background(), extractTimeout)
 	defer cancel()
+	// Reject absolute or parent-escaping members before extraction:
+	// 7z honors member paths, and the pinned hash is the only thing
+	// standing between a hostile archive and writes outside the
+	// extraction dir.
+	listOut, err := exec.CommandContext(ctx, sevenZ, "l", "-slt", archive).Output()
+	if err != nil {
+		return fmt.Errorf("list archive %s: %w", archive, err)
+	}
+	for _, line := range strings.Split(string(listOut), "\n") {
+		if !strings.HasPrefix(line, "Path = ") {
+			continue
+		}
+		member := strings.TrimSpace(strings.TrimPrefix(line, "Path = "))
+		normalized := strings.ReplaceAll(member, "\\", "/")
+		if path.IsAbs(normalized) || strings.HasPrefix(normalized, "/") ||
+			strings.HasPrefix(normalized, "../") || normalized == ".." ||
+			strings.Contains(normalized, "/../") || strings.HasSuffix(normalized, "/..") {
+			return fmt.Errorf("archive member %q escapes the extraction directory; refusing to extract", member)
+		}
+	}
 	cmd := exec.CommandContext(ctx, sevenZ, "x", "-y", "-o"+extractDir, archive)
 	cmd.Stdout = io.Discard
 	var stderr bytes.Buffer

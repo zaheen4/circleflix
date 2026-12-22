@@ -26,6 +26,8 @@ import (
 // backfills the TMDB backdrop (resolving tmdb_id via the TVmaze
 // IMDb id), alongside the scalar episode enrichment.
 func TestLazyEnrichmentDownloadsThumbsAndBackdrop(t *testing.T) {
+	restoreTransport := metadata.SetImageTransportForTest(http.DefaultTransport)
+	defer restoreTransport()
 	stillBytes := []byte{0xff, 0xd8, 's', 't', 'i', 'l', 'l'}
 	backdropBytes := []byte{0xff, 0xd8, 'b', 'd'}
 	imgServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +166,8 @@ func TestLazyEnrichmentDownloadsThumbsAndBackdrop(t *testing.T) {
 // batch: downloads overlap (goroutine pool) but never exceed the
 // 4-worker bound, and every still lands with its relpath persisted.
 func TestLazyEnrichmentThumbsBoundedParallel(t *testing.T) {
+	restoreTransport := metadata.SetImageTransportForTest(http.DefaultTransport)
+	defer restoreTransport()
 	var cur, maxCur atomic.Int32
 	imgServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := cur.Add(1)

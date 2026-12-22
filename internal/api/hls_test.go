@@ -23,7 +23,7 @@ func TestHLSPlaybackEndpoints(t *testing.T) {
 	t.Parallel()
 
 	env := newPlaybackEnv(t, playback.Options{}, streaming.Options{MaxBytes: 1 << 30})
-	clip := makeMediaClip(t, env.root)
+	clip := makeMediaClip(t, env.cfg.LibraryPath)
 	_, ep, _ := env.seedEpisodeFile(t, "downloaded")
 	ctx := context.Background()
 	if _, err := env.db.ExecContext(ctx, `UPDATE download_jobs SET dest_path=? WHERE episode_id=? AND status='complete'`, clip, ep.ID); err != nil {
@@ -180,7 +180,7 @@ func TestHLSPlaylistFFmpegMissing503HasNoNotReadyHeader(t *testing.T) {
 			},
 		},
 	})
-	clip := makeMediaClip(t, env.root)
+	clip := makeMediaClip(t, env.cfg.LibraryPath)
 	_, ep, _ := env.seedEpisodeFile(t, "downloaded")
 	ctx := context.Background()
 	if _, err := env.db.ExecContext(ctx, `UPDATE download_jobs SET dest_path=? WHERE episode_id=? AND status='complete'`, clip, ep.ID); err != nil {
@@ -210,7 +210,7 @@ func TestSubtitlesUnshiftedOnAbsoluteTimeline(t *testing.T) {
 	}
 	t.Parallel()
 	env := newPlaybackEnv(t, playback.Options{}, streaming.Options{MaxBytes: 1 << 30})
-	clip := makeMediaClip(t, env.root)
+	clip := makeMediaClip(t, env.cfg.LibraryPath)
 	_, ep, _ := env.seedEpisodeFile(t, "downloaded")
 	ctx := context.Background()
 	if _, err := env.db.ExecContext(ctx, `UPDATE download_jobs SET dest_path=? WHERE episode_id=? AND status='complete'`, clip, ep.ID); err != nil {
@@ -246,7 +246,7 @@ func TestHLSPlaylistCarriesAudio(t *testing.T) {
 	env := newPlaybackEnv(t, playback.Options{}, streaming.Options{MaxBytes: 1 << 30})
 
 	// Two-audio clip: video 0, audio 1 (default), audio 2.
-	clip := filepath.Join(env.root, "two-audio.mkv")
+	clip := filepath.Join(env.cfg.LibraryPath, "two-audio.mkv")
 	gen := exec.Command(ffmpegReal, "-y",
 		"-f", "lavfi", "-i", "testsrc=duration=2:size=128x96:rate=10",
 		"-f", "lavfi", "-i", "sine=frequency=440:duration=2",

@@ -26,6 +26,7 @@ ExecStart=__EXEC_START__ --console
 WorkingDirectory=__WORKING_DIR__
 Restart=on-failure
 RestartSec=5
+NoNewPrivileges=true
 
 [Install]
 WantedBy=default.target

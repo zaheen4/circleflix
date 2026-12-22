@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zaheen4/circleflix/internal/db/sqlc"
+	"github.com/zaheen4/circleflix/internal/scraper"
 )
 
 // spawnPoll registers and starts a per-job poll goroutine. An existing
@@ -145,6 +146,15 @@ func (w *Worker) tryStart(ctx context.Context, jobID int64) (bool, error) {
 		}
 		w.dispatchNotify(notifyTitle, notifyCode)
 		w.Broadcast(ctx)
+		return false, nil
+	}
+
+	// Post-content links come from less-trusted upstream HTML and
+	// historically reached aria2 unchecked: only CircleFTP hosts
+	// may be fetched (SSRF into LAN services otherwise).
+	if err := scraper.ValidateURL(job.Url); err != nil {
+		w.failJobLogged(ctx, jobID, "Download link is not from CircleFTP; refusing to fetch it.", err)
+		w.maybeStopWhenIdle(ctx)
 		return false, nil
 	}
 

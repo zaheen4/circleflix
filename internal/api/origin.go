@@ -101,6 +101,22 @@ func originAllowed(origin, host string, lan bool) bool {
 	return isLoopbackHostname(originHost) && isLoopbackHostname(hostHost)
 }
 
+// hostGuard rejects requests whose Host is not a loopback name
+// when LAN mode is off. This is the DNS-rebinding defense: a hostile
+// page whose domain rebinds to 127.0.0.1 arrives with its own domain
+// as Host (and browsers then treat the app as same-origin with the
+// attacker). LAN mode passes everything (accepted no-auth risk,
+// tracked separately).
+func hostGuard(lan bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !lan && !isLoopbackHostname(hostnameOf(r.Host)) {
+			writeJSON(w, http.StatusForbidden, notFoundBody{Detail: "Invalid Host header"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // originGuard wraps next with the mutating-origin check. lan mirrors
 // Settings.lan (LAN bind mode).
 func originGuard(lan bool, next http.Handler) http.Handler {

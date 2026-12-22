@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zaheen4/circleflix/internal/db/sqlc"
+	"github.com/zaheen4/circleflix/internal/metadata"
 )
 
 // createTitleForArtwork posts a title create with the given candidate
@@ -26,6 +27,8 @@ func createTitleForArtwork(t *testing.T, env *parityEnv, candidate string) *http
 }
 
 func TestCreateTitleDownloadsCandidateArtworkInParallel(t *testing.T) {
+	restoreTransport := metadata.SetImageTransportForTest(http.DefaultTransport)
+	defer restoreTransport()
 	t.Parallel()
 	const delay = 250 * time.Millisecond
 	posterBytes := []byte{0xff, 0xd8, 'p', 'o', 's', 't', 'e', 'r'}
@@ -82,6 +85,8 @@ func TestCreateTitleDownloadsCandidateArtworkInParallel(t *testing.T) {
 }
 
 func TestCreateTitleArtworkFailureIsolation(t *testing.T) {
+	restoreTransport := metadata.SetImageTransportForTest(http.DefaultTransport)
+	defer restoreTransport()
 	t.Parallel()
 	backdropBytes := []byte{0xff, 0xd8, 'b', 'a', 'c', 'k'}
 	imgServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

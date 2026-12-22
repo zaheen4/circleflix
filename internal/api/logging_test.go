@@ -18,7 +18,7 @@ func TestRequestLog(t *testing.T) {
 		return slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: level}))
 	}
 	serve := func(handler http.Handler, path string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := loopbackRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		return rec

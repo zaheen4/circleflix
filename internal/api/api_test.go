@@ -73,7 +73,7 @@ func TestRoutes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			req := httptest.NewRequest(tt.method, tt.path, nil)
+			req := loopbackRequest(tt.method, tt.path, nil)
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 
@@ -100,4 +100,14 @@ func TestRoutes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// loopbackRequest builds a test request with a loopback Host, as a
+// browser on this machine would send (the Host guard rejects
+// non-loopback hosts in non-LAN mode).
+func loopbackRequest(method, target string, body io.Reader) *http.Request {
+	req := httptest.NewRequest(method, target, body)
+	req.Host = "127.0.0.1:18765"
+	req.RemoteAddr = "127.0.0.1:49152"
+	return req
 }

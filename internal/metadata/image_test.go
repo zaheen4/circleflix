@@ -14,6 +14,10 @@ import (
 // HTTP 200 required, image content-type when present, <=5MB cap,
 // empty body rejected, no partial file left on failure.
 func TestDownloadImageGates(t *testing.T) {
+	// Simulate a public upstream: injected transport skips the SSRF
+	// guard (production never sets imageTransport).
+	imageTransport = http.DefaultTransport
+	defer func() { imageTransport = nil }()
 	jpeg := []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F'}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

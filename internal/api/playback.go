@@ -71,7 +71,7 @@ func (s *Server) openGuards(remoteAddr string) error {
 // resolveEpisodeFile mirrors library.resolve_episode_file.
 func (s *Server) resolveEpisodeFile(ctx context.Context, ep sqlc.Episode) (string, error) {
 	if job, err := s.deps.Queries.GetLatestCompleteJobForEpisode(ctx, sql.NullInt64{Int64: ep.ID, Valid: true}); err == nil && job.DestPath != "" {
-		if _, serr := os.Stat(job.DestPath); serr == nil {
+		if _, serr := os.Stat(job.DestPath); serr == nil && withinResolvedDir(s.deps.Config.LibraryPath, job.DestPath) {
 			return job.DestPath, nil
 		}
 		return "", httpErr(http.StatusNotFound, "Downloaded file not found on disk")
@@ -83,7 +83,7 @@ func (s *Server) resolveEpisodeFile(ctx context.Context, ep sqlc.Episode) (strin
 	path := downloads.DestPathFor(s.deps.Config.LibraryPath, title.Name, int64PtrNullable(title.Year), title.Kind,
 		ep.ID, strPtrOrNil(ep.Filename), strPtrOrNil(ep.Name), strPtrOrNil(ep.FileUrl),
 		int64PtrNullable(ep.SeasonNumber))
-	if _, serr := os.Stat(path); serr != nil {
+	if _, serr := os.Stat(path); serr != nil || !withinResolvedDir(s.deps.Config.LibraryPath, path) {
 		return "", httpErr(http.StatusNotFound, "Downloaded file not found on disk")
 	}
 	return path, nil

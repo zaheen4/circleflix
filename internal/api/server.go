@@ -262,7 +262,7 @@ func (s *Server) Handler(webFS fs.FS) http.Handler {
 	mux.HandleFunc("/", spaHandler(webFS))
 
 	lan := s.deps.Config != nil && s.deps.Config.LAN
-	return requestLog(s.deps.Logger, readOnlyGuard(s.deps.ReadOnlyDB, originGuard(lan, emptyTitlesQueryGuard(mux))))
+	return requestLog(s.deps.Logger, securityHeaders(hostGuard(lan, readOnlyGuard(s.deps.ReadOnlyDB, originGuard(lan, emptyTitlesQueryGuard(mux))))))
 }
 
 // readOnlyGuard refuses every non-read request in a downgrade
@@ -278,6 +278,20 @@ func readOnlyGuard(readOnly bool, next http.Handler) http.Handler {
 		default:
 			writeJSON(w, http.StatusServiceUnavailable, notFoundBody{Detail: "This library was upgraded by a newer CircleFlix. Update CircleFlix to make changes."})
 		}
+	})
+}
+
+// securityHeaders sets conservative response hardening headers on
+// every response (API, posters, SPA). CSP is deliberately not set:
+// the player relies on blob workers and same-origin media, and a
+// half-right policy would break playback silently.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
 	})
 }
 

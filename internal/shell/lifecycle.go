@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -399,7 +400,7 @@ func (a *App) checkUpdates(ctx context.Context, port int) {
 	switch {
 	case payload.Error != nil:
 		logger.Info("update check failed", "error", *payload.Error)
-	case payload.UpdateAvailable && payload.ReleaseURL != nil:
+	case payload.UpdateAvailable && payload.ReleaseURL != nil && strings.HasPrefix(*payload.ReleaseURL, "https://"):
 		logger.Info("update available", "latest", *payload.LatestVersion)
 		a.opts.OpenURL(*payload.ReleaseURL)
 	default:

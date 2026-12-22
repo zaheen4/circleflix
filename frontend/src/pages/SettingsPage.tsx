@@ -19,7 +19,7 @@ import { ErrorState } from "../components/ErrorState";
 import { Skeleton } from "../components/Skeleton";
 import { api, apiErrorDetail } from "../api/client";
 import { useSettings, useUpdateCheck } from "../api/hooks";
-import { formatBytes } from "../lib/format";
+import { formatBytes , safeHttpsUrl } from "../lib/format";
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 
 const REPO_URL = "https://github.com/zaheen4/circleflix";
@@ -385,9 +385,10 @@ export function SettingsPage() {
         ),
       ) || "—"
     : "—";
-  const releasesUrl = updateQuery.data?.release_url
-    ? updateQuery.data.release_url.replace(/\/releases\/tag\/.*$/, "/releases")
-    : null;
+  const releasesUrl = safeHttpsUrl(updateQuery.data?.release_url)?.replace(
+    /\/releases\/tag\/.*$/,
+    "/releases",
+  );
   const platform = platformOption(settings?.platform);
   const reportParams = [
     ...(version && version !== "—"

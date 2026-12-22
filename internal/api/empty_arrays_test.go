@@ -71,7 +71,11 @@ func TestTracksNoSubtitlesEncodesEmptyArray(t *testing.T) {
 		t.Skip("ffmpeg not available")
 	}
 	env := newPlaybackEnv(t, playback.Options{}, streaming.Options{})
-	clip := makeNativeClip(t, env.root, ffmpeg)
+	libraryDir := filepath.Join(env.root, "library")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clip := makeNativeClip(t, libraryDir, ffmpeg)
 	ctx := context.Background()
 	title, ep, _ := env.seedEpisodeFile(t, "downloaded")
 	if _, err := env.db.ExecContext(ctx, `UPDATE download_jobs SET dest_path=? WHERE episode_id=? AND status='complete'`, clip, ep.ID); err != nil {

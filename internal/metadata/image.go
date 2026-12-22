@@ -2,8 +2,12 @@ package metadata
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,13 +18,95 @@ import (
 // larger than this are rejected.
 const MaxImageBytes = 5_000_000
 
+// imageTransport, when set, replaces dialing entirely (tests
+// simulate a public upstream over a local server) and skips the
+// SSRF guard below. Production always leaves it nil.
+var imageTransport http.RoundTripper
+
+// SetImageTransportForTest installs a transport for the SSRF
+// guard's test seam and returns a restore function. Test-only:
+// production code must never call it.
+func SetImageTransportForTest(rt http.RoundTripper) func() {
+	prev := imageTransport
+	imageTransport = rt
+	return func() { imageTransport = prev }
+}
+
+// validateImageURL rejects artwork URLs that are not public
+// http(s) endpoints: non-http schemes, userinfo, loopback/private/
+// link-local literal hosts, and hostnames resolving to any
+// non-public address. Metadata responses are upstream-controlled
+// strings; without this, a hostile or compromised metadata payload
+// could make the app fetch loopback/LAN services and then serve the
+// body back as a "poster".
+func validateImageURL(ctx context.Context, rawurl string) error {
+	u, err := url.Parse(rawurl)
+	if err != nil {
+		return fmt.Errorf("parse image url: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("image url scheme %q not allowed", u.Scheme)
+	}
+	if u.User != nil {
+		return fmt.Errorf("image url must not contain userinfo")
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" {
+		return fmt.Errorf("image url has no host")
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return fmt.Errorf("image url host %q is loopback", host)
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if !isPublicAddr(addr) {
+			return fmt.Errorf("image url host %q is not a public address", host)
+		}
+		return nil
+	}
+	addrs, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+	if err != nil {
+		return fmt.Errorf("resolve image host %q: %w", host, err)
+	}
+	for _, a := range addrs {
+		addr, ok := netip.AddrFromSlice(a)
+		if !ok || !isPublicAddr(addr.Unmap()) {
+			return fmt.Errorf("image host %q resolves to a non-public address", host)
+		}
+	}
+	return nil
+}
+
+func isPublicAddr(addr netip.Addr) bool {
+	return !addr.IsLoopback() && !addr.IsPrivate() && !addr.IsLinkLocalUnicast() &&
+		!addr.IsLinkLocalMulticast() && !addr.IsMulticast() && !addr.IsUnspecified()
+}
+
 // DownloadImage mirrors matcher._download_image: GET with HTTP 200
 // required, an image content-type when the header is present, at
 // most MaxImageBytes streamed, and an atomic write to dest. Every
 // failure returns false; callers log and swallow, matching Python's
-// never-fail-the-caller contract for artwork.
+// never-fail-the-caller contract for artwork. Non-public URLs are
+// refused before dialing (see validateImageURL), including across
+// redirects.
 func DownloadImage(ctx context.Context, url, dest string) bool {
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("too many redirects")
+			}
+			if imageTransport == nil {
+				return validateImageURL(req.Context(), req.URL.String())
+			}
+			return nil
+		},
+	}
+	if imageTransport != nil {
+		client.Transport = imageTransport
+	} else if err := validateImageURL(ctx, url); err != nil {
+		return false
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return false

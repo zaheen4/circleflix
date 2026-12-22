@@ -20,7 +20,7 @@ func TestSystemStatusAndRestart(t *testing.T) {
 	}}
 
 	rec := httptest.NewRecorder()
-	s.systemStatusHandler(rec, httptest.NewRequest(http.MethodGet, "/api/system/status", nil))
+	s.systemStatusHandler(rec, loopbackRequest(http.MethodGet, "/api/system/status", nil))
 	if rec.Code != http.StatusOK ||
 		!strings.Contains(rec.Body.String(), `"restart_required":false`) ||
 		!strings.Contains(rec.Body.String(), `"restart_available":true`) {
@@ -29,13 +29,13 @@ func TestSystemStatusAndRestart(t *testing.T) {
 
 	s.markRestartRequired()
 	rec = httptest.NewRecorder()
-	s.systemStatusHandler(rec, httptest.NewRequest(http.MethodGet, "/api/system/status", nil))
+	s.systemStatusHandler(rec, loopbackRequest(http.MethodGet, "/api/system/status", nil))
 	if !strings.Contains(rec.Body.String(), `"restart_required":true`) {
 		t.Fatalf("status after save = %s, want restart_required true", rec.Body.String())
 	}
 
 	rec = httptest.NewRecorder()
-	s.systemRestartHandler(rec, httptest.NewRequest(http.MethodPost, "/api/system/restart", nil))
+	s.systemRestartHandler(rec, loopbackRequest(http.MethodPost, "/api/system/restart", nil))
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("restart = %d (%s), want 202", rec.Code, rec.Body.String())
 	}
@@ -49,7 +49,7 @@ func TestSystemStatusAndRestart(t *testing.T) {
 
 	// Wrong methods.
 	rec = httptest.NewRecorder()
-	s.systemStatusHandler(rec, httptest.NewRequest(http.MethodPost, "/api/system/status", nil))
+	s.systemStatusHandler(rec, loopbackRequest(http.MethodPost, "/api/system/status", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST status = %d, want 405", rec.Code)
 	}
@@ -59,7 +59,7 @@ func TestSystemRestartUnavailable(t *testing.T) {
 	t.Parallel()
 	s := &Server{deps: Deps{Config: &config.Config{StateDir: t.TempDir()}}}
 	rec := httptest.NewRecorder()
-	s.systemRestartHandler(rec, httptest.NewRequest(http.MethodPost, "/api/system/restart", nil))
+	s.systemRestartHandler(rec, loopbackRequest(http.MethodPost, "/api/system/restart", nil))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("restart without wiring = %d (%s), want 503", rec.Code, rec.Body.String())
 	}

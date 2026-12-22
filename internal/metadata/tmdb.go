@@ -110,7 +110,7 @@ func (c *TMDBClient) getJSON(ctx context.Context, url string, logLabel string) (
 		return nil, false
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		c.logger().Warn("TMDB request failed", "context", logLabel, "error", err)
 		return nil, false

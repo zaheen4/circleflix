@@ -203,7 +203,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	startup := func() (func(context.Context), error) {
 		var cleanups []func(context.Context)
 		if cfg.DBPath != ":memory:" {
-			if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o750); err != nil {
 				return nil, fmt.Errorf("create db dir: %w", err)
 			}
 		}
@@ -228,6 +228,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		}
 		sqldb = openedDB
 		dbInfo = info
+		if cfg.DBPath != ":memory:" {
+			if err := os.Chmod(cfg.DBPath, 0o600); err != nil {
+				serverLogger.Warn("cannot chmod database file", "error", err)
+			}
+		}
 		cleanups = append(cleanups, func(context.Context) { _ = sqldb.Close() })
 		if info.ReadOnly {
 			// Downgrade open: browse only. No worker, no migration

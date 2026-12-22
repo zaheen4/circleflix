@@ -62,7 +62,7 @@ func (c *TVmazeClient) getWithRetry(ctx context.Context, url string) (int, []byt
 		if err != nil {
 			return 0, nil, unavailable("TVmaze request to %s failed: %v", url, err)
 		}
-		body, readErr := io.ReadAll(resp.Body)
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 		retryAfter := resp.Header.Get("Retry-After")
 		status := resp.StatusCode
 		_ = resp.Body.Close()
