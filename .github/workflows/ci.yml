@@ -99,6 +99,31 @@ jobs:
           npm run build
           npm test
 
+  e2e:
+    name: e2e smoke (ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Build binary under test
+        run: bash e2e/build-binary.sh
+      - name: Install Playwright chromium
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Browser smoke tests
+        working-directory: e2e
+        run: npm test
+
   packaging-windows:
     name: packaging (windows Inno compile smoke)
     runs-on: windows-latest
@@ -146,6 +171,7 @@ jobs:
           actionlint
           shellcheck --severity=error \
             run.sh scripts/verify.sh \
+            e2e/build-binary.sh \
             packaging/*.sh packaging/linux/*.sh packaging/windows/build-portable.sh
 
   deps-audit:
@@ -169,4 +195,8 @@ jobs:
       - name: npm vulnerabilities (non-blocking until baseline is clean)
         continue-on-error: true
         working-directory: frontend
+        run: npm audit --audit-level=high
+      - name: npm vulnerabilities, e2e (non-blocking until baseline is clean)
+        continue-on-error: true
+        working-directory: e2e
         run: npm audit --audit-level=high

@@ -1,0 +1,88 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// Browser smoke tier: boots the real binary (seeded from the v1
+// upgrade fixture) and drives the built UI. Logic-heavy coverage
+// stays in the Go and Vitest suites; this tier pins that the shipped
+// artifact actually renders, navigates, and degrades gracefully.
+
+function consoleErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  page.on("pageerror", (err) => errors.push(String(err)));
+  return errors;
+}
+
+test("home renders the seeded library without console errors", async ({ page }) => {
+  const errors = consoleErrors(page);
+  await page.goto("/");
+  await expect(page).toHaveTitle(/CircleFlix/);
+  await expect(page.getByText("Fixture Show").first()).toBeVisible();
+  await expect(page.getByText("Fixture Movie").first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("sidebar navigation reaches Downloads", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Downloads" }).first().click();
+  await expect(page).toHaveURL(/\/downloads$/);
+  await expect(page.getByRole("heading", { name: "Downloads" })).toBeVisible();
+  await expect(page.getByText("Library storage")).toBeVisible();
+});
+
+test("title page renders episode rows", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: /Fixture Show/ }).first().click();
+  await expect(page).toHaveURL(/\/title\/1-/);
+  await expect(page.getByText("Fixture Episode Two").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /[Dd]ownload/ }).first()).toBeVisible();
+});
+
+test("keyboard: Tab lands on a control and Enter navigates", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForTimeout(500);
+  let focused = "";
+  for (let i = 0; i < 25 && !focused.includes("Downloads"); i++) {
+    await page.keyboard.press("Tab");
+    focused = await page.evaluate(() => {
+      const el = document.activeElement;
+      return el ? (el.getAttribute("aria-label") || el.textContent || el.tagName).trim() : "";
+    });
+  }
+  expect(focused).toContain("Downloads");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/downloads$/);
+});
+
+test("mobile viewport: no horizontal overflow at 390px", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page.getByText("Fixture Show").first()).toBeVisible();
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+  );
+  expect(overflow).toBe(true);
+});
+
+test("unknown client route renders the not-found page", async ({ page }) => {
+  await page.goto("/no-such-page");
+  await expect(page.getByText(/Page not found/i)).toBeVisible();
+});
+
+test("API error surfaces are plain and safe", async ({ request }) => {
+  const missing = await request.get("/api/titles/999999");
+  expect(missing.status()).toBe(404);
+  expect(await missing.json()).toMatchObject({ detail: "Title not found" });
+
+  // Episode 2 in the fixture is available with a filename; with
+  // aria2 pointed at a nonexistent path the create must 503 plainly.
+  const noAria2 = await request.post("/api/downloads", {
+    data: { episode_ids: [2] },
+    headers: { "Content-Type": "application/json" },
+  });
+  expect(noAria2.status()).toBe(503);
+  const body = (await noAria2.json()) as { detail?: string };
+  expect(body.detail ?? "").toMatch(/aria2/i);
+});

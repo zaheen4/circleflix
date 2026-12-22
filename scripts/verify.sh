@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Local mirror of the CI go + frontend jobs (.github/workflows/ci.yml).
+# Local mirror of the CI go + frontend + e2e-smoke jobs (.github/workflows/ci.yml).
+# The e2e step is guarded: it runs only when e2e deps are installed and a
+# chromium is available (CIRCLEFLIX_E2E_CHROMIUM or the Playwright cache),
+# so verify.sh stays runnable fully offline.
 # Run before pushing: if this passes, CI passes for the same code.
 set -euo pipefail
 
@@ -24,6 +27,13 @@ GOOS=windows CGO_ENABLED=0 go vet ./...
 echo "== golangci-lint"
 command -v golangci-lint >/dev/null || { echo "golangci-lint not on PATH (CI pins v2.16.0)" >&2; exit 1; }
 golangci-lint run
+
+echo "== e2e smoke (guarded)"
+if [ -d e2e/node_modules ] && { [ -n "${CIRCLEFLIX_E2E_CHROMIUM:-}" ] || [ -d "$HOME/.cache/ms-playwright" ]; }; then
+  (cd e2e && bash build-binary.sh && npm test)
+else
+  echo "SKIP e2e: deps/browser absent (setup: cd e2e && npm install && npx playwright install chromium)"
+fi
 
 echo "== frontend build + test"
 cd frontend

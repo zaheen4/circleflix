@@ -1,0 +1,13 @@
+{
+  "name": "circleflix-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Browser smoke tests against the built CircleFlix binary. See ../CONTRIBUTING.md (Test and build).",
+  "scripts": {
+    "build-binary": "bash build-binary.sh",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.57.0"
+  }
+}

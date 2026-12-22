@@ -81,11 +81,24 @@ Frontend development (either platform): `cd frontend && npm run dev`
                        # cross-build+vet, golangci-lint, frontend build+test
 ```
 
-`scripts/verify.sh` mirrors the CI `go` and `frontend` jobs verbatim;
+`scripts/verify.sh` mirrors the CI `go`, `frontend`, and `e2e` jobs;
 run it before pushing. Focused tests while iterating:
 `go test -run TestName ./internal/...` (add `-count=1` to bypass the
 test cache) and `npm test` in `frontend/`. Tests are offline: fake or
 inject aria2, HTTP transports, and metadata clients.
+
+Test tiers, by what each is for: Go tests pin API/DB/worker behavior;
+the Vitest suite pins frontend logic (player seek/HLS math, gestures,
+keyboards, formatting) in jsdom; the Playwright smoke suite in `e2e/`
+drives the built binary in a real browser (page renders without
+console errors, navigation, keyboard flow, 390px layout, plain error
+surfaces) seeded from the v1 upgrade fixture. Page-level behavior
+belongs in `e2e/`, not in jsdom page tests with mocked fetches.
+
+```sh
+cd e2e && npm install && npm run build-binary && npx playwright install chromium && npm test
+# local shortcut: CIRCLEFLIX_E2E_CHROMIUM=/usr/bin/chromium (system chromium)
+```
 
 ## Ground rules
 

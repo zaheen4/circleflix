@@ -18,3 +18,8 @@ packaging/portable-stage/
 
 # Superpowers planning artifacts (local only, not repo docs)
 docs/superpowers/
+
+# E2E artifacts
+e2e/bin/
+e2e/test-results/
+e2e/playwright-report/
