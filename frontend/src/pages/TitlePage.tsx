@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
@@ -1860,25 +1860,51 @@ export function TitlePage() {
         ) : null}
       </div>
 
-      {data.kind === "tv" &&
-      upNextEpisode &&
-      // Duplication rule (critic T-M2): when the hero already offers
-      // Play/Resume for this exact episode, the card would only
-      // repeat it behind a View button — render nothing.
-      playNextEpisode?.id !== upNextEpisode.id ? (
-        <UpNextCard
-          key={upNextEpisode.id}
-          title={data}
-          episode={upNextEpisode}
-          hidePlay={playNextEpisode?.id === upNextEpisode.id}
-          onView={handleViewUpNext}
-          onActionError={(detail) => {
-            setActionMessage(null);
-            setActionError(detail);
-          }}
-          onDownloadSuccess={handleDownloadSuccess}
-        />
-      ) : null}
+      {/* Up Next slot: height-animated mount/unmount and inner
+          crossfade on episode change, so watched-state changes
+          glide this block in/out instead of shoving the season
+          tabs and episode list down in one frame. The min-height
+          reserves the tallest card variant while content swaps. */}
+      <AnimatePresence initial={false}>
+        {data.kind === "tv" &&
+        upNextEpisode &&
+        // Duplication rule (critic T-M2): when the hero already offers
+        // Play/Resume for this exact episode, the card would only
+        // repeat it behind a View button — render nothing.
+        playNextEpisode?.id !== upNextEpisode.id ? (
+          <motion.div
+            key="up-next-slot"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: DUR.shared, ease: EASE.expoOut }}
+            className="overflow-hidden"
+          >
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={upNextEpisode.id}
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: DUR.enter, ease: EASE.standard }}
+                className="min-h-[78px] sm:min-h-[95px]"
+              >
+                <UpNextCard
+                  title={data}
+                  episode={upNextEpisode}
+                  hidePlay={playNextEpisode?.id === upNextEpisode.id}
+                  onView={handleViewUpNext}
+                  onActionError={(detail) => {
+                    setActionMessage(null);
+                    setActionError(detail);
+                  }}
+                  onDownloadSuccess={handleDownloadSuccess}
+                />
+              </motion.div>
+            </AnimatePresence>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
 
       <div className="flex flex-wrap items-center gap-3">
         <SeasonTabs
