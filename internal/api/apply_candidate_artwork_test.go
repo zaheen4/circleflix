@@ -27,9 +27,11 @@ func createTitleForArtwork(t *testing.T, env *parityEnv, candidate string) *http
 }
 
 func TestCreateTitleDownloadsCandidateArtworkInParallel(t *testing.T) {
+	// NOT parallel: the image-transport seam is process-global; a
+	// parallel sibling's restore could re-enable the SSRF guard
+	// under this test's in-flight artwork downloads.
 	restoreTransport := metadata.SetImageTransportForTest(http.DefaultTransport)
 	defer restoreTransport()
-	t.Parallel()
 	const delay = 250 * time.Millisecond
 	posterBytes := []byte{0xff, 0xd8, 'p', 'o', 's', 't', 'e', 'r'}
 	backdropBytes := []byte{0xff, 0xd8, 'b', 'a', 'c', 'k'}
@@ -85,9 +87,11 @@ func TestCreateTitleDownloadsCandidateArtworkInParallel(t *testing.T) {
 }
 
 func TestCreateTitleArtworkFailureIsolation(t *testing.T) {
+	// NOT parallel: the image-transport seam is process-global; a
+	// parallel sibling's restore could re-enable the SSRF guard
+	// under this test's in-flight artwork downloads.
 	restoreTransport := metadata.SetImageTransportForTest(http.DefaultTransport)
 	defer restoreTransport()
-	t.Parallel()
 	backdropBytes := []byte{0xff, 0xd8, 'b', 'a', 'c', 'k'}
 	imgServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

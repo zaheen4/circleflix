@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,16 +21,30 @@ const MaxImageBytes = 5_000_000
 
 // imageTransport, when set, replaces dialing entirely (tests
 // simulate a public upstream over a local server) and skips the
-// SSRF guard below. Production always leaves it nil.
-var imageTransport http.RoundTripper
+// SSRF guard below. Production always leaves it nil. The holder
+// wrapper gives Swap/CAS an identity to compare on restore.
+type transportHolder struct{ rt http.RoundTripper }
+
+var imageTransport atomic.Pointer[transportHolder]
+
+func currentImageTransport() http.RoundTripper {
+	if h := imageTransport.Load(); h != nil {
+		return h.rt
+	}
+	return nil
+}
 
 // SetImageTransportForTest installs a transport for the SSRF
 // guard's test seam and returns a restore function. Test-only:
-// production code must never call it.
+// production code must never call it. Restore is a compare-and-swap
+// back to the previous holder, so a late restore never clobbers a
+// newer install. Callers must still not run seam tests in parallel:
+// the seam is process-global, and a sibling's restore to nil would
+// re-enable the guard under this test's in-flight downloads.
 func SetImageTransportForTest(rt http.RoundTripper) func() {
-	prev := imageTransport
-	imageTransport = rt
-	return func() { imageTransport = prev }
+	h := &transportHolder{rt: rt}
+	prev := imageTransport.Swap(h)
+	return func() { imageTransport.CompareAndSwap(h, prev) }
 }
 
 // validateImageURL rejects artwork URLs that are not public
@@ -89,20 +104,21 @@ func isPublicAddr(addr netip.Addr) bool {
 // refused before dialing (see validateImageURL), including across
 // redirects.
 func DownloadImage(ctx context.Context, url, dest string) bool {
+	rt := currentImageTransport()
 	client := &http.Client{
 		Timeout: 10 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return fmt.Errorf("too many redirects")
 			}
-			if imageTransport == nil {
+			if rt == nil {
 				return validateImageURL(req.Context(), req.URL.String())
 			}
 			return nil
 		},
 	}
-	if imageTransport != nil {
-		client.Transport = imageTransport
+	if rt != nil {
+		client.Transport = rt
 	} else if err := validateImageURL(ctx, url); err != nil {
 		return false
 	}
