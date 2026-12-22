@@ -181,6 +181,13 @@ func TestRunLibraryMigrationCarriesPartials(t *testing.T) {
 	toDir := filepath.Join(env.root, "new-library")
 	env.cfg.LibraryPath = toDir
 
+	// Pause first so the worker's poll loop cannot start the job
+	// (status downloading) before the migration scans candidates —
+	// that race made this test flaky under full-suite load.
+	if _, err := env.worker.PauseAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+
 	// Queued job whose partial download sits in the old library.
 	job := env.enqueueEpisode(t, title, ep)
 	src := migrationDest(fromDir, title, ep)
