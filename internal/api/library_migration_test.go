@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -44,9 +45,19 @@ func TestLibraryMigrationEndpoints(t *testing.T) {
 		t.Fatalf("pending plan file missing: %v", err)
 	}
 	rec = doJSON(env.handler, http.MethodGet, "/api/library/migration", "")
-	if !strings.Contains(rec.Body.String(), `"state":"pending"`) ||
-		!strings.Contains(rec.Body.String(), fmt.Sprintf(`"from_path":%q`, fromDir)) {
-		t.Fatalf("GET pending = %s", rec.Body.String())
+	// The handler stores EvalSymlinks-resolved paths, which differ
+	// textually from the raw temp paths (e.g. Windows short-name
+	// expansion), so compare decoded fields against resolvePath.
+	var pending struct {
+		State    string `json:"state"`
+		FromPath string `json:"from_path"`
+		ToPath   string `json:"to_path"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &pending); err != nil {
+		t.Fatalf("GET pending decode = %v (%s)", err, rec.Body.String())
+	}
+	if pending.State != "pending" || pending.FromPath != resolvePath(fromDir) || pending.ToPath != resolvePath(toDir) {
+		t.Fatalf("GET pending = %+v, want from=%q to=%q", pending, resolvePath(fromDir), resolvePath(toDir))
 	}
 
 	// Cancel drops the plan.
