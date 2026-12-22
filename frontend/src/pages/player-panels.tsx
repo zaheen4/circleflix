@@ -877,43 +877,49 @@ export function SettingsPopover({
         pressed={autoplayNext}
         onToggle={() => onAutoplayNextChange(!autoplayNext)}
       />
-      <div className="grid grid-cols-3 gap-1">
+      {/* Actions restacked to fit the popover: three equal columns
+          left ~53px for label text after icon and padding, so
+          "Save frame" truncated. External spans the row on top;
+          Save frame and Shortcuts split the second row. */}
+      <div className="space-y-1.5">
         <Button
-          variant="ghost"
+          variant="secondary"
           size="sm"
           loading={externalPending}
           onClick={onExternalPlay}
           icon={<MonitorPlay aria-hidden="true" className="size-4 shrink-0" />}
-          className="min-h-11 min-w-0 justify-center px-2 text-text"
+          className="min-h-11 w-full justify-center px-2"
           aria-label="Play in your player (external player)"
         >
           <span className="truncate">
-            {externalPending ? "Starting…" : "External"}
+            {externalPending ? "Starting…" : "External player"}
           </span>
         </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          loading={saveFramePending}
-          onClick={onSaveFrame}
-          icon={<Camera aria-hidden="true" className="size-4 shrink-0" />}
-          className="min-h-11 flex-1 px-2 text-text"
-          aria-label="Save frame as image"
-        >
-          <span className="truncate">
-            {saveFramePending ? "Saving…" : "Save frame"}
-          </span>
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onToggleShortcuts}
-          icon={<Keyboard aria-hidden="true" className="size-4 shrink-0" />}
-          className="min-h-11 flex-1 px-2 text-text"
-          aria-label="Keyboard shortcuts"
-        >
-          <span className="truncate">Shortcuts</span>
-        </Button>
+        <div className="grid grid-cols-2 gap-1.5">
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={saveFramePending}
+            onClick={onSaveFrame}
+            icon={<Camera aria-hidden="true" className="size-4 shrink-0" />}
+            className="min-h-11 min-w-0 justify-center px-2"
+            aria-label="Save frame as image"
+          >
+            <span className="truncate">
+              {saveFramePending ? "Saving…" : "Save frame"}
+            </span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={onToggleShortcuts}
+            icon={<Keyboard aria-hidden="true" className="size-4 shrink-0" />}
+            className="min-h-11 min-w-0 justify-center px-2"
+            aria-label="Keyboard shortcuts"
+          >
+            <span className="truncate">Shortcuts</span>
+          </Button>
+        </div>
       </div>
       <div
         aria-hidden="true"
