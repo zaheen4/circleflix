@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -109,8 +111,10 @@ func TestConfigureLibraryFreshDirsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config.json not written: %v", err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Errorf("config.json perm = %o, want 600", perm)
+	if runtime.GOOS != "windows" {
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Errorf("config.json perm = %o, want 600", perm)
+		}
 	}
 	loaded, err := config.Load(opts)
 	if err != nil {
@@ -178,8 +182,14 @@ func TestConfigureEnvOverridesFileAtLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), saved) {
-		t.Errorf("config.json lost the saved path %q: %s", saved, data)
+	var savedCfg struct {
+		LibraryPath string `json:"library_path"`
+	}
+	if err := json.Unmarshal(data, &savedCfg); err != nil {
+		t.Fatalf("config.json unmarshal: %v", err)
+	}
+	if savedCfg.LibraryPath != saved {
+		t.Errorf("config.json library_path = %q, want saved %q (raw: %s)", savedCfg.LibraryPath, saved, data)
 	}
 }
 
@@ -195,16 +205,28 @@ func TestConfigureSaveFailureNoPartialWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Make the config dir unwritable so the atomic temp-file creation fails.
-	if err := os.Chmod(fixture.configDir, 0o555); err != nil {
+	// Point the config dir under a regular file so creating it fails
+	// on every OS and privilege level (chmod tricks do not survive
+	// Windows or root).
+	blocker := filepath.Join(fixture.root, "blocker")
+	if err := os.WriteFile(blocker, []byte("not a directory"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(fixture.configDir, 0o755) })
-	code, _, _ := runConfigureCaptured(t, []string{"--library", filepath.Join(fixture.root, "second-library")}, opts)
-	if os.Geteuid() == 0 {
-		t.Log("running as root: permission failure not enforced")
-		return
+	badOpts := config.Options{
+		LookupEnv: func(key string) (string, bool) {
+			switch key {
+			case "CIRCLEFLIX_CONFIG_DIR":
+				return filepath.Join(blocker, "config"), true
+			case "CIRCLEFLIX_STATE_DIR":
+				return fixture.stateDir, true
+			}
+			return "", false
+		},
+		HomeDir: fixture.home,
+		ExeDir:  filepath.Join(fixture.root, "exe"),
+		GOOS:    "linux",
 	}
+	code, _, _ := runConfigureCaptured(t, []string{"--library", filepath.Join(fixture.root, "second-library")}, badOpts)
 	if code != 1 {
 		t.Fatalf("configure on unwritable dir exit = %d, want 1", code)
 	}

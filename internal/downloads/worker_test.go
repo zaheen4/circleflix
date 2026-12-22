@@ -1768,6 +1768,12 @@ func TestWorkerNoAdoptOnMismatchOrPartial(t *testing.T) {
 			env.engine.statusFunc = func(gid string, call int) (StatusResult, error) {
 				return StatusResult{Status: "complete", Completed: 100, Total: &total}, nil
 			}
+			// Pause first so the poll loop cannot start/adopt the job
+			// in the window between enqueue and the fixture writes
+			// below (that race made this test flaky under load).
+			if _, err := env.worker.PauseAll(context.Background()); err != nil {
+				t.Fatal(err)
+			}
 			title, ep := env.seedTitleEpisode(t, "Show", "available")
 			job := env.enqueueEpisode(t, title, ep)
 			jobRow, err := env.queries.GetDownloadJob(context.Background(), job.ID)
@@ -1786,6 +1792,9 @@ func TestWorkerNoAdoptOnMismatchOrPartial(t *testing.T) {
 				}
 			}
 			if err := env.worker.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := env.worker.ResumeAll(context.Background()); err != nil {
 				t.Fatal(err)
 			}
 			waitFor(t, "job complete via engine", func() bool { return env.jobStatus(t, job.ID) == "complete" })

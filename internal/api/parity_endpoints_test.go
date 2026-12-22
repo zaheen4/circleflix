@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -64,17 +65,20 @@ func TestImportScanAndCommit(t *testing.T) {
 
 	// Explicit roots outside home are allowed (media drives/NAS)...
 	outside := t.TempDir()
-	rec = requestJSON(env.handler, http.MethodPost, "/api/import/scan", `{"path":"`+outside+`"}`)
+	outsideBody, _ := json.Marshal(map[string]string{"path": outside})
+	rec = requestJSON(env.handler, http.MethodPost, "/api/import/scan", string(outsideBody))
 	if rec.Code != http.StatusOK {
 		t.Errorf("outside scan = %d (%s), want 200", rec.Code, rec.Body.String())
 	}
 	// ...but the library tree itself is denied.
-	rec = requestJSON(env.handler, http.MethodPost, "/api/import/scan", `{"path":"`+env.cfg.LibraryPath+`"}`)
+	libraryBody, _ := json.Marshal(map[string]string{"path": env.cfg.LibraryPath})
+	rec = requestJSON(env.handler, http.MethodPost, "/api/import/scan", string(libraryBody))
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("library scan = %d (%s), want 400", rec.Code, rec.Body.String())
 	}
 	// Depth bounds are validated.
-	rec = requestJSON(env.handler, http.MethodPost, "/api/import/scan", `{"max_depth":99}`)
+	depthBody, _ := json.Marshal(map[string]any{"max_depth": 99})
+	rec = requestJSON(env.handler, http.MethodPost, "/api/import/scan", string(depthBody))
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("depth 99 scan = %d (%s), want 400", rec.Code, rec.Body.String())
 	}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -21,10 +22,14 @@ import (
 // from the running executable's directory.
 func TestBundledToolsWiredFromExeDir(t *testing.T) {
 	bundleDir := t.TempDir()
+	exe := ""
+	if runtime.GOOS == "windows" {
+		exe = ".exe"
+	}
 	for _, rel := range []string{
-		filepath.Join("mpv", "mpv"),
-		filepath.Join("ffmpeg", "ffmpeg"),
-		filepath.Join("ffmpeg", "ffprobe"),
+		filepath.Join("mpv", "mpv"+exe),
+		filepath.Join("ffmpeg", "ffmpeg"+exe),
+		filepath.Join("ffmpeg", "ffprobe"+exe),
 	} {
 		p := filepath.Join(bundleDir, rel)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -64,11 +69,11 @@ func TestBundledToolsWiredFromExeDir(t *testing.T) {
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 
-	if got := srv.deps.StreamCache.FFmpeg(); got == nil || *got != filepath.Join(bundleDir, "ffmpeg", "ffmpeg") {
-		t.Errorf("bundled ffmpeg = %v, want %q", got, filepath.Join(bundleDir, "ffmpeg", "ffmpeg"))
+	if got := srv.deps.StreamCache.FFmpeg(); got == nil || *got != filepath.Join(bundleDir, "ffmpeg", "ffmpeg"+exe) {
+		t.Errorf("bundled ffmpeg = %v, want %q", got, filepath.Join(bundleDir, "ffmpeg", "ffmpeg"+exe))
 	}
-	if got := srv.deps.StreamCache.FFprobe(); got == nil || *got != filepath.Join(bundleDir, "ffmpeg", "ffprobe") {
-		t.Errorf("bundled ffprobe = %v, want %q", got, filepath.Join(bundleDir, "ffmpeg", "ffprobe"))
+	if got := srv.deps.StreamCache.FFprobe(); got == nil || *got != filepath.Join(bundleDir, "ffmpeg", "ffprobe"+exe) {
+		t.Errorf("bundled ffprobe = %v, want %q", got, filepath.Join(bundleDir, "ffmpeg", "ffprobe"+exe))
 	}
 
 	handler := srv.Handler(fstest.MapFS{"index.html": {Data: []byte("x")}})
@@ -76,11 +81,16 @@ func TestBundledToolsWiredFromExeDir(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("settings = %d (%s)", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), `"source":"bundled"`) {
-		t.Errorf("detected source not bundled: %s", rec.Body.String())
-	}
-	wantBinary := filepath.Join(bundleDir, "mpv", "mpv")
-	if !strings.Contains(rec.Body.String(), `"binary":"`+wantBinary+`"`) {
-		t.Errorf("detected binary not bundled mpv %q: %s", wantBinary, rec.Body.String())
+	// On Windows the OS file association legitimately outranks the
+	// bundled player in detection order (documented precedence), so
+	// only assert bundled-mpv detection where no association exists.
+	if runtime.GOOS != "windows" {
+		if !strings.Contains(rec.Body.String(), `"source":"bundled"`) {
+			t.Errorf("detected source not bundled: %s", rec.Body.String())
+		}
+		wantBinary := filepath.Join(bundleDir, "mpv", "mpv"+exe)
+		if !strings.Contains(rec.Body.String(), `"binary":"`+wantBinary+`"`) {
+			t.Errorf("detected binary not bundled mpv %q: %s", wantBinary, rec.Body.String())
+		}
 	}
 }
