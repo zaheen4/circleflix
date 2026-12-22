@@ -11,6 +11,12 @@ cd "$(dirname "$0")/.."
 echo "== gofmt (CI gate)"
 test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
 
+echo "== codename scan (ground rule 10)"
+if git grep -n -I -E '\bjudge\b|\bharsh\b|dogfood|\bPhase [0-9]|\bF-[0-9]{2}\b' -- '*.go' '*.ts' '*.tsx' '*.md' '*.sh' '*.yml' '*.yaml' ':(exclude)scripts/verify.sh' ':(exclude).githooks/commit-msg'; then
+  echo "internal codename(s) found in tree — see CONTRIBUTING ground rule 10" >&2
+  exit 1
+fi
+
 echo "== go vet"
 go vet ./...
 

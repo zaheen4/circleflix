@@ -120,7 +120,11 @@ These rules are binding for this project.
    run, measurements) where relevant. A `commit-msg` hook enforces
    this locally (enable once per clone: `git config core.hooksPath
    .githooks`; exceptional commits may add a `commit-check: skip`
-   trailer — review will ask about every one). No rewriting after
+   trailer — review will ask about every one). Messages and tree
+   alike must avoid internal process codenames (review-phase
+   labels, finding codes, milestone tags — ground rule 10); the
+   hook rejects them in messages and `scripts/verify.sh` scans
+   the tree for them. No rewriting after
    push. Releases are tagged `vX.Y.Z`
    from green `main`; the tag is the single version source — release
    builds stamp it (`-X main.version`, and the Windows version

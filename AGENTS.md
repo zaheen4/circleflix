@@ -62,7 +62,8 @@ Short-lived task branches, fast-forward merges only, `main`
 always green. Commits are one reviewable unit (CONTRIBUTING
 ground rule 1): subject ≤72 chars with conventional prefix, body
 required for multi-file commits, task-branch iteration squashed
-before landing; the `.githooks/commit-msg` gate enforces this
+before landing; the `.githooks/commit-msg` gate and the
+verify.sh codename scan enforce this
 (`git config core.hooksPath .githooks` once per clone). UI changes are
 verified with screenshots at 1440px and 390px widths before
 merge. Comments, commits, and docs stay factual with no session

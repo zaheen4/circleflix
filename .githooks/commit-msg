@@ -32,6 +32,15 @@ len=$(printf '%s' "$subject" | wc -m)
 len=$(printf '%s' "$len" | tr -d ' ')
 [ "$len" -le 72 ] || fail "subject is $len characters; limit is 72: $subject"
 
+# Vocabulary gate (ground rule 10): internal process codenames must
+# not enter history — describe the change itself, not the tracking
+# artifacts around it (review rounds, plan phases, finding codes,
+# milestone labels).
+full=$(grep -v '^#' "$msg_file")
+if printf '%s' "$full" | grep -Eiq '\bjudge\b|\bharsh\b|dogfood|\bPhase [0-9]|\bF-[0-9]{2}\b|(^|[^A-Za-z0-9])M[0-9]+([^A-Za-z0-9]|$)'; then
+  fail "message contains an internal codename (review-phase label, finding code, or milestone tag); describe the change itself"
+fi
+
 # Body required for multi-file commits (count staged files).
 files=$(git diff --cached --name-only 2>/dev/null | grep -c .)
 if [ "${files:-0}" -gt 1 ]; then
