@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -173,11 +174,60 @@ func (c *Client) resolveBinary() (string, error) {
 		}
 		return "", &Aria2Unavailable{msg: fmt.Sprintf("aria2c is not installed (%s not on PATH); install aria2 to enable downloads", pythonQuote(candidate))}
 	}
+	if bundled := bundledAria2cPath(); bundled != "" {
+		return bundled, nil
+	}
 	resolved, err := exec.LookPath("aria2c")
 	if err != nil {
-		return "", &Aria2Unavailable{msg: "aria2c is not installed; install aria2 (e.g. `pacman -S aria2` or `apt install aria2`) to enable downloads"}
+		return "", &Aria2Unavailable{msg: aria2MissingHint()}
 	}
 	return resolved, nil
+}
+
+// executableDir is the running binary's directory (a var so tests can
+// point bundled-binary discovery at a temp install layout).
+var executableDir = func() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return filepath.Dir(exe)
+}
+
+// aria2MissingHint is the platform-appropriate remedy shown when no
+// aria2c can be found anywhere. The bundled copy ships with the
+// Windows installer/portable builds, so on Windows a missing binary
+// means a broken install — never suggest Linux package managers there.
+func aria2MissingHint() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "aria2c is not installed; reinstall CircleFlix or set CIRCLEFLIX_ARIA2C_PATH to enable downloads"
+	case "darwin":
+		return "aria2c is not installed; install aria2 (e.g. `brew install aria2`) to enable downloads"
+	default:
+		return "aria2c is not installed; install aria2 (e.g. `pacman -S aria2` or `apt install aria2`) to enable downloads"
+	}
+}
+
+// bundledAria2cPath returns the aria2c shipped beside the executable
+// (Windows installer/portable layouts place aria2c.exe at the app
+// root), or "" when no bundled copy exists. The Python frozen build
+// found its bundled binary this way; without it a packaged Windows
+// install cannot download at all unless aria2 is separately on PATH.
+func bundledAria2cPath() string {
+	dir := executableDir()
+	if dir == "" {
+		return ""
+	}
+	name := "aria2c"
+	if runtime.GOOS == "windows" {
+		name = "aria2c.exe"
+	}
+	candidate := filepath.Join(dir, name)
+	if fileExists(candidate) {
+		return candidate
+	}
+	return ""
 }
 
 func expandHomePath(p string) string {
