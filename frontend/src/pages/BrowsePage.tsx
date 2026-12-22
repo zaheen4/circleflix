@@ -25,6 +25,7 @@ import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { Skeleton } from "../components/Skeleton";
 import { formatBytes } from "../lib/format";
+import { useSpatialGrid } from "../lib/useSpatialGrid";
 
 function hostOf(url: string): string {
   try {
@@ -193,6 +194,8 @@ export function BrowsePage() {
   // the page shows one door per group instead of 11 identical rows.
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const filterInputRef = useRef<HTMLInputElement | null>(null);
+  // Arrow-key roving across folder entry rows (focus only; Enter opens).
+  const entriesGrid = useSpatialGrid<HTMLUListElement>();
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
@@ -393,7 +396,12 @@ export function BrowsePage() {
                 No entries match &ldquo;{filterQuery.trim()}&rdquo;.
               </p>
             ) : (
-          <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
+          <ul
+            ref={entriesGrid.ref}
+            onKeyDown={entriesGrid.onKeyDown}
+            onFocus={entriesGrid.onFocus}
+            className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface"
+          >
             {filteredEntries.map((entry) =>
               entry.is_dir ? (
                 <li key={entry.url}>

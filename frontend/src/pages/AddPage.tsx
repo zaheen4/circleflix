@@ -34,6 +34,7 @@ import { SegmentedControl } from "../components/SegmentedControl";
 import { useToast } from "../components/Toast";
 import { Skeleton } from "../components/Skeleton";
 import { formatBytes, titlePath } from "../lib/format";
+import { useSpatialGrid } from "../lib/useSpatialGrid";
 
 /** Backend transport errors read as Go dumps; say it plainly. */
 function humanResolveError(message: string): string {
@@ -359,6 +360,8 @@ export function AddPage() {
   const toast = useToast();
   const resolveSource = useResolveSource();
   const addTitle = useAddTitle();
+  // Arrow-key roving across search result rows (focus only; Enter picks).
+  const resultsGrid = useSpatialGrid<HTMLUListElement>();
 
   const initialUrl = searchParams.get("url") ?? "";
   // Global search deep link: /add?post=<id>. The clicked post summary may
@@ -783,6 +786,7 @@ export function AddPage() {
                 className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
               />
               <input
+                autoFocus
                 type="search"
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
@@ -848,7 +852,12 @@ export function AddPage() {
           ) : null}
           {postSearch.data && allResults.length > 0 ? (
             <>
-              <ul className="divide-y divide-border">
+              <ul
+                ref={resultsGrid.ref}
+                onKeyDown={resultsGrid.onKeyDown}
+                onFocus={resultsGrid.onFocus}
+                className="divide-y divide-border"
+              >
                 {visibleResults.map((post) => (
                   <SearchResultRow
                     key={post.post_id}
@@ -888,6 +897,7 @@ export function AddPage() {
         <label className="min-w-0 flex-1">
           <span className="sr-only">CircleFTP source URL</span>
           <input
+            autoFocus
             type="url"
             value={url}
             onChange={(event) => setUrl(event.target.value)}

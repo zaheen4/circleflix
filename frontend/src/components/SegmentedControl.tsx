@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { twMerge } from "tailwind-merge";
 
 import { SPRING } from "../lib/motion";
+import { useSpatialGrid } from "../lib/useSpatialGrid";
 
 /** One selectable option in a {@link SegmentedControl}. */
 export interface SegmentedControlOption<T extends string> {
@@ -48,8 +49,15 @@ export function SegmentedControl<T extends string>({
   compact = false,
 }: SegmentedControlProps<T>) {
   const thumbId = useId();
+  // Roving tabindex + arrow navigation (APG): one Tab stop for the
+  // whole control, arrows move between options. Selection still
+  // follows Enter/Space/click, matching the toggle semantics.
+  const grid = useSpatialGrid<HTMLDivElement>();
   return (
     <div
+      ref={grid.ref}
+      onKeyDown={grid.onKeyDown}
+      onFocus={grid.onFocus}
       role="group"
       aria-label={ariaLabel}
       className={twMerge(
@@ -67,6 +75,7 @@ export function SegmentedControl<T extends string>({
           <button
             key={option.value}
             type="button"
+            tabIndex={active ? 0 : -1}
             aria-pressed={active}
             onClick={() => onChange(option.value)}
             className={`relative inline-flex min-h-11 items-center justify-center rounded-md ${compact ? "px-2.5 text-[13px]" : "px-3 text-sm"} font-medium whitespace-nowrap transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${

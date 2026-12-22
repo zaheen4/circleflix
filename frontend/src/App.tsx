@@ -811,6 +811,23 @@ function DesktopHeaderStrip() {
 function PageShell({ children }: { children: ReactNode }) {
   const [isPresent, safeToRemove] = usePresence();
   const { pathname } = useLocation();
+  // Route change moves keyboard/SR focus to the main landmark and
+  // resets scroll, so the next Tab starts at the new page instead of
+  // the (possibly unmounted) trigger. Skipped on first mount when
+  // focus is already in the document (e.g. browser restored it).
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    const shell = shellRef.current;
+    const active = document.activeElement;
+    // Keep focus the page itself claimed (e.g. autoFocus inputs);
+    // only reclaim it when it sits outside the entering page.
+    if (active instanceof HTMLElement && shell?.contains(active)) return;
+    const main = shell?.closest("main");
+    if (main instanceof HTMLElement) {
+      main.focus({ preventScroll: true });
+    }
+  }, []);
   // Captured at mount: the exiting shell still knows its own route
   // after the router location already points at the destination.
   const ownPathRef = useRef(pathname);
@@ -832,6 +849,7 @@ function PageShell({ children }: { children: ReactNode }) {
           ease: EASE.exit,
         },
       }}
+      ref={shellRef}
       transition={{ duration: DUR.pageEnter, ease: EASE.expoOut }}
       onAnimationComplete={() => {
         // Consuming usePresence makes this component responsible for
@@ -985,7 +1003,10 @@ export function App() {
         <DatabaseReadOnlyBanner />
         <MigrationBanner />
         <UpdateBanner />
-        <main className="relative mx-auto max-w-6xl px-4 pt-6 pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] md:pb-6">
+        <main
+          tabIndex={-1}
+          className="relative mx-auto max-w-6xl px-4 pt-6 pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] outline-none focus:outline-none md:pb-6"
+        >
           <AnimatePresence>
             <PageShell key={location.pathname}>
               <Outlet />
