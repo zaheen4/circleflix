@@ -415,6 +415,33 @@ func (s *Server) performUpdateCheck(ctx context.Context) UpdateCheckOut {
 	return out
 }
 
+// AutoUpdateCheck is the startup path for the weekly check: when
+// enabled, fetch at most once a week, gated on the persisted
+// last-checked time. The manual "Check now" handler bypasses the
+// gate via performUpdateCheck directly. Callers run this in a
+// goroutine; it never blocks startup.
+func (s *Server) AutoUpdateCheck(ctx context.Context) {
+	cfg := s.deps.Config
+	if cfg == nil || !cfg.UpdateCheckEnabled {
+		return
+	}
+	_, lastChecked := readUpdateCheckState(cfg.UpdateCheckPath())
+	if dueForUpdateCheck(lastChecked, time.Now()) {
+		s.performUpdateCheck(ctx)
+	}
+}
+
+func dueForUpdateCheck(lastChecked string, now time.Time) bool {
+	if strings.TrimSpace(lastChecked) == "" {
+		return true
+	}
+	t, err := time.Parse(time.RFC3339Nano, lastChecked)
+	if err != nil {
+		return true
+	}
+	return now.Sub(t) >= 7*24*time.Hour
+}
+
 func readUpdateCheckState(path string) (*string, string) {
 	data, err := os.ReadFile(path)
 	if err != nil {

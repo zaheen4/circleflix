@@ -22,8 +22,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/zaheen4/circleflix/frontend/embed"
+	webui "github.com/zaheen4/circleflix/frontend/embed"
 	"github.com/zaheen4/circleflix/internal/api"
 	"github.com/zaheen4/circleflix/internal/config"
 	"github.com/zaheen4/circleflix/internal/db"
@@ -288,6 +289,14 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			DBLatestKnown:   dbInfo.LatestKnown,
 			AppVersion:      appVersion(),
 		})
+		// Weekly update check in the background: no-op for dev
+		// builds and when disabled in settings; gated to at most
+		// one fetch per week by the persisted last-checked time.
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			server.AutoUpdateCheck(ctx)
+		}()
 		return server.Handler(webui.FS), server.Close
 	})
 }
