@@ -57,9 +57,11 @@ func TestImportScanTVSuggestionsNoPanicScoreParity(t *testing.T) {
 	if top.TitleName != "Parity Show" || top.TitleID != 1 {
 		t.Errorf("top suggestion = %+v, want Parity Show (title 1)", top)
 	}
-	// Python's QA golden: score = |title tokens ∩ file tokens| = 2.
-	if top.Score != 2 {
-		t.Errorf("score = %d, want 2 (Python QA parity)", top.Score)
+	// Scores are percents: both title tokens ("Parity", "Show") are in
+	// the filename tokens, so the match is a full 100 (the old raw
+	// token-count score was 2).
+	if top.Score != 100 {
+		t.Errorf("score = %d, want 100 (full title-token match)", top.Score)
 	}
 	if top.SeasonNumber == nil || *top.SeasonNumber != 1 || top.Number == nil || *top.Number != 2 {
 		t.Errorf("suggestion season/number = %v/%v, want 1/2", top.SeasonNumber, top.Number)

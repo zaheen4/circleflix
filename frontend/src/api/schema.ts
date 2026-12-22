@@ -250,6 +250,8 @@ export interface components {
       deleted: number;
     };
     CommitInputBody: {
+      /** @description When true, validate and report destinations without moving files or writing the database */
+      dry_run?: boolean | null;
       /** @description Items to import */
       items: components["schemas"]["ImportCommitItem"][];
     };
@@ -429,6 +431,11 @@ export interface components {
       src_path: string;
     };
     ImportScanItemOut: {
+      /**
+       * Format: int64
+       * @description Probed runtime when ffprobe is available; null when probing is unavailable or fails
+       */
+      duration_seconds?: number | null;
       parent_name: string;
       parsed_episode: components["schemas"]["ParsedEpisodeOut"];
       path: string;

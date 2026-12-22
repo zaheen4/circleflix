@@ -9,12 +9,15 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -22,6 +25,7 @@ import (
 	"github.com/zaheen4/circleflix/internal/db/sqlc"
 	"github.com/zaheen4/circleflix/internal/downloads"
 	"github.com/zaheen4/circleflix/internal/scraper"
+	"github.com/zaheen4/circleflix/internal/streaming"
 )
 
 const (
@@ -97,11 +101,12 @@ type ImportSuggestionOut struct {
 
 // ImportScanItemOut mirrors schemas.ImportScanItemOut.
 type ImportScanItemOut struct {
-	Path          string                `json:"path"`
-	SizeBytes     int64                 `json:"size_bytes"`
-	ParsedEpisode *ParsedEpisodeOut     `json:"parsed_episode"`
-	ParentName    string                `json:"parent_name"`
-	Suggestions   []ImportSuggestionOut `json:"suggestions"`
+	Path            string                `json:"path"`
+	SizeBytes       int64                 `json:"size_bytes"`
+	DurationSeconds *int64                `json:"duration_seconds,omitempty" nullable:"true" doc:"Probed runtime when ffprobe is available; null when probing is unavailable or fails"`
+	ParsedEpisode   *ParsedEpisodeOut     `json:"parsed_episode"`
+	ParentName      string                `json:"parent_name"`
+	Suggestions     []ImportSuggestionOut `json:"suggestions"`
 }
 
 // ImportScanOut mirrors schemas.ImportScanOut.
@@ -156,7 +161,8 @@ type scanInput struct {
 
 type commitInput struct {
 	Body struct {
-		Items []ImportCommitItem `json:"items" doc:"Items to import"`
+		Items  []ImportCommitItem `json:"items" doc:"Items to import"`
+		DryRun *bool              `json:"dry_run,omitempty" nullable:"true" doc:"When true, validate and report destinations without moving files or writing the database"`
 	}
 }
 
@@ -183,8 +189,10 @@ func registerImports(api huma.API, s *Server) {
 		if info, statErr := os.Stat(root); statErr != nil || !info.IsDir() {
 			return nil, errBadRequest(fmt.Sprintf("Folder not found: %s", root))
 		}
+		paths := walkVideoFiles(root, depth)
+		durations := probeImportDurations(ctx, paths)
 		items := []ImportScanItemOut{}
-		for _, path := range walkVideoFiles(root, depth) {
+		for i, path := range paths {
 			season, number, matched := scraper.ParseEpisodeTagInContext(filepath.Base(path), filepath.Base(filepath.Dir(path)))
 			info, statErr := os.Stat(path)
 			if statErr != nil {
@@ -194,12 +202,12 @@ func registerImports(api huma.API, s *Server) {
 			if matched {
 				parsed = &ParsedEpisodeOut{Season: season, Episode: number}
 			}
-			suggestions, err := s.importSuggestions(ctx, path, season, number, matched)
+			suggestions, err := s.importSuggestions(ctx, path, season, number, matched, durations[i])
 			if err != nil {
 				return nil, internalErr(s, "import suggestions", err)
 			}
 			items = append(items, ImportScanItemOut{
-				Path: path, SizeBytes: info.Size(), ParsedEpisode: parsed,
+				Path: path, SizeBytes: info.Size(), DurationSeconds: durations[i], ParsedEpisode: parsed,
 				ParentName: filepath.Base(filepath.Dir(path)), Suggestions: suggestions,
 			})
 		}
@@ -216,9 +224,10 @@ func registerImports(api huma.API, s *Server) {
 		if msg := libraryUsableErr(s.deps.Config.LibraryPath); msg != "" {
 			return nil, errUnprocessable(msg)
 		}
+		dryRun := in.Body.DryRun != nil && *in.Body.DryRun
 		results := make([]ImportCommitResultOut, 0, len(in.Body.Items))
 		for _, item := range in.Body.Items {
-			results = append(results, s.commitOne(ctx, item))
+			results = append(results, s.commitOne(ctx, item, dryRun))
 		}
 		return &commitOutput{Body: ImportCommitOut{Results: results}}, nil
 	})
@@ -397,6 +406,85 @@ func walkVideoFiles(root string, maxDepth int) []string {
 	return files
 }
 
+// probeImportDuration resolves ffprobe once per scan (bundled beside
+// the exe first, then PATH) and reads each file's container duration.
+// Probing is best-effort: no ffprobe or a failed probe yields nil and
+// matching simply proceeds without the duration signal.
+var probeImportDuration = func(ctx context.Context, ffprobe, path string) *int64 {
+	if ffprobe == "" {
+		return nil
+	}
+	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(pctx, ffprobe, "-v", "error",
+		"-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path).Output()
+	if err != nil {
+		return nil
+	}
+	secs, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
+	if err != nil || secs <= 0 {
+		return nil
+	}
+	v := int64(secs + 0.5)
+	return &v
+}
+
+func resolveImportFFprobe() string {
+	hit := streaming.FindTool("ffprobe", streaming.ToolOptions{ExeDir: executableDir(), Frozen: true})
+	if hit == nil {
+		return ""
+	}
+	return *hit
+}
+
+// probeImportDurations probes up to 4 files concurrently. Results are
+// index-aligned with paths; nil means unknown.
+func probeImportDurations(ctx context.Context, paths []string) []*int64 {
+	out := make([]*int64, len(paths))
+	ffprobe := resolveImportFFprobe()
+	if ffprobe == "" {
+		return out
+	}
+	const workers = 4
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for i, p := range paths {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, p string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			out[i] = probeImportDuration(ctx, ffprobe, p)
+		}(i, p)
+	}
+	wg.Wait()
+	return out
+}
+
+// durationBonus scores runtime agreement between a scanned file and a
+// library episode: near-exact matches are strong evidence (the main
+// signal left for renamed files), rough matches weak evidence.
+func durationBonus(fileSeconds *int64, episodeSeconds sql.NullInt64) float64 {
+	if fileSeconds == nil || !episodeSeconds.Valid || episodeSeconds.Int64 <= 0 {
+		return 0
+	}
+	diff := float64(*fileSeconds - episodeSeconds.Int64)
+	if diff < 0 {
+		diff = -diff
+	}
+	ratio := diff / float64(episodeSeconds.Int64)
+	switch {
+	case ratio <= 0.05:
+		return 0.3
+	case ratio <= 0.15:
+		return 0.15
+	case ratio <= 0.3:
+		return 0.05
+	default:
+		return 0
+	}
+}
+
 // fileURLFilename mirrors imports._file_url_filename.
 func fileURLFilename(ep sqlc.Episode) string {
 	if ep.Filename.Valid && ep.Filename.String != "" {
@@ -418,11 +506,45 @@ func fileURLFilename(ep sqlc.Episode) string {
 }
 
 // importSuggestions mirrors imports._suggestions / _movie_suggestions.
-func (s *Server) importSuggestions(ctx context.Context, path string, season, number int, matched bool) ([]ImportSuggestionOut, error) {
-	fileTokens := tokensOf(filepath.Base(path) + " " + filepath.Base(filepath.Dir(path)))
-	// Typed sort key: primary is the negated score (float for movie
-	// fractions, int for TV token counts) normalized to float64 at the
-	// source, so the comparator never asserts on interface values.
+// trailingEpisodeNumber extracts a bare episode-like number from a
+// messy filename ("Show - 12.mkv", "Show E12.mkv", "show.12.1080p"):
+// the last integer token that is neither a year nor a resolution.
+var importNumberRe = regexp.MustCompile(`\d+`)
+
+func trailingEpisodeNumber(path string) int {
+	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	nums := importNumberRe.FindAllString(stem, -1)
+	for i := len(nums) - 1; i >= 0; i-- {
+		n, err := strconv.Atoi(nums[i])
+		if err != nil || n < 1 || n > 999 {
+			continue
+		}
+		switch n {
+		case 480, 540, 720, 1080:
+			continue
+		}
+		return n
+	}
+	return 0
+}
+
+func capFraction(f float64) float64 {
+	if f > 1 {
+		return 1
+	}
+	return f
+}
+
+// importSuggestions scores library candidates for one scanned file.
+// All scores are percents (0-100) mixing title-token fraction, year
+// agreement, and probed-duration agreement with the episode runtime.
+// Parsed S/E tags take the episode-exact path first; when that finds
+// nothing (renamed files, absolute numbering past the stored
+// seasons), title-level movie/TV matching takes over.
+func (s *Server) importSuggestions(ctx context.Context, path string, season, number int, matched bool, durationSeconds *int64) ([]ImportSuggestionOut, error) {
+	parent := filepath.Base(filepath.Dir(path))
+	grand := filepath.Base(filepath.Dir(filepath.Dir(path)))
+	fileTokens := tokensOf(filepath.Base(path) + " " + parent + " " + grand)
 	type scoredSuggestion struct {
 		primary    float64
 		name       string
@@ -430,80 +552,149 @@ func (s *Server) importSuggestions(ctx context.Context, path string, season, num
 		suggestion ImportSuggestionOut
 	}
 	var scored []scoredSuggestion
-	if !matched {
+	push := func(fraction float64, episode sqlc.Episode, title sqlc.Title) {
+		capped := capFraction(fraction)
+		scored = append(scored, scoredSuggestion{
+			primary:   -fraction,
+			name:      strings.ToLower(title.Name),
+			episodeID: episode.ID,
+			suggestion: ImportSuggestionOut{
+				EpisodeID: episode.ID, TitleID: title.ID, TitleName: title.Name,
+				SeasonNumber:    int64PtrOrNil(episode.SeasonNumber),
+				Number:          int64PtrOrNil(episode.Number),
+				FileURLFilename: fileURLFilename(episode),
+				Score:           fmtFractionToPercent(capped),
+			},
+		})
+	}
+	yearBonus := func(title sqlc.Title) float64 {
+		if title.Year.Valid && fileTokens[fmt.Sprintf("%d", title.Year.Int64)] {
+			return 0.1
+		}
+		return 0
+	}
+	titleFraction := func(title sqlc.Title) (float64, bool) {
+		tt := tokensOf(title.Name)
+		if len(tt) == 0 {
+			return 0, false
+		}
+		return float64(tokensIntersection(tt, fileTokens)) / float64(len(tt)), true
+	}
+
+	addMovies := func() error {
 		titles, err := s.deps.Queries.ListTitles(ctx)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, title := range titles {
 			if title.Kind != "movie" {
 				continue
 			}
-			titleTokens := tokensOf(title.Name)
-			if len(titleTokens) == 0 {
+			fraction, ok := titleFraction(title)
+			if !ok || fraction < 0.34 {
 				continue
 			}
-			fraction := float64(tokensIntersection(titleTokens, fileTokens)) / float64(len(titleTokens))
-			if title.Year.Valid && fileTokens[fmt.Sprintf("%d", title.Year.Int64)] {
-				fraction += 0.1
-			}
-			if fraction < 0.5 {
-				continue
-			}
+			fraction += yearBonus(title)
 			episode, err := s.deps.Queries.GetFirstEpisodeByTitle(ctx, title.ID)
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
 			if err != nil {
-				return nil, err
+				return err
 			}
-			capped := fraction
-			if capped > 1 {
-				capped = 1
+			fraction += durationBonus(durationSeconds, episode.RuntimeSeconds)
+			if fraction < 0.5 {
+				continue
 			}
-			scored = append(scored, scoredSuggestion{
-				primary:   -fraction,
-				name:      strings.ToLower(title.Name),
-				episodeID: episode.ID,
-				suggestion: ImportSuggestionOut{
-					EpisodeID: episode.ID, TitleID: title.ID, TitleName: title.Name,
-					FileURLFilename: fileURLFilename(episode),
-					Score:           int64(fmtFractionToPercent(capped)),
-				},
-			})
+			push(fraction, episode, title)
 		}
-	} else {
+		return nil
+	}
+
+	// TV by title: for renamed/unparsed files. Attaches the episode
+	// matching a bare trailing number when present, else the first
+	// episode in season/number order.
+	addTVByTitle := func() error {
+		titles, err := s.deps.Queries.ListTitles(ctx)
+		if err != nil {
+			return err
+		}
+		wantNumber := trailingEpisodeNumber(path)
+		for _, title := range titles {
+			if title.Kind != "tv" {
+				continue
+			}
+			fraction, ok := titleFraction(title)
+			if !ok || fraction < 0.34 {
+				continue
+			}
+			fraction += yearBonus(title)
+			episodes, err := s.deps.Queries.ListEpisodesByTitle(ctx, title.ID)
+			if err != nil || len(episodes) == 0 {
+				continue
+			}
+			sort.Slice(episodes, func(i, j int) bool {
+				if episodes[i].SeasonNumber.Int64 != episodes[j].SeasonNumber.Int64 {
+					return episodes[i].SeasonNumber.Int64 < episodes[j].SeasonNumber.Int64
+				}
+				return episodes[i].Number.Int64 < episodes[j].Number.Int64
+			})
+			picked := episodes[0]
+			if wantNumber > 0 {
+				for _, ep := range episodes {
+					if ep.Number.Valid && ep.Number.Int64 == int64(wantNumber) {
+						picked = ep
+						break
+					}
+				}
+			}
+			fraction += durationBonus(durationSeconds, picked.RuntimeSeconds)
+			if fraction < 0.5 {
+				continue
+			}
+			push(fraction, picked, title)
+		}
+		return nil
+	}
+
+	addTVByEpisode := func() error {
 		episodes, err := s.deps.Queries.ListEpisodesBySeasonNumber(ctx, sqlc.ListEpisodesBySeasonNumberParams{
 			SeasonNumber: sql.NullInt64{Int64: int64(season), Valid: true},
 			Number:       sql.NullInt64{Int64: int64(number), Valid: true},
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, episode := range episodes {
 			title, err := s.deps.Queries.GetTitle(ctx, episode.TitleID)
 			if err != nil {
 				continue
 			}
-			score := tokensIntersection(tokensOf(title.Name), fileTokens)
-			if title.Year.Valid && fileTokens[fmt.Sprintf("%d", title.Year.Int64)] {
-				score++
-			}
-			if score <= 0 {
+			fraction, ok := titleFraction(title)
+			if !ok {
 				continue
 			}
-			scored = append(scored, scoredSuggestion{
-				primary:   -float64(score),
-				name:      strings.ToLower(title.Name),
-				episodeID: episode.ID,
-				suggestion: ImportSuggestionOut{
-					EpisodeID: episode.ID, TitleID: title.ID, TitleName: title.Name,
-					SeasonNumber:    int64PtrOrNil(episode.SeasonNumber),
-					Number:          int64PtrOrNil(episode.Number),
-					FileURLFilename: fileURLFilename(episode),
-					Score:           int64(score),
-				},
-			})
+			fraction += yearBonus(title) + durationBonus(durationSeconds, episode.RuntimeSeconds)
+			if fraction <= 0 {
+				continue
+			}
+			push(fraction, episode, title)
+		}
+		return nil
+	}
+
+	var err error
+	if matched {
+		if err = addTVByEpisode(); err != nil {
+			return nil, err
+		}
+	}
+	if len(scored) == 0 {
+		if err = addMovies(); err != nil {
+			return nil, err
+		}
+		if err = addTVByTitle(); err != nil {
+			return nil, err
 		}
 	}
 	sort.SliceStable(scored, func(i, j int) bool {
@@ -540,7 +731,7 @@ func int64PtrOrNil(v sql.NullInt64) *int64 {
 
 // commitOne mirrors imports._commit_one: move into the library layout
 // and record a complete job; per-item errors never abort the batch.
-func (s *Server) commitOne(ctx context.Context, item ImportCommitItem) ImportCommitResultOut {
+func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bool) ImportCommitResultOut {
 	home := resolvePath(importsHome())
 	libraryRoot := resolvePath(s.deps.Config.LibraryPath)
 	result := func(errText string) ImportCommitResultOut {
@@ -634,6 +825,12 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem) ImportCom
 	}
 	if _, err := os.Stat(dest); err == nil {
 		return result(fmt.Sprintf("Destination already exists: %s", dest))
+	}
+	if dryRun {
+		// Validation passed; report the planned destination without
+		// moving the file or writing any rows.
+		destCopy := dest
+		return ImportCommitResultOut{SrcPath: item.SrcPath, OK: true, DestPath: &destCopy}
 	}
 
 	moved := false

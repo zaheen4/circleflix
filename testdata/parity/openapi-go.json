@@ -165,6 +165,13 @@
       "CommitInputBody": {
         "additionalProperties": false,
         "properties": {
+          "dry_run": {
+            "description": "When true, validate and report destinations without moving files or writing the database",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "items": {
             "description": "Items to import",
             "items": {
@@ -860,6 +867,14 @@
       "ImportScanItemOut": {
         "additionalProperties": false,
         "properties": {
+          "duration_seconds": {
+            "description": "Probed runtime when ffprobe is available; null when probing is unavailable or fails",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "parent_name": {
             "type": "string"
           },

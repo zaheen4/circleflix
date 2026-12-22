@@ -19,8 +19,10 @@ var VideoExtensions = map[string]bool{
 // with (?<![a-z0-9]) / (?!\d) guards are matched plainly here and the
 // boundary checks are enforced in code at the match site.
 var (
-	episodeSXXEXXRe   = regexp.MustCompile(`(?i)s[.\-_ ]?(\d{1,2})[.\-_ ]*e[.\-_ ]?(\d{1,3})`)
-	absoluteEpRe      = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])ep(?:isode)?[.\-_ ]*(\d{1,4})(?:[^0-9]|$)`)
+	episodeSXXEXXRe = regexp.MustCompile(`(?i)s[.\-_ ]?(\d{1,2})[.\-_ ]*e[.\-_ ]?(\d{1,3})`)
+	absoluteEpRe    = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])ep(?:isode)?[.\-_ ]*(\d{1,4})(?:[^0-9]|$)`)
+	// Anime/fansub absolute numbering: "Show - 01 [1080p]", "[Group] Show - 157".
+	animeAbsRe        = regexp.MustCompile(`(?i)(?:[\s\-_.\[]|^\[)[\[\(]?(\d{1,3})(?:[\s\]\)\.\-_:\[]|$)`)
 	bareERe           = regexp.MustCompile(`(?i)(?:^|[.\-_ ])e(\d{1,3})(?:[.\-_ ]|[^0-9a-z]|$)`)
 	specialsRe        = regexp.MustCompile(`(?i)(?:^|[.\-_ ])(?:sp|special|ova|ona)[.\-_ ]*(\d{1,3})(?:[^0-9]|$)`)
 	seriesWordRe      = regexp.MustCompile(`(?i)\bseries\s*(\d{1,3})\b`)
@@ -85,17 +87,38 @@ func ParseEpisodeTagInContext(filename, parentName string) (int, int, bool) {
 	}
 	if m := bareERe.FindStringSubmatch(base); m != nil {
 		n, _ := strconv.Atoi(m[1])
-		season := 1
-		if sm := seasonWordRe.FindStringSubmatch(parentName); sm != nil {
-			season, _ = strconv.Atoi(sm[1])
-		} else if sm := seriesWordRe.FindStringSubmatch(parentName); sm != nil {
-			season, _ = strconv.Atoi(sm[1])
-		} else if sm := seasonSXXRe.FindStringSubmatch(strings.TrimSpace(parentName)); sm != nil && isStandaloneSeasonFolder(parentName) {
-			season, _ = strconv.Atoi(sm[1])
+		return seasonFromParent(parentName), n, true
+	}
+	if m := animeAbsRe.FindStringSubmatch(base); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		// Guard against resolutions/years masquerading as episodes.
+		switch n {
+		case 480, 540, 720, 1080:
+			return 0, 0, false
 		}
-		return season, n, true
+		if n >= 1 && n <= 999 {
+			return seasonFromParent(parentName), n, true
+		}
 	}
 	return 0, 0, false
+}
+
+// seasonFromParent extracts the season implied by a "Season 2" /
+// "Series 2" / standalone "S02" folder name, defaulting to 1.
+func seasonFromParent(parentName string) int {
+	if sm := seasonWordRe.FindStringSubmatch(parentName); sm != nil {
+		n, _ := strconv.Atoi(sm[1])
+		return n
+	}
+	if sm := seriesWordRe.FindStringSubmatch(parentName); sm != nil {
+		n, _ := strconv.Atoi(sm[1])
+		return n
+	}
+	if sm := seasonSXXRe.FindStringSubmatch(strings.TrimSpace(parentName)); sm != nil && isStandaloneSeasonFolder(parentName) {
+		n, _ := strconv.Atoi(sm[1])
+		return n
+	}
+	return 1
 }
 
 func isStandaloneSeasonFolder(parentName string) bool {
