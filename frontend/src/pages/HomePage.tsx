@@ -74,7 +74,7 @@ function sortFromParam(value: string | null): TitleSort {
 const LIBRARY_FILTER_OPTIONS: Array<{ value: TitleFilter; label: string }> = [
   { value: "all", label: "All" },
   { value: "unwatched", label: "Unwatched" },
-  { value: "downloaded", label: "Downloaded" },
+  { value: "downloaded", label: "On disk" },
 ];
 
 const SORT_OPTIONS: Array<{ value: TitleSort; label: string }> = [

@@ -213,7 +213,7 @@ Home — Continue Watching, recently watched, and the library grid.
   the title; CircleFTP hits open the Add-page preview modal for that
   post. Esc or clicking outside closes it.
   Remote failures show an error line in the panel and results fall back to library-only.
-- **Filters & sort:** library chips All/Unwatched/Downloaded and a sort
+- **Filters & sort:** library chips All/Unwatched/On disk and a sort
   select (Recently added, Top rated, A–Z, Year) sit beside the kind
   filter; filtering and sorting happen on the server.
 

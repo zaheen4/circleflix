@@ -459,7 +459,7 @@ function SidebarWideContent({
           <li>
             <SidebarLink
               to="/?filter=downloaded"
-              label="Downloaded"
+              label="On disk"
               icon={HardDriveDownload}
               active={view.downloaded}
               sub
@@ -603,7 +603,7 @@ function SidebarRailContent({ onExpand }: { onExpand?: () => void }) {
         <RailLink to="/" label="Home" icon={Home} active={view.home} />
         <RailLink
           to="/?filter=downloaded"
-          label="Downloaded"
+          label="On disk"
           icon={HardDriveDownload}
           active={view.downloaded}
         />
@@ -732,7 +732,7 @@ function pageLabel(
   if (pathname === "/") {
     const filter = new URLSearchParams(search).get("filter");
     return filter === "downloaded"
-      ? "Library · Downloaded"
+      ? "Library · On disk"
       : filter === "unwatched"
         ? "Library · Unwatched"
         : null;
