@@ -2751,7 +2751,16 @@ export function PlayerPage() {
           onPointerUp={handleVideoPointerUp}
           onPointerCancel={handleVideoPointerCancel}
           onPointerMove={handleStagePointerMove}
-          onDoubleClick={() => {
+          onDoubleClick={(event) => {
+            // Settings/chapters panels and other chrome keep their
+            // own double-click behavior (mirrors the click guard).
+            if (
+              (event.target as HTMLElement).closest(
+                '[data-player-chrome], button, [role="dialog"]',
+              )
+            ) {
+              return;
+            }
             if (lastPointerTypeRef.current === "mouse") {
               handleToggleFullscreen();
             }
