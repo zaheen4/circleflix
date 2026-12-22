@@ -125,7 +125,7 @@ Finished downloads also raise a desktop notification on Windows
 | What | Location |
 | --- | --- |
 | Program | `%LOCALAPPDATA%\Programs\CircleFlix` |
-| Config (`.env`, in-app settings) | `%APPDATA%\CircleFlix` |
+| Config (`config.json`, in-app settings) | `%APPDATA%\CircleFlix` |
 | State (database, posters, downloaded artwork, logs, update-check record) | `%LOCALAPPDATA%\CircleFlix` (`circleflix.db`, `logs\circleflix.log` inside it) |
 | Media library | The folder you chose in Setup (default `%USERPROFILE%\Videos\CircleLibrary`) |
 
@@ -291,7 +291,7 @@ deleted by the uninstaller**; it prints the retained library path.
 
 | What | Location |
 | --- | --- |
-| Config (`.env`, in-app settings) | `~/.config/circleflix` |
+| Config (`config.json`, in-app settings) | `~/.config/circleflix` |
 | State (database, posters, limits) | `~/.local/state/circleflix` |
 | Logs | journald: `journalctl --user -u circleflix -f` (the Linux `serve()` entry point writes no state log file) |
 | Service unit | `~/.config/systemd/user/circleflix.service` |
@@ -311,15 +311,16 @@ exe) — config and state then live under the portable base directory
   there are no accounts and no authentication. Anyone who can reach
   the running app on this machine can use it.
 - **LAN mode is not authenticated.** Binding `0.0.0.0`
-  (`CIRCLEFLIX_LAN=1` in the config `.env`, or `--lan` for dev runs)
+  (`CIRCLEFLIX_LAN=1` in the environment, or `"lan": true` in
+  `config.json`, or `--lan` for dev runs)
   makes the app usable by anyone on your network. Do not
   port-forward it; use the literal IP address in LAN mode.
 - **Weekly update check.** At most once a week at startup, the app
   asks the GitHub Releases API whether a newer release exists.
   Toggle it in **Settings → Updates** or check on demand with
   **Check now**. No library data leaves the machine.
-- **Secrets.** The config `.env` may hold your TMDB token (the Linux
-  installer creates it mode `0600`). Treat the CircleFlix config
+- **Secrets.** `config.json` may hold your TMDB token (the app
+  writes it mode `0600`). Treat the CircleFlix config
   folder like a password store: never commit it, share it, or paste
   its contents into bug reports. See `SECURITY.md` to report
   vulnerabilities.
@@ -328,12 +329,14 @@ exe) — config and state then live under the portable base directory
 
 - **Port already in use.** The app fails fast with a clear bind error
   when the configured port (default `18765`) is taken. Pick a free
-  port in the config. Linux: set `CIRCLEFLIX_PORT=<n>` in
-  `~/.config/circleflix/.env`, then run
-  `systemctl --user restart circleflix`. Windows: set
-  `CIRCLEFLIX_PORT` in `%APPDATA%\CircleFlix\.env` and restart the
-  app. (The Linux installer's `--port` only seeds a newly created
-  `.env`; re-running the installer does not rewrite an existing one.)
+  port: set `"port": <n>` in `config.json` (Linux:
+  `~/.config/circleflix/config.json`, then
+  `systemctl --user restart circleflix`; Windows:
+  `%APPDATA%\CircleFlix\config.json`, then restart the app) — an
+  OS-level `CIRCLEFLIX_PORT` environment variable overrides
+  `config.json`, which is what the Linux installer's `--port <n>`
+  writes into the service unit (`Environment=CIRCLEFLIX_PORT=<n>`)
+  when you install with a non-default port.
   Launching the Windows tray app again while it runs simply opens the
   browser.
 - **No player detected.** Open **Settings → Playback** and set
@@ -361,8 +364,8 @@ exe) — config and state then live under the portable base directory
 
 - **Downloads return `503`.** aria2c is not installed or not found.
   Install your distribution's `aria2` package on Linux (the Windows
-  installer/portable bundle it), or set `CIRCLEFLIX_ARIA2C_PATH` to
-  its full path in the config `.env`.
+  installer/portable bundle it), or set `CIRCLEFLIX_ARIA2C_PATH` in
+  the environment / `aria2c_path` in `config.json` to its full path.
 
 ## Support
 

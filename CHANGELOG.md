@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-22
+
+### Added
+
+- Upgrade safety: before any database schema upgrade, a consistent snapshot is saved automatically (the five newest are kept), the database integrity is checked at every start, and problems are explained in plain language with the backup location instead of a raw error.
+- Opening a newer database with an older app version now opens read-only: browsing keeps working, changes are refused with an explanation, and your data is never at risk from a downgrade.
+- The Linux installer verifies the SHA256 checksum of a downloaded release binary before installing it, and refuses to install on any mismatch.
+
+### Changed
+
+- The app now ships as a single self-contained binary with the interface, settings, and library layout unchanged — no Python runtime is needed to run it.
+- Settings now live in `config.json` (the in-app Settings page writes there automatically); pre-Go `.env` and `settings.json` files are no longer read. On upgrade, values that were only in those old files need to be entered once — the app warns at startup and lists the ignored files. Your database and library files are unaffected: a pre-Go checkout database can be copied into the new state folder and will upgrade in place.
+- Library statistics and the Home page load noticeably faster on large libraries.
+
+### Removed
+
+- Python-era configuration files (`.env`, `settings.json`) as a settings source — see Changed above for what to do on upgrade.
+
+### Security
+
+- Hardened the local server against hostile web pages and compromised upstream responses: requests with unexpected Host headers are refused in default mode, download links and metadata artwork are validated before fetching, and the download engine's control interface requires a per-run secret that never appears in process listings.
+- Database and log files are now written with owner-only permissions, and responses carry standard hardening headers.
+
 ## [0.2.0] — 2026-12-16
 
 ### Added
@@ -80,6 +103,7 @@ Development before the 0.1.0 release:
 - Fixed remove-title dialog placement, thumbnail placeholders, preview totals, and candidate poster fallback on mobile.
 - Tracked VLC playback spawned with `--no-one-instance` to prevent forwarding into an untracked instance.
 
-[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/zaheen4/circleflix/compare/v0.2.0...v0.5.0
 [0.2.0]: https://github.com/zaheen4/circleflix/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/zaheen4/circleflix/releases/tag/v0.1.0

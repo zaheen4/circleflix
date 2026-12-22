@@ -42,11 +42,10 @@ end of this document.
 
 ### Prerequisites
 
-- **uv** — the only Python toolchain you need. `uv run …` creates and
-  uses the project venv (Python ≥ 3.12) automatically.
-- **Node 24** — only to build/run the frontend (`frontend/`). If
-  `frontend/dist/` is missing, build it once (below); `./run.sh`
-  serves the built frontend and does not build it for you.
+- **Nothing, for released binaries** — the app is a single Go binary
+  (frontend embedded). To build from source you need Go 1.27+ and
+  Node (for the frontend build `./run.sh` performs itself; it runs
+  `npm ci` automatically the first time).
 - **aria2c** — the download engine:
   `sudo pacman -S aria2` (Arch-based distributions; `apt install aria2` on Debian).
   The app **boots and browses fine without it**; downloads are
@@ -60,7 +59,9 @@ Optional metadata key:
   the box).
 - **TMDB is an optional supplement.** Enable it by pasting a TMDB
   **Read Access Token** (the long Bearer JWT from TMDB account
-  settings, starting `eyJ…`) into `.env` as `TMDB_API_KEY=…`. A v3 API
+  settings, starting `eyJ…`) into **Settings → Metadata**, or via the
+  `CIRCLEFLIX_TMDB_API_KEY` environment variable / the `tmdb_api_key`
+  field in `config.json`. A v3 API
   key (the short 32-character hex key) will **not** work: search here
   uses Bearer auth. With no key, TMDB contributes no candidates and
   nothing breaks.
@@ -69,10 +70,7 @@ Optional metadata key:
 
 ```sh
 cd circleflix
-# first time only: build the frontend so ./run.sh can serve it
-cd frontend && npm install && npm run build && cd ..
-
-./run.sh            # http://localhost:18765
+./run.sh            # stages+builds the frontend, builds the Go binary, serves http://localhost:18765
 ```
 
 With the Linux installer, the server runs as a systemd **user**
@@ -92,10 +90,14 @@ While the service runs, a manual `./run.sh` fails fast on the busy
 port — stop the service first for a manual run. Idle CPU under the
 service is the same ~0.1–0.2% as a manual launch.
 
-`./run.sh` binds per Settings (shell env + project `.env`), default
-`127.0.0.1:18765`, port **18765**. Copy `.env.example` to `.env` to
-override port/library/limits/TMDB key; all settings use `CIRCLEFLIX_*`
-env vars (see `.env.example`).
+`./run.sh` binds per Settings, default `127.0.0.1:18765`, port
+**18765**. Precedence, highest first: OS environment variables
+(`CIRCLEFLIX_*`) > `config.json` in the platform config directory >
+built-in defaults. In-app Settings changes persist to `config.json`
+(written mode `0600`). Pre-Go `.env`/`settings.json` files in the
+config directory are **ignored** (a startup warning says so, and the
+status endpoint reports them as `legacy_config_ignored`) — move any
+value you still need into `config.json` or the environment.
 
 - **LAN mode:** `./run.sh --lan` binds `0.0.0.0` for other devices on
   your network, with a startup warning: **no auth in v1 — anyone on
@@ -104,9 +106,10 @@ env vars (see `.env.example`).
   (`http://192.168.x.x:18765`): `hostname.local` is unsupported by
   design (DNS-rebinding protection rejects mutating requests from
   non-loopback Origins/Hosts with `403`).
-- **Port busy:** if 18765 is taken, uvicorn exits immediately with a
-  clear bind error (fail-fast by design). Set a free `CIRCLEFLIX_PORT`
-  in `.env`; find the squatter with `ss -ltnp 'sport = :18765'`.
+- **Port busy:** if 18765 is taken, the binary exits immediately with
+  a clear bind error (fail-fast by design). Set a free `CIRCLEFLIX_PORT`
+  environment variable or `"port"` in `config.json`; find the squatter
+  with `ss -ltnp 'sport = :18765'`.
 
 **Contents**
 
@@ -161,9 +164,7 @@ Downloads page: queue and library storage in a two-column layout, with download 
 
 Title page: hero artwork and actions over episode rows with download and watched state.
 
-Screenshots show the Blender Foundation open movies *Big Buck Bunny*,
-*Sintel*, and *Tears of Steel*; artwork © Blender Foundation, CC BY 3.0,
-via Wikimedia Commons.
+Screenshots show a demo library with fictional titles and placeholder artwork.
 
 ## Library layout
 
@@ -222,8 +223,9 @@ cancel/retry are per-job:
 
 On the **Downloads page**, the *Download limits* panel controls, live
 (applied to a running aria2 immediately, persisted to
-`data/download-limits.json`, and used as the starting point next boot —
-env `CIRCLEFLIX_MAX_DOWNLOAD_KBPS` etc. only seed the defaults):
+`download-limits.json` in the state directory, and used as the
+starting point next boot — env `CIRCLEFLIX_MAX_DOWNLOAD_KBPS` etc.
+only seed the defaults):
 
 - **Overall speed limit (KB/s):** `0` = unlimited, otherwise capped.
 - **Concurrent downloads:** 1–4 (default 1).
@@ -318,7 +320,8 @@ Poster fallback & duplicate awareness:
 
 - If a `content/<id>` post is added/matched and no poster came from
   TMDB/TVmaze, the post's `/uploads` image is downloaded into
-  `data/posters/circleftp-<id>.jpg` (best-effort — failures never fail
+  `posters/circleftp-<id>.jpg` in the state directory (best-effort —
+failures never fail
   the add/match).
 - The resolve preview warns *"May already be in your library as … —
   adding will create a separate entry unless it's the same source"* when
@@ -442,7 +445,8 @@ Active downloads for the title are cancelled first, best-effort.
 - **Fetch poster from CircleFTP:** on a title page with no poster, the
   button calls `POST /api/titles/{id}/poster-fallback`, which finds an
   exact name+year+type posts-API match and downloads its `/uploads`
-  image locally (`data/posters/circleftp-<postid>.jpg`). Movies also
+  image locally (`posters/circleftp-<postid>.jpg` in the state
+directory). Movies also
   auto-try once at add time. No match/failure leaves the poster empty
   (200 with nulls); the page never errors.
 - **Lazy auto-enrichment:** opening a matched TV title whose metadata
@@ -485,29 +489,19 @@ immediately.
   does not force-pause active downloads; pause them manually if
   needed.
 
-### Idle power (measured 2026-12-11)
+### Idle power (measured 2026-12-22)
 
-Measured on a low-power laptop on AC power during the run:
-server started via `./run.sh` (built frontend served), **no browser
-tab and no HTTP requests during the window** (readiness was checked
-via the listening socket only), 60 s sample of the uvicorn process
-every 5 s. CPU came from `/proc/<pid>/stat` (`utime`+`stime`, 100 ticks/s)
-and RSS from `/proc/<pid>/status` `VmRSS`, cross-checked with `ps -o rss=`.
+Measured on a Linux laptop on AC power: the Go binary started with
+`--console` (update check disabled), **no browser tab and no HTTP
+requests during the window** (readiness checked via the health
+endpoint only), 40 s sample of the binary process every 5 s. CPU from
+`/proc/<pid>/stat` (`utime`+`stime`, 100 ticks/s) and RSS from
+`/proc/<pid>/status` `VmRSS`.
 
-| Metric | Measured | Gate |
-| --- | --- | --- |
-| Avg CPU (one core) | **0.12 %** (7 ticks = 0.07 CPU-s in 60.0 s; per-interval 0.0–0.2 %) | < 0.5 % — Pass |
-| RSS | **80,900 KiB = 79.0 MiB**, constant across all 13 samples (PSS 70,308 KiB = 68.7 MiB) | < 80 MB — Pass |
-
-Sensitivity: the first API request after startup (anyio thread-pool
-thread + connection setup) raises steady-state RSS to 82,284 KiB
-(80.4 MiB; PSS 70.0 MiB), and a few more requests leave it around
-82–83 MiB — so in-use idle is ~1–3 MiB above the fresh-start number.
-Before `httpx`/`bs4` imports were deferred to first real use, the
-same post-request RSS was 86,976 KiB (84.9 MiB). CPU
-stays ~0.1–0.2 % of one core in all states: residual ticks are
-event-loop/socket housekeeping at the kernel's 10 ms accounting
-granularity, not polling.
+| Metric | Measured |
+| --- | --- |
+| CPU over 40 s idle | **0 ticks** (no measurable CPU; the worker blocks on an internal event and SSE sends only on actual job changes) |
+| RSS | **19,964 KiB (≈19.5 MiB)**, constant across all samples; 20,028 KiB after one API request |
 
 ## Backup
 
@@ -518,18 +512,29 @@ main database file — then copy the files for your install type
 
 - **Windows installed:** state `%LOCALAPPDATA%\CircleFlix\circleflix.db`
   (titles, episodes, jobs, watch state), config
-  `%APPDATA%\CircleFlix\settings.json` and `.env`, plus
-  `download-limits.json` (optional; without it, limits fall back to
-  `.env`/defaults) and `posters\` (downloaded artwork) in the state
-  folder.
+  `%APPDATA%\CircleFlix\config.json`, plus `download-limits.json`
+  (optional; without it, limits fall back to `config.json`/defaults)
+  and `posters\` (downloaded artwork) in the state folder.
 - **Windows portable:** `<exe folder>\data\state\circleflix.db`,
-  `<exe folder>\data\settings.json`, plus `download-limits.json` and
+  `<exe folder>\data\config.json`, plus `download-limits.json` and
   `posters\` under `<exe folder>\data\state\`.
 - **Linux:** state `~/.local/state/circleflix/circleflix.db`, config
-  `~/.config/circleflix/settings.json` and `.env`, plus
-  `download-limits.json` and `posters/` in the state directory.
-- **Dev checkout:** `data/circleflix.db`, `data/settings.json`, plus
-  `data/download-limits.json` (optional) and `data/posters/`.
+  `~/.config/circleflix/config.json`, plus `download-limits.json` and
+  `posters/` in the state directory.
+- **Dev checkout (`./run.sh`):** the same platform config/state
+  directories as an installed app (a dev run sets no overrides). Set
+  `CIRCLEFLIX_CONFIG_DIR` / `CIRCLEFLIX_STATE_DIR` to keep a
+  checkout-local install instead. A pre-Go checkout's `data/`
+  database still works: stop the old app, copy `data/circleflix.db`
+  into the state directory, and start the new binary (schema upgrades
+  run in place, with an automatic pre-migration snapshot kept under
+  `<state dir>/backups/` — see INSTALL.md rollback). Pre-Go
+  `data/settings.json` / `.env` files are not read (startup warns).
+
+Before a schema upgrade the app also writes consistent snapshots to
+`<state dir>/backups/pre-migration-<timestamp>-v<N>.db` (five newest
+kept), so restoring an older database is a file copy — procedure in
+[INSTALL.md](INSTALL.md#rollback--restore-a-backup).
 
 Restore by putting the files back and starting the app again (dev
 checkout: `./run.sh`).
@@ -615,13 +620,11 @@ links all reproduce the same view at any viewport width:
 ## Development
 
 ```sh
-uv run pytest                                   # backend tests (offline, incl. browse/import/delete/stats)
-uv run pytest backend/tests/test_ux_browse.py backend/tests/test_ux_import.py backend/tests/test_ux_library.py
-                                                # UX-round endpoints only
-RUN_IDLE_TEST=1 uv run pytest backend/tests/test_idle.py
-                                                # idle smoke test (skipped otherwise)
-cd frontend && npm install && npm run dev       # Vite dev server (proxies /api to :18765)
-cd frontend && npm run build                    # production build into frontend/dist
+go test ./...                                   # backend tests (offline, transports faked)
+go test -race ./internal/...                    # race-detector pass (part of verify)
+cd frontend && npm test                         # frontend tests (Vitest)
+cd frontend && npm run dev                      # Vite dev server (proxies /api to :18765)
+./scripts/verify.sh                             # full gate: format, vet, test, race, lint, frontend build+test
 ```
 
 Tests are offline: fake or inject aria2 JSON-RPC/process spawn, HTTP
