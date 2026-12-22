@@ -17,7 +17,7 @@ DESKTOP_TEMPLATE="$SCRIPT_DIR/circleflix.desktop"
 ICON_SOURCE="$REPO_ROOT/packaging/assets/circleflix.png"
 # Default binary source until the first maintainer-published Go release
 # exists; bump the asset name with the release, or pass --binary.
-LATEST_BINARY_URL="https://github.com/zaheen4/circleflix/releases/latest/download/CircleFlix-linux-amd64"
+LATEST_BINARY_URL="${CIRCLEFLIX_BINARY_URL:-https://github.com/zaheen4/circleflix/releases/latest/download/CircleFlix-linux-amd64}"
 
 BINARY_ARG=""
 LIBRARY_ARG=""
@@ -37,7 +37,7 @@ Usage: install.sh [--binary <path>] [--library <path>] [--port <n>] [--no-autost
   --no-autostart    do not enable the service at boot (still smoke-starts it)
   --dry-run         print every action (and file contents) without changes
 
-Honors HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME,
+Honors HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME, CIRCLEFLIX_BINARY_URL,
 CIRCLEFLIX_CONFIG_DIR (config location) and CIRCLEFLIX_BIN_DIR
 (install location for the binary, default ~/.local/bin).
 EOF
@@ -109,6 +109,10 @@ fi
 
 if [ -z "$BINARY_ARG" ] && ! command -v curl >/dev/null 2>&1; then
   echo "error: required tool not found: curl (used to download the binary; or pass --binary)" >&2
+  exit 1
+fi
+if [ -z "$BINARY_ARG" ] && ! command -v sha256sum >/dev/null 2>&1; then
+  echo "error: required tool not found: sha256sum (used to verify the downloaded binary; or pass --binary)" >&2
   exit 1
 fi
 
@@ -194,11 +198,28 @@ if [ -n "$BINARY_ARG" ]; then
   run install -m 755 "$BINARY_SOURCE" "$ENTRY_POINT"
 else
   TMP_BINARY="$(mktemp)"
-  trap 'rm -f "$TMP_BINARY"' EXIT
+  TMP_SUMS="$(mktemp)"
+  trap 'rm -f "$TMP_BINARY" "$TMP_SUMS"' EXIT
+  ASSET_NAME="${BINARY_SOURCE##*/}"
+  SUMS_URL="${BINARY_SOURCE%/*}/SHA256SUMS.txt"
   if [ "$DRY_RUN" = "1" ]; then
-    echo "+ curl -fL --retry 3 -o <tmp> $BINARY_SOURCE && install -m 755 <tmp> $ENTRY_POINT"
+    echo "+ curl -fL --retry 3 -o <tmp> $BINARY_SOURCE && curl -fL --retry 3 -o <sums> $SUMS_URL && verify sha256 && install -m 755 <tmp> $ENTRY_POINT"
   else
     curl -fL --retry 3 -o "$TMP_BINARY" "$BINARY_SOURCE"
+    # Fail closed: the release SHA256SUMS entry for this asset must
+    # exist and match the download before anything is installed.
+    curl -fL --retry 3 -o "$TMP_SUMS" "$SUMS_URL"
+    EXPECTED_SHA="$(awk -v n="$ASSET_NAME" '$2 == n {print $1}' "$TMP_SUMS")"
+    if [ -z "$EXPECTED_SHA" ]; then
+      echo "error: $SUMS_URL has no entry for $ASSET_NAME; refusing to install an unverified binary" >&2
+      exit 1
+    fi
+    ACTUAL_SHA="$(sha256sum "$TMP_BINARY" | cut -d' ' -f1)"
+    if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+      echo "error: checksum mismatch for $ASSET_NAME (expected $EXPECTED_SHA, got $ACTUAL_SHA); refusing to install" >&2
+      exit 1
+    fi
+    echo "checksum verified: $ASSET_NAME"
     install -m 755 "$TMP_BINARY" "$ENTRY_POINT"
   fi
 fi
@@ -206,9 +227,10 @@ echo "entry point: $ENTRY_POINT"
 
 # ------------------------------------------------------------------ config
 
-if [ -f "$CONFIG_FILE" ] || [ -f "$CONFIG_DIR/.env" ] || [ -f "$CONFIG_DIR/settings.json" ]; then
-  # Existing config (or legacy Python files the first Go launch converts)
-  # is authoritative: never seed over it.
+if [ -f "$CONFIG_FILE" ]; then
+  # Existing config.json is authoritative: never seed over it. (Legacy
+  # .env/settings.json files are ignored by the Go binary and do not
+  # block seeding the wizard library choice.)
   echo "keeping existing config in: $CONFIG_DIR"
 else
   # The installer never writes config files: the app's own CLI persists

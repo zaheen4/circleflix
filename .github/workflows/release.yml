@@ -63,7 +63,9 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
-          & $iscc packaging\windows\circleflix.iss
+          $tag = "${{ github.ref_name }}"
+          $ver = if ($tag -match '^v\d+\.\d+\.\d+') { $tag.TrimStart('v') } else { '0.5.0' }
+          & $iscc "/DAppVersion=$ver" packaging\windows\circleflix.iss
       - name: Build portable zip
         shell: bash
         env:

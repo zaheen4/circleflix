@@ -18,9 +18,11 @@
 ; value (and is skipped when config.json already exists, so an in-app
 ; choice survives upgrades).
 
-#define AppVersion "0.3.0"
-; AppVersion must be bumped for each release tag (v*), together with the
-; Go binary built for that tag.
+#ifndef AppVersion
+#define AppVersion "0.5.0"
+#endif
+; Default for local compiles. Release CI passes /DAppVersion=<tag>
+; so the installer version always matches the binary it packages.
 
 [Setup]
 ; AppId provenance: generated once with python uuid.uuid4() (2026-12-13).
@@ -65,7 +67,8 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 [Files]
 ; Go binary: server, web UI, tray, and CLI in one executable.
 Source: "..\..\dist\CircleFlix.exe"; DestDir: "{app}"; Flags: ignoreversion
-; Shortcut/uninstaller icon (the exe itself has no embedded icon resource).
+; Shortcut/uninstaller icon (the exe also embeds this icon and its
+; version resources via packaging/build-go.sh).
 Source: "..\assets\circleflix.ico"; DestDir: "{app}"; Flags: ignoreversion
 ; Download engine beside the exe (discovery and the worker spawn it from
 ; the exe directory).
@@ -306,12 +309,10 @@ end;
 
 function HasExistingConfig(): Boolean;
 begin
-  { config.json is the Go source of truth. Legacy Python files also count:
-    the first Go launch converts them, and seeding over them would
-    override the user's converted library choice with the wizard default. }
-  Result := FileExists(ConfigDir() + '\config.json')
-    or FileExists(ConfigDir() + '\.env')
-    or FileExists(ConfigDir() + '\settings.json');
+  { config.json is the only config source the Go binary reads. Legacy
+    .env/settings.json files are ignored by the app, so they must not
+    block seeding the wizard library choice. }
+  Result := FileExists(ConfigDir() + '\config.json');
 end;
 
 procedure SeedLibraryConfig;
@@ -320,11 +321,8 @@ var
 begin
   { The installer never edits config files: the app's `configure`
     subcommand persists the wizard choice through the same config layer
-    the server uses. Skip when any config already exists so an in-app
-    (or converted legacy) library choice is never reverted on upgrade
-    (mirrors the Python installer's "existing choice is authoritative"
-    rule, now with a single config source instead of .env/settings.json
-    precedence). }
+    the server uses. Skip when config.json already exists so an in-app
+    library choice is never reverted on upgrade. }
   if HasExistingConfig() then
   begin
     Log('existing CircleFlix config found; keeping the existing library choice');

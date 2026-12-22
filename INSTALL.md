@@ -252,6 +252,29 @@ or omit it to fetch the latest release); config and library are
 preserved. The weekly in-app update check (Settings → Updates) also
 tells you when a new release exists.
 
+### Rollback / restore a backup
+
+Before a schema upgrade, CircleFlix automatically writes a consistent
+database snapshot to `<state dir>/backups/pre-migration-<timestamp>-v<N>.db`
+(the five newest are kept). If an upgrade goes wrong, or you want to
+return to the previous release:
+
+1. Stop CircleFlix (systemd service, tray Quit, or close the console
+   run). Never copy database files while it is running.
+2. Copy the newest `pre-migration-*.db` from the backups folder over
+   `circleflix.db` in the state directory, and delete any
+   `circleflix.db-wal` / `circleflix.db-shm` beside it.
+3. Re-install the previous release binary (Linux: re-run the
+   installer with `--binary <previous binary>`; Windows: run the
+   previous `CircleFlix-Setup-<version>.exe`).
+4. Start CircleFlix again. Your library files were never touched;
+   only the database reverted.
+
+Opening a newer database with an older binary is safe: the app
+opens read-only (browsing works, changes are refused with an
+explanation) instead of risking the data. Update to the newer
+release to regain write access.
+
 ### Uninstall
 
 ```sh
