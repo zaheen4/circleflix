@@ -209,7 +209,7 @@ func normalizeGolden(v any, root, mediaPath string) any {
 	case string:
 		s := strings.ReplaceAll(t, mediaPath, "<MEDIA_FILE>")
 		s = strings.ReplaceAll(s, root, "<TMP>")
-		return s
+		return strings.ReplaceAll(s, "\\", "/")
 	default:
 		return v
 	}

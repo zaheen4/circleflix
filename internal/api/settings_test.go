@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -144,7 +145,7 @@ func TestSettingsPatchLibraryContainment(t *testing.T) {
 	_, handler, cfg, root := settingsTestServer(t)
 	inside := filepath.Join(cfg.StateDir, "library")
 	rec := doJSON(handler, http.MethodPatch, "/api/settings/library",
-		`{"path":"`+inside+`"}`)
+		fmt.Sprintf(`{"path":%q}`, inside))
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("library inside state = %d (%s)", rec.Code, rec.Body.String())
 	}
@@ -152,7 +153,7 @@ func TestSettingsPatchLibraryContainment(t *testing.T) {
 		t.Errorf("body = %s", rec.Body.String())
 	}
 	good := filepath.Join(root, "new-library")
-	rec = doJSON(handler, http.MethodPatch, "/api/settings/library", `{"path":"`+good+`"}`)
+	rec = doJSON(handler, http.MethodPatch, "/api/settings/library", fmt.Sprintf(`{"path":%q}`, good))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("valid library = %d (%s)", rec.Code, rec.Body.String())
 	}

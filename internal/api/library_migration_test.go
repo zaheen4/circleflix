@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,7 +36,7 @@ func TestLibraryMigrationEndpoints(t *testing.T) {
 	}
 	toDir := filepath.Join(env.root, "new-lib")
 	rec = doJSON(env.handler, http.MethodPost, "/api/library/migration",
-		`{"from_path":"`+fromDir+`","to_path":"`+toDir+`"}`)
+		fmt.Sprintf(`{"from_path":%q,"to_path":%q}`, fromDir, toDir))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"pending"`) {
 		t.Fatalf("plan = %d (%s)", rec.Code, rec.Body.String())
 	}
@@ -44,7 +45,7 @@ func TestLibraryMigrationEndpoints(t *testing.T) {
 	}
 	rec = doJSON(env.handler, http.MethodGet, "/api/library/migration", "")
 	if !strings.Contains(rec.Body.String(), `"state":"pending"`) ||
-		!strings.Contains(rec.Body.String(), `"from_path":"`+fromDir+`"`) {
+		!strings.Contains(rec.Body.String(), fmt.Sprintf(`"from_path":%q`, fromDir)) {
 		t.Fatalf("GET pending = %s", rec.Body.String())
 	}
 

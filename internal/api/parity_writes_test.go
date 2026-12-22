@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -248,7 +249,8 @@ func TestPlayerTestEndpoint(t *testing.T) {
 	if !out.OK || out.VersionFirstLine == nil || *out.VersionFirstLine != "VLC media player 3.0.24 Vetinari" {
 		t.Errorf("vlc = %+v", out)
 	}
-	rec = requestJSON(handler, http.MethodPost, "/api/settings/player/test", `{"mode":"auto","player_path":"`+brokenPath+`"}`)
+	rec = requestJSON(handler, http.MethodPost, "/api/settings/player/test",
+		fmt.Sprintf(`{"mode":"auto","player_path":%q}`, brokenPath))
 	out = decodeBody[PlayerTestOut](t, rec)
 	if out.OK || out.Error == nil || !strings.Contains(*out.Error, "exited 5") || out.Detail == nil || !strings.Contains(*out.Detail, "boom") {
 		t.Errorf("broken = %+v", out)
