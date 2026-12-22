@@ -235,6 +235,26 @@ function RestartBanner() {
  * Library-move strip: while a planned move is pending or running, show
  * it on every page (the Downloads card carries detail and cancel).
  */
+/**
+ * Downgrade read-only strip: the database was upgraded by a newer
+ * CircleFlix than this binary, so the server opened it read-only.
+ * Browsing works; every write is refused server-side.
+ */
+function DatabaseReadOnlyBanner() {
+  const statusQuery = useSystemStatus();
+  if (!statusQuery.data?.db_read_only) return null;
+  return (
+    <div className="border-b border-accent/40 bg-surface2">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-2">
+        <p className="min-w-0 flex-1 text-sm break-words text-text">
+          This library was upgraded by a newer CircleFlix — you&apos;re
+          browsing read-only. Update CircleFlix to make changes.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function MigrationBanner() {
   const migration = useLibraryMigration();
   const status = migration.data;
@@ -962,6 +982,7 @@ export function App() {
           <DesktopHeaderStrip />
         )}
         <RestartBanner />
+        <DatabaseReadOnlyBanner />
         <MigrationBanner />
         <UpdateBanner />
         <main className="relative mx-auto max-w-6xl px-4 pt-6 pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] md:pb-6">

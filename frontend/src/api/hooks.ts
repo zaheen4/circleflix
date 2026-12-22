@@ -1077,6 +1077,10 @@ export function usePlanLibraryMigration() {
 export interface SystemStatus {
   restart_required: boolean;
   restart_available: boolean;
+  db_read_only?: boolean;
+  db_schema_version?: number;
+  db_latest_known?: number;
+  legacy_config_ignored?: string[];
 }
 
 /** Whether saved settings are waiting on a process restart. */

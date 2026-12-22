@@ -24,6 +24,9 @@ func (s *Server) systemStatusHandler(w http.ResponseWriter, r *http.Request) {
 	status := map[string]any{
 		"restart_required":  s.restartRequired.Load(),
 		"restart_available": s.deps.Restart != nil,
+		"db_read_only":      s.deps.ReadOnlyDB,
+		"db_schema_version": s.deps.DBSchemaVersion,
+		"db_latest_known":   s.deps.DBLatestKnown,
 	}
 	if s.deps.Config != nil {
 		if legacy := config.LegacyConfigFiles(s.deps.Config.ConfigDir); len(legacy) > 0 {

@@ -198,6 +198,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	var (
 		sqldb  *sql.DB
 		worker *downloads.Worker
+		dbInfo db.OpenInfo
 	)
 	startup := func() (func(context.Context), error) {
 		var cleanups []func(context.Context)
@@ -220,13 +221,21 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			serverLogger.Warn("legacy config files ignored (settings now live in config.json / environment); migrate values in Settings or env vars",
 				"files", legacy, "config_dir", cfg.ConfigDir)
 		}
-		openedDB, err := db.Open(ctx, cfg.DBPath)
+		openedDB, info, err := db.OpenWithInfo(ctx, cfg.DBPath)
 		if err != nil {
 			runCleanups(cleanups, ctx)
 			return nil, fmt.Errorf("open database: %w", err)
 		}
 		sqldb = openedDB
+		dbInfo = info
 		cleanups = append(cleanups, func(context.Context) { _ = sqldb.Close() })
+		if info.ReadOnly {
+			// Downgrade open: browse only. No worker, no migration
+			// run, no writes of any kind from this process.
+			serverLogger.Warn("database schema is newer than this CircleFlix; serving read-only",
+				"schema_version", info.SchemaVersion, "latest_known", info.LatestKnown)
+			return func(c context.Context) { runCleanups(cleanups, c) }, nil
+		}
 		startedWorker := downloads.NewWorker(cfg, sqlc.New(sqldb), downloads.NewClient(cfg.Aria2cPath), downloads.Options{Logger: serverLogger, DB: sqldb, Notify: downloads.NewCompletionNotifier(cfg)})
 		if err := startedWorker.Start(ctx); err != nil {
 			runCleanups(cleanups, ctx)
@@ -262,14 +271,17 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	})
 	return app.Run(ctx, func(port int) (http.Handler, func(context.Context)) {
 		server := api.NewServer(api.Deps{
-			Port:       port,
-			Config:     cfg,
-			Queries:    sqlc.New(sqldb),
-			Logger:     serverLogger,
-			Worker:     worker,
-			Restart:    requestRestart,
-			DB:         sqldb,
-			AppVersion: appVersion(),
+			Port:            port,
+			Config:          cfg,
+			Queries:         sqlc.New(sqldb),
+			Logger:          serverLogger,
+			Worker:          worker,
+			Restart:         requestRestart,
+			DB:              sqldb,
+			ReadOnlyDB:      dbInfo.ReadOnly,
+			DBSchemaVersion: dbInfo.SchemaVersion,
+			DBLatestKnown:   dbInfo.LatestKnown,
+			AppVersion:      appVersion(),
 		})
 		return server.Handler(webui.FS), server.Close
 	})

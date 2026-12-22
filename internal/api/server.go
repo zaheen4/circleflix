@@ -62,6 +62,14 @@ type Deps struct {
 	StreamCache *streaming.Manager
 	// DB enables transactional writes in playback finalization.
 	DB *sql.DB
+	// ReadOnlyDB marks a downgrade open (database newer than this
+	// binary): writes are refused at the HTTP layer with a plain
+	// message on top of the SQLite-level query_only guard.
+	ReadOnlyDB bool
+	// DBSchemaVersion / DBLatestKnown describe the opened schema
+	// for /api/system/status (0 when unknown).
+	DBSchemaVersion int
+	DBLatestKnown   int
 	// OpenFile launches the OS default handler (episode /open);
 	// nil uses the playback package fallback launcher.
 	OpenFile func(path string) error
@@ -254,7 +262,23 @@ func (s *Server) Handler(webFS fs.FS) http.Handler {
 	mux.HandleFunc("/", spaHandler(webFS))
 
 	lan := s.deps.Config != nil && s.deps.Config.LAN
-	return requestLog(s.deps.Logger, originGuard(lan, emptyTitlesQueryGuard(mux)))
+	return requestLog(s.deps.Logger, readOnlyGuard(s.deps.ReadOnlyDB, originGuard(lan, emptyTitlesQueryGuard(mux))))
+}
+
+// readOnlyGuard refuses every non-read request in a downgrade
+// (read-only) open with one plain-language message, before routing.
+func readOnlyGuard(readOnly bool, next http.Handler) http.Handler {
+	if !readOnly {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			next.ServeHTTP(w, r)
+		default:
+			writeJSON(w, http.StatusServiceUnavailable, notFoundBody{Detail: "This library was upgraded by a newer CircleFlix. Update CircleFlix to make changes."})
+		}
+	})
 }
 
 // logResponseWriter captures the status code for request logging

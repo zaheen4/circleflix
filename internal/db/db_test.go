@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -255,7 +256,7 @@ func TestChecksumMismatchFailsClosed(t *testing.T) {
 	}
 }
 
-func TestUnknownFutureVersionFailsClosed(t *testing.T) {
+func TestOpenFutureVersionReadOnly(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "test.db")
 	ctx := context.Background()
@@ -270,13 +271,30 @@ func TestUnknownFutureVersionFailsClosed(t *testing.T) {
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(ctx, path); err == nil {
-		t.Fatal("Open with future version 99: want error, got nil")
-	} else if !strings.Contains(err.Error(), "newer than latest") {
-		t.Errorf("error = %v, want newer-than-latest refusal", err)
+
+	handle, info, err := OpenWithInfo(ctx, path)
+	if err != nil {
+		t.Fatalf("OpenWithInfo future version: %v", err)
+	}
+	defer func() { _ = handle.Close() }()
+	if !info.ReadOnly {
+		t.Error("ReadOnly = false, want downgrade read-only open")
+	}
+	if info.SchemaVersion != 99 {
+		t.Errorf("SchemaVersion = %d, want 99", info.SchemaVersion)
+	}
+	if _, err := handle.ExecContext(ctx,
+		`INSERT INTO schema_migrations (version, name, checksum) VALUES (100, 'x', 'y')`); err == nil {
+		t.Error("write on read-only handle: want error, got nil")
+	}
+	var count int
+	if err := handle.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
+		t.Fatalf("read on read-only handle: %v", err)
+	}
+	if count != 2 {
+		t.Errorf("schema_migrations rows = %d, want 2 (baseline + future)", count)
 	}
 }
-
 func TestMigrateWithCustomFSAppliesInOrder(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -413,5 +431,90 @@ func TestSQLCQueryRoundTrip(t *testing.T) {
 	jobs, err := q.ListDownloadJobs(ctx)
 	if err != nil || len(jobs) != 1 {
 		t.Fatalf("ListDownloadJobs = %d rows, err %v", len(jobs), err)
+	}
+}
+
+func TestMigrateCreatesBackupAndPrunes(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "test.db")
+	backupDir := filepath.Join(root, "backups")
+
+	raw, err := sql.Open("sqlite", dsn(dbPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	if err := raw.PingContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fsV1 := fstest.MapFS{
+		"0001_one.sql": {Data: []byte(`CREATE TABLE t1 (id INTEGER PRIMARY KEY);`)},
+	}
+	backupPath, err := migrate(ctx, raw, fsV1, backupDir)
+	if err != nil {
+		t.Fatalf("migrate v1 (fresh): %v", err)
+	}
+	if backupPath != "" {
+		t.Errorf("fresh migrate backup = %q, want none (no data to lose)", backupPath)
+	}
+	if _, err := raw.ExecContext(ctx, `INSERT INTO t1 (id) VALUES (7)`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed six older backups; pruning after the new one keeps five.
+	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 6; i++ {
+		name := fmt.Sprintf("pre-migration-20000101-00000%d-v1.db", i)
+		if err := os.WriteFile(filepath.Join(backupDir, name), []byte("old"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	fsV2 := fstest.MapFS{
+		"0001_one.sql": {Data: []byte(`CREATE TABLE t1 (id INTEGER PRIMARY KEY);`)},
+		"0002_two.sql": {Data: []byte(`CREATE TABLE t2 (id INTEGER PRIMARY KEY);`)},
+	}
+	backupPath, err = migrate(ctx, raw, fsV2, backupDir)
+	if err != nil {
+		t.Fatalf("migrate v2: %v", err)
+	}
+	if backupPath == "" {
+		t.Fatal("migrate v2 backup = empty, want snapshot path")
+	}
+	if _, err := os.Stat(backupPath); err != nil {
+		t.Fatalf("backup file missing: %v", err)
+	}
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backups := 0
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "pre-migration-") {
+			backups++
+		}
+	}
+	if backups != 5 {
+		t.Errorf("backups kept = %d, want 5 (pruned to newest)", backups)
+	}
+
+	// The snapshot holds pre-migration state: t1 row present, no t2.
+	snap, err := sql.Open("sqlite", dsn(backupPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = snap.Close() }()
+	var n int
+	if err := snap.QueryRowContext(ctx, `SELECT COUNT(*) FROM t1`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("backup t1 rows = %d, err %v; want 1", n, err)
+	}
+	var hasT2 int
+	_ = snap.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='t2'`).Scan(&hasT2)
+	if hasT2 != 0 {
+		t.Errorf("backup contains t2 (post-migration table), want pre-migration snapshot")
 	}
 }
