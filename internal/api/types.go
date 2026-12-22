@@ -140,7 +140,7 @@ func coerceGenres(raw string) []string {
 }
 
 // HealthResponse mirrors schemas.HealthResponse. Port is the actual
-// listening port (Phase 0 decision; equals configured port normally).
+// listening port (equals the configured port normally).
 type HealthResponse struct {
 	Status string `json:"status"`
 	Port   int    `json:"port"`

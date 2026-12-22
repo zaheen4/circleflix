@@ -16,7 +16,7 @@ import (
 	"github.com/zaheen4/circleflix/internal/downloads"
 )
 
-// TestImportScanTVSuggestionsNoPanicScoreParity reproduces the Phase 6 QA
+// TestImportScanTVSuggestionsNoPanicScoreParity reproduces a QA
 // blocker: a valid scan whose SxxExx file suggests TV episodes used to
 // panic on the untyped sort key (int vs float64). Expects Python's 200
 // shape with suggestion score 2 for a filename sharing two title tokens.

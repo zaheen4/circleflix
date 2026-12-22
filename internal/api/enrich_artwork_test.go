@@ -21,7 +21,7 @@ import (
 	"github.com/zaheen4/circleflix/internal/metadata"
 )
 
-// TestLazyEnrichmentDownloadsThumbsAndBackdrop pins the F-05 port:
+// TestLazyEnrichmentDownloadsThumbsAndBackdrop pins the lazy-enrichment port:
 // lazy enrichment downloads episode stills (ep-<tvmaze-id>.jpg) and
 // backfills the TMDB backdrop (resolving tmdb_id via the TVmaze
 // IMDb id), alongside the scalar episode enrichment.

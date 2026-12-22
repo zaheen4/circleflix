@@ -231,7 +231,7 @@ func TestSaveRoundTrip(t *testing.T) {
 	}
 }
 
-// TestSaveDoesNotPersistResolvedDirs pins F-08: config_dir/state_dir/
+// TestSaveDoesNotPersistResolvedDirs pins: config_dir/state_dir/
 // db_path are Load-time resolution outputs and must never be written
 // to config.json, or a moved portable folder resurrects the old
 // absolute paths on the next load.

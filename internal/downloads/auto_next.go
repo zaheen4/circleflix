@@ -153,7 +153,7 @@ func (w *Worker) MaybeEnqueueNext(ctx context.Context, titleID int64) (*int64, e
 }
 
 // NotifyWatched is the keep-next hook point for watched toggles: the
-// Phase 2 surface has no watched endpoints yet, so library handlers
+// There are no watched-state endpoints yet, so library handlers
 // call this when a title/episode is marked watched (best effort —
 // errors are logged, never propagated, mirroring Python). It enqueues
 // without requiring a running scheduler loop thread.

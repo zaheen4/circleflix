@@ -2,8 +2,8 @@
 //
 // This package lives next to index.html because go:embed patterns may not
 // contain "..": a package under cmd/ or internal/ cannot embed files in
-// frontend/embed. In Phase 5 the packaging build stages the real frontend
-// dist into this directory (replacing the placeholder index.html) before
+// frontend/embed. The packaging build stages the real frontend dist
+// into this directory (replacing the placeholder index.html) before
 // compiling, so the shipped binary embeds the built UI.
 package webui
 

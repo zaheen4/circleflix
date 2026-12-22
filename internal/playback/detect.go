@@ -525,8 +525,8 @@ func notFoundCandidates() []PlayerCandidate {
 	return out
 }
 
-// DetectPlayer mirrors the explicit-path/PATH stages (Phase 2 seam kept
-// for the settings surface): association is disabled here.
+// DetectPlayer mirrors the explicit-path/PATH stages (the seam
+// kept for the settings surface): association is disabled here.
 func DetectPlayer(preference, playerPath string, lookPath func(string) (string, error)) Detected {
 	if lookPath == nil {
 		lookPath = exec.LookPath

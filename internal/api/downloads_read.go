@@ -20,7 +20,8 @@ type listDownloadsOutput struct {
 }
 
 // registerDownloadsRead implements the read-only downloads surface.
-// Job creation/queue mutation and the SSE stream are Phase 3/4 work.
+// Job creation/queue mutation and the SSE stream live in the
+// downloads write/worker code.
 func registerDownloadsRead(api huma.API, s *Server) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list_downloads_api_downloads_get",

@@ -195,7 +195,7 @@ func platformName() string {
 	return runtime.GOOS
 }
 
-// NewMux keeps the Phase 0 signature: health + JSON 404 + SPA only.
+// NewMux is the minimal mux: health + JSON 404 + SPA only.
 func NewMux(port int, webFS fs.FS, logger *slog.Logger) http.Handler {
 	return NewServer(Deps{Port: port, Logger: logger}).Handler(webFS)
 }
@@ -319,7 +319,7 @@ func (w *logResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWrit
 // requestLog logs one line per request: failures (>=400) at WARN,
 // slow successes (>2s) at INFO, routine successes at DEBUG. Python's
 // uvicorn access-logged every request; the Go server previously
-// logged only lifecycle lines, leaving dogfood bug reports with no
+// logged only lifecycle lines, leaving bug reports with no
 // request trail to triage from.
 func requestLog(logger *slog.Logger, next http.Handler) http.Handler {
 	if logger == nil {

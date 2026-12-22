@@ -232,7 +232,7 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 		w.migrationMu.Unlock()
 	}
 
-	// Phase 2: queued/paused jobs still point at the old library
+	// Queued/paused jobs still point at the old library
 	// (tryStart uses the stored dest verbatim), so carry their partial
 	// files and aria2 control sidecars over and retarget them. Without
 	// this they would finish downloading into the old folder while
