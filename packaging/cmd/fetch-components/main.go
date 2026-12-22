@@ -369,6 +369,35 @@ func stageAria2(archive string, m component, staging string) ([]string, error) {
 	return staged, nil
 }
 
+// checkSevenZMembers rejects absolute or parent-escaping members in
+// `7z l -slt` output. The first "Path =" line is the archive header
+// (the archive's own path, absolute on Linux runners) and is skipped,
+// as is any later line naming the archive itself.
+func checkSevenZMembers(listOut, archive string) error {
+	archiveNorm := path.Clean(strings.ReplaceAll(archive, "\\", "/"))
+	seenHeader := false
+	for _, line := range strings.Split(listOut, "\n") {
+		if !strings.HasPrefix(line, "Path = ") {
+			continue
+		}
+		member := strings.TrimSpace(strings.TrimPrefix(line, "Path = "))
+		normalized := strings.ReplaceAll(member, "\\", "/")
+		if !seenHeader {
+			seenHeader = true
+			continue
+		}
+		if path.Clean(normalized) == archiveNorm {
+			continue
+		}
+		if path.IsAbs(normalized) || strings.HasPrefix(normalized, "/") ||
+			strings.HasPrefix(normalized, "../") || normalized == ".." ||
+			strings.Contains(normalized, "/../") || strings.HasSuffix(normalized, "/..") {
+			return fmt.Errorf("archive member %q escapes the extraction directory; refusing to extract", member)
+		}
+	}
+	return nil
+}
+
 func stageMPV(archive string, m component, staging string) error {
 	sevenZ, err := find7z()
 	if err != nil {
@@ -393,17 +422,8 @@ func stageMPV(archive string, m component, staging string) error {
 	if err != nil {
 		return fmt.Errorf("list archive %s: %w", archive, err)
 	}
-	for _, line := range strings.Split(string(listOut), "\n") {
-		if !strings.HasPrefix(line, "Path = ") {
-			continue
-		}
-		member := strings.TrimSpace(strings.TrimPrefix(line, "Path = "))
-		normalized := strings.ReplaceAll(member, "\\", "/")
-		if path.IsAbs(normalized) || strings.HasPrefix(normalized, "/") ||
-			strings.HasPrefix(normalized, "../") || normalized == ".." ||
-			strings.Contains(normalized, "/../") || strings.HasSuffix(normalized, "/..") {
-			return fmt.Errorf("archive member %q escapes the extraction directory; refusing to extract", member)
-		}
+	if err := checkSevenZMembers(string(listOut), archive); err != nil {
+		return err
 	}
 	cmd := exec.CommandContext(ctx, sevenZ, "x", "-y", "-o"+extractDir, archive)
 	cmd.Stdout = io.Discard

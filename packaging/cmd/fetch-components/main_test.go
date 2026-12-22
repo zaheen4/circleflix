@@ -51,6 +51,52 @@ func TestContainedJoinRejectsEscape(t *testing.T) {
 	}
 }
 
+func TestCheckSevenZMembers(t *testing.T) {
+	t.Parallel()
+	header := "Path = /home/runner/cache/mpv.7z\nType = 7z\n\n"
+	tests := []struct {
+		name    string
+		listOut string
+		wantErr bool
+	}{
+		{
+			name:    "archive header path is not a member",
+			listOut: header + "Path = mpv/mpv\n\nPath = mpv/doc/manual.pdf\n",
+		},
+		{
+			name:    "windows member separators pass",
+			listOut: header + "Path = mpv\\mpv.exe\n",
+		},
+		{
+			name:    "parent escape rejected",
+			listOut: header + "Path = ../evil\n",
+			wantErr: true,
+		},
+		{
+			name:    "nested parent escape rejected",
+			listOut: header + "Path = mpv/../../evil\n",
+			wantErr: true,
+		},
+		{
+			name:    "absolute member rejected",
+			listOut: header + "Path = /etc/passwd\n",
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := checkSevenZMembers(tt.listOut, "/home/runner/cache/mpv.7z")
+			if tt.wantErr && err == nil {
+				t.Errorf("checkSevenZMembers = nil, want escape rejection")
+			}
+			if !tt.wantErr && err != nil {
+				t.Errorf("checkSevenZMembers = %v, want nil", err)
+			}
+		})
+	}
+}
+
 func TestFetchVerifiedRejectsEmptyPin(t *testing.T) {
 	t.Parallel()
 	err := fetchVerified("http://127.0.0.1:1/unused", filepath.Join(t.TempDir(), "x.bin"), "")
