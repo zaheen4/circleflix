@@ -226,7 +226,10 @@ func (e *testEnv) seedTitleEpisode(t *testing.T, name string, episodeStatus stri
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	// Generous deadline: succeeds as soon as cond holds, so the budget
+	// only matters on loaded CI/race runs where worker goroutines can
+	// lag seconds behind wall-clock expectations.
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
