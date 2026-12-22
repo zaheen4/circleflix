@@ -38,6 +38,7 @@ Never commit tokens or a filled-in config (see `SECURITY.md`).
 ```sh
 git clone <this repository>
 cd circleflix
+git config core.hooksPath .githooks   # commit-message gate (ground rule 1)
 cd frontend && npm install && cd ..   # once, for the first frontend build
 ```
 
@@ -92,9 +93,22 @@ These rules are binding for this project.
 
 1. **Repository and history.** `main` is always shippable (suite and
    build green per commit — each commit leaves the tree green).
-   Commits are small, focused, and use conventional prefixes
-   (`feat:`, `fix:`, `docs:`, `build:`, `refactor:`, `test:`,
-   `chore:`). No rewriting after push. Releases are tagged `vX.Y.Z`
+   Each commit is **one reviewable unit**: a coherent change a
+   reviewer can hold in their head. Iterating on one surface (fix,
+   polish, re-fix) folds into that surface's commit — squash or
+   fixup on the task branch before landing — instead of landing one
+   commit per glitch. Conversely, unrelated fixes never share a
+   commit, however they were discovered. Messages use conventional
+   prefixes (`feat:`, `fix:`, `docs:`, `perf:`, `refactor:`,
+   `test:`, `build:`, `ci:`, `chore:`), with a scope naming the area
+   (`fix(api):`, `feat(frontend):`) when one applies. Subject is at
+   most 72 characters and states the outcome; a commit touching more
+   than one file must carry a body saying why, with evidence (tests
+   run, measurements) where relevant. A `commit-msg` hook enforces
+   this locally (enable once per clone: `git config core.hooksPath
+   .githooks`; exceptional commits may add a `commit-check: skip`
+   trailer — review will ask about every one). No rewriting after
+   push. Releases are tagged `vX.Y.Z`
    from green `main`; the tag is the single version source — release
    builds stamp it (`-X main.version`, and the Windows version
    resource derives from it at build time), while unstamped dev

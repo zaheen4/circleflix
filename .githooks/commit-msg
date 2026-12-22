@@ -1,0 +1,42 @@
+#!/bin/sh
+# Commit-message gate (CONTRIBUTING ground rule 1). Enable with:
+#   git config core.hooksPath .githooks
+# Rules: conventional prefix, subject <= 72 characters, and a body
+# whenever the commit touches more than one file. Escape hatch for
+# exceptional commits: a "commit-check: skip" trailer line.
+set -u
+
+msg_file=$1
+subject=$(grep -v '^#' "$msg_file" | sed -n '1p')
+[ -z "$subject" ] && exit 0
+
+case "$subject" in
+  "Merge "* | "Revert "*) exit 0 ;;
+esac
+
+if grep -q '^commit-check: skip' "$msg_file"; then
+  exit 0
+fi
+
+fail() {
+  echo "commit-msg: $1" >&2
+  echo "See CONTRIBUTING.md ground rule 1. Escape hatch: add a 'commit-check: skip' trailer line." >&2
+  exit 1
+}
+
+# Conventional prefix: type or type(scope), optional breaking '!'.
+printf '%s' "$subject" | grep -Eq '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?:[[:space:]]+[^[:space:]]' \
+  || fail "subject must start with a conventional prefix, e.g. 'fix(api): ...' (got: $subject)"
+
+len=$(printf '%s' "$subject" | wc -m)
+len=$(printf '%s' "$len" | tr -d ' ')
+[ "$len" -le 72 ] || fail "subject is $len characters; limit is 72: $subject"
+
+# Body required for multi-file commits (count staged files).
+files=$(git diff --cached --name-only 2>/dev/null | grep -c .)
+if [ "${files:-0}" -gt 1 ]; then
+  body=$(grep -v '^#' "$msg_file" | sed -n '3,$p' | grep -Ev '^[[:space:]]*$' | grep -Ev '^(commit-check|Signed-off-by|Co-authored-by):' | head -1)
+  [ -n "$body" ] || fail "commit touches $files files; add a body explaining why (blank line after subject, then the reason/evidence)"
+fi
+
+exit 0

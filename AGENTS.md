@@ -59,7 +59,11 @@ CONTRIBUTING.md wins.
 ## Workflow conventions
 
 Short-lived task branches, fast-forward merges only, `main`
-always green, conventional commit prefixes. UI changes are
+always green. Commits are one reviewable unit (CONTRIBUTING
+ground rule 1): subject ≤72 chars with conventional prefix, body
+required for multi-file commits, task-branch iteration squashed
+before landing; the `.githooks/commit-msg` gate enforces this
+(`git config core.hooksPath .githooks` once per clone). UI changes are
 verified with screenshots at 1440px and 390px widths before
 merge. Comments, commits, and docs stay factual with no session
 narration or internal codenames; search the tree for personal
