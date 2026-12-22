@@ -791,8 +791,19 @@ export function AddPage() {
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
                 placeholder="Search CircleFTP (e.g. Example Title)"
-                className="w-full rounded-md border border-border bg-surface py-2.5 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+                className={`w-full rounded-md border border-border bg-surface py-2.5 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent ${searchQuery !== "" ? "pr-11" : ""}`}
               />
+              {searchQuery !== "" ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-1 min-w-11 -translate-y-1/2 px-2"
+                  icon={<X aria-hidden="true" className="size-4" />}
+                />
+              ) : null}
             </span>
           </label>
           {searchQuery.trim().length > 0 && searchQuery.trim().length < 2 ? (
@@ -867,6 +878,9 @@ export function AddPage() {
                   />
                 ))}
               </ul>
+              <p className="text-meta text-muted">
+                ↑↓ to move · Enter to open
+              </p>
               {allResults.length > 12 ? (
                 <Button
                   type="button"
