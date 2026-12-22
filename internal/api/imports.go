@@ -11,12 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/zaheen4/circleflix/internal/config"
 	"github.com/zaheen4/circleflix/internal/db/sqlc"
 	"github.com/zaheen4/circleflix/internal/downloads"
 	"github.com/zaheen4/circleflix/internal/scraper"
@@ -25,12 +27,15 @@ import (
 const (
 	// DefaultScanPath mirrors imports.DEFAULT_SCAN_PATH.
 	DefaultScanPath = "~/Downloads/Videos"
-	// MaxScanDepth mirrors imports.MAX_DEPTH.
-	MaxScanDepth = 3
+	// MaxScanDepth is the default scan depth; requests may raise it to
+	// MaxScanDepthLimit for deeply nested dumps.
+	MaxScanDepth      = 3
+	MaxScanDepthLimit = 8
 )
 
-// importsHome is the home directory scan/commit sources must stay under
-// (patchable in tests, mirroring imports._home).
+// importsHome anchors relative scan/commit paths (patchable in tests,
+// mirroring imports._home). Absolute paths outside home are accepted
+// unless importPathDenied rejects them.
 var importsHome = func() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -136,7 +141,8 @@ type commitOutput struct{ Body ImportCommitOut }
 
 type scanInput struct {
 	Body struct {
-		Path *string `json:"path,omitempty" nullable:"true" doc:"Folder to scan (home-relative)"`
+		Path     *string `json:"path,omitempty" nullable:"true" doc:"Folder to scan"`
+		MaxDepth *int    `json:"max_depth,omitempty" nullable:"true" doc:"Folder levels below the root to walk (1-8, default 3)"`
 	}
 }
 
@@ -155,15 +161,22 @@ func registerImports(api huma.API, s *Server) {
 		Tags:        []string{"import"},
 	}, func(ctx context.Context, in *scanInput) (*scanOutput, error) {
 		raw := in.Body.Path
-		root, err := resolveScanRoot(raw)
+		root, err := s.resolveScanRoot(raw)
 		if err != nil {
 			return nil, err
+		}
+		depth := MaxScanDepth
+		if in.Body.MaxDepth != nil {
+			if *in.Body.MaxDepth < 1 || *in.Body.MaxDepth > MaxScanDepthLimit {
+				return nil, errBadRequest(fmt.Sprintf("max_depth must be between 1 and %d", MaxScanDepthLimit))
+			}
+			depth = *in.Body.MaxDepth
 		}
 		if info, statErr := os.Stat(root); statErr != nil || !info.IsDir() {
 			return nil, errBadRequest(fmt.Sprintf("Folder not found: %s", root))
 		}
 		items := []ImportScanItemOut{}
-		for _, path := range walkVideoFiles(root) {
+		for _, path := range walkVideoFiles(root, depth) {
 			season, number, matched := scraper.ParseEpisodeTagInContext(filepath.Base(path), filepath.Base(filepath.Dir(path)))
 			info, statErr := os.Stat(path)
 			if statErr != nil {
@@ -215,8 +228,35 @@ func pathFromUser(value, home string) string {
 	return expanded
 }
 
-// resolveScanRoot mirrors imports._resolve_scan_root.
-func resolveScanRoot(raw *string) (string, error) {
+// importPathDenied reports whether an import source/root path is in
+// a location imports must never touch: the library, state, or config
+// trees, system pseudo-filesystems, or a filesystem root. Explicit
+// roots outside home (media drives, NAS mounts) are otherwise allowed.
+func importPathDenied(resolved string, cfg *config.Config) bool {
+	if resolved == filepath.VolumeName(resolved)+string(filepath.Separator) {
+		return true
+	}
+	if cfg != nil {
+		for _, dir := range []string{cfg.LibraryPath, cfg.StateDir, cfg.ConfigDir} {
+			if dir != "" && pathWithin(resolved, resolvePath(dir)) {
+				return true
+			}
+		}
+	}
+	if runtime.GOOS != "windows" {
+		for _, prefix := range []string{"/proc", "/sys", "/dev"} {
+			if resolved == prefix || strings.HasPrefix(resolved, prefix+"/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// resolveScanRoot validates the scan folder: home-relative values
+// expand against importsHome, absolute paths are accepted when not
+// denied (see importPathDenied).
+func (s *Server) resolveScanRoot(raw *string) (string, error) {
 	home := resolvePath(importsHome())
 	value := ""
 	if raw != nil {
@@ -226,43 +266,55 @@ func resolveScanRoot(raw *string) (string, error) {
 		value = DefaultScanPath
 	}
 	resolved := resolvePath(pathFromUser(value, home))
-	if !pathWithin(resolved, home) {
-		return "", errBadRequest(fmt.Sprintf("Path must be within your home directory: %s", value))
+	if s.deps.Config != nil && importPathDenied(resolved, s.deps.Config) {
+		return "", errBadRequest(fmt.Sprintf("Refusing to scan that location: %s", value))
 	}
 	return resolved, nil
 }
 
-// walkVideoFiles mirrors imports._walk_video_files: depth-bounded,
-// hidden-pruned, symlink-following-off, resolved containment.
-//
-// Directories are traversed concurrently on a bounded pool. A worker
-// holds a pool slot only for the local section of a directory (its
-// ReadDir, Lstat and resolvePath calls) and releases it before spawning
-// children, so no worker ever waits on a child while owning a slot and
-// the pool cannot deadlock. files is shared between workers and guarded
-// by mu; the final sort makes the output independent of scheduling.
-func walkVideoFiles(root string) []string {
+// walkVideoFiles walks root to maxDepth levels (root's files are
+// depth 0). Hidden directories are pruned. Symlinked directories are
+// followed with a visited-set cycle guard; the resolved target becomes
+// the containment boundary for that subtree, so a link to another
+// drive works while files escaping their own subtree do not.
+// Directories are traversed concurrently on a bounded pool: a worker
+// holds a slot only for its local ReadDir/Lstat section and releases
+// it before spawning children, so the pool cannot deadlock. The final
+// sort makes output independent of scheduling.
+func walkVideoFiles(root string, maxDepth int) []string {
 	const maxWorkers = 8
 	rootResolved := resolvePath(root)
 	sem := make(chan struct{}, maxWorkers)
-	// spawnSem bounds goroutines spawned per subdirectory: the
-	// work sem above bounds concurrent ReadDir sections, but a
-	// 10k-directory tree would still spawn 10k goroutines blocked
-	// on it. Acquired before spawn, released as the child starts
-	// (child then acquires the work sem itself).
 	spawnSem := make(chan struct{}, 64)
 	var mu sync.Mutex
 	files := []string{}
+	visited := map[string]bool{}
 	var wg sync.WaitGroup
 
-	var walk func(dir string, depth int)
-	walk = func(dir string, depth int) {
+	type subdir struct {
+		path     string
+		boundary string
+	}
+	var walk func(dir string, depth int, boundary string)
+	walk = func(dir string, depth int, boundary string) {
 		defer wg.Done()
-		if depth > MaxScanDepth {
+		if depth > maxDepth {
 			return
 		}
+		resolvedDir := resolvePath(dir)
+		mu.Lock()
+		if visited[resolvedDir] {
+			mu.Unlock()
+			return
+		}
+		visited[resolvedDir] = true
+		mu.Unlock()
+
 		sem <- struct{}{}
-		var subdirs, found []string
+		var subdirs []struct {
+			subdir
+		}
+		var found []string
 		if entries, err := os.ReadDir(dir); err == nil {
 			names := make([]string, 0, len(entries))
 			for _, e := range entries {
@@ -275,18 +327,43 @@ func walkVideoFiles(root string) []string {
 				if err != nil {
 					continue
 				}
-				if info.IsDir() {
-					if strings.HasPrefix(name, ".") || depth+1 > MaxScanDepth {
+				if info.Mode()&os.ModeSymlink != 0 {
+					target, statErr := os.Stat(path)
+					if statErr != nil {
 						continue
 					}
-					subdirs = append(subdirs, path)
+					if target.IsDir() {
+						if strings.HasPrefix(name, ".") || depth+1 > maxDepth {
+							continue
+						}
+						resolvedTarget := resolvePath(path)
+						if runtime.GOOS != "windows" && importPathDenied(resolvedTarget, nil) {
+							continue
+						}
+						subdirs = append(subdirs, struct{ subdir }{subdir{path: path, boundary: resolvedTarget}})
+						continue
+					}
+					if !scraper.IsVideoFile(name) {
+						continue
+					}
+					if !pathWithin(resolvePath(path), boundary) {
+						continue
+					}
+					found = append(found, path)
+					continue
+				}
+				if info.IsDir() {
+					if strings.HasPrefix(name, ".") || depth+1 > maxDepth {
+						continue
+					}
+					subdirs = append(subdirs, struct{ subdir }{subdir{path: path, boundary: boundary}})
 					continue
 				}
 				if !scraper.IsVideoFile(name) {
 					continue
 				}
 				resolved := resolvePath(path)
-				if !pathWithin(resolved, rootResolved) {
+				if !pathWithin(resolved, boundary) {
 					continue
 				}
 				found = append(found, path)
@@ -299,14 +376,14 @@ func walkVideoFiles(root string) []string {
 		for _, sub := range subdirs {
 			spawnSem <- struct{}{}
 			wg.Add(1)
-			go func(sub string, depth int) {
+			go func(sub subdir, depth int) {
 				<-spawnSem
-				walk(sub, depth)
-			}(sub, depth+1)
+				walk(sub.path, depth, sub.boundary)
+			}(sub.subdir, depth+1)
 		}
 	}
 	wg.Add(1)
-	walk(root, 0)
+	walk(root, 0, rootResolved)
 	wg.Wait()
 	sort.Strings(files)
 	return files
@@ -462,8 +539,8 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem) ImportCom
 		return ImportCommitResultOut{SrcPath: item.SrcPath, Error: &errText}
 	}
 	src := resolvePath(pathFromUser(item.SrcPath, home))
-	if !pathWithin(src, home) {
-		return result("Source path is outside your home directory")
+	if s.deps.Config != nil && importPathDenied(src, s.deps.Config) {
+		return result("Source path is in a location imports must not touch")
 	}
 	srcInfo, err := os.Stat(src)
 	if err != nil || srcInfo.IsDir() {

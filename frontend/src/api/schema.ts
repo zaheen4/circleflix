@@ -688,7 +688,12 @@ export interface components {
       resumed: number;
     };
     ScanInputBody: {
-      /** @description Folder to scan (home-relative) */
+      /**
+       * Format: int64
+       * @description Folder levels below the root to walk (1-8, default 3)
+       */
+      max_depth?: number | null;
+      /** @description Folder to scan */
       path?: string | null;
     };
     SeasonOut: {

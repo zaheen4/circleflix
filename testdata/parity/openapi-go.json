@@ -1848,8 +1848,16 @@
       "ScanInputBody": {
         "additionalProperties": false,
         "properties": {
+          "max_depth": {
+            "description": "Folder levels below the root to walk (1-8, default 3)",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "path": {
-            "description": "Folder to scan (home-relative)",
+            "description": "Folder to scan",
             "type": [
               "string",
               "null"

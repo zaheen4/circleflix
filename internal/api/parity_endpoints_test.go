@@ -62,11 +62,21 @@ func TestImportScanAndCommit(t *testing.T) {
 		t.Error("suggestions must be an array, not null")
 	}
 
-	// Outside-home scan root -> 400.
+	// Explicit roots outside home are allowed (media drives/NAS)...
 	outside := t.TempDir()
 	rec = requestJSON(env.handler, http.MethodPost, "/api/import/scan", `{"path":"`+outside+`"}`)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Path must be within your home directory") {
-		t.Errorf("outside scan = %d (%s), want 400", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Errorf("outside scan = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	// ...but the library tree itself is denied.
+	rec = requestJSON(env.handler, http.MethodPost, "/api/import/scan", `{"path":"`+env.cfg.LibraryPath+`"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("library scan = %d (%s), want 400", rec.Code, rec.Body.String())
+	}
+	// Depth bounds are validated.
+	rec = requestJSON(env.handler, http.MethodPost, "/api/import/scan", `{"max_depth":99}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("depth 99 scan = %d (%s), want 400", rec.Code, rec.Body.String())
 	}
 
 	title, ep := env.seedTV(t, "Show")

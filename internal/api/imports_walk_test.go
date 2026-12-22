@@ -13,7 +13,8 @@ import (
 // semantics against a fixture exercising every prune/filter rule of the
 // sequential walk: depth bound, hidden-directory pruning, video-only
 // filter, containment via resolved paths, symlinked files pointing
-// outside the root, and symlinked directories (not recursed).
+// outside the root, and symlinked directories (followed with a
+// per-subtree boundary and a visited-set cycle guard).
 func TestWalkVideoFilesParallelCorrectness(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
@@ -58,13 +59,18 @@ func TestWalkVideoFilesParallelCorrectness(t *testing.T) {
 	// Symlink to a file outside the root: excluded by containment.
 	outsideVideo := write(filepath.Join(outside, "outside.mkv"))
 	mustSymlink(outsideVideo, filepath.Join(root, "link_out.mkv"))
-	// Symlinked directory: not recursed, so its videos never appear.
-	write(filepath.Join(outside, "only-via-linkdir.mkv"))
+	// Symlinked directory: followed with the target as its boundary,
+	// so videos under it appear (via the link path), and a symlink
+	// back to the root is cut by the visited set instead of looping.
+	viaLink := write(filepath.Join(outside, "only-via-linkdir.mkv"))
 	mustSymlink(outside, filepath.Join(root, "linkdir"))
+	mustSymlink(root, filepath.Join(root, "linkdir-loop"))
+	want = append(want, filepath.Join(root, "linkdir", "outside.mkv"), filepath.Join(root, "linkdir", "only-via-linkdir.mkv"))
+	_ = viaLink
 
 	sort.Strings(want)
 	for attempt := range 3 {
-		got := walkVideoFiles(root)
+		got := walkVideoFiles(root, MaxScanDepth)
 		if !slices.Equal(got, want) {
 			t.Fatalf("attempt %d: walkVideoFiles mismatch\n got: %q\nwant: %q", attempt, got, want)
 		}

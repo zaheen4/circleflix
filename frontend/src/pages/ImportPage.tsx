@@ -312,6 +312,7 @@ function ImportRow({ item }: ImportRowProps) {
 export function ImportPage() {
   const scan = useScanImport();
   const [pathInput, setPathInput] = useState("");
+  const [depthInput, setDepthInput] = useState("3");
   const [items, setItems] = useState<ImportScanItemOut[] | null>(null);
   const [resolvedPath, setResolvedPath] = useState<string | null>(null);
   const pickFolder = usePickLibraryFolder();
@@ -333,7 +334,10 @@ export function ImportPage() {
     setResolvedPath(null);
     const trimmed = rawPath.trim();
     scan.mutate(
-      { path: trimmed === "" ? null : trimmed },
+      {
+        path: trimmed === "" ? null : trimmed,
+        max_depth: Number.parseInt(depthInput, 10) || 3,
+      },
       {
         onSuccess: (data) => {
           setItems(data.items);
@@ -372,6 +376,21 @@ export function ImportPage() {
               onChange={(event) => setPathInput(event.target.value)}
               placeholder="~/Downloads/Videos"
               className="min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2.5 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+            />
+          </label>
+          <label className="block">
+            <span className="sr-only">Folder levels to scan</span>
+            <RadixSelect
+              value={depthInput}
+              onValueChange={setDepthInput}
+              ariaLabel="Folder levels to scan"
+              options={[
+                { value: "2", label: "2 levels" },
+                { value: "3", label: "3 levels" },
+                { value: "5", label: "5 levels" },
+                { value: "8", label: "8 levels" },
+              ]}
+              className="min-h-11"
             />
           </label>
           <Button
@@ -414,8 +433,8 @@ export function ImportPage() {
           ) : (
             <>
               Leave empty to scan <span className="font-mono">~/Downloads/Videos</span>
-              {" "}— <span className="font-mono">~</span> is your home folder, and
-              paths must stay inside it.
+              {" "}— <span className="font-mono">~</span> is your home folder;
+              any other folder works too, except your library folder itself.
             </>
           )}
         </p>
@@ -450,7 +469,7 @@ export function ImportPage() {
       {!scan.isPending && items != null && items.length === 0 ? (
         <EmptyState
           title="No video files found"
-          message="No video files were found in that folder (up to three levels deep)."
+          message="No video files were found in that folder (try more levels if your files are nested deeper)."
         />
       ) : null}
 
