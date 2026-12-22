@@ -431,3 +431,38 @@ func TestEnrichPostFolderSizesParallel(t *testing.T) {
 		t.Error("folder beyond cap was enriched, want untouched")
 	}
 }
+
+func TestParseEpisodeTagInContext(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		file       string
+		parent     string
+		wantSeason int
+		wantNumber int
+		wantOK     bool
+	}{
+		{"span resolves to first episode", "Show.S01E01-E02.1080p.mkv", "Show", 1, 1, true},
+		{"specials map to season zero", "Show SP1.mkv", "Show", 0, 1, true},
+		{"ova maps to season zero", "Show.OVA2.mkv", "Show", 0, 2, true},
+		{"absolute numbering", "Some Anime Ep 1187.mkv", "Some Anime", 1, 1187, true},
+		{"episode word absolute", "Some Anime Episode 42.mkv", "Some Anime", 1, 42, true},
+		{"bare E inherits parent season", "E05.mkv", "Season 2", 2, 5, true},
+		{"bare E in S02 folder", "Show.E07.720p.mkv", "S02", 2, 7, true},
+		{"bare E defaults season one", "Show.E03.mkv", "Show", 1, 3, true},
+		{"series word parent", "E04.mkv", "Series 3", 3, 4, true},
+		{"plain movie stays unmatched", "movie.2024.1080p.mkv", "Movies", 0, 0, false},
+		{"hash-like name stays unmatched", "abc123e05def.mkv", "Show", 0, 0, false},
+		{"quality tokens are not episodes", "Show.1080p.WEB.mkv", "Show", 0, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s, n, ok := ParseEpisodeTagInContext(tt.file, tt.parent)
+			if ok != tt.wantOK || (ok && (s != tt.wantSeason || n != tt.wantNumber)) {
+				t.Errorf("ParseEpisodeTagInContext(%q, %q) = %d,%d,%v; want %d,%d,%v",
+					tt.file, tt.parent, s, n, ok, tt.wantSeason, tt.wantNumber, tt.wantOK)
+			}
+		})
+	}
+}

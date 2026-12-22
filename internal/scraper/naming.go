@@ -20,6 +20,10 @@ var VideoExtensions = map[string]bool{
 // boundary checks are enforced in code at the match site.
 var (
 	episodeSXXEXXRe   = regexp.MustCompile(`(?i)s[.\-_ ]?(\d{1,2})[.\-_ ]*e[.\-_ ]?(\d{1,3})`)
+	absoluteEpRe      = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])ep(?:isode)?[.\-_ ]*(\d{1,4})(?:[^0-9]|$)`)
+	bareERe           = regexp.MustCompile(`(?i)(?:^|[.\-_ ])e(\d{1,3})(?:[.\-_ ]|[^0-9a-z]|$)`)
+	specialsRe        = regexp.MustCompile(`(?i)(?:^|[.\-_ ])(?:sp|special|ova|ona)[.\-_ ]*(\d{1,3})(?:[^0-9]|$)`)
+	seriesWordRe      = regexp.MustCompile(`(?i)\bseries\s*(\d{1,3})\b`)
 	episodeNxNRe      = regexp.MustCompile(`(?i)(\d{1,2})x(\d{1,3})`)
 	resolutionRe      = regexp.MustCompile(`(?i)\b(2160|1440|1080|720|576|480|540)p\b`)
 	dimensionsRe      = regexp.MustCompile(`\b(\d{3,4})x(\d{3,4})\b`)
@@ -57,6 +61,57 @@ func isAlphaNum(b byte) bool {
 
 // ParseEpisodeTag mirrors naming.parse_episode_tag.
 func ParseEpisodeTag(filename string) (int, int, bool) {
+	return parseEpisodeTagBase(filename)
+}
+
+// ParseEpisodeTagInContext extends ParseEpisodeTag for import scans,
+// where the parent folder name is available: multi-episode spans
+// resolve to their first episode, specials (SP1/OVA) map to season 0,
+// absolute episode numbers ("Ep 1187") map to season 1, and a bare
+// "E05" inherits the season named by a parent folder ("Season 2"),
+// defaulting to season 1 without one.
+func ParseEpisodeTagInContext(filename, parentName string) (int, int, bool) {
+	base := basenameOf(filename)
+	if s, n, ok := parseEpisodeTagBase(filename); ok {
+		return s, n, true
+	}
+	if m := specialsRe.FindStringSubmatch(base); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		return 0, n, true
+	}
+	if m := absoluteEpRe.FindStringSubmatch(base); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		return 1, n, true
+	}
+	if m := bareERe.FindStringSubmatch(base); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		season := 1
+		if sm := seasonWordRe.FindStringSubmatch(parentName); sm != nil {
+			season, _ = strconv.Atoi(sm[1])
+		} else if sm := seriesWordRe.FindStringSubmatch(parentName); sm != nil {
+			season, _ = strconv.Atoi(sm[1])
+		} else if sm := seasonSXXRe.FindStringSubmatch(strings.TrimSpace(parentName)); sm != nil && isStandaloneSeasonFolder(parentName) {
+			season, _ = strconv.Atoi(sm[1])
+		}
+		return season, n, true
+	}
+	return 0, 0, false
+}
+
+func isStandaloneSeasonFolder(parentName string) bool {
+	p := strings.TrimSpace(strings.ToLower(parentName))
+	if len(p) < 2 || p[0] != 's' {
+		return false
+	}
+	for _, r := range p[1:] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func parseEpisodeTagBase(filename string) (int, int, bool) {
 	base := basenameOf(filename)
 	if loc := episodeSXXEXXRe.FindStringIndex(base); loc != nil {
 		ok := true

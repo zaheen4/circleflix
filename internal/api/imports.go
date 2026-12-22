@@ -41,9 +41,21 @@ var importsHome = func() string {
 
 var importTokenRe = regexp.MustCompile(`[a-z0-9]+`)
 
+// importStopwords are dropped from both sides of suggestion scoring so
+// generic title words ("The Office", "Lord of the Rings") do not
+// inflate matches between unrelated titles.
+var importStopwords = map[string]bool{
+	"the": true, "a": true, "an": true, "and": true, "or": true,
+	"of": true, "to": true, "in": true, "on": true, "at": true,
+	"for": true, "with": true, "from": true, "by": true,
+}
+
 func tokensOf(text string) map[string]bool {
 	out := map[string]bool{}
 	for _, tok := range importTokenRe.FindAllString(strings.ToLower(text), -1) {
+		if importStopwords[tok] {
+			continue
+		}
 		out[tok] = true
 	}
 	return out
@@ -152,7 +164,7 @@ func registerImports(api huma.API, s *Server) {
 		}
 		items := []ImportScanItemOut{}
 		for _, path := range walkVideoFiles(root) {
-			season, number, matched := scraper.ParseEpisodeTag(filepath.Base(path))
+			season, number, matched := scraper.ParseEpisodeTagInContext(filepath.Base(path), filepath.Base(filepath.Dir(path)))
 			info, statErr := os.Stat(path)
 			if statErr != nil {
 				continue
@@ -389,6 +401,9 @@ func (s *Server) importSuggestions(ctx context.Context, path string, season, num
 				continue
 			}
 			score := tokensIntersection(tokensOf(title.Name), fileTokens)
+			if title.Year.Valid && fileTokens[fmt.Sprintf("%d", title.Year.Int64)] {
+				score++
+			}
 			if score <= 0 {
 				continue
 			}
