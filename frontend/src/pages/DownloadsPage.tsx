@@ -1045,7 +1045,7 @@ function LibraryStorageCard({
               style={{ width: `${unwatchedPct}%` }}
             />
             <div
-              className={`${segmentClass("other")} bg-text/30`}
+              className={`${segmentClass("other")} bg-text/50`}
               style={{ width: `${otherPct}%` }}
             />
           </div>
@@ -1081,7 +1081,7 @@ function LibraryStorageCard({
             {otherBytes > 0
               ? categoryRow(
                   "other",
-                  "bg-text/30",
+                  "bg-text/50",
                   "Other files",
                   formatBytes(otherBytes),
                 )
@@ -1089,7 +1089,7 @@ function LibraryStorageCard({
             {totalBytes > 0
               ? categoryRow(
                   "free",
-                  "bg-surface2 ring-1 ring-border",
+                  "bg-transparent ring-1 ring-muted/60",
                   "Free",
                   `${formatBytes(stats.free_bytes)} free`,
                 )
@@ -1097,7 +1097,7 @@ function LibraryStorageCard({
             {cacheBytes > 0
               ? categoryRow(
                   "cache",
-                  "bg-muted/40",
+                  "bg-muted/25",
                   "Player cache",
                   `${formatBytes(cacheBytes)} · auto-cleaned`,
                   undefined,
