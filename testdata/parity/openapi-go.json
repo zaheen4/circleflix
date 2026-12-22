@@ -780,8 +780,27 @@
               "null"
             ]
           },
+          "episode_number": {
+            "description": "Episode number for new_tv items (default 1)",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "new_movie": {
             "$ref": "#/components/schemas/NewMovieIn"
+          },
+          "new_tv": {
+            "$ref": "#/components/schemas/NewTVIn"
+          },
+          "season_number": {
+            "description": "Season for new_tv items (default 1)",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "src_path": {
             "description": "Scanned source file path",
@@ -1193,6 +1212,26 @@
         "properties": {
           "name": {
             "description": "Movie title name",
+            "type": "string"
+          },
+          "year": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "NewTVIn": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "Series title name",
             "type": "string"
           },
           "year": {

@@ -404,7 +404,18 @@ export interface components {
     ImportCommitItem: {
       /** Format: int64 */
       episode_id?: number | null;
+      /**
+       * Format: int64
+       * @description Episode number for new_tv items (default 1)
+       */
+      episode_number?: number | null;
       new_movie?: components["schemas"]["NewMovieIn"];
+      new_tv?: components["schemas"]["NewTVIn"];
+      /**
+       * Format: int64
+       * @description Season for new_tv items (default 1)
+       */
+      season_number?: number | null;
       /** @description Scanned source file path */
       src_path: string;
     };
@@ -519,6 +530,12 @@ export interface components {
     };
     NewMovieIn: {
       /** @description Movie title name */
+      name: string;
+      /** Format: int64 */
+      year?: number | null;
+    };
+    NewTVIn: {
+      /** @description Series title name */
       name: string;
       /** Format: int64 */
       year?: number | null;

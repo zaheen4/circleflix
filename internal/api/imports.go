@@ -116,11 +116,19 @@ type NewMovieIn struct {
 	Year *int64 `json:"year,omitempty" nullable:"true"`
 }
 
+type NewTVIn struct {
+	Name string `json:"name" doc:"Series title name"`
+	Year *int64 `json:"year,omitempty" nullable:"true"`
+}
+
 // ImportCommitItem mirrors schemas.ImportCommitItem.
 type ImportCommitItem struct {
-	SrcPath   string      `json:"src_path" doc:"Scanned source file path"`
-	EpisodeID *int64      `json:"episode_id,omitempty" nullable:"true"`
-	NewMovie  *NewMovieIn `json:"new_movie,omitempty"`
+	SrcPath       string      `json:"src_path" doc:"Scanned source file path"`
+	EpisodeID     *int64      `json:"episode_id,omitempty" nullable:"true"`
+	NewMovie      *NewMovieIn `json:"new_movie,omitempty"`
+	NewTV         *NewTVIn    `json:"new_tv,omitempty"`
+	SeasonNumber  *int64      `json:"season_number,omitempty" nullable:"true" doc:"Season for new_tv items (default 1)"`
+	EpisodeNumber *int64      `json:"episode_number,omitempty" nullable:"true" doc:"Episode number for new_tv items (default 1)"`
 }
 
 // ImportCommitResultOut mirrors schemas.ImportCommitResultOut.
@@ -552,6 +560,11 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem) ImportCom
 	var title sqlc.Title
 	hasTitle := false
 	var dest string
+	// Creation variables for new_tv/new_movie items.
+	var createName, createKind string
+	var createYear *int64
+	var createSeason, createNumber int64 = 1, 1
+	var reuseTitle *sqlc.Title
 	if item.EpisodeID != nil {
 		ep, err := s.deps.Queries.GetEpisode(ctx, *item.EpisodeID)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -571,14 +584,49 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem) ImportCom
 		title, hasTitle = tt, true
 		dest = downloads.DestPathFor(s.deps.Config.LibraryPath, title.Name, int64PtrOrNil(title.Year), title.Kind,
 			ep.ID, strPtrOrNil(ep.Filename), strPtrOrNil(ep.Name), strPtrOrNil(ep.FileUrl), int64PtrOrNil(ep.SeasonNumber))
+	} else if item.NewTV != nil {
+		name := strings.TrimSpace(item.NewTV.Name)
+		if name == "" {
+			return result("New series name is required")
+		}
+		createName, createKind, createYear = name, "tv", item.NewTV.Year
+		if item.SeasonNumber != nil {
+			createSeason = *item.SeasonNumber
+		}
+		if item.EpisodeNumber != nil {
+			createNumber = *item.EpisodeNumber
+		}
+		// Reuse an existing series with the same name+year (also
+		// covers earlier items in the same batch, committed
+		// sequentially by the handler loop).
+		if all, err := s.deps.Queries.ListTitles(ctx); err == nil {
+			for i := range all {
+				t := all[i]
+				if t.Kind != "tv" || !strings.EqualFold(t.Name, name) {
+					continue
+				}
+				if (t.Year.Valid && createYear != nil && t.Year.Int64 == *createYear) ||
+					(!t.Year.Valid && createYear == nil) {
+					reuseTitle = &t
+					break
+				}
+			}
+		}
+		titleDir := downloads.SanitizeComponent(name)
+		if createYear != nil {
+			titleDir = fmt.Sprintf("%s (%d)", titleDir, *createYear)
+		}
+		dest = filepath.Join(s.deps.Config.LibraryPath, "TV", titleDir,
+			fmt.Sprintf("Season %02d", createSeason), downloads.SanitizeComponent(filepath.Base(src)))
 	} else if item.NewMovie != nil {
+		createName, createKind, createYear = strings.TrimSpace(item.NewMovie.Name), "movie", item.NewMovie.Year
 		titleDir := downloads.SanitizeComponent(item.NewMovie.Name)
 		if item.NewMovie.Year != nil {
 			titleDir = fmt.Sprintf("%s (%d)", titleDir, *item.NewMovie.Year)
 		}
 		dest = filepath.Join(s.deps.Config.LibraryPath, "Movies", titleDir, downloads.SanitizeComponent(filepath.Base(src)))
 	} else {
-		return result("Either episode_id or new_movie is required")
+		return result("One of episode_id, new_tv, or new_movie is required")
 	}
 
 	if !pathWithin(resolvePath(dest), libraryRoot) {
@@ -600,22 +648,30 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem) ImportCom
 
 	err = s.withTxQueries(ctx, func(q *sqlc.Queries) error {
 		if episode == nil {
-			createdTitle, err := q.InsertTitle(ctx, sqlc.InsertTitleParams{
-				Kind: "movie", Name: strings.TrimSpace(item.NewMovie.Name),
-				Year: sqlNullInt64(item.NewMovie.Year), Genres: "[]",
-			})
-			if err != nil {
-				return err
+			if reuseTitle != nil {
+				title = *reuseTitle
+			} else {
+				createdTitle, err := q.InsertTitle(ctx, sqlc.InsertTitleParams{
+					Kind: createKind, Name: createName,
+					Year: sqlNullInt64(createYear), Genres: "[]",
+				})
+				if err != nil {
+					return err
+				}
+				title = createdTitle
 			}
-			title = createdTitle
 			hasTitle = true
-			if _, err := q.InsertSeason(ctx, sqlc.InsertSeasonParams{TitleID: title.ID, Number: 1}); err != nil {
+			if _, err := q.GetSeasonByTitleNumber(ctx, sqlc.GetSeasonByTitleNumberParams{TitleID: title.ID, Number: createSeason}); errors.Is(err, sql.ErrNoRows) {
+				if _, err := q.InsertSeason(ctx, sqlc.InsertSeasonParams{TitleID: title.ID, Number: createSeason}); err != nil {
+					return err
+				}
+			} else if err != nil {
 				return err
 			}
 			stem := strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))
 			created, err := q.InsertEpisode(ctx, sqlc.InsertEpisodeParams{
-				TitleID: title.ID, SeasonNumber: sql.NullInt64{Int64: 1, Valid: true},
-				Number:    sql.NullInt64{Int64: 1, Valid: true},
+				TitleID: title.ID, SeasonNumber: sql.NullInt64{Int64: createSeason, Valid: true},
+				Number:    sql.NullInt64{Int64: createNumber, Valid: true},
 				Name:      sql.NullString{String: stem, Valid: true},
 				Filename:  sql.NullString{String: filepath.Base(src), Valid: true},
 				SizeBytes: sql.NullInt64{Int64: size, Valid: true},

@@ -12,6 +12,7 @@ import { useToast } from "../components/Toast";
 import { formatBytes } from "../lib/format";
 
 const NEW_MOVIE_VALUE = "__new_movie__";
+const NEW_TV_VALUE = "__new_tv__";
 
 function detailOf(error: unknown, fallback: string): string {
   return error instanceof ApiError
@@ -106,43 +107,70 @@ function parseDisplayName(path: string): {
   return { display, year, quality };
 }
 
-interface ImportRowProps {
-  item: ImportScanItemOut;
+/**
+ * Grouping key for scan results: the cleaned display name with any
+ * trailing episode-number remnants stripped, falling back to the
+ * parent folder for bare episode filenames ("E05.mkv" inside a
+ * season folder). Files of one series share a key.
+ */
+function groupKeyFor(item: ImportScanItemOut): { key: string; label: string } {
+  let label = parseDisplayName(item.path).display;
+  label = label
+    .replace(/[\s._-]+(?:ep|episode)\s*\d+$/i, "")
+    .replace(/[\s._-]+e\d{1,3}$/i, "")
+    .trim();
+  if (/^(?:ep|episode)?\s*\d+$/i.test(label) || /^e\d{1,3}$/i.test(label)) {
+    label = item.parent_name;
+  }
+  return { key: label.toLowerCase(), label: label || item.parent_name };
 }
 
-function ImportRow({ item }: ImportRowProps) {
+interface ImportRowProps {
+  item: ImportScanItemOut;
+  choice: string;
+  onChoiceChange: (value: string) => void;
+}
+
+function ImportRow({ item, choice, onChoiceChange }: ImportRowProps) {
   const toast = useToast();
   const commit = useImportCommit();
   const guessed = guessMovie(item.path);
-  const [selection, setSelection] = useState<string>(() =>
-    item.suggestions[0] ? String(item.suggestions[0].episode_id) : "",
-  );
+  const selection = choice;
+  const setSelection = onChoiceChange;
   const [movieName, setMovieName] = useState(guessed.name);
   const [movieYear, setMovieYear] = useState(guessed.year);
   const [imported, setImported] = useState(false);
   const [rowError, setRowError] = useState<string | null>(null);
 
   const isNewMovie = selection === NEW_MOVIE_VALUE;
+  const isNewTV = selection === NEW_TV_VALUE;
+  const isNewTitle = isNewMovie || isNewTV;
   const canImport =
     !imported &&
     !commit.isPending &&
-    (isNewMovie ? movieName.trim() !== "" : selection !== "") &&
-    (isNewMovie
+    (isNewTitle ? movieName.trim() !== "" : selection !== "") &&
+    (isNewTitle
       ? movieYear.trim() === "" || Number.isInteger(Number(movieYear))
       : true);
 
   const handleImport = () => {
     if (!canImport) return;
     setRowError(null);
-    const payloadItem = isNewMovie
+    const newTitleYear =
+      movieYear.trim() === "" ? null : Number(movieYear);
+    const payloadItem = isNewTV
       ? {
           src_path: item.path,
-          new_movie: {
-            name: movieName.trim(),
-            year: movieYear.trim() === "" ? null : Number(movieYear),
-          },
+          new_tv: { name: movieName.trim(), year: newTitleYear },
+          season_number: item.parsed_episode?.season ?? null,
+          episode_number: item.parsed_episode?.episode ?? null,
         }
-      : { src_path: item.path, episode_id: Number(selection) };
+      : isNewMovie
+        ? {
+            src_path: item.path,
+            new_movie: { name: movieName.trim(), year: newTitleYear },
+          }
+        : { src_path: item.path, episode_id: Number(selection) };
     commit.mutate(
       { items: [payloadItem] },
       {
@@ -232,7 +260,7 @@ function ImportRow({ item }: ImportRowProps) {
               placeholder={
                 item.suggestions.length > 0
                   ? "Choose a match…"
-                  : "Choose a match or New movie…"
+                  : "Choose a match, new movie, or new series…"
               }
               className={inputClass}
               options={[
@@ -241,14 +269,15 @@ function ImportRow({ item }: ImportRowProps) {
                   label: episodeLabel(suggestion),
                 })),
                 { value: NEW_MOVIE_VALUE, label: "New movie…" },
+                { value: NEW_TV_VALUE, label: "New series…" },
               ]}
             />
           </label>
 
-          {isNewMovie ? (
+          {isNewTitle ? (
             <div className="grid gap-3 sm:grid-cols-[1fr_8rem]">
               <label className="block text-xs font-medium text-muted">
-                Movie name
+                {isNewTV ? "Series name" : "Movie name"}
                 <input
                   type="text"
                   value={movieName}
@@ -312,6 +341,8 @@ function ImportRow({ item }: ImportRowProps) {
 export function ImportPage() {
   const scan = useScanImport();
   const [pathInput, setPathInput] = useState("");
+  const [choices, setChoices] = useState<Record<string, string>>({});
+  const [groupChoices, setGroupChoices] = useState<Record<string, string>>({});
   const [depthInput, setDepthInput] = useState("3");
   const [items, setItems] = useState<ImportScanItemOut[] | null>(null);
   const [resolvedPath, setResolvedPath] = useState<string | null>(null);
@@ -342,6 +373,14 @@ export function ImportPage() {
         onSuccess: (data) => {
           setItems(data.items);
           setResolvedPath(data.path);
+          const init: Record<string, string> = {};
+          for (const item of data.items) {
+            init[item.path] = item.suggestions[0]
+              ? String(item.suggestions[0].episode_id)
+              : "";
+          }
+          setChoices(init);
+          setGroupChoices({});
         },
         onError: (error) =>
           setScanError(detailOf(error, "Could not scan that folder.")),
@@ -473,13 +512,97 @@ export function ImportPage() {
         />
       ) : null}
 
-      {items && items.length > 0 ? (
-        <ul className="divide-y divide-border">
-          {items.map((item) => (
-            <ImportRow key={item.path} item={item} />
-          ))}
-        </ul>
-      ) : null}
+      {items && items.length > 0
+        ? (() => {
+            const groups: {
+              key: string;
+              label: string;
+              items: ImportScanItemOut[];
+            }[] = [];
+            const byKey = new Map<string, (typeof groups)[number]>();
+            for (const item of items) {
+              const { key, label } = groupKeyFor(item);
+              let group = byKey.get(key);
+              if (!group) {
+                group = { key, label, items: [] };
+                byKey.set(key, group);
+                groups.push(group);
+              }
+              group.items.push(item);
+            }
+            const applyGroup = (group: (typeof groups)[number], value: string) => {
+              setChoices((prev) => {
+                const next = { ...prev };
+                if (value.startsWith("title:")) {
+                  const titleId = value.slice("title:".length);
+                  for (const item of group.items) {
+                    const suggestion = item.suggestions.find(
+                      (s2) => String(s2.title_id) === titleId,
+                    );
+                    if (suggestion) {
+                      next[item.path] = String(suggestion.episode_id);
+                    }
+                  }
+                } else {
+                  for (const item of group.items) {
+                    next[item.path] = value;
+                  }
+                }
+                return next;
+              });
+            };
+            return groups.map((group) => {
+              const titles = new Map<string, string>();
+              for (const item of group.items) {
+                for (const suggestion of item.suggestions) {
+                  titles.set(String(suggestion.title_id), suggestion.title_name);
+                }
+              }
+              return (
+                <section key={group.key} aria-label={`Files for ${group.label}`}>
+                  <div className="flex flex-wrap items-center gap-3 pt-2 pb-1">
+                    <h2 className="text-sm font-semibold text-text">
+                      {group.label}
+                    </h2>
+                    <span className="text-xs text-muted">
+                      {group.items.length}{" "}
+                      {group.items.length === 1 ? "file" : "files"}
+                    </span>
+                    <RadixSelect
+                      value={groupChoices[group.key] ?? ""}
+                      onValueChange={(value) => {
+                        setGroupChoices((prev) => ({ ...prev, [group.key]: value }));
+                        applyGroup(group, value);
+                      }}
+                      ariaLabel={`Assign all files in ${group.label}`}
+                      placeholder="Assign all…"
+                      options={[
+                        ...[...titles.entries()].map(([id, name]) => ({
+                          value: `title:${id}`,
+                          label: name,
+                        })),
+                        { value: NEW_TV_VALUE, label: "New series…" },
+                        { value: NEW_MOVIE_VALUE, label: "New movie…" },
+                      ]}
+                    />
+                  </div>
+                  <ul className="divide-y divide-border">
+                    {group.items.map((item) => (
+                      <ImportRow
+                        key={item.path}
+                        item={item}
+                        choice={choices[item.path] ?? ""}
+                        onChoiceChange={(value) =>
+                          setChoices((prev) => ({ ...prev, [item.path]: value }))
+                        }
+                      />
+                    ))}
+                  </ul>
+                </section>
+              );
+            });
+          })()
+        : null}
       </div>
     </section>
   );
