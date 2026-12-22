@@ -35,7 +35,16 @@ func TestCreateTitleDownloadsCandidateArtworkInParallel(t *testing.T) {
 	const delay = 250 * time.Millisecond
 	posterBytes := []byte{0xff, 0xd8, 'p', 'o', 's', 't', 'e', 'r'}
 	backdropBytes := []byte{0xff, 0xd8, 'b', 'a', 'c', 'k'}
+	var inflight, maxInflight atomic.Int32
 	imgServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inflight.Add(1)
+		for {
+			seen := maxInflight.Load()
+			if cur <= seen || maxInflight.CompareAndSwap(seen, cur) {
+				break
+			}
+		}
+		defer inflight.Add(-1)
 		time.Sleep(delay)
 		w.Header().Set("Content-Type", "image/jpeg")
 		switch r.URL.Path {
@@ -53,14 +62,15 @@ func TestCreateTitleDownloadsCandidateArtworkInParallel(t *testing.T) {
 	candidate := fmt.Sprintf(`{"external_source":"tvmaze","external_id":1871,"name":"Example Show","poster_url":%q,"backdrop_url":%q}`,
 		imgServer.URL+"/poster.jpg", imgServer.URL+"/backdrop.jpg")
 
-	start := time.Now()
 	rec := createTitleForArtwork(t, env, candidate)
-	elapsed := time.Since(start)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d (%s)", rec.Code, rec.Body.String())
 	}
-	if elapsed >= 400*time.Millisecond {
-		t.Errorf("create took %v; sequential downloads would need >= %v, want < 400ms", elapsed, 2*delay)
+	// Deterministic overlap check (no wall-clock budget): with the
+	// 250ms handler delay, sequential downloads could never have both
+	// requests in flight at once on the loopback fixture.
+	if got := maxInflight.Load(); got != 2 {
+		t.Errorf("max concurrent artwork downloads = %d, want 2 (parallel)", got)
 	}
 
 	out := decodeBody[TitleDetailOut](t, rec)
