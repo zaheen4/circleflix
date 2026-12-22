@@ -1,6 +1,7 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -236,12 +237,15 @@ func loadMigrations(fsys fs.FS) ([]migration, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read migration %s: %w", e.Name(), err)
 		}
-		sum := sha256.Sum256(data)
+		// Normalize CRLF (Windows checkouts) so the fingerprint is
+		// identical regardless of the builder's line-ending settings.
+		normalized := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+		sum := sha256.Sum256(normalized)
 		migs = append(migs, migration{
 			version:  version,
 			name:     name,
 			checksum: hex.EncodeToString(sum[:]),
-			sql:      string(data),
+			sql:      string(normalized),
 		})
 	}
 	sort.Slice(migs, func(i, j int) bool { return migs[i].version < migs[j].version })
