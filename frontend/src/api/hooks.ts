@@ -1176,9 +1176,12 @@ export function useUpdateLibrary() {
  * picker is available headless, 502 on launcher error) surface as
  * ApiError details for inline display. */
 export function usePickLibraryFolder() {
-  return useMutation<LibraryPickOut, Error, void>({
-    mutationFn: () =>
-      api<LibraryPickOut>("/api/settings/library/pick", { method: "POST" }),
+  return useMutation<LibraryPickOut, Error, { start?: string }>({
+    mutationFn: (vars) =>
+      api<LibraryPickOut>("/api/settings/library/pick", {
+        method: "POST",
+        body: JSON.stringify(vars?.start ? { start: vars.start } : {}),
+      }),
   });
 }
 

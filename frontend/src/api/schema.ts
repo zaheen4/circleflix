@@ -603,6 +603,9 @@ export interface components {
       paused: number;
       queue_paused: boolean;
     };
+    PickFolderInputBody: {
+      start?: string | null;
+    };
     PickFolderOut: {
       cancelled: boolean;
       path: string | null;
@@ -1684,6 +1687,11 @@ export interface operations {
   };
   /** Pick Library Folder */
   pick_library_folder_api_settings_library_pick_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PickFolderInputBody"];
+      };
+    };
     responses: {
       /** @description OK */
       200: {

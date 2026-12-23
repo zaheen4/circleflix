@@ -531,7 +531,7 @@ export function LibraryPanel() {
   const handlePickFolder = () => {
     setLibraryMessage(null);
     setLibraryError(null);
-    pickFolder.mutate(undefined, {
+    pickFolder.mutate({ start: libraryPath.trim() || undefined }, {
       onSuccess: (result) => {
         if (result.cancelled || !result.path) return;
         setLibraryPath(result.path);

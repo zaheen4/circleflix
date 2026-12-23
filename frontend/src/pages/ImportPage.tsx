@@ -789,7 +789,7 @@ export function ImportPage() {
             loading={pickFolder.isPending}
             disabled={pickFolder.isPending || scan.isPending}
             onClick={() =>
-              pickFolder.mutate(undefined, {
+              pickFolder.mutate({ start: pathInput || undefined }, {
                 onSuccess: (result) => {
                   if (!result.cancelled && result.path) setPathInput(result.path);
                 },
