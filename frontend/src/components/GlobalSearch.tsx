@@ -292,7 +292,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
         aria-haspopup="dialog"
         disabled={suppressPalette}
         onClick={() => setOpen(true)}
-        className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-md border border-border bg-surface2 px-3 text-sm text-muted transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:border-border-strong hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text disabled:cursor-not-allowed disabled:opacity-50 md:hidden"
+        className="ml-auto flex min-h-11 w-full max-w-40 min-w-0 items-center gap-2 rounded-md border border-border bg-surface px-3 text-sm text-muted transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:border-border-strong hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text disabled:cursor-not-allowed disabled:opacity-50 md:hidden"
       >
         <Search aria-hidden="true" className="size-4 shrink-0" />
         <span className="truncate">Search…</span>
