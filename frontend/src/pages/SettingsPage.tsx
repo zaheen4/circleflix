@@ -499,7 +499,7 @@ export function SettingsPage() {
           <div
             className={`sticky top-0 z-10 -mx-4 mb-6 md:top-[57px] @min-[52rem]:top-24 @min-[52rem]:mx-0 @min-[52rem]:mb-0 @min-[52rem]:w-48 @min-[52rem]:shrink-0 ${
               barStuck
-                ? "@max-[52rem]:shadow-[0_16px_24px_-16px_rgba(0,0,0,0.8)]"
+                ? "@max-[52rem]:shadow-sticky"
                 : ""
             }`}
           >
