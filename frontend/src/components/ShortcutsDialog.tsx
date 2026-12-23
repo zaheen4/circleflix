@@ -3,10 +3,12 @@ import { ChevronDown } from "lucide-react";
 import { useLocation } from "react-router-dom";
 
 import { DialogShell } from "./dialog";
+import { Kbd } from "./Kbd";
 import { SHORTCUT_HELP } from "../pages/playerKeyboard";
+import { commandKLabel } from "../lib/format";
 
 const NAVIGATION_ROWS: { keys: string; action: string }[] = [
-  { keys: "⌘K or /", action: "Search library and CircleFTP" },
+  { keys: `${commandKLabel()} or /`, action: "Search library and CircleFTP" },
   { keys: "?", action: "This shortcuts dialog" },
   { keys: "Arrow keys", action: "Move within grids and lists" },
   { keys: "Home / End", action: "First / last item in grid or list" },
@@ -20,9 +22,7 @@ function ShortcutRows({ rows }: { rows: { keys: string; action: string }[] }) {
       {rows.map((row) => (
         <li key={row.keys} className="flex items-center justify-between gap-4 py-2">
           <span className="text-sm text-text">{row.action}</span>
-          <kbd className="cf-numeric shrink-0 rounded border border-border bg-surface2 px-1.5 py-0.5 text-xs font-medium text-muted">
-            {row.keys}
-          </kbd>
+          <Kbd className="shrink-0 text-muted">{row.keys}</Kbd>
         </li>
       ))}
     </ul>

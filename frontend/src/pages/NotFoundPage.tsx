@@ -3,6 +3,7 @@ import { useLocation } from "react-router-dom";
 
 import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
+import { commandKLabel } from "../lib/format";
 
 /**
  * Catch-all route (path "*"): unknown URLs render inside the normal
@@ -37,7 +38,7 @@ export function NotFoundPage() {
                 window.dispatchEvent(new Event("circleflix:palette"))
               }
             >
-              Search titles (⌘K)
+              Search titles ({commandKLabel()})
             </Button>
             </div>
           </div>

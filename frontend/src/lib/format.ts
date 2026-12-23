@@ -239,3 +239,15 @@ export function errorDetail(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message) return error.message;
   return fallback;
 }
+
+/**
+ * Platform label for the Cmd/Ctrl+K palette shortcut: macOS shows the
+ * command glyph, everywhere else the Ctrl key its users actually press.
+ * (Windows symbol-font fallback renders ⌘ oversized, and the key does
+ * not exist there at all.)
+ */
+export function commandKLabel(
+  userAgent: string = navigator.userAgent,
+): string {
+  return /Macintosh|Mac OS X/.test(userAgent) ? "⌘K" : "Ctrl K";
+}

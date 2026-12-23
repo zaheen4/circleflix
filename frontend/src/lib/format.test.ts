@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  commandKLabel,
   episodeCleanName,
   playPath,
   slugify,
@@ -166,5 +167,22 @@ describe("playPath", () => {
         { id: 2, name: "Amélie", year: null },
       ),
     ).toBe("/play/13-amelie");
+  });
+});
+
+describe("commandKLabel", () => {
+  it("shows the command glyph on macOS", () => {
+    expect(
+      commandKLabel(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+      ),
+    ).toBe("⌘K");
+  });
+
+  it("shows Ctrl K on Windows and Linux", () => {
+    expect(
+      commandKLabel("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"),
+    ).toBe("Ctrl K");
+    expect(commandKLabel("Mozilla/5.0 (X11; Linux x86_64)")).toBe("Ctrl K");
   });
 });

@@ -20,6 +20,7 @@ import type { PostSummaryOut, TitleOut } from "../api/client";
 import { useGlobalSearch, useHome } from "../api/hooks";
 import { Button } from "./Button";
 import {
+  commandKLabel,
   episodeCleanName,
   episodeCode,
   errorDetail,
@@ -27,6 +28,7 @@ import {
   posterUrl,
   titlePath,
 } from "../lib/format";
+import { Kbd } from "./Kbd";
 
 function kindLabel(kind: TitleOut["kind"]): string {
   return kind === "tv" ? "TV" : "Movie";
@@ -140,7 +142,7 @@ const PAGE_ACTIONS = [
 ] as const;
 
 const itemClass =
-  "flex cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-sm text-text outline-none data-[selected=true]:bg-surface2 data-[selected=true]:shadow-[inset_0_0_0_1px_var(--color-border-strong)]";
+  "flex cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-sm text-text outline-none data-[selected=true]:bg-accent-soft data-[selected=true]:shadow-[inset_0_0_0_1px_var(--color-accent)]";
 
 /**
  * Global search as a Cmd+K command palette (cmdk list/filter inside a
@@ -273,12 +275,12 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
           aria-label="Search your library and CircleFTP"
           aria-haspopup="dialog"
           onClick={() => setOpen(true)}
-          className="min-h-11 w-full rounded-md border border-border bg-surface py-2 pr-14 pl-9 text-left text-sm text-muted transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:border-border-strong hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text disabled:cursor-not-allowed disabled:opacity-50"
+          className="min-h-11 w-full rounded-md border border-border bg-surface py-2 pr-[4.25rem] pl-9 text-left text-sm text-muted transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:border-border-strong hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text disabled:cursor-not-allowed disabled:opacity-50"
         >
           Search…
-          <kbd className="absolute top-1/2 right-3 -translate-y-1/2 rounded border border-border bg-surface2 px-2 py-1 text-sm font-semibold text-text">
-            <span aria-hidden="true" className="align-[-0.12em] text-base leading-none">⌘</span>K
-          </kbd>
+          <Kbd className="absolute top-1/2 right-3 -translate-y-1/2 text-text">
+            {commandKLabel()}
+          </Kbd>
         </button>
       </div>
 
@@ -314,9 +316,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
             aria-label="Search your library and CircleFTP"
             className="w-full bg-transparent px-3 py-3.5 text-sm text-text outline-none placeholder:text-muted"
           />
-          <kbd className="max-sm:hidden shrink-0 rounded border border-border bg-surface2 px-2 py-1 text-xs font-medium text-muted">
-            ESC
-          </kbd>
+          <Kbd className="max-sm:hidden shrink-0 text-muted">ESC</Kbd>
           {/* Touch devices have no Esc key: give the palette a visible
               close affordance where the chip is hidden (audit G4). */}
           <button
