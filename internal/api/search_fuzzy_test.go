@@ -6,6 +6,7 @@ func scoreFor(t *testing.T, query, candidate string, candYear *int64) (nameMatch
 	t.Helper()
 	qn := normalizeSearchText(query)
 	qy, qtoks, hasYear := splitQueryYear(searchTokens(qn))
+	qtoks = dropStopwords(qtoks)
 	return scoreNameMatch(qn, qtoks, normalizeSearchText(candidate), candidate, candYear, qy, hasYear)
 }
 
@@ -60,6 +61,7 @@ func TestScoreNameMatchTiers(t *testing.T) {
 		{"amelie", "Amélie", 0, true},
 		{"zzzzz", "Example Manor", 0, false},
 		{"manor", "Example Series", 0, false},
+		{"the example manor", "Example Manor", 2, true},
 	}
 	for _, tc := range cases {
 		sc, ok := scoreFor(t, tc.query, tc.cand, nil)

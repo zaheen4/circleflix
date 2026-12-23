@@ -783,6 +783,7 @@ func parseEpisodeCode(cleaned string) (int64, int64) {
 func (s *Server) unifiedSearch(ctx context.Context, cleaned string) (*unifiedSearchOutput, error) {
 	queryNorm := normalizeSearchText(cleaned)
 	queryYear, queryToks, hasYear := splitQueryYear(searchTokens(queryNorm))
+	queryToks = dropStopwords(queryToks)
 
 	aggRows, err := s.deps.Queries.TitleEpisodeAggregates(ctx)
 	if err != nil {

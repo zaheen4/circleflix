@@ -57,6 +57,24 @@ func searchTokens(norm string) []string {
 	return strings.Fields(norm)
 }
 
+// stopwords are dropped from query tokens (when others remain):
+// users type articles from memory ("the zebra crossing…") and a
+// single unmatched token would otherwise fail every tier.
+var searchStopwords = map[string]bool{"the": true, "a": true, "an": true}
+
+func dropStopwords(toks []string) []string {
+	out := toks[:0]
+	for _, t := range toks {
+		if !searchStopwords[t] {
+			out = append(out, t)
+		}
+	}
+	if len(out) == 0 {
+		return toks
+	}
+	return out
+}
+
 // queryYear extracts a trailing-style 4-digit year token (19xx/20xx)
 // from the normalized query tokens, returning it and the rest.
 func splitQueryYear(toks []string) (year int64, rest []string, found bool) {
