@@ -7,6 +7,7 @@ import {
   Copy,
   Folder,
   FolderOpen,
+  History,
   Image as ImageIcon,
   Loader2,
   Plus,
@@ -27,13 +28,15 @@ import {
   useLibraryStats,
   usePostSearch,
   useResolveSource,
+  useTitles,
 } from "../api/hooks";
+import { highlightMatch } from "../components/GlobalSearch";
 import { Button } from "../components/Button";
 import { ErrorState } from "../components/ErrorState";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { useToast } from "../components/Toast";
 import { Skeleton } from "../components/Skeleton";
-import { formatBytes, titlePath } from "../lib/format";
+import { formatBytes, posterUrl, titlePath } from "../lib/format";
 import { useSpatialGrid } from "../lib/useSpatialGrid";
 
 /** Backend transport errors read as Go dumps; say it plainly. */
@@ -272,13 +275,45 @@ function ResolveSteps({ onCancel }: { onCancel?: () => void }) {
   );
 }
 
+/** Normalized identity key for matching posts against library titles. */
+function normTitleKey(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function postKindOf(post: PostSummaryOut): "movie" | "series" | "other" {
+  const t = (post.type ?? "").trim().toLowerCase();
+  if (t === "series") return "series";
+  if (t === "movie" || t === "singlevideo") return "movie";
+  return "other";
+}
+
+const ADD_RECENTS_KEY = "circleflix-add-recents";
+
+function readAddRecents(): string[] {
+  try {
+    const raw = window.localStorage.getItem(ADD_RECENTS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (v): v is string => typeof v === "string" && v.trim() !== "",
+    );
+  } catch {
+    return [];
+  }
+}
+
 function SearchResultRow({
   post,
   selected = false,
+  inLibrary = false,
+  highlightQuery = "",
   onPick,
 }: {
   post: PostSummaryOut;
   selected?: boolean;
+  inLibrary?: boolean;
+  highlightQuery?: string;
   onPick: (post: PostSummaryOut) => void;
 }) {
   return (
@@ -298,7 +333,7 @@ function SearchResultRow({
         <ThumbImage post={post} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium text-text">
-            {post.name || `Post ${post.post_id}`}
+            {highlightMatch(post.name || `Post ${post.post_id}`, highlightQuery)}
           </span>
           <span
             className="cf-numeric block truncate text-xs text-muted"
@@ -318,6 +353,11 @@ function SearchResultRow({
               .join(" · ") || "Unknown"}
           </span>
         </span>
+        {inLibrary ? (
+          <span className="shrink-0 rounded-full border border-success/50 px-2 py-0.5 text-[11px] font-medium text-success">
+            In library
+          </span>
+        ) : null}
       </Button>
     </li>
   );
@@ -420,6 +460,37 @@ export function AddPage() {
   const resolveSeqRef = useRef(0);
   const [selectedPost, setSelectedPost] = useState<PostSummaryOut | null>(null);
   const [showAllResults, setShowAllResults] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<"all" | "movie" | "series">(
+    "all",
+  );
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const titlesQuery = useTitles();
+  const [recentSearches, setRecentSearches] = useState<string[]>(() =>
+    readAddRecents(),
+  );
+  const recordRecentSearch = useCallback((query: string) => {
+    setRecentSearches((prev) => {
+      const next = [
+        query,
+        ...prev.filter((q) => q.toLowerCase() !== query.toLowerCase()),
+      ].slice(0, 6);
+      try {
+        window.localStorage.setItem(ADD_RECENTS_KEY, JSON.stringify(next));
+      } catch {
+        // Storage unavailable: recents are best-effort.
+      }
+      return next;
+    });
+  }, []);
+  // A completed remote search becomes a recent-search chip.
+  const recordedQueryRef = useRef("");
+  useEffect(() => {
+    const q = debouncedQuery.trim();
+    if (postSearch.isSuccess && q.length >= 2 && recordedQueryRef.current !== q) {
+      recordedQueryRef.current = q;
+      recordRecentSearch(q);
+    }
+  }, [postSearch.isSuccess, debouncedQuery, recordRecentSearch]);
   const previewRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -477,6 +548,7 @@ export function AddPage() {
     if (debouncedQuery === prevDebouncedQueryRef.current) return;
     prevDebouncedQueryRef.current = debouncedQuery;
     setShowAllResults(false);
+    setTypeFilter("all");
     setSelectedPost(null);
     setPreview(null);
     setResolveError(null);
@@ -667,9 +739,59 @@ export function AddPage() {
   };
 
   const allResults = postSearch.data?.results ?? [];
+  const typeCounts = {
+    all: allResults.length,
+    movie: allResults.filter((p) => postKindOf(p) === "movie").length,
+    series: allResults.filter((p) => postKindOf(p) === "series").length,
+  };
+  const filteredResults =
+    typeFilter === "all"
+      ? allResults
+      : allResults.filter((p) => postKindOf(p) === typeFilter);
   const visibleResults = showAllResults
-    ? allResults
-    : allResults.slice(0, 12);
+    ? filteredResults
+    : filteredResults.slice(0, 12);
+  // "In library" badge: normalized name match, with year agreement
+  // required only when both sides carry a year.
+  const postInLibrary = (post: PostSummaryOut): boolean => {
+    const key = normTitleKey(post.name || "");
+    if (!key) return false;
+    const postYear = post.year?.trim();
+    return (titlesQuery.data ?? []).some(
+      (t) =>
+        normTitleKey(t.name) === key &&
+        (!postYear || t.year == null || String(t.year) === postYear),
+    );
+  };
+  // Instant suggestions while the remote search is in flight:
+  // library titles matching the typed text (prefix first), then
+  // recent searches containing it.
+  const suggestionQuery = searchQuery.trim().toLowerCase();
+  const suggestionsVisible =
+    suggestOpen &&
+    suggestionQuery.length >= 1 &&
+    !(
+      debouncedQuery.trim().toLowerCase() === suggestionQuery &&
+      postSearch.isSuccess
+    );
+  const librarySuggestions = (
+    (titlesQuery.data ?? []).filter((t) =>
+      t.name.toLowerCase().includes(suggestionQuery),
+    )
+  )
+    .sort((a, b) => {
+      const ap = a.name.toLowerCase().startsWith(suggestionQuery) ? 0 : 1;
+      const bp = b.name.toLowerCase().startsWith(suggestionQuery) ? 0 : 1;
+      return ap - bp || a.name.localeCompare(b.name);
+    })
+    .slice(0, 4);
+  const recentSuggestions = recentSearches
+    .filter(
+      (q) =>
+        q.toLowerCase().includes(suggestionQuery) &&
+        q.toLowerCase() !== suggestionQuery,
+    )
+    .slice(0, 3);
   // True from the instant a search result is picked until its preview
   // or an error arrives (also covers the pre-mutation frame).
   const modalResolving =
@@ -778,6 +900,7 @@ export function AddPage() {
 
       {tab === "search" ? (
         <div className="space-y-3">
+          <div className="relative">
           <label className="block min-w-0">
             <span className="sr-only">Search CircleFTP</span>
             <span className="relative block">
@@ -789,7 +912,14 @@ export function AddPage() {
                 autoFocus
                 type="search"
                 value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
+                onChange={(event) => {
+                  setSearchQuery(event.target.value);
+                  setSuggestOpen(true);
+                }}
+                onFocus={() => setSuggestOpen(true)}
+                onBlur={() =>
+                  window.setTimeout(() => setSuggestOpen(false), 150)
+                }
                 placeholder="Search CircleFTP (e.g. Example Title)"
                 className={`w-full rounded-md border border-border bg-surface py-2.5 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent-text ${searchQuery !== "" ? "pr-11" : ""}`}
               />
@@ -806,6 +936,78 @@ export function AddPage() {
               ) : null}
             </span>
           </label>
+          {suggestionsVisible &&
+          librarySuggestions.length + recentSuggestions.length > 0 ? (
+            <div className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-lg border border-border bg-surface shadow-dialog">
+              {librarySuggestions.length > 0 ? (
+                <>
+                  <p className="px-3 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">
+                    In your library
+                  </p>
+                  {librarySuggestions.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setSuggestOpen(false);
+                        navigate(titlePath(t));
+                      }}
+                      className="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left transition-colors duration-[var(--dur-hover)] hover:bg-surface2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-text"
+                    >
+                      {posterUrl(t) ? (
+                        <img
+                          src={posterUrl(t) ?? undefined}
+                          alt=""
+                          className="h-10 w-7 shrink-0 rounded object-cover"
+                        />
+                      ) : (
+                        <span className="flex h-10 w-7 shrink-0 items-center justify-center rounded bg-surface2 text-muted">
+                          <ImageIcon aria-hidden="true" className="size-4" />
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm text-text">
+                          {highlightMatch(t.name, searchQuery)}
+                        </span>
+                        <span className="block text-xs text-muted">
+                          {[t.year, t.kind === "tv" ? "TV" : "Movie"]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </>
+              ) : null}
+              {recentSuggestions.length > 0 ? (
+                <>
+                  <p className="px-3 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">
+                    Recent searches
+                  </p>
+                  {recentSuggestions.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setSearchQuery(q);
+                        setDebouncedQuery(q);
+                        setSuggestOpen(false);
+                      }}
+                      className="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left transition-colors duration-[var(--dur-hover)] hover:bg-surface2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-text"
+                    >
+                      <History aria-hidden="true" className="size-4 shrink-0 text-muted" />
+                      <span className="truncate text-sm text-text">
+                        {highlightMatch(q, searchQuery)}
+                      </span>
+                    </button>
+                  ))}
+                </>
+              ) : null}
+            </div>
+          ) : null}
+          </div>
           {searchQuery.trim().length > 0 && searchQuery.trim().length < 2 ? (
             <p className="text-xs text-muted">Type at least 2 characters</p>
           ) : null}
@@ -814,6 +1016,28 @@ export function AddPage() {
           {debouncedQuery.trim().length < 2 && !postSearch.data ? (
             <div className="rounded-lg border border-border bg-surface px-4 py-6 text-center">
               <p className="text-sm font-medium text-text">Nothing searched yet</p>
+              {recentSearches.length > 0 ? (
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                  <span className="text-xs font-medium text-muted">
+                    Recent searches
+                  </span>
+                  {recentSearches.map((q) => (
+                    <Button
+                      key={q}
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      className="rounded-full"
+                      onClick={() => {
+                        setSearchQuery(q);
+                        setDebouncedQuery(q);
+                      }}
+                    >
+                      {q}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
               <p className="mt-1 text-sm text-muted">
                 Try &ldquo;Example Title&rdquo;, or start from the archive.
               </p>
@@ -857,23 +1081,53 @@ export function AddPage() {
           {postSearch.isSuccess &&
           debouncedQuery.trim().length >= 2 &&
           (postSearch.data?.results.length ?? 0) === 0 ? (
-            <p className="text-sm text-muted">
-              No results for &ldquo;{debouncedQuery.trim()}&rdquo;
-            </p>
+            <div className="rounded-lg border border-border bg-surface px-4 py-6 text-center">
+              <p className="text-sm font-medium text-text">
+                No results for &ldquo;{debouncedQuery.trim()}&rdquo;
+              </p>
+              <p className="mt-1 text-sm text-muted">
+                Check the spelling, or try fewer words.
+              </p>
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                <Button variant="secondary" size="sm" to="/browse">
+                  Browse archive
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSearchQuery("")}
+                >
+                  Clear search
+                </Button>
+              </div>
+            </div>
           ) : null}
           {postSearch.data && allResults.length > 0 ? (
             <>
+              <SegmentedControl
+                ariaLabel="Filter results by type"
+                value={typeFilter}
+                onChange={setTypeFilter}
+                compact
+                options={[
+                  { value: "all", label: `All · ${typeCounts.all}` },
+                  { value: "movie", label: `Movies · ${typeCounts.movie}` },
+                  { value: "series", label: `Series · ${typeCounts.series}` },
+                ]}
+              />
               <ul
                 ref={resultsGrid.ref}
                 onKeyDown={resultsGrid.onKeyDown}
                 onFocus={resultsGrid.onFocus}
-                className="divide-y divide-border"
+                className={`divide-y divide-border transition-opacity duration-[var(--dur-hover)] ${postSearch.isFetching ? "opacity-60" : ""}`}
               >
                 {visibleResults.map((post) => (
                   <SearchResultRow
                     key={post.post_id}
                     post={post}
                     selected={selectedPost?.post_id === post.post_id}
+                    inLibrary={postInLibrary(post)}
+                    highlightQuery={debouncedQuery}
                     onPick={handlePickResult}
                   />
                 ))}
@@ -881,7 +1135,7 @@ export function AddPage() {
               <p className="text-meta text-muted">
                 ↑↓ to move · Enter to open
               </p>
-              {allResults.length > 12 ? (
+              {filteredResults.length > 12 ? (
                 <Button
                   type="button"
                   variant="secondary"
@@ -898,7 +1152,7 @@ export function AddPage() {
                 >
                   {showAllResults
                     ? "Show fewer results"
-                    : `Show all ${allResults.length} results`}
+                    : `Show all ${filteredResults.length} results`}
                 </Button>
               ) : null}
             </>
