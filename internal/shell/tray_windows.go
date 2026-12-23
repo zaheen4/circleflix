@@ -6,6 +6,8 @@ import (
 	_ "embed"
 	"runtime"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/getlantern/systray"
 )
@@ -25,6 +27,28 @@ func NewTray() Tray {
 type systrayTray struct {
 	actions  TrayActions
 	stopOnce sync.Once
+
+	baseTooltip atomic.Value // string
+	notifySeq   atomic.Uint64
+}
+
+// Notify shows a transient tray message by swapping the tooltip text
+// (the systray library exposes no balloon API), restoring the base
+// tooltip after a few seconds unless a newer message arrived.
+func (t *systrayTray) Notify(message string) {
+	seq := t.notifySeq.Add(1)
+	systray.SetTooltip("CircleFlix — " + message)
+	go func() {
+		time.Sleep(8 * time.Second)
+		if t.notifySeq.Load() != seq {
+			return
+		}
+		base := "CircleFlix"
+		if v, ok := t.baseTooltip.Load().(string); ok && v != "" {
+			base = v
+		}
+		systray.SetTooltip(base)
+	}()
 }
 
 // Run blocks on the Win32 message loop. LockOSThread keeps window
@@ -54,6 +78,7 @@ func (t *systrayTray) onReady(opts TrayOptions) {
 		systray.SetIcon(icon)
 	}
 	if opts.Tooltip != "" {
+		t.baseTooltip.Store(opts.Tooltip)
 		systray.SetTooltip(opts.Tooltip)
 	}
 	mOpen := systray.AddMenuItem("Open CircleFlix", "Open the CircleFlix UI")

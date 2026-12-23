@@ -357,27 +357,44 @@ func (a *App) Run(ctx context.Context, build Handler) error {
 	return nil
 }
 
-// checkUpdates asks the local API for a manual update check when the
-// backend exposes it, falling back to opening the releases page. The Go
-// API currently has no manual-check endpoint, so the fallback is the
-// normal path until it lands.
+// trayNotifier is implemented by trays that can surface a transient
+// message (the Windows tray swaps its tooltip text). Optional: tray
+// implementations without it simply skip the visual feedback.
+type trayNotifier interface {
+	Notify(message string)
+}
+
+func (a *App) notifyTray(message string) {
+	if n, ok := a.opts.Tray.(trayNotifier); ok {
+		n.Notify(message)
+	}
+}
+
+// checkUpdates asks the local API for a manual update check and makes
+// the outcome visible: a tray notification plus opening the relevant
+// page. Silence on "up to date" reads as failure to the user who just
+// clicked the menu item, so every outcome produces feedback.
 func (a *App) checkUpdates(ctx context.Context, port int) {
 	logger := a.opts.Logger
 	client := &http.Client{
 		Transport: &http.Transport{Proxy: nil},
 		Timeout:   5 * time.Second,
 	}
+	settingsURL := fmt.Sprintf("http://127.0.0.1:%d/settings", port)
+	fail := func(err error) {
+		logger.Warn("update check failed", "error", err)
+		a.notifyTray("Couldn't check for updates")
+		a.opts.OpenURL(releasesURL)
+	}
 	endpoint := fmt.Sprintf("http://127.0.0.1:%d/api/settings/update-check/now", port)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
 	if err != nil {
-		logger.Warn("update check request", "error", err)
-		a.opts.OpenURL(releasesURL)
+		fail(err)
 		return
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		logger.Warn("update check failed", "error", err)
-		a.opts.OpenURL(releasesURL)
+		fail(err)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -387,24 +404,39 @@ func (a *App) checkUpdates(ctx context.Context, port int) {
 		return
 	}
 	var payload struct {
+		CurrentVersion  string  `json:"current_version"`
 		LatestVersion   *string `json:"latest_version"`
 		UpdateAvailable bool    `json:"update_available"`
 		ReleaseURL      *string `json:"release_url"`
 		Error           *string `json:"error"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		logger.Warn("update check response", "error", err)
-		a.opts.OpenURL(releasesURL)
+		fail(err)
 		return
 	}
 	switch {
 	case payload.Error != nil:
 		logger.Info("update check failed", "error", *payload.Error)
+		a.notifyTray("Couldn't check for updates")
+		a.opts.OpenURL(settingsURL)
 	case payload.UpdateAvailable && payload.ReleaseURL != nil && strings.HasPrefix(*payload.ReleaseURL, "https://"):
 		logger.Info("update available", "latest", *payload.LatestVersion)
+		if payload.LatestVersion != nil {
+			a.notifyTray("Update available: " + *payload.LatestVersion)
+		}
 		a.opts.OpenURL(*payload.ReleaseURL)
 	default:
 		logger.Info("CircleFlix is up to date")
+		current := payload.CurrentVersion
+		if current == "" && payload.LatestVersion != nil {
+			current = *payload.LatestVersion
+		}
+		if current != "" {
+			a.notifyTray("You're up to date (" + current + ")")
+		} else {
+			a.notifyTray("You're up to date")
+		}
+		a.opts.OpenURL(settingsURL)
 	}
 }
 
