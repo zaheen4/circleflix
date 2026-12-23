@@ -255,16 +255,22 @@ export function PlayerPanel() {
             {showOptions ? (
             <fieldset>
               <legend className="sr-only">Player</legend>
-              <div className="space-y-2" role="radiogroup" aria-label="Player">
-                {playerOptions.map((option) => {
+              <div
+                className="overflow-hidden rounded-lg border border-border"
+                role="radiogroup"
+                aria-label="Player"
+              >
+                {playerOptions.map((option, i) => {
                   const selected = mode === option.value;
                   return (
                     <label
                       key={option.value}
-                      className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-md border px-3 py-2.5 transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
+                      className={`flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
+                        i > 0 ? "border-t border-border" : ""
+                      } ${
                         selected
-                          ? "border-accent bg-surface2"
-                          : "border-border hover:bg-surface2"
+                          ? "bg-surface2"
+                          : "hover:bg-surface2"
                       } ${option.disabled ? "cursor-not-allowed opacity-50" : ""}`}
                     >
                       <input
@@ -275,15 +281,13 @@ export function PlayerPanel() {
                         disabled={option.disabled}
                         onChange={() => setMode(option.value)}
                         style={{ accentColor: "var(--color-accent)" }}
-                        className="mt-0.5 size-4 shrink-0"
+                        className="size-4 shrink-0"
                       />
-                      <span className="min-w-0">
-                        <span className="block text-sm font-medium text-text">
-                          {option.label}
-                        </span>
-                        <span className="block text-xs text-muted">
-                          {option.desc}
-                        </span>
+                      <span className="min-w-0 flex-1 text-sm font-medium text-text">
+                        {option.label}
+                      </span>
+                      <span className="max-w-[58%] text-right text-xs leading-snug text-muted">
+                        {option.desc}
                       </span>
                     </label>
                   );
