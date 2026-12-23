@@ -1838,7 +1838,7 @@ export function TitlePage() {
               <span
                 className={`size-5 rounded-full transition-transform duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] motion-reduce:transition-none ${
                   autoDownloadNext
-                    ? "translate-x-5 bg-bg"
+                    ? "translate-x-5 bg-on-accent"
                     : "translate-x-0 bg-muted"
                 }`}
               />

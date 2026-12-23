@@ -38,7 +38,7 @@ const variantClasses: Record<ButtonVariant, string> = {
   // Primary focus uses the two-layer ring (never accent-on-accent);
   // hover is luminance via brightness, never opacity (reads disabled).
   primary:
-    "cf-focus-primary bg-accent text-bg hover:brightness-105 hover:shadow-accent-glow",
+    "cf-focus-primary bg-accent text-on-accent hover:brightness-105 hover:shadow-accent-glow",
   // aria-pressed tints the secondary button when toggled on, so
   // toggle rows (player settings) read as ON at a glance.
   secondary: `border border-border bg-surface2 text-text hover:bg-surface aria-pressed:border-accent-text/40 aria-pressed:bg-accent/15 aria-pressed:text-accent-text ${focusClasses}`,

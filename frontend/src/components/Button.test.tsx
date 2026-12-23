@@ -13,7 +13,7 @@ describe("Button aria-pressed styling", () => {
     const btn = screen.getByRole("button", { name: "On" });
     expect(btn.getAttribute("aria-pressed")).toBe("true");
     expect(btn.className).toContain("aria-pressed:bg-accent/15");
-    expect(btn.className).toContain("aria-pressed:text-accent");
+    expect(btn.className).toContain("aria-pressed:text-accent-text");
   });
 
   it("leaves an unpressed secondary button untinted", () => {

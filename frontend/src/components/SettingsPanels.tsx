@@ -31,6 +31,9 @@ import {
 } from "../pages/playerTimeline";
 import { Button } from "./Button";
 import { Checkbox } from "./Checkbox";
+import { SegmentedControl } from "./SegmentedControl";
+import { useThemeContext } from "../lib/useTheme";
+import type { ThemePref } from "../lib/theme";
 import { DialogShell } from "./dialog";
 import { RadixSelect } from "./select";
 import { useToast } from "./Toast";
@@ -69,6 +72,29 @@ const DETECTED_PLAYER_LABEL: Record<string, string> = {
   other: "Other player",
 };
 
+
+export function AppearancePanel() {
+  const { pref, setPref } = useThemeContext();
+  return (
+    <div className="space-y-2">
+      <span className="block text-xs font-medium text-muted">Theme</span>
+      <SegmentedControl<ThemePref>
+        ariaLabel="Theme"
+        value={pref}
+        onChange={setPref}
+        options={[
+          { value: "dark", label: "Dark" },
+          { value: "light", label: "Light" },
+          { value: "system", label: "System" },
+        ]}
+      />
+      <p className="text-sm text-muted">
+        Applies immediately. System follows your computer&apos;s appearance
+        setting.
+      </p>
+    </div>
+  );
+}
 
 export function PlayerPanel() {
   const settingsQuery = useSettings();
@@ -895,7 +921,7 @@ export function UpdatePanel() {
                 >
                   <span
                     className={`size-5 rounded-full transition-transform duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] motion-reduce:transition-none ${
-                      updateEnabled ? "translate-x-5 bg-bg" : "translate-x-0 bg-text/60"
+                      updateEnabled ? "translate-x-5 bg-on-accent" : "translate-x-0 bg-text/60"
                     }`}
                   />
                 </span>

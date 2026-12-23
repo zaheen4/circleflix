@@ -32,7 +32,11 @@ export function resolveTheme(
 }
 
 export function systemPrefersDark(): boolean {
-  return !window.matchMedia("(prefers-color-scheme: light)").matches;
+  try {
+    return !window.matchMedia("(prefers-color-scheme: light)").matches;
+  } catch {
+    return true;
+  }
 }
 
 export function readThemePref(): ThemePref {

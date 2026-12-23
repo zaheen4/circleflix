@@ -82,7 +82,7 @@ export function SegmentedControl<T extends string>({
               active
                 ? ghost
                   ? "font-medium text-text focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-text"
-                  : "cf-focus-primary font-medium text-bg"
+                  : "cf-focus-primary font-medium text-on-accent"
                 : "text-muted hover:bg-surface2 hover:text-text focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-text"
             }`}
           >

@@ -179,7 +179,7 @@ export function PosterCard({ title, to, children, className = "", sharedPoster =
         ) : showUnwatchedPill ? (
           <span
             aria-hidden="true"
-            className="cf-numeric pointer-events-none absolute top-2 right-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-semibold text-bg"
+            className="cf-numeric pointer-events-none absolute top-2 right-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-semibold text-on-accent"
           >
             {unwatched > 99 ? "99+" : unwatched}
           </span>

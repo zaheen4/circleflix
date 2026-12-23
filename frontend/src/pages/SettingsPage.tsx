@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import {
+  AppearancePanel,
   AudioLanguagePanel,
   LibraryPanel,
   PlayerPanel,
@@ -29,6 +30,7 @@ const SETTINGS_SECTIONS = [
   { id: "library", label: "Library" },
   { id: "languages", label: "Languages" },
   { id: "downloads", label: "Downloads" },
+  { id: "appearance", label: "Appearance" },
   { id: "updates", label: "Updates" },
   { id: "advanced", label: "Advanced" },
 ] as const;
@@ -609,6 +611,11 @@ export function SettingsPage() {
               </p>
             ) : null}
             <LimitsPanel onError={setLimitsError} compact />
+          </section>
+
+          <section id="appearance" aria-label="Appearance settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
+            <h2 className="text-section font-semibold text-text">Appearance</h2>
+            <AppearancePanel />
           </section>
 
           <section id="updates" aria-label="Update settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">

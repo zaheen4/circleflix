@@ -41,7 +41,8 @@ import { Tooltip as TooltipPrimitive } from "radix-ui";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { ToastProvider } from "./components/Toast";
 import { DUR, EASE } from "./lib/motion";
-import { useTheme } from "./lib/useTheme";
+import { ThemeToggle } from "./components/ThemeToggle";
+import { ThemeProvider } from "./lib/useTheme";
 
 interface NavItem {
   to: string;
@@ -108,7 +109,7 @@ function MobileBottomNav() {
                       <>
                         <span
                           aria-hidden="true"
-                          className="absolute top-0 left-1/2 flex size-12 -translate-x-1/2 -translate-y-3 items-center justify-center rounded-full bg-accent text-bg shadow-lg"
+                          className="absolute top-0 left-1/2 flex size-12 -translate-x-1/2 -translate-y-3 items-center justify-center rounded-full bg-accent text-on-accent shadow-lg"
                         >
                           <Icon aria-hidden="true" className="size-6" />
                         </span>
@@ -129,7 +130,7 @@ function MobileBottomNav() {
                         {isDownloads && activeCount > 0 ? (
                           <span
                             aria-hidden="true"
-                            className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-semibold text-bg"
+                            className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-semibold text-on-accent"
                           >
                             {badgeLabel}
                           </span>
@@ -394,7 +395,7 @@ function SidebarLink({
         <span
           key={badgeCount}
           aria-hidden="true"
-          className="cf-badge-in ml-auto flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-semibold text-bg"
+          className="cf-badge-in ml-auto flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-semibold text-on-accent"
         >
           {badgeCount > 9 ? "9+" : badgeCount}
         </span>
@@ -524,6 +525,7 @@ function SidebarWideContent({
           icon={Settings}
           active={location.pathname.startsWith("/settings")}
         />
+        <ThemeToggle variant="wide" />
         <Button
           variant="ghost"
           size="sm"
@@ -565,7 +567,7 @@ function RailLink({ to, label, icon: Icon, active, badgeCount = 0 }: SidebarLink
             <span
               key={badgeCount}
               aria-hidden="true"
-              className="cf-badge-in absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[11px] leading-none font-semibold text-bg"
+              className="cf-badge-in absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[11px] leading-none font-semibold text-on-accent"
             >
               {badgeCount > 9 ? "9+" : badgeCount}
             </span>
@@ -645,6 +647,7 @@ function SidebarRailContent({ onExpand }: { onExpand?: () => void }) {
           icon={Settings}
           active={location.pathname.startsWith("/settings")}
         />
+        <ThemeToggle variant="rail" />
         {onExpand ? (
           <Button
             variant="ghost"
@@ -715,6 +718,7 @@ const SETTINGS_SECTION_LABELS: Record<string, string> = {
   "library-files": "Library files",
   metadata: "Metadata",
   downloads: "Downloads",
+  appearance: "Appearance",
   updates: "Updates",
   about: "About",
 };
@@ -871,11 +875,6 @@ function PageShell({ children }: { children: ReactNode }) {
 }
 
 export function App() {
-  // Theme plumbing: applies the stored pref (the index.html
-  // pre-paint script already set it for first paint) and follows
-  // OS switches while the pref is "system". The Settings control
-  // lands with the light token set.
-  useTheme();
   const location = useLocation();
   // Mount the bottom bar only below the md breakpoint. The single shared
   // downloads SSE subscription lives in LiveJobsProvider above.
@@ -943,6 +942,7 @@ export function App() {
       <TooltipPrimitive.Provider delayDuration={150}>
       <LiveJobsProvider>
       <PlaybackLiveProvider>
+      <ThemeProvider>
       <div className="min-h-screen bg-bg text-text">
         {!isMobileNav ? (
           <Sidebar
@@ -1022,6 +1022,7 @@ export function App() {
         </div>
         {isMobileNav ? <MobileBottomNav /> : null}
       </div>
+      </ThemeProvider>
       </PlaybackLiveProvider>
       </LiveJobsProvider>
       </TooltipPrimitive.Provider>

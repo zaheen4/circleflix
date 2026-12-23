@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Light theme: choose Dark, Light, or System in Settings → Appearance, or flip between dark and light with the sidebar footer button on desktop. The choice applies immediately, is remembered per browser profile, and syncs through CircleFlix's preference store. The video player's on-screen controls stay dark in both themes for legibility over video.
+
 ### Removed
 
 - Tracked playback via MPC-HC/MPC-BE. MPC could record progress but never resume from it, and only worked after enabling its web interface by hand, so it is no longer a player option: it now plays untracked through your default app like any other player. Existing `player_mode` settings of `mpc` are treated as `auto`.
