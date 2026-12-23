@@ -84,7 +84,7 @@ func TestSettingsPatchPlayerValidation(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("bogus mode = %d (%s)", rec.Code, rec.Body.String())
 	}
-	want := `Invalid player mode 'bogus': expected one of ['auto', 'mpc', 'mpv', 'none', 'vlc']`
+	want := `Invalid player mode 'bogus': expected one of ['auto', 'mpv', 'none', 'vlc']`
 	if !strings.Contains(rec.Body.String(), want) {
 		t.Errorf("body = %s, want detail %q", rec.Body.String(), want)
 	}

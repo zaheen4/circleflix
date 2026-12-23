@@ -137,7 +137,6 @@ export function PlayerPanel() {
       .replace(/\.[a-z0-9]+$/i, "")
       .toLowerCase();
     if (base.includes("vlc")) return labelForPlayer("vlc");
-    if (base.includes("mpc")) return labelForPlayer("mpc");
     if (base.includes("mpv")) return labelForPlayer("mpv");
     if (base.includes("potplayer")) return labelForPlayer("potplayer");
     return base;
@@ -179,9 +178,6 @@ export function PlayerPanel() {
         ? "Not found — usually bundled with the CircleFlix installer."
         : "Not found on this computer.";
     }
-    if (m === "mpc") {
-      return "Found. Remembers your place when MPC's web interface is enabled in MPC Options.";
-    }
     if (m === "mpv" && c.source === "bundled") {
       return "Bundled with CircleFlix. Remembers where you stopped.";
     }
@@ -222,7 +218,6 @@ export function PlayerPanel() {
     { value: "auto", label: "Automatic (recommended)", desc: autoOptionDesc, disabled: false },
     { value: "vlc", label: "VLC", desc: playerOptionDesc("vlc"), disabled: !trackedEnabled("vlc") },
     { value: "mpv", label: "mpv", desc: playerOptionDesc("mpv"), disabled: !trackedEnabled("mpv") },
-    { value: "mpc", label: "MPC", desc: playerOptionDesc("mpc"), disabled: !trackedEnabled("mpc") },
     { value: "none", label: "None", desc: "Don't open an external player.", disabled: false },
   ];
 

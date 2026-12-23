@@ -165,8 +165,7 @@ The queue runs itself within your limits; you steer it:
 ## Watching (tracked playback)
 
 **Play** on a downloaded episode launches your default player
-(VLC via its HTTP interface, mpv via its control socket, MPC via its web interface
-when enabled in MPC's preferences — auto-detected, override in Settings → Playback; see [Configuration](configuration.md)) from your saved position. While a tracked session is active, CircleFlix reads the player position every few seconds and saves your place and the file's real runtime, so Continue Watching shows true progress. When nothing is playing, nothing is polled. At ≥92% the episode marks itself
+(VLC via its HTTP interface, mpv via its control socket — auto-detected, override in Settings → Playback; see [Configuration](configuration.md)) from your saved position. While a tracked session is active, CircleFlix reads the player position every few seconds and saves your place and the file's real runtime, so Continue Watching shows true progress. When nothing is playing, nothing is polled. At ≥92% the episode marks itself
 watched; stopping early keeps the resume point. **Play season** /
 **Play from here** hand the player the remaining downloaded episodes
 as a playlist with the same per-episode tracking as it advances.

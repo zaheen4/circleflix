@@ -20,7 +20,7 @@ before enabling any network access.
 | --- | --- |
 | Operating system | Windows 10/11; Linux — the script install needs a systemd user session, the portable zip runs on any Linux desktop |
 | Download engine (aria2) | Bundled in the Windows installer and portable zip. On Linux, install your distribution's `aria2` package (`sudo apt install aria2`, `sudo pacman -S aria2`, or `sudo dnf install aria2`). Without it the app opens but downloads return `503`. |
-| Video player (optional) | Any default player works for untracked playback. VLC, mpv, and MPC-HC/MPC-BE are tracked (resume position + watched state). The Windows installer can bundle mpv. The built-in browser player (episode row **More → Play in browser**) additionally needs `ffmpeg`/`ffprobe`: bundled as an optional Windows installer component and in the portable zips; on Linux script installs, install your distribution's `ffmpeg` package. Without them, external players are unaffected. |
+| Video player (optional) | Any default player works for untracked playback. VLC and mpv are tracked (resume position + watched state). The Windows installer can bundle mpv. The built-in browser player (episode row **More → Play in browser**) additionally needs `ffmpeg`/`ffprobe`: bundled as an optional Windows installer component and in the portable zips; on Linux script installs, install your distribution's `ffmpeg` package. Without them, external players are unaffected. |
 | TMDB API key (optional) | For TMDB metadata, enter your own TMDB Read Access Token in the in-app Settings panel. TVmaze needs no key. |
 | Disk space | Large. One season of 1080p TV is roughly 40–54 GiB. The storage guardrail rejects a download that needs more known bytes than the library drive has free (`409`, showing needed vs. free), and re-checks before every download starts. |
 
@@ -55,7 +55,7 @@ The wizard pages, in order:
    default:
    *Bundled mpv player (~35 MB download): tracked playback with resume
    via the mpv IPC pipe.* Check it only if you have no suitable
-   VLC/mpv/MPC installed. *Bundled FFmpeg tools (~120 MB download):
+   VLC/mpv installed. *Bundled FFmpeg tools (~120 MB download):
    enables the built-in browser player (file probing and remuxing).*
    Check it only if you want to play in the browser and don't
    already have ffmpeg installed.
@@ -140,15 +140,12 @@ CircleFlix detects your player automatically, in this order:
 explicit setting, Windows default association, `PATH`, standard
 install locations, then bundled mpv if you selected it. To override:
 open **Settings → Playback**, choose a *Player mode* (Auto / VLC /
-mpv / MPC / None), optionally set a *Player path*, then **Test** and
+mpv / None), optionally set a *Player path*, then **Test** and
 **Save player**. The panel shows the detected player and whether
 playback will be tracked.
 
 - **VLC** — tracked via its HTTP interface.
 - **mpv** — tracked via IPC, including resume from your saved position.
-- **MPC-HC/MPC-BE** — tracked via its web interface, but only if you
-  enable it in MPC's preferences (Options → Player → Web Interface).
-  Without it, MPC falls back to plain untracked launch.
 - **Any other player** (PotPlayer, SMPlayer, Windows Media Player, …)
   plays untracked: the file opens in your default player, with
   position/watched tracking off. The panel says so plainly
@@ -346,8 +343,7 @@ authentication. LAN mode exposes the full app to your network — read
 - **No player detected.** Open **Settings → Playback** and set
   *Player mode* and, if needed, the exact *Player path*; **Test** to
   verify, then **Save player**. On Windows, you can also re-run Setup
-  and check the bundled-mpv component. For MPC tracking, first
-  enable the web interface in MPC's preferences (above).
+  and check the bundled-mpv component.
 - **Where are the logs?** Windows installed:
   `%LOCALAPPDATA%\CircleFlix\logs\circleflix.log` (or tray → View
   Log). Windows portable:

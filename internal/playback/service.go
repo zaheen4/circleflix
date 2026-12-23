@@ -88,7 +88,6 @@ type Options struct {
 	Spawn            SpawnFunc
 	VLCStatus        func(ctx context.Context, s *Session) (Position, error)
 	MPVPosition      func(ctx context.Context, s *Session) (Position, error)
-	MPCStatus        func(ctx context.Context, s *Session) (Position, error)
 	Probes           Probes
 	PollInterval     time.Duration
 	TerminateTimeout time.Duration
@@ -100,7 +99,7 @@ type Options struct {
 // Session is one tracked playback session.
 type Session struct {
 	EpisodeID      int64
-	Player         string // vlc|mpv|mpc
+	Player         string // vlc|mpv
 	Proc           Process
 	StartedAt      time.Time
 	LastPosition   *float64
@@ -118,9 +117,8 @@ type Session struct {
 	PlaylistPaths      []string
 	PlaylistIndex      int
 
-	pendingAdvanceIndex  *int
-	pendingAdvanceCount  int
-	mpcUnreachableWarned bool
+	pendingAdvanceIndex *int
+	pendingAdvanceCount int
 
 	pollCancel context.CancelFunc
 	pollDone   chan struct{}
@@ -613,11 +611,7 @@ func (s *Service) Play(ctx context.Context, episodeID int64, path string) (PlayR
 		return PlayResult{}, err
 	}
 	s.startSession(sess)
-	resumed := resume
-	if *mode == "mpc" {
-		resumed = 0
-	}
-	return PlayResult{Mode: *mode, EpisodeID: episodeID, ResumedFrom: resumed}, nil
+	return PlayResult{Mode: *mode, EpisodeID: episodeID, ResumedFrom: resume}, nil
 }
 
 // PlayPlaylist mirrors PlaybackService.play_playlist.
@@ -653,11 +647,7 @@ func (s *Service) PlayPlaylist(ctx context.Context, items []PlaylistItem) (Playl
 		return PlaylistPlayResult{}, err
 	}
 	s.startSession(sess)
-	resumed := resume
-	if *mode == "mpc" {
-		resumed = 0
-	}
-	return PlaylistPlayResult{Mode: *mode, EpisodeIDs: episodeIDs, PlayerEpisodesStarted: len(items), EpisodeID: items[0].EpisodeID, ResumedFrom: resumed}, nil
+	return PlaylistPlayResult{Mode: *mode, EpisodeIDs: episodeIDs, PlayerEpisodesStarted: len(items), EpisodeID: items[0].EpisodeID, ResumedFrom: resume}, nil
 }
 
 func (s *Service) buildSession(mode, binary string, resume int64, episodeIDs []int64, paths []string, progress int64, runtimeSecs *int64) (*Session, error) {
@@ -695,13 +685,6 @@ func (s *Service) buildSession(mode, binary string, resume int64, episodeIDs []i
 			s.logger().Warn("spawned vlc without DISPLAY/WAYLAND_DISPLAY; window may not appear", "pid", proc.Pid())
 		}
 		go s.activateSpawnedWindow(proc.Pid())
-	case "mpc":
-		proc, err := s.opts.Spawn(MPCArgv(binary, paths...))
-		if err != nil {
-			return nil, err
-		}
-		common.Player = "mpc"
-		common.Proc = proc
 	default: // mpv
 		socketPath, err := MPVSocketPath()
 		if err != nil {

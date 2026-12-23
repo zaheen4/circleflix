@@ -135,7 +135,7 @@ func pythonRepr(s string) string {
 	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, "\\", "\\\\"), "'", "\\'") + "'"
 }
 
-var allowedModes = map[string]bool{"auto": true, "vlc": true, "mpv": true, "mpc": true, "none": true}
+var allowedModes = map[string]bool{"auto": true, "vlc": true, "mpv": true, "none": true}
 
 func validatePlayerPathAtSave(pathValue string) error {
 	hasSeparator := strings.Contains(pathValue, "/") || strings.Contains(pathValue, "\\")
@@ -329,7 +329,7 @@ func registerSettings(api huma.API, s *Server) {
 		if in.Body.Mode != nil {
 			mode := strings.ToLower(strings.TrimSpace(*in.Body.Mode))
 			if !allowedModes[mode] {
-				return nil, errUnprocessable(fmt.Sprintf("Invalid player mode %s: expected one of ['auto', 'mpc', 'mpv', 'none', 'vlc']", pythonRepr(*in.Body.Mode)))
+				return nil, errUnprocessable(fmt.Sprintf("Invalid player mode %s: expected one of ['auto', 'mpv', 'none', 'vlc']", pythonRepr(*in.Body.Mode)))
 			}
 			modeValue = &mode
 			newMode = mode

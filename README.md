@@ -34,7 +34,7 @@ Downloads page: queue and library storage in a two-column layout, with download 
 
 - **Browse and add** — search CircleFTP posts in-app or paste a folder URL; everything resolves into seasons and episodes with artwork and metadata.
 - **Download your way** — speed/concurrency limits, queue priorities, pause/resume, auto-retry, and keep-next-episode automation.
-- **Watch anywhere** — tracked playback in VLC, mpv, or MPC (resume position and watched state), or the built-in browser player for files your browser can decode.
+- **Watch anywhere** — tracked playback in VLC or mpv (resume position and watched state), or the built-in browser player for files your browser can decode.
 - **Pick up where you left off** — Continue Watching, per-episode progress, and automatic watched marking.
 - **Import what you already have** — scan a local folder and move files into the library, or move the whole library to a new folder when you update its location.
 - **Clean up safely** — delete watched or unwatched downloaded files while keeping library entries and watch history.

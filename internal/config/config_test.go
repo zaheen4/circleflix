@@ -103,6 +103,12 @@ func TestLoadDefaultsAndPrecedence(t *testing.T) {
 			wantPort:   18765,
 			wantPlayer: "auto",
 		},
+		{
+			name:       "removed mpc mode coerces to auto",
+			env:        map[string]string{"CIRCLEFLIX_PLAYER": "mpc"},
+			wantPort:   18765,
+			wantPlayer: "auto",
+		},
 	}
 
 	for _, tt := range tests {

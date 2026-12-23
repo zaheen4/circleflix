@@ -28,7 +28,7 @@ type Config struct {
 	Port        int    `json:"port"`
 
 	// PlayerMode is the Python Settings.player value (API name player_mode):
-	// auto|vlc|mpv|mpc|none, normalized like the Python validator.
+	// auto|vlc|mpv|none, normalized like the Python validator.
 	PlayerMode string `json:"player_mode"`
 	PlayerPath string `json:"player_path,omitempty"`
 
@@ -505,7 +505,7 @@ func keyDefs(cfg *Config, home string) []keyDef {
 
 func normalizePlayer(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "auto", "vlc", "mpv", "mpc", "none":
+	case "auto", "vlc", "mpv", "none":
 		return strings.ToLower(strings.TrimSpace(raw))
 	default:
 		return "auto"

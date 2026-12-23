@@ -59,7 +59,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "custom"; Description: "Custom installation"; Flags: iscustom
 
 [Components]
-Name: "mpv"; Description: "Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead."; Types: custom
+Name: "mpv"; Description: "Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv instead."; Types: custom
 Name: "ffmpeg"; Description: "Bundled FFmpeg tools (~120 MB download): enables the built-in browser player (file probing and remuxing). Leave unchecked if you only use external players or already have ffmpeg installed."; Types: custom
 
 [Tasks]
@@ -120,7 +120,7 @@ begin
   { Show only the selected component description. ItemIndex follows
     component definition order: 0 = mpv, 1 = ffmpeg. }
   if WizardForm.ComponentsList.ItemIndex = 0 then
-    DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead.';
+    DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv instead.';
   if WizardForm.ComponentsList.ItemIndex = 1 then
     DescMemo.Text := 'Bundled FFmpeg tools (~120 MB download): enables the built-in browser player (file probing and remuxing). Leave unchecked if you only use external players or already have ffmpeg installed.';
 end;
@@ -176,7 +176,7 @@ begin
     DescMemo.Width := WizardForm.ComponentsList.Width;
     DescMemo.Height := 64;
     DescMemo.ReadOnly := True;
-    DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead.';
+    DescMemo.Text := 'Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv instead.';
   end;
 
   { Library folder page: defaults to the user's Videos folder (the same

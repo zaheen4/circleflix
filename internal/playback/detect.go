@@ -10,7 +10,7 @@ import (
 )
 
 // Detected mirrors playback.PlayerDetection. Mode is the tracked
-// protocol (vlc|mpv|mpc) or nil for the untracked fallback; it is not
+// protocol (vlc|mpv) or nil for the untracked fallback; it is not
 // part of the settings `detected` wire block.
 type Detected struct {
 	Mode          *string `json:"-"`
@@ -21,12 +21,11 @@ type Detected struct {
 }
 
 // TrackedModes mirrors playback.TRACKED_PLAYER_MODES order.
-var TrackedModes = []string{"vlc", "mpv", "mpc"}
+var TrackedModes = []string{"vlc", "mpv"}
 
 var pathCandidates = map[string][]string{
 	"vlc": {"vlc"},
 	"mpv": {"mpv"},
-	"mpc": {"mpc-hc64", "mpc-hc", "mpc-be64", "mpc-be"},
 }
 
 // Probes carries every discovery seam (mirroring detect_player_detailed's
@@ -144,6 +143,8 @@ type probePanicError struct{}
 
 func (e *probePanicError) Error() string { return "player probe panicked" }
 
+// classifyHint also names untracked defaults (e.g. an MPC
+// installation as the OS association); only vlc/mpv are tracked.
 func classifyHint(text string) *string {
 	hint := strings.ToLower(strings.ReplaceAll(text, "_", "-"))
 	switch {
@@ -203,26 +204,18 @@ func windowsProbeCandidates(envLookup func(string) (string, bool)) []probeCandid
 	for _, root := range roots {
 		add("vlc", filepath.Join(root, "VideoLAN", "VLC", "vlc.exe"))
 		add("mpv", filepath.Join(root, "mpv", "mpv.exe"))
-		add("mpc", filepath.Join(root, "MPC-HC", "mpc-hc64.exe"))
-		add("mpc", filepath.Join(root, "MPC-HC", "mpc-hc.exe"))
-		add("mpc", filepath.Join(root, "MPC-BE", "mpc-be64.exe"))
-		add("mpc", filepath.Join(root, "MPC-BE", "mpc-be.exe"))
 	}
 	if local, ok := envLookup("LOCALAPPDATA"); ok && local != "" {
 		add("vlc", filepath.Join(local, "Programs", "VideoLAN", "VLC", "vlc.exe"))
 		add("mpv", filepath.Join(local, "Programs", "mpv", "mpv.exe"))
-		add("mpc", filepath.Join(local, "Programs", "MPC-HC", "mpc-hc64.exe"))
-		add("mpc", filepath.Join(local, "Programs", "mpc-be", "mpc-be64.exe"))
 		winget := filepath.Join(local, "Microsoft", "WinGet", "Packages")
 		add("vlc", filepath.Join(winget, "VideoLAN.VLC_*", "vlc.exe"))
 		add("mpv", filepath.Join(winget, "*mpv*", "mpv.exe"))
-		add("mpc", filepath.Join(winget, "*MPC*", "mpc-hc64.exe"))
 	}
 	if profile, ok := envLookup("USERPROFILE"); ok && profile != "" {
 		scoop := filepath.Join(profile, "scoop", "apps")
 		add("vlc", filepath.Join(scoop, "vlc", "current", "vlc.exe"))
 		add("mpv", filepath.Join(scoop, "mpv", "current", "mpv.exe"))
-		add("mpc", filepath.Join(scoop, "mpc-hc", "current", "mpc-hc64.exe"))
 	}
 	return candidates
 }

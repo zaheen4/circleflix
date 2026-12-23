@@ -46,7 +46,7 @@ directory overrides.
 | `port` | `CIRCLEFLIX_PORT` | `18765` | Next start |
 | `lan` | `CIRCLEFLIX_LAN` | `false` | Next start |
 | `db_path` | `CIRCLEFLIX_DB_PATH` (aliases `CIRCLEFLIX_DATABASE_PATH`, `CIRCLEFLIX_DB`) | `<state dir>/circleflix.db` | Next start |
-| `player_mode` | `CIRCLEFLIX_PLAYER` | `auto` (`auto`, `vlc`, `mpv`, `mpc`, or `none`) | Next start |
+| `player_mode` | `CIRCLEFLIX_PLAYER` | `auto` (`auto`, `vlc`, `mpv`, or `none`) | Next start |
 | `player_path` | `CIRCLEFLIX_PLAYER_PATH` | auto-detected | Next start |
 | `tmdb_api_key` | `CIRCLEFLIX_TMDB_API_KEY` (alias `TMDB_API_KEY`) | *(empty)* | Next start |
 | `aria2c_path` | `CIRCLEFLIX_ARIA2C_PATH` | found on `PATH` | Next start |

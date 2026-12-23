@@ -22,7 +22,6 @@ func TestPlayerDetectionsHandler(t *testing.T) {
 			return []playback.PlayerCandidate{
 				{Mode: "vlc", Found: true, Binary: strp("/opt/vlc"), Source: strp("player_path")},
 				{Mode: "mpv"},
-				{Mode: "mpc"},
 			}
 		},
 	}}

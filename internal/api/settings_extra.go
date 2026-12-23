@@ -255,7 +255,7 @@ func (s *Server) testPlayer(ctx context.Context, mode, playerPath string) Player
 	if strings.TrimSpace(mode) != "" {
 		m := strings.ToLower(strings.TrimSpace(mode))
 		if !allowedModes[m] {
-			return fail(fmt.Sprintf("Invalid player mode %s: expected one of ['auto', 'mpc', 'mpv', 'none', 'vlc']", pythonRepr(mode)))
+			return fail(fmt.Sprintf("Invalid player mode %s: expected one of ['auto', 'mpv', 'none', 'vlc']", pythonRepr(mode)))
 		}
 		normalized = m
 	}
@@ -276,7 +276,7 @@ func (s *Server) testPlayer(ctx context.Context, mode, playerPath string) Player
 		if binary == nil {
 			return fail(fmt.Sprintf("player binary not found: %s", pythonRepr(playerPath)))
 		}
-	} else if modeForDetection := normalized; modeForDetection == "vlc" || modeForDetection == "mpv" || modeForDetection == "mpc" {
+	} else if modeForDetection := normalized; modeForDetection == "vlc" || modeForDetection == "mpv" {
 		d := detected(modeForDetection, "")
 		binary = d.Binary
 		if binary == nil {
@@ -289,17 +289,19 @@ func (s *Server) testPlayer(ctx context.Context, mode, playerPath string) Player
 			return fail("no trackable player binary found by discovery")
 		}
 	}
-	// Windows VLC/MPC are GUI binaries whose `--version` may never
+	// Windows VLC is a GUI binary whose `--version` may never
 	// exit promptly; read the stamped PE version instead of executing.
+	// An MPC binary can still arrive via a custom player path test,
+	// so keep the same guard for it by filename.
 	baseLower := strings.ToLower(filepath.Base(*binary))
-	if normalized == "vlc" || normalized == "mpc" ||
+	if normalized == "vlc" ||
 		strings.Contains(baseLower, "vlc") || strings.Contains(baseLower, "mpc") {
 		if v := windowsFileVersion(*binary); v != "" {
 			label := "Player"
 			switch {
 			case normalized == "vlc" || strings.Contains(baseLower, "vlc"):
 				label = "VLC"
-			case normalized == "mpc" || strings.Contains(baseLower, "mpc"):
+			case strings.Contains(baseLower, "mpc"):
 				label = "MPC"
 			}
 			line := label + " " + strings.ReplaceAll(v, ",", ".")

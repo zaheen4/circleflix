@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Tracked playback via MPC-HC/MPC-BE. MPC could record progress but never resume from it, and only worked after enabling its web interface by hand, so it is no longer a player option: it now plays untracked through your default app like any other player. Existing `player_mode` settings of `mpc` are treated as `auto`.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

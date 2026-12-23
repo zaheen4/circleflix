@@ -950,7 +950,6 @@ export function useExternalPlayerLabel(): string {
       .toLowerCase();
     if (base.includes("vlc")) return "VLC";
     if (base.includes("mpv")) return "mpv";
-    if (base.includes("mpc")) return "MPC";
     if (base.includes("potplayer")) return "PotPlayer";
     return base || "your player";
   }
@@ -1005,7 +1004,7 @@ export interface PlayerCandidateOut {
   source: string | null;
 }
 
-/** Live probe of every tracked player mode (VLC, mpv, MPC) on
+/** Live probe of every tracked player mode (VLC, mpv) on
  * this OS: PATH lookup everywhere, Windows install-location
  * probes on Windows, bundled mpv beside the executable. */
 export function usePlayerDetections() {

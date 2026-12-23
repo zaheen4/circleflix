@@ -13,7 +13,7 @@ User tasks live in the [User Guide](user-guide.md); settings in
 | `internal/config` | Settings resolution: environment > `config.json` > defaults; platform and portable directories. |
 | `internal/db` + `migrations/` | SQLite store (pure-Go driver, no CGO) and embedded, versioned schema migrations applied fail-closed at startup. |
 | `internal/downloads` | aria2 client (authenticated local RPC), queue worker, live job snapshots, library migration job. |
-| `internal/playback` | Player discovery and tracked-playback transports (VLC, mpv, MPC). |
+| `internal/playback` | Player discovery and tracked-playback transports (VLC, mpv). |
 | `internal/scraper` | CircleFTP client: posts API, folder listings, guarded redirects, caches. |
 | `internal/metadata` | TVmaze/TMDB clients and artwork downloading. |
 | `internal/streaming` | Browser-player remuxing and the bounded stream cache. |
@@ -103,8 +103,8 @@ only while downloading.
 
 Player discovery resolves in order: explicit setting → OS default
 association → `PATH` → standard install locations → bundled mpv beside
-the executable. VLC (HTTP interface), mpv (control socket), and MPC
-(web interface, when enabled in MPC) are **tracked**: startup position
+the executable. VLC (HTTP interface) and mpv (control socket) are
+**tracked**: startup position
 is handed to the player, progress is read back while playing, and
 ≥92% watched marks the episode watched. Everything else launches
 untracked.

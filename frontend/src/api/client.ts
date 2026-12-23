@@ -471,7 +471,7 @@ export type ImportCommitOut = Omit<Schemas["ImportCommitOut"], "results"> & {
 
 /** Settings player-mode union; the Go spec types mode fields as plain
  * strings, so the narrow union stays hand-written. */
-export type PlayerMode = "auto" | "vlc" | "mpv" | "mpc" | "none";
+export type PlayerMode = "auto" | "vlc" | "mpv" | "none";
 
 export type LibraryPickOut = Schemas["PickFolderOut"];
 

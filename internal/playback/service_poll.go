@@ -19,11 +19,6 @@ func (s *Service) fetchPosition(ctx context.Context, session *Session) (Position
 		}
 		client := &VLCClient{BaseURL: vlcBaseURL(session.Port), Password: session.Password}
 		return client.Status(ctx)
-	case "mpc":
-		if s.opts.MPCStatus != nil {
-			return s.opts.MPCStatus(ctx, session)
-		}
-		return (&MPCClient{}).Status(ctx)
 	default:
 		if s.opts.MPVPosition != nil {
 			return s.opts.MPVPosition(ctx, session)
@@ -122,17 +117,6 @@ loop:
 func (s *Service) pollOnce(ctx context.Context, session *Session) bool {
 	pos, err := s.fetchPosition(ctx, session)
 	if err != nil {
-		if session.Player == "mpc" {
-			session.mu.Lock()
-			warned := session.mpcUnreachableWarned
-			if !warned {
-				session.mpcUnreachableWarned = true
-			}
-			session.mu.Unlock()
-			if !warned {
-				s.logger().Warn("MPC web interface unreachable; progress tracking unavailable until enabled (MPC Options → Player → Web Interface, port 13579)", "episode_id", session.episodeID())
-			}
-		}
 		s.logger().Debug("playback position fetch failed", "episode_id", session.episodeID(), "error", err)
 		return false
 	}
