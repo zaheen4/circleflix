@@ -883,6 +883,14 @@
           "src_path": {
             "description": "Scanned source file path",
             "type": "string"
+          },
+          "title_id": {
+            "description": "Existing title to attach to (folder-scoped assignment); episode resolved server-side for TV, first episode for movies",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -939,11 +947,95 @@
         ],
         "type": "object"
       },
+      "ImportGroupOut": {
+        "additionalProperties": false,
+        "properties": {
+          "folder_name": {
+            "type": "string"
+          },
+          "folder_path": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ImportScanItemOut"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "series, movie, or file (loose single file)",
+            "type": "string"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/ImportGroupSuggestionOut"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "folder_name",
+          "folder_path",
+          "items",
+          "suggestions"
+        ],
+        "type": "object"
+      },
+      "ImportGroupSuggestionOut": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "preselect": {
+            "type": "boolean"
+          },
+          "score": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title_name": {
+            "type": "string"
+          },
+          "year": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "title_id",
+          "title_name",
+          "kind",
+          "score",
+          "preselect"
+        ],
+        "type": "object"
+      },
       "ImportScanItemOut": {
         "additionalProperties": false,
         "properties": {
           "duration_seconds": {
             "description": "Probed runtime when ffprobe is available; null when probing is unavailable or fails",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "number_hint": {
+            "description": "Episode number from tag or trailing bare number, when determinable",
             "format": "int64",
             "type": [
               "integer",
@@ -959,32 +1051,33 @@
           "path": {
             "type": "string"
           },
+          "season_hint": {
+            "description": "Season from tag or season folder, when determinable",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "size_bytes": {
             "format": "int64",
             "type": "integer"
-          },
-          "suggestions": {
-            "items": {
-              "$ref": "#/components/schemas/ImportSuggestionOut"
-            },
-            "type": "array"
           }
         },
         "required": [
           "path",
           "size_bytes",
           "parsed_episode",
-          "parent_name",
-          "suggestions"
+          "parent_name"
         ],
         "type": "object"
       },
       "ImportScanOut": {
         "additionalProperties": false,
         "properties": {
-          "items": {
+          "groups": {
             "items": {
-              "$ref": "#/components/schemas/ImportScanItemOut"
+              "$ref": "#/components/schemas/ImportGroupOut"
             },
             "type": "array"
           },
@@ -994,54 +1087,7 @@
         },
         "required": [
           "path",
-          "items"
-        ],
-        "type": "object"
-      },
-      "ImportSuggestionOut": {
-        "additionalProperties": false,
-        "properties": {
-          "episode_id": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "file_url_filename": {
-            "type": "string"
-          },
-          "number": {
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "score": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "season_number": {
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "title_id": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "title_name": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "episode_id",
-          "title_id",
-          "title_name",
-          "season_number",
-          "number",
-          "file_url_filename",
-          "score"
+          "groups"
         ],
         "type": "object"
       },

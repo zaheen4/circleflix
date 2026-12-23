@@ -52,15 +52,19 @@ func TestImportScanAndCommit(t *testing.T) {
 		t.Fatalf("scan = %d (%s)", rec.Code, rec.Body.String())
 	}
 	scan := decodeBody[ImportScanOut](t, rec)
-	if len(scan.Items) != 1 {
-		t.Fatalf("scan items = %d, want 1 (hidden dir pruned, txt skipped): %s", len(scan.Items), rec.Body.String())
+	itemCount := 0
+	for _, g := range scan.Groups {
+		itemCount += len(g.Items)
+		if g.Suggestions == nil {
+			t.Error("group suggestions must be an array, not null")
+		}
 	}
-	item := scan.Items[0]
+	if itemCount != 1 {
+		t.Fatalf("scan items = %d, want 1 (hidden dir pruned, txt skipped): %s", itemCount, rec.Body.String())
+	}
+	item := scan.Groups[0].Items[0]
 	if item.ParsedEpisode == nil || item.ParsedEpisode.Season != 1 || item.ParsedEpisode.Episode != 1 {
 		t.Errorf("parsed = %+v, want S01E01", item.ParsedEpisode)
-	}
-	if item.Suggestions == nil {
-		t.Error("suggestions must be an array, not null")
 	}
 
 	// Explicit roots outside home are allowed (media drives/NAS)...

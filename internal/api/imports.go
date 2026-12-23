@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -88,31 +87,47 @@ type ParsedEpisodeOut struct {
 	Episode int `json:"episode"`
 }
 
-// ImportSuggestionOut mirrors schemas.ImportSuggestionOut.
-type ImportSuggestionOut struct {
-	EpisodeID       int64  `json:"episode_id"`
-	TitleID         int64  `json:"title_id"`
-	TitleName       string `json:"title_name"`
-	SeasonNumber    *int64 `json:"season_number"`
-	Number          *int64 `json:"number"`
-	FileURLFilename string `json:"file_url_filename"`
-	Score           int64  `json:"score"`
+// ImportGroupSuggestionOut is a title-level match candidate for a
+// whole scan group (folder-scoped assignment: one title per group).
+type ImportGroupSuggestionOut struct {
+	TitleID   int64  `json:"title_id"`
+	TitleName string `json:"title_name"`
+	Kind      string `json:"kind"`
+	Year      *int64 `json:"year,omitempty" nullable:"true"`
+	Score     int64  `json:"score"`
+	// Preselect is true only on an exact normalized title match
+	// (with year agreement when both sides carry a year), and only
+	// when exactly one candidate qualifies.
+	Preselect bool `json:"preselect"`
 }
 
 // ImportScanItemOut mirrors schemas.ImportScanItemOut.
 type ImportScanItemOut struct {
-	Path            string                `json:"path"`
-	SizeBytes       int64                 `json:"size_bytes"`
-	DurationSeconds *int64                `json:"duration_seconds,omitempty" nullable:"true" doc:"Probed runtime when ffprobe is available; null when probing is unavailable or fails"`
-	ParsedEpisode   *ParsedEpisodeOut     `json:"parsed_episode"`
-	ParentName      string                `json:"parent_name"`
-	Suggestions     []ImportSuggestionOut `json:"suggestions"`
+	Path            string            `json:"path"`
+	SizeBytes       int64             `json:"size_bytes"`
+	DurationSeconds *int64            `json:"duration_seconds,omitempty" nullable:"true" doc:"Probed runtime when ffprobe is available; null when probing is unavailable or fails"`
+	ParsedEpisode   *ParsedEpisodeOut `json:"parsed_episode"`
+	SeasonHint      *int64            `json:"season_hint,omitempty" nullable:"true" doc:"Season from tag or season folder, when determinable"`
+	NumberHint      *int64            `json:"number_hint,omitempty" nullable:"true" doc:"Episode number from tag or trailing bare number, when determinable"`
+	ParentName      string            `json:"parent_name"`
+}
+
+// ImportGroupOut is one assignment unit from a scan: files under one
+// series folder (season subfolders rolled up), one movie folder, or
+// a single loose file directly under the scan root.
+type ImportGroupOut struct {
+	ID          string                     `json:"id"`
+	Kind        string                     `json:"kind" doc:"series, movie, or file (loose single file)"`
+	FolderName  string                     `json:"folder_name"`
+	FolderPath  string                     `json:"folder_path"`
+	Items       []ImportScanItemOut        `json:"items"`
+	Suggestions []ImportGroupSuggestionOut `json:"suggestions"`
 }
 
 // ImportScanOut mirrors schemas.ImportScanOut.
 type ImportScanOut struct {
-	Path  string              `json:"path"`
-	Items []ImportScanItemOut `json:"items"`
+	Path   string           `json:"path"`
+	Groups []ImportGroupOut `json:"groups"`
 }
 
 // NewMovieIn mirrors schemas.NewMovieIn.
@@ -130,6 +145,7 @@ type NewTVIn struct {
 type ImportCommitItem struct {
 	SrcPath       string      `json:"src_path" doc:"Scanned source file path"`
 	EpisodeID     *int64      `json:"episode_id,omitempty" nullable:"true"`
+	TitleID       *int64      `json:"title_id,omitempty" nullable:"true" doc:"Existing title to attach to (folder-scoped assignment); episode resolved server-side for TV, first episode for movies"`
 	NewMovie      *NewMovieIn `json:"new_movie,omitempty"`
 	NewTV         *NewTVIn    `json:"new_tv,omitempty"`
 	SeasonNumber  *int64      `json:"season_number,omitempty" nullable:"true" doc:"Season for new_tv items (default 1)"`
@@ -193,27 +209,11 @@ func registerImports(api huma.API, s *Server) {
 		}
 		paths := walkVideoFiles(root, depth)
 		durations := probeImportDurations(ctx, paths)
-		items := []ImportScanItemOut{}
-		for i, path := range paths {
-			season, number, matched := scraper.ParseEpisodeTagInContext(filepath.Base(path), filepath.Base(filepath.Dir(path)))
-			info, statErr := os.Stat(path)
-			if statErr != nil {
-				continue
-			}
-			var parsed *ParsedEpisodeOut
-			if matched {
-				parsed = &ParsedEpisodeOut{Season: season, Episode: number}
-			}
-			suggestions, err := s.importSuggestions(ctx, path, season, number, matched, durations[i])
-			if err != nil {
-				return nil, internalErr(s, "import suggestions", err)
-			}
-			items = append(items, ImportScanItemOut{
-				Path: path, SizeBytes: info.Size(), DurationSeconds: durations[i], ParsedEpisode: parsed,
-				ParentName: filepath.Base(filepath.Dir(path)), Suggestions: suggestions,
-			})
+		groups, err := s.buildImportGroups(ctx, root, paths, durations)
+		if err != nil {
+			return nil, internalErr(s, "import suggestions", err)
 		}
-		return &scanOutput{Body: ImportScanOut{Path: root, Items: items}}, nil
+		return &scanOutput{Body: ImportScanOut{Path: root, Groups: groups}}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -482,50 +482,6 @@ func probeImportDurations(ctx context.Context, paths []string) []*int64 {
 	return out
 }
 
-// durationBonus scores runtime agreement between a scanned file and a
-// library episode: near-exact matches are strong evidence (the main
-// signal left for renamed files), rough matches weak evidence.
-func durationBonus(fileSeconds *int64, episodeSeconds sql.NullInt64) float64 {
-	if fileSeconds == nil || !episodeSeconds.Valid || episodeSeconds.Int64 <= 0 {
-		return 0
-	}
-	diff := float64(*fileSeconds - episodeSeconds.Int64)
-	if diff < 0 {
-		diff = -diff
-	}
-	ratio := diff / float64(episodeSeconds.Int64)
-	switch {
-	case ratio <= 0.05:
-		return 0.3
-	case ratio <= 0.15:
-		return 0.15
-	case ratio <= 0.3:
-		return 0.05
-	default:
-		return 0
-	}
-}
-
-// fileURLFilename mirrors imports._file_url_filename.
-func fileURLFilename(ep sqlc.Episode) string {
-	if ep.Filename.Valid && ep.Filename.String != "" {
-		return ep.Filename.String
-	}
-	if ep.FileUrl.Valid && ep.FileUrl.String != "" {
-		if u, err := url.Parse(ep.FileUrl.String); err == nil {
-			base := strings.TrimRight(u.Path, "/")
-			if idx := strings.LastIndex(base, "/"); idx >= 0 {
-				base = base[idx+1:]
-			}
-			if unq, err := url.PathUnescape(base); err == nil {
-				return unq
-			}
-			return base
-		}
-	}
-	return ""
-}
-
 // importSuggestions mirrors imports._suggestions / _movie_suggestions.
 // trailingEpisodeNumber extracts a bare episode-like number from a
 // messy filename ("Show - 12.mkv", "Show E12.mkv", "show.12.1080p"):
@@ -556,186 +512,239 @@ func capFraction(f float64) float64 {
 	return f
 }
 
-// importSuggestions scores library candidates for one scanned file.
-// All scores are percents (0-100) mixing title-token fraction, year
-// agreement, and probed-duration agreement with the episode runtime.
-// Parsed S/E tags take the episode-exact path first; when that finds
-// nothing (renamed files, absolute numbering past the stored
-// seasons), title-level movie/TV matching takes over.
-func (s *Server) importSuggestions(ctx context.Context, path string, season, number int, matched bool, durationSeconds *int64) ([]ImportSuggestionOut, error) {
-	parent := filepath.Base(filepath.Dir(path))
-	grand := filepath.Base(filepath.Dir(filepath.Dir(path)))
-	fileTokens := tokensOf(filepath.Base(path) + " " + parent + " " + grand)
-	type scoredSuggestion struct {
-		primary    float64
-		name       string
-		episodeID  int64
-		suggestion ImportSuggestionOut
+// seasonFolderRe matches a season directory name ("Season 01",
+// "Season 1", "S01"). Season identity comes from the folder when
+// present; SxxExx filename tags win over it at commit resolution.
+var seasonFolderRe = regexp.MustCompile(`(?i)^season[ _-]?(\d{1,3})$|^s(\d{1,2})$`)
+
+func seasonFolderNumber(dirName string) (int, bool) {
+	m := seasonFolderRe.FindStringSubmatch(strings.TrimSpace(dirName))
+	if m == nil {
+		return 0, false
 	}
-	var scored []scoredSuggestion
-	push := func(fraction float64, episode sqlc.Episode, title sqlc.Title) {
-		capped := capFraction(fraction)
-		scored = append(scored, scoredSuggestion{
-			primary:   -fraction,
-			name:      strings.ToLower(title.Name),
-			episodeID: episode.ID,
-			suggestion: ImportSuggestionOut{
-				EpisodeID: episode.ID, TitleID: title.ID, TitleName: title.Name,
-				SeasonNumber:    int64PtrOrNil(episode.SeasonNumber),
-				Number:          int64PtrOrNil(episode.Number),
-				FileURLFilename: fileURLFilename(episode),
-				Score:           fmtFractionToPercent(capped),
+	for _, g := range m[1:] {
+		if g == "" {
+			continue
+		}
+		n, err := strconv.Atoi(g)
+		if err == nil && n >= 0 && n <= 999 {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+// normalizeTitleKey reduces a name for exact-match comparison:
+// lowercase alnum tokens joined by single spaces.
+func normalizeTitleKey(text string) string {
+	return strings.Join(importTokenRe.FindAllString(strings.ToLower(text), -1), " ")
+}
+
+var yearTokenRe = regexp.MustCompile(`\b(19|20)\d{2}\b`)
+
+// normalizeTitleKeyNoYear is normalizeTitleKey with standalone year
+// tokens removed, for folder names like "Some Show (2024)".
+func normalizeTitleKeyNoYear(text string) string {
+	return normalizeTitleKey(yearTokenRe.ReplaceAllString(text, " "))
+}
+
+// groupSuggestions scores library titles against one group's match
+// name (the series/movie folder name, or a loose file's stem).
+// Folder-scoped assignment: suggestions are title-level only —
+// episode choice happens inside the assigned title at commit time,
+// never preselected per file.
+func (s *Server) groupSuggestions(ctx context.Context, matchName string) ([]ImportGroupSuggestionOut, error) {
+	titles, err := s.deps.Queries.ListTitles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	nameTokens := tokensOf(matchName)
+	matchKey := normalizeTitleKey(matchName)
+	matchKeyNoYear := normalizeTitleKeyNoYear(matchName)
+	type cand struct {
+		out       ImportGroupSuggestionOut
+		frac      float64
+		nameLower string
+		keyMatch  bool
+	}
+	var cands []cand
+	for _, title := range titles {
+		tt := tokensOf(title.Name)
+		if len(tt) == 0 {
+			continue
+		}
+		frac := float64(tokensIntersection(tt, nameTokens)) / float64(len(tt))
+		if frac < 0.34 {
+			continue
+		}
+		yearInName := false
+		if title.Year.Valid {
+			yearInName = nameTokens[fmt.Sprintf("%d", title.Year.Int64)]
+			if yearInName {
+				frac += 0.1
+			}
+		}
+		tKey := normalizeTitleKey(title.Name)
+		keyMatch := matchKey == tKey || (yearInName && matchKeyNoYear == tKey)
+		cands = append(cands, cand{
+			frac:      frac,
+			nameLower: strings.ToLower(title.Name),
+			keyMatch:  keyMatch,
+			out: ImportGroupSuggestionOut{
+				TitleID: title.ID, TitleName: title.Name, Kind: title.Kind,
+				Year:  int64PtrOrNil(title.Year),
+				Score: fmtFractionToPercent(capFraction(frac)),
 			},
 		})
 	}
-	yearBonus := func(title sqlc.Title) float64 {
-		if title.Year.Valid && fileTokens[fmt.Sprintf("%d", title.Year.Int64)] {
-			return 0.1
+	sort.SliceStable(cands, func(i, j int) bool {
+		if cands[i].frac != cands[j].frac {
+			return cands[i].frac > cands[j].frac
 		}
-		return 0
-	}
-	titleFraction := func(title sqlc.Title) (float64, bool) {
-		tt := tokensOf(title.Name)
-		if len(tt) == 0 {
-			return 0, false
+		if cands[i].nameLower != cands[j].nameLower {
+			return cands[i].nameLower < cands[j].nameLower
 		}
-		return float64(tokensIntersection(tt, fileTokens)) / float64(len(tt)), true
-	}
-
-	addMovies := func() error {
-		titles, err := s.deps.Queries.ListTitles(ctx)
-		if err != nil {
-			return err
-		}
-		for _, title := range titles {
-			if title.Kind != "movie" {
-				continue
-			}
-			fraction, ok := titleFraction(title)
-			if !ok || fraction < 0.34 {
-				continue
-			}
-			fraction += yearBonus(title)
-			episode, err := s.deps.Queries.GetFirstEpisodeByTitle(ctx, title.ID)
-			if errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			fraction += durationBonus(durationSeconds, episode.RuntimeSeconds)
-			if fraction < 0.5 {
-				continue
-			}
-			push(fraction, episode, title)
-		}
-		return nil
-	}
-
-	// TV by title: for renamed/unparsed files. Attaches the episode
-	// matching a bare trailing number when present, else the first
-	// episode in season/number order.
-	addTVByTitle := func() error {
-		titles, err := s.deps.Queries.ListTitles(ctx)
-		if err != nil {
-			return err
-		}
-		wantNumber := trailingEpisodeNumber(path)
-		for _, title := range titles {
-			if title.Kind != "tv" {
-				continue
-			}
-			fraction, ok := titleFraction(title)
-			if !ok || fraction < 0.34 {
-				continue
-			}
-			fraction += yearBonus(title)
-			episodes, err := s.deps.Queries.ListEpisodesByTitle(ctx, title.ID)
-			if err != nil || len(episodes) == 0 {
-				continue
-			}
-			sort.Slice(episodes, func(i, j int) bool {
-				if episodes[i].SeasonNumber.Int64 != episodes[j].SeasonNumber.Int64 {
-					return episodes[i].SeasonNumber.Int64 < episodes[j].SeasonNumber.Int64
-				}
-				return episodes[i].Number.Int64 < episodes[j].Number.Int64
-			})
-			picked := episodes[0]
-			if wantNumber > 0 {
-				for _, ep := range episodes {
-					if ep.Number.Valid && ep.Number.Int64 == int64(wantNumber) {
-						picked = ep
-						break
-					}
-				}
-			}
-			fraction += durationBonus(durationSeconds, picked.RuntimeSeconds)
-			if fraction < 0.5 {
-				continue
-			}
-			push(fraction, picked, title)
-		}
-		return nil
-	}
-
-	addTVByEpisode := func() error {
-		episodes, err := s.deps.Queries.ListEpisodesBySeasonNumber(ctx, sqlc.ListEpisodesBySeasonNumberParams{
-			SeasonNumber: sql.NullInt64{Int64: int64(season), Valid: true},
-			Number:       sql.NullInt64{Int64: int64(number), Valid: true},
-		})
-		if err != nil {
-			return err
-		}
-		for _, episode := range episodes {
-			title, err := s.deps.Queries.GetTitle(ctx, episode.TitleID)
-			if err != nil {
-				continue
-			}
-			fraction, ok := titleFraction(title)
-			if !ok {
-				continue
-			}
-			fraction += yearBonus(title) + durationBonus(durationSeconds, episode.RuntimeSeconds)
-			if fraction <= 0 {
-				continue
-			}
-			push(fraction, episode, title)
-		}
-		return nil
-	}
-
-	var err error
-	if matched {
-		if err = addTVByEpisode(); err != nil {
-			return nil, err
-		}
-	}
-	if len(scored) == 0 {
-		if err = addMovies(); err != nil {
-			return nil, err
-		}
-		if err = addTVByTitle(); err != nil {
-			return nil, err
-		}
-	}
-	sort.SliceStable(scored, func(i, j int) bool {
-		a, b := scored[i], scored[j]
-		if a.primary != b.primary {
-			return a.primary < b.primary
-		}
-		if a.name != b.name {
-			return a.name < b.name
-		}
-		return a.episodeID < b.episodeID
+		return cands[i].out.TitleID < cands[j].out.TitleID
 	})
-	out := []ImportSuggestionOut{}
-	for i, entry := range scored {
+	// Preselect only a lone exact match; ambiguity means the user picks.
+	exact := 0
+	for _, c := range cands {
+		if c.keyMatch {
+			exact++
+		}
+	}
+	out := []ImportGroupSuggestionOut{}
+	for i, c := range cands {
 		if i >= 3 {
 			break
 		}
-		out = append(out, entry.suggestion)
+		c.out.Preselect = c.keyMatch && exact == 1
+		out = append(out, c.out)
 	}
 	return out, nil
+}
+
+// buildImportGroups groups scanned files into assignment units:
+// series folders (season subfolders rolled up), single-video movie
+// folders, and loose files directly under the scan root (each its
+// own unit). Group order follows first-seen scan order.
+func (s *Server) buildImportGroups(ctx context.Context, root string, paths []string, durations []*int64) ([]ImportGroupOut, error) {
+	type groupAcc struct {
+		root      string
+		kind      string // "" until finalised by item count
+		items     []ImportScanItemOut
+		matchName string
+	}
+	var order []string
+	byKey := map[string]*groupAcc{}
+	cleanRoot := filepath.Clean(root)
+	for i, path := range paths {
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			continue
+		}
+		parent := filepath.Dir(path)
+		parentName := filepath.Base(parent)
+		season, number, matched := scraper.ParseEpisodeTagInContext(filepath.Base(path), parentName)
+		var parsed *ParsedEpisodeOut
+		if matched {
+			parsed = &ParsedEpisodeOut{Season: season, Episode: number}
+		}
+		var seasonHint, numberHint *int64
+		if matched {
+			seasonHint = int64ValuePtr(int64(season))
+			numberHint = int64ValuePtr(int64(number))
+		} else {
+			if sn, ok := seasonFolderNumber(parentName); ok {
+				seasonHint = int64ValuePtr(int64(sn))
+			}
+			if tn := trailingEpisodeNumber(path); tn > 0 {
+				numberHint = int64ValuePtr(int64(tn))
+			}
+		}
+		item := ImportScanItemOut{
+			Path: path, SizeBytes: info.Size(), DurationSeconds: durations[i], ParsedEpisode: parsed,
+			SeasonHint: seasonHint, NumberHint: numberHint, ParentName: parentName,
+		}
+		var key, kind, matchName string
+		if _, isSeason := seasonFolderNumber(parentName); isSeason {
+			key, kind, matchName = filepath.Dir(parent), "series", filepath.Base(filepath.Dir(parent))
+		} else if filepath.Clean(parent) == cleanRoot {
+			key, kind = path, "file"
+			matchName = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+		} else {
+			key, matchName = parent, parentName
+		}
+		g, ok := byKey[key]
+		if !ok {
+			g = &groupAcc{root: key, kind: kind, matchName: matchName}
+			byKey[key] = g
+			order = append(order, key)
+		}
+		g.items = append(g.items, item)
+	}
+	groups := []ImportGroupOut{}
+	for _, key := range order {
+		g := byKey[key]
+		kind := g.kind
+		folderName := g.matchName
+		folderPath := g.root
+		if kind == "" {
+			if len(g.items) == 1 {
+				kind = "movie"
+			} else {
+				kind = "series"
+			}
+		}
+		if kind == "file" {
+			folderPath = filepath.Dir(g.root)
+		}
+		suggestions, err := s.groupSuggestions(ctx, g.matchName)
+		if err != nil {
+			return nil, err
+		}
+		groups = append(groups, ImportGroupOut{
+			ID: g.root, Kind: kind, FolderName: folderName, FolderPath: folderPath,
+			Items: g.items, Suggestions: suggestions,
+		})
+	}
+	return groups, nil
+}
+
+func int64ValuePtr(v int64) *int64 { return &v }
+
+// resolveEpisodeNumbers determines (season, number) for a TV commit
+// item: explicit item overrides win, then the parsed SxxExx tag,
+// then the season folder (season) or trailing bare number (number).
+func resolveEpisodeNumbers(src string, item ImportCommitItem) (int64, int64, string) {
+	parent := filepath.Dir(src)
+	pSeason, pNumber, matched := scraper.ParseEpisodeTagInContext(filepath.Base(src), filepath.Base(parent))
+	season := int64(1)
+	if sn, ok := seasonFolderNumber(filepath.Base(parent)); ok {
+		season = int64(sn)
+	}
+	if matched {
+		season = int64(pSeason)
+	}
+	if item.SeasonNumber != nil {
+		season = *item.SeasonNumber
+	}
+	number := int64(0)
+	if matched {
+		number = int64(pNumber)
+	} else if tn := trailingEpisodeNumber(src); tn > 0 {
+		number = int64(tn)
+	}
+	if item.EpisodeNumber != nil {
+		number = *item.EpisodeNumber
+	}
+	if number < 1 {
+		return 0, 0, "Episode number needed for this file"
+	}
+	if season < 0 {
+		season = 1
+	}
+	return season, number, ""
 }
 
 func fmtFractionToPercent(fraction float64) int64 {
@@ -801,6 +810,63 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 		title, hasTitle = tt, true
 		dest = downloads.DestPathFor(s.deps.Config.LibraryPath, title.Name, int64PtrOrNil(title.Year), title.Kind,
 			ep.ID, strPtrOrNil(ep.Filename), strPtrOrNil(ep.Name), strPtrOrNil(ep.FileUrl), int64PtrOrNil(ep.SeasonNumber))
+	} else if item.TitleID != nil {
+		tt, err := s.deps.Queries.GetTitle(ctx, *item.TitleID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return result("Title not found")
+		}
+		if err != nil {
+			return result(err.Error())
+		}
+		title, hasTitle = tt, true
+		if tt.Kind == "movie" {
+			ep, err := s.deps.Queries.GetFirstEpisodeByTitle(ctx, tt.ID)
+			if err == nil {
+				episode = &ep
+				dest = downloads.DestPathFor(s.deps.Config.LibraryPath, title.Name, int64PtrOrNil(title.Year), title.Kind,
+					ep.ID, strPtrOrNil(ep.Filename), strPtrOrNil(ep.Name), strPtrOrNil(ep.FileUrl), int64PtrOrNil(ep.SeasonNumber))
+			} else if errors.Is(err, sql.ErrNoRows) {
+				createName, createKind, createYear = tt.Name, "movie", int64PtrOrNil(tt.Year)
+				reuseTitle = &tt
+				titleDir := downloads.SanitizeComponent(tt.Name)
+				if tt.Year.Valid {
+					titleDir = fmt.Sprintf("%s (%d)", titleDir, tt.Year.Int64)
+				}
+				dest = filepath.Join(s.deps.Config.LibraryPath, "Movies", titleDir, downloads.SanitizeComponent(filepath.Base(src)))
+			} else {
+				return result(err.Error())
+			}
+		} else {
+			season, number, errText := resolveEpisodeNumbers(src, item)
+			if errText != "" {
+				return result(errText)
+			}
+			var found *sqlc.Episode
+			if eps, lerr := s.deps.Queries.ListEpisodesByTitle(ctx, tt.ID); lerr == nil {
+				for i := range eps {
+					if eps[i].SeasonNumber.Valid && eps[i].SeasonNumber.Int64 == season &&
+						eps[i].Number.Valid && eps[i].Number.Int64 == number {
+						found = &eps[i]
+						break
+					}
+				}
+			}
+			if found != nil {
+				episode = found
+				dest = downloads.DestPathFor(s.deps.Config.LibraryPath, tt.Name, int64PtrOrNil(tt.Year), tt.Kind,
+					found.ID, strPtrOrNil(found.Filename), strPtrOrNil(found.Name), strPtrOrNil(found.FileUrl), int64PtrOrNil(found.SeasonNumber))
+			} else {
+				createName, createKind, createYear = tt.Name, "tv", int64PtrOrNil(tt.Year)
+				createSeason, createNumber = season, number
+				reuseTitle = &tt
+				titleDir := downloads.SanitizeComponent(tt.Name)
+				if tt.Year.Valid {
+					titleDir = fmt.Sprintf("%s (%d)", titleDir, tt.Year.Int64)
+				}
+				dest = filepath.Join(s.deps.Config.LibraryPath, "TV", titleDir,
+					fmt.Sprintf("Season %02d", season), downloads.SanitizeComponent(filepath.Base(src)))
+			}
+		}
 	} else if item.NewTV != nil {
 		name := strings.TrimSpace(item.NewTV.Name)
 		if name == "" {
@@ -843,7 +909,7 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 		}
 		dest = filepath.Join(s.deps.Config.LibraryPath, "Movies", titleDir, downloads.SanitizeComponent(filepath.Base(src)))
 	} else {
-		return result("One of episode_id, new_tv, or new_movie is required")
+		return result("One of episode_id, title_id, new_tv, or new_movie is required")
 	}
 
 	if !pathWithin(resolvePath(dest), libraryRoot) {

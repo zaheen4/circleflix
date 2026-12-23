@@ -18,8 +18,9 @@ import (
 
 // TestImportScanTVSuggestionsNoPanicScoreParity reproduces a QA
 // blocker: a valid scan whose SxxExx file suggests TV episodes used to
-// panic on the untyped sort key (int vs float64). Expects Python's 200
-// shape with suggestion score 2 for a filename sharing two title tokens.
+// panic on the untyped sort key (int vs float64). Group-scoped scan:
+// one movie-folder group whose title suggestion scores by folder-name
+// token fraction ("Parity" covers half of "Parity Show" => 50).
 func TestImportScanTVSuggestionsNoPanicScoreParity(t *testing.T) {
 	origHome := importsHome
 	home := t.TempDir()
@@ -40,34 +41,43 @@ func TestImportScanTVSuggestionsNoPanicScoreParity(t *testing.T) {
 		t.Fatalf("scan = %d (%s), want 200 (QA blocker: panic)", rec.Code, rec.Body.String())
 	}
 	scan := decodeBody[ImportScanOut](t, rec)
-	if len(scan.Items) != 1 {
-		t.Fatalf("items = %d, want 1: %s", len(scan.Items), rec.Body.String())
+	if len(scan.Groups) != 1 {
+		t.Fatalf("groups = %d, want 1: %s", len(scan.Groups), rec.Body.String())
 	}
-	item := scan.Items[0]
+	group := scan.Groups[0]
+	if group.Kind != "movie" || group.FolderName != "Parity" || len(group.Items) != 1 {
+		t.Fatalf("group = %+v, want Parity movie group with 1 item", group)
+	}
+	item := group.Items[0]
 	if item.ParsedEpisode == nil || item.ParsedEpisode.Season != 1 || item.ParsedEpisode.Episode != 2 {
 		t.Fatalf("parsed_episode = %+v, want {1 2}", item.ParsedEpisode)
 	}
 	if item.ParentName != "Parity" {
 		t.Errorf("parent_name = %q, want Parity", item.ParentName)
 	}
-	if len(item.Suggestions) == 0 {
+	if item.SeasonHint == nil || *item.SeasonHint != 1 || item.NumberHint == nil || *item.NumberHint != 2 {
+		t.Errorf("hints = %v/%v, want 1/2", item.SeasonHint, item.NumberHint)
+	}
+	if len(group.Suggestions) == 0 {
 		t.Fatalf("suggestions empty: %s", rec.Body.String())
 	}
-	top := item.Suggestions[0]
-	if top.TitleName != "Parity Show" || top.TitleID != 1 {
-		t.Errorf("top suggestion = %+v, want Parity Show (title 1)", top)
+	// Folder "Parity" covers half the title tokens of both seeded
+	// "Parity *" titles => 50 each, and is not an exact match, so
+	// nothing is preselected (the user picks).
+	var show *ImportGroupSuggestionOut
+	for i := range group.Suggestions {
+		if group.Suggestions[i].TitleName == "Parity Show" {
+			show = &group.Suggestions[i]
+		}
+		if group.Suggestions[i].Preselect {
+			t.Errorf("preselect = true for %+v, want false for partial folder match", group.Suggestions[i])
+		}
 	}
-	// Scores are percents: both title tokens ("Parity", "Show") are in
-	// the filename tokens, so the match is a full 100 (the old raw
-	// token-count score was 2).
-	if top.Score != 100 {
-		t.Errorf("score = %d, want 100 (full title-token match)", top.Score)
+	if show == nil {
+		t.Fatalf("no Parity Show suggestion in %+v", group.Suggestions)
 	}
-	if top.SeasonNumber == nil || *top.SeasonNumber != 1 || top.Number == nil || *top.Number != 2 {
-		t.Errorf("suggestion season/number = %v/%v, want 1/2", top.SeasonNumber, top.Number)
-	}
-	if top.FileURLFilename != "Parity.Show.S01E02.1080p.mkv" {
-		t.Errorf("file_url_filename = %q", top.FileURLFilename)
+	if show.Score != 50 {
+		t.Errorf("Parity Show score = %d, want 50 (half title-token match)", show.Score)
 	}
 }
 
