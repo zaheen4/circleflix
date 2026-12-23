@@ -2030,6 +2030,9 @@
           "app_version": {
             "type": "string"
           },
+          "arch": {
+            "type": "string"
+          },
           "config_dir": {
             "type": "string"
           },
@@ -2080,6 +2083,7 @@
           "queue_paused",
           "app_version",
           "platform",
+          "arch",
           "config_dir",
           "state_dir",
           "db_path",

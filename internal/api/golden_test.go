@@ -195,6 +195,8 @@ func normalizeGolden(v any, root, mediaPath string) any {
 				out[k] = "<VOLATILE_TOTAL_BYTES>"
 			case k == "app_version":
 				out[k] = "<APP_VERSION>"
+			case k == "arch":
+				out[k] = "<ARCH>"
 			default:
 				out[k] = normalizeGolden(val, root, mediaPath)
 			}

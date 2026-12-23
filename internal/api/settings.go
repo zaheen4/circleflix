@@ -30,6 +30,7 @@ type SettingsOut struct {
 	QueuePaused    bool           `json:"queue_paused"`
 	AppVersion     string         `json:"app_version"`
 	Platform       string         `json:"platform"`
+	Arch           string         `json:"arch"`
 	ConfigDir      string         `json:"config_dir"`
 	StateDir       string         `json:"state_dir"`
 	DBPath         string         `json:"db_path"`
@@ -103,10 +104,30 @@ func (s *Server) settingsSnapshot() SettingsOut {
 		QueuePaused:    queuePaused,
 		AppVersion:     s.deps.AppVersion,
 		Platform:       s.deps.Platform,
+		Arch:           humanArch(runtime.GOARCH),
 		ConfigDir:      cfg.ConfigDir,
 		StateDir:       cfg.StateDir,
 		DBPath:         cfg.DBPath,
 		LogFile:        filepath.Join(cfg.StateDir, "logs", "circleflix.log"),
+	}
+}
+
+// humanArch renders a GOARCH value for user-facing display. The
+// platform string alone ("win32") is a legacy identifier that says
+// nothing about bitness, so the architecture travels as its own
+// field.
+func humanArch(goarch string) string {
+	switch goarch {
+	case "amd64":
+		return "64-bit"
+	case "arm64":
+		return "64-bit (ARM)"
+	case "386":
+		return "32-bit"
+	case "arm":
+		return "32-bit (ARM)"
+	default:
+		return goarch
 	}
 }
 

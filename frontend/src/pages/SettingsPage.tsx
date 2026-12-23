@@ -376,6 +376,12 @@ export function SettingsPage() {
 
   const version =
     settings?.app_version ?? updateQuery.data?.current_version ?? "—";
+  const platformText = [
+    platformOption(settings?.platform) ?? settings?.platform,
+    settings?.arch,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const logFolder = settings?.log_file
     ? settings.log_file.slice(
         0,
@@ -629,7 +635,7 @@ export function SettingsPage() {
             <div className="space-y-4">
               <dl className="space-y-3">
                 <AboutRow label="Version" value={version} />
-                <AboutRow label="Platform" value={settings?.platform ?? "—"} />
+                <AboutRow label="Platform" value={platformText || "—"} />
               </dl>
               <dl className="space-y-3 border-t border-border pt-3">
                 <AboutRow label="Config directory" value={settings?.config_dir ?? "—"} mono />

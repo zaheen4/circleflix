@@ -350,6 +350,7 @@
         "queue_paused": false,
         "app_version": "<APP_VERSION>",
         "platform": "linux",
+        "arch": "<ARCH>",
         "config_dir": "<TMP>/config",
         "state_dir": "<TMP>/state",
         "db_path": "<TMP>/state/circleflix.db",

@@ -753,6 +753,7 @@ export interface components {
     };
     SettingsOut: {
       app_version: string;
+      arch: string;
       config_dir: string;
       db_path: string;
       detected: components["schemas"]["DetectedOut"];
