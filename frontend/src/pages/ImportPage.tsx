@@ -12,7 +12,12 @@ import {
   type ImportCommitResultOut,
   type ImportScanItemOut,
 } from "../api/client";
-import { useImportCommit, usePickLibraryFolder, useScanImport } from "../api/hooks";
+import {
+  useImportCommit,
+  usePickLibraryFolder,
+  useScanImport,
+  useUndoMoveJournal,
+} from "../api/hooks";
 import { Button } from "../components/Button";
 import { RadixSelect } from "../components/select";
 import { SegmentedControl } from "../components/SegmentedControl";
@@ -438,6 +443,9 @@ export function ImportPage() {
   const [items, setItems] = useState<ImportScanItemOut[] | null>(null);
   const [resolvedPath, setResolvedPath] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterMode>("all");
+  const [lastJournalId, setLastJournalId] = useState<number | null>(null);
+  const [undoConfirmOpen, setUndoConfirmOpen] = useState(false);
+  const undoMove = useUndoMoveJournal();
   const [results, setResults] = useState<
     Record<string, { ok: boolean; dest?: string; error?: string }>
   >({});
@@ -691,6 +699,7 @@ export function ImportPage() {
           }
           setResults(next);
           setPlan(null);
+          setLastJournalId(data.journal_id ?? null);
           const failCount = data.results.length - okCount;
           if (failCount === 0) {
             toast.success(
@@ -982,6 +991,21 @@ export function ImportPage() {
         );
       })}
 
+      {lastJournalId != null ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3">
+          <p className="text-sm text-muted">
+            Files from the last import are in your library.
+          </p>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setUndoConfirmOpen(true)}
+          >
+            Undo import
+          </Button>
+        </div>
+      ) : null}
+
       {items && items.length > 0 ? (
         <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface/95 px-4 py-3 backdrop-blur">
           <p className="text-sm text-muted">
@@ -1056,6 +1080,53 @@ export function ImportPage() {
             onClick={confirmImport}
           >
             Move {(plan ?? []).filter((r) => !r.error).length} files
+          </Button>
+        </div>
+      </DialogShell>
+
+      <DialogShell
+        open={undoConfirmOpen}
+        onClose={() => setUndoConfirmOpen(false)}
+        title="Undo import?"
+        description="Files from the last import move back to their original folder. Titles created by that import are removed when nothing has been watched or downloaded since."
+        pending={undoMove.isPending}
+      >
+        <div className="flex flex-wrap justify-end gap-2 pt-1">
+          <Button
+            variant="secondary"
+            disabled={undoMove.isPending}
+            onClick={() => setUndoConfirmOpen(false)}
+          >
+            Keep files
+          </Button>
+          <Button
+            variant="primary"
+            loading={undoMove.isPending}
+            disabled={undoMove.isPending}
+            onClick={() => {
+              if (lastJournalId == null) return;
+              undoMove.mutate(
+                { id: lastJournalId },
+                {
+                  onSuccess: (data) => {
+                    setUndoConfirmOpen(false);
+                    if (data.errors.length > 0) {
+                      toast.error(data.errors[0]);
+                    } else {
+                      toast.success(
+                        `Undone — ${data.moved_back} ${data.moved_back === 1 ? "file" : "files"} moved back.`,
+                      );
+                      setLastJournalId(null);
+                      setResults({});
+                    }
+                  },
+                  onError: (error) =>
+                    toast.error(detailOf(error, "Could not undo the import.")),
+                },
+              );
+            }}
+          >
+            Undo import
           </Button>
         </div>
       </DialogShell>

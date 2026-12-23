@@ -44,6 +44,8 @@ import {
   useDeleteFiles,
   useDownloadLimits,
   useLibraryMigration,
+  useMoveJournals,
+  useUndoMoveJournal,
   useLibraryStats,
   useOpenEpisodeJob,
   usePauseAll,
@@ -1181,6 +1183,13 @@ type DownloadsTab = "all" | "in-progress" | "paused" | "finished";
 function LibraryMigrationCard() {
   const queryClient = useQueryClient();
   const migration = useLibraryMigration();
+  const journals = useMoveJournals();
+  const undoMove = useUndoMoveJournal();
+  const toast = useToast();
+  const [confirmUndo, setConfirmUndo] = useState(false);
+  const undoEntry = (journals.data ?? []).find(
+    (j) => j.kind === "migration" && !j.undone_at,
+  );
   const [dismissed, setDismissed] = useState(false);
   const cancel = useMutation({
     mutationFn: () =>
@@ -1252,6 +1261,61 @@ function LibraryMigrationCard() {
           {status.done} of {status.total} files moved to{" "}
           <span className="font-mono text-xs">{status.to_path}</span>.
         </p>
+      ) : null}
+      {status.state === "done" && undoEntry ? (
+        confirmUndo ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm text-text">
+              Move {undoEntry.move_count} files back to{" "}
+              <span className="font-mono text-xs">{status.from_path}</span>?
+            </p>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={undoMove.isPending}
+              disabled={undoMove.isPending}
+              onClick={() =>
+                undoMove.mutate(
+                  { id: undoEntry.id },
+                  {
+                    onSuccess: (data) => {
+                      if (data.errors.length > 0) {
+                        toast.error(data.errors[0]);
+                      } else {
+                        toast.success(
+                          `Undone — ${data.moved_back} ${data.moved_back === 1 ? "file" : "files"} moved back. Restart CircleFlix to apply the restored library path.`,
+                        );
+                        setDismissed(true);
+                      }
+                    },
+                    onError: (error) =>
+                      toast.error(apiErrorDetail(error) ?? "Could not undo the library move."),
+                  },
+                )
+              }
+            >
+              Move files back
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={undoMove.isPending}
+              onClick={() => setConfirmUndo(false)}
+            >
+              Keep new location
+            </Button>
+          </div>
+        ) : (
+          <div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setConfirmUndo(true)}
+            >
+              Undo library move
+            </Button>
+          </div>
+        )
       ) : null}
       {status.state === "canceled" ? (
         <p className="text-sm text-muted">

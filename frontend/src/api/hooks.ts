@@ -1053,6 +1053,57 @@ export function useLibraryMigration() {
   });
 }
 
+export interface MoveJournalOut {
+  id: number;
+  kind: string;
+  created_at: string;
+  move_count: number;
+  undone_at: string | null;
+}
+
+export interface UndoMoveOut {
+  journal_id: number;
+  kind: string;
+  moved_back: number;
+  titles_removed: number;
+  errors: string[];
+}
+
+/** Recent file-move batches (imports and library migrations)
+ * that can still be undone. */
+export function useMoveJournals() {
+  return useQuery<MoveJournalOut[]>({
+    queryKey: ["move-journals"],
+    queryFn: async () =>
+      (await api<{ journals: MoveJournalOut[] }>("/api/imports/journal"))
+        .journals,
+  });
+}
+
+/** Reverse one journal batch: files move back, and (for imports)
+ * untouched created titles are removed. */
+export function useUndoMoveJournal() {
+  const queryClient = useQueryClient();
+  return useMutation<UndoMoveOut, Error, { id?: number }>({
+    mutationFn: (request) =>
+      api<UndoMoveOut>("/api/imports/undo", {
+        method: "POST",
+        body: JSON.stringify(request.id != null ? { id: request.id } : {}),
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["move-journals"] });
+      void queryClient.invalidateQueries({ queryKey: ["titles"] });
+      void queryClient.invalidateQueries({ queryKey: ["title"] });
+      void queryClient.invalidateQueries({ queryKey: homeQueryKey });
+      void queryClient.invalidateQueries({ queryKey: downloadsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: libraryStatsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: settingsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: ["library-migration"] });
+      void queryClient.invalidateQueries({ queryKey: ["global-search"] });
+    },
+  });
+}
+
 /** Queue a library move to run after the restart that applies the
  * new library path. */
 export function usePlanLibraryMigration() {
