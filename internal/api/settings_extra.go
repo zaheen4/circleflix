@@ -284,6 +284,23 @@ func (s *Server) testPlayer(ctx context.Context, mode, playerPath string) Player
 			return fail("no trackable player binary found by discovery")
 		}
 	}
+	// Windows VLC/MPC are GUI binaries whose `--version` may never
+	// exit promptly; read the stamped PE version instead of executing.
+	baseLower := strings.ToLower(filepath.Base(*binary))
+	if normalized == "vlc" || normalized == "mpc" ||
+		strings.Contains(baseLower, "vlc") || strings.Contains(baseLower, "mpc") {
+		if v := windowsFileVersion(*binary); v != "" {
+			label := "Player"
+			switch {
+			case normalized == "vlc" || strings.Contains(baseLower, "vlc"):
+				label = "VLC"
+			case normalized == "mpc" || strings.Contains(baseLower, "mpc"):
+				label = "MPC"
+			}
+			line := label + " " + strings.ReplaceAll(v, ",", ".")
+			return PlayerTestOut{OK: true, Binary: binary, VersionFirstLine: &line}
+		}
+	}
 	stdout, stderr, exitCode, err := s.runPlayerVersion(ctx, *binary)
 	if err != nil {
 		if strings.Contains(err.Error(), "timed out") {
