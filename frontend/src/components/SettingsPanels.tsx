@@ -40,9 +40,9 @@ import { useToast } from "./Toast";
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 
 const inputClass =
-  "mt-1 h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent-text disabled:opacity-50 ";
+  "mt-1 h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent-text disabled:opacity-65 ";
 const selectClass =
-  "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent-text disabled:opacity-50 ";
+  "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent-text disabled:opacity-65 ";
 const labelClass = "block text-meta font-medium text-muted";
 
 function detailOf(error: Error, fallback: string): string {

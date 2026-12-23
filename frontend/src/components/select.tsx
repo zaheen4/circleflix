@@ -20,7 +20,7 @@ export interface RadixSelectProps {
 }
 
 const triggerClass =
-  "inline-flex min-h-11 w-fit items-center justify-between gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex min-h-11 w-fit items-center justify-between gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text disabled:cursor-not-allowed disabled:opacity-65";
 
 /**
  * Shared select on Radix Select (design spec §2.6): token-styled

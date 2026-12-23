@@ -275,7 +275,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
           aria-label="Search your library and CircleFTP"
           aria-haspopup="dialog"
           onClick={() => setOpen(true)}
-          className="min-h-11 w-full rounded-md border border-border bg-surface py-2 pr-[4.25rem] pl-9 text-left text-sm text-muted transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:border-border-strong hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text disabled:cursor-not-allowed disabled:opacity-50"
+          className="min-h-11 w-full rounded-md border border-border bg-surface py-2 pr-[4.25rem] pl-9 text-left text-sm text-muted transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:border-border-strong hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text disabled:cursor-not-allowed disabled:opacity-65"
         >
           Search…
           <Kbd className="absolute top-1/2 right-3 -translate-y-1/2 text-text">

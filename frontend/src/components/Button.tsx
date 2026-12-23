@@ -32,7 +32,7 @@ const focusClasses =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text";
 
 const baseClasses =
-  "inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium transition-[transform,background-color,color,border-color,box-shadow,filter] duration-[var(--dur-press)] ease-[var(--ease-expo-out)] active:translate-y-px motion-safe:active:scale-[0.97] motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium transition-[transform,background-color,color,border-color,box-shadow,filter] duration-[var(--dur-press)] ease-[var(--ease-expo-out)] active:translate-y-px motion-safe:active:scale-[0.97] motion-reduce:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-65";
 
 const variantClasses: Record<ButtonVariant, string> = {
   // Primary focus uses the two-layer ring (never accent-on-accent);
