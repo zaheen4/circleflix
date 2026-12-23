@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,10 @@ import (
 
 // githubAPIBase is the GitHub API root (tests override with httptest).
 var githubAPIBase = "https://api.github.com"
+
+// githubWebBase is the github.com web root used for the
+// /releases/latest redirect probe (tests override with httptest).
+var githubWebBase = "https://github.com"
 
 // PlayerTestOut mirrors api/settings.test_player's response dict.
 type PlayerTestOut struct {
@@ -511,9 +516,61 @@ func writeUpdateCheckState(path, checkedAt string, latest *string) error {
 	return os.Rename(tmpName, path)
 }
 
+// fetchLatestViaRedirect resolves the latest release tag from the
+// /releases/latest redirect (302 -> /releases/tag/<tag>) without
+// spending GitHub API quota — unauthenticated API limits are per-IP
+// and shared/NAT addresses exhaust them quickly (observed HTTP 403
+// with remaining=0 in normal use).
+func fetchLatestViaRedirect(ctx context.Context, slug, version string) (string, *string, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, githubWebBase+"/"+slug+"/releases/latest", nil)
+	if err != nil {
+		return "", nil, err
+	}
+	req.Header.Set("User-Agent", "CircleFlix/"+version)
+	client := &http.Client{
+		Transport: http.DefaultTransport,
+		CheckRedirect: func(_req *http.Request, _via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+	default:
+		return "", nil, fmt.Errorf("GitHub release redirect failed with HTTP %d", resp.StatusCode)
+	}
+	loc := resp.Header.Get("Location")
+	idx := strings.LastIndex(loc, "/tag/")
+	if idx < 0 {
+		return "", nil, fmt.Errorf("GitHub release redirect missing tag: %q", loc)
+	}
+	tag := strings.TrimSuffix(loc[idx+len("/tag/"):], "/")
+	if unq, err := url.PathUnescape(tag); err == nil {
+		tag = unq
+	}
+	if tag == "" {
+		return "", nil, fmt.Errorf("GitHub release redirect missing tag: %q", loc)
+	}
+	releaseURL := loc
+	if strings.HasPrefix(loc, "/") {
+		releaseURL = strings.TrimSuffix(githubWebBase, "/") + loc
+	}
+	return stripLeadingV(tag), &releaseURL, nil
+}
+
 // fetchLatestRelease mirrors update_check.fetch_latest_release.
 func (s *Server) fetchLatestRelease(ctx context.Context) (string, *string, error) {
 	slug := updateRepoSlug()
+	if latest, releaseURL, err := fetchLatestViaRedirect(ctx, slug, s.deps.AppVersion); err == nil {
+		return latest, releaseURL, nil
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, githubAPIBase+"/repos/"+slug+"/releases/latest", nil)

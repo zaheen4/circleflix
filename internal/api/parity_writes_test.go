@@ -295,24 +295,30 @@ func TestPickLibraryFolderSeam(t *testing.T) {
 }
 
 func TestUpdateCheckNowPersistsAndDegrades(t *testing.T) {
-	// Not parallel: overrides the package-level githubAPIBase.
-	orig := githubAPIBase
-	defer func() { githubAPIBase = orig }()
-	calls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		if !strings.HasSuffix(r.URL.Path, "/releases/latest") {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		if strings.Contains(r.URL.Path, "zaheen4") && calls > 1 {
+	// Not parallel: overrides the package-level github bases.
+	origAPI, origWeb := githubAPIBase, githubWebBase
+	defer func() { githubAPIBase, githubWebBase = origAPI, origWeb }()
+	webCalls := 0
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/repos/") {
+			// API fallback path: always fail in this test so the
+			// redirect probe is what carries the success case and
+			// the second check proves fallback failure surfaces.
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v9.9.9", "html_url": "https://example.invalid/release"})
+		webCalls++
+		if webCalls > 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Location", server.URL+"/releases/tag/v9.9.9")
+		w.WriteHeader(http.StatusFound)
 	}))
 	defer server.Close()
 	githubAPIBase = server.URL
+	githubWebBase = server.URL
 
 	env := newParityEnv(t)
 	rec := requestJSON(env.handler, http.MethodPost, "/api/settings/update-check/now", "")
@@ -323,8 +329,9 @@ func TestUpdateCheckNowPersistsAndDegrades(t *testing.T) {
 	if out.LatestVersion == nil || *out.LatestVersion != "9.9.9" || !out.UpdateAvailable {
 		t.Errorf("now payload = %+v", out)
 	}
-	if out.CheckedAt == nil || out.ReleaseURL == nil || *out.ReleaseURL != "https://example.invalid/release" {
-		t.Errorf("now payload checked_at/release_url = %+v", out)
+	wantReleaseURL := server.URL + "/releases/tag/v9.9.9"
+	if out.CheckedAt == nil || out.ReleaseURL == nil || *out.ReleaseURL != wantReleaseURL {
+		t.Errorf("now payload checked_at/release_url = %+v, want release_url %s", out, wantReleaseURL)
 	}
 	if out.Error != nil {
 		t.Errorf("now error = %v, want nil on success", out.Error)
