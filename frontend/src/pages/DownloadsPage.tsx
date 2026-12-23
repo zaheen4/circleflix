@@ -1489,10 +1489,9 @@ export function DownloadsPage() {
 
   const handlePauseAll = () => {
     setActionError(null);
-    pauseAll.mutate(undefined, {
-      onSuccess: () => toast.success("Queue paused"),
-      onError: handleControlError,
-    });
+    // No success toast: the Queue paused banner is the feedback
+    // (same as Resume all below).
+    pauseAll.mutate(undefined, { onError: handleControlError });
   };
 
   const handleResumeAll = () => {
