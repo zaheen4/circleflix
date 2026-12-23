@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/zaheen4/circleflix/internal/db/sqlc"
 )
 
 // TestImportCommitNewTVBatchCreatesAndReusesTitle pins Slice 3: a
@@ -47,9 +49,15 @@ func TestImportCommitNewTVBatchCreatesAndReusesTitle(t *testing.T) {
 		t.Fatalf("results = %+v, want two ok", out.Results)
 	}
 
-	got, err := env.queries.SearchTitlesByName(context.Background(), sql.NullString{String: "Example Show", Valid: true})
+	allTitles, err := env.queries.ListTitlesForSearch(context.Background())
 	if err != nil {
 		t.Fatal(err)
+	}
+	var got []sqlc.Title
+	for _, t := range allTitles {
+		if t.Name == "Example Show" {
+			got = append(got, t)
+		}
 	}
 	if len(got) != 1 {
 		t.Fatalf("titles named Example Show = %d, want exactly 1 (batch reuse)", len(got))

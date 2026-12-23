@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -114,6 +113,7 @@ type UnifiedSearchOut struct {
 	Episodes    []EpisodeSearchOut `json:"episodes"`
 	Remote      []PostSummaryOut   `json:"remote"`
 	RemoteError *string            `json:"remote_error"`
+	DidYouMean  *string            `json:"did_you_mean"`
 }
 
 // IndexRootOut mirrors schemas.IndexRootOut.
@@ -781,10 +781,9 @@ func parseEpisodeCode(cleaned string) (int64, int64) {
 }
 
 func (s *Server) unifiedSearch(ctx context.Context, cleaned string) (*unifiedSearchOutput, error) {
-	matches, err := s.deps.Queries.SearchTitlesByName(ctx, sql.NullString{String: cleaned, Valid: true})
-	if err != nil {
-		return nil, internalErr(s, "unified search titles", err)
-	}
+	queryNorm := normalizeSearchText(cleaned)
+	queryYear, queryToks, hasYear := splitQueryYear(searchTokens(queryNorm))
+
 	aggRows, err := s.deps.Queries.TitleEpisodeAggregates(ctx)
 	if err != nil {
 		return nil, internalErr(s, "unified search aggregates", err)
@@ -793,43 +792,83 @@ func (s *Server) unifiedSearch(ctx context.Context, cleaned string) (*unifiedSea
 	for _, row := range aggRows {
 		aggByTitle[row.TitleID] = aggregatesFromRow(row)
 	}
-	lowered := strings.ToLower(cleaned)
-	sort.SliceStable(matches, func(i, j int) bool {
-		si := 0
-		if !strings.HasPrefix(strings.ToLower(matches[i].Name), lowered) {
-			si = 1
+
+	allTitles, err := s.deps.Queries.ListTitlesForSearch(ctx)
+	if err != nil {
+		return nil, internalErr(s, "unified search titles", err)
+	}
+	type scoredTitle struct {
+		t     sqlc.Title
+		score nameMatchScore
+	}
+	var matched []scoredTitle
+	for _, t := range allTitles {
+		if sc, ok := scoreNameMatch(queryNorm, queryToks, normalizeSearchText(t.Name), t.Name, int64Ptr(t.Year), queryYear, hasYear); ok {
+			matched = append(matched, scoredTitle{t, sc})
 		}
-		sj := 0
-		if !strings.HasPrefix(strings.ToLower(matches[j].Name), lowered) {
-			sj = 1
+	}
+	sort.SliceStable(matched, func(i, j int) bool {
+		if c := compareScores(matched[i].score, matched[j].score); c != 0 {
+			return c < 0
 		}
-		if si != sj {
-			return si < sj
-		}
-		li, lj := strings.ToLower(matches[i].Name), strings.ToLower(matches[j].Name)
+		li, lj := strings.ToLower(matched[i].t.Name), strings.ToLower(matched[j].t.Name)
 		if li != lj {
 			return li < lj
 		}
-		return matches[i].ID < matches[j].ID
+		return matched[i].t.ID < matched[j].t.ID
 	})
 	library := []TitleOut{}
-	for i, t := range matches {
+	for i, m := range matched {
 		if i >= 8 {
 			break
 		}
-		library = append(library, titleOutFrom(t, aggByTitle[t.ID]))
+		library = append(library, titleOutFrom(m.t, aggByTitle[m.t.ID]))
 	}
+
 	episodes := []EpisodeSearchOut{}
 	seasonNum, epNum := parseEpisodeCode(cleaned)
-	epRows, err := s.deps.Queries.SearchEpisodes(ctx, sqlc.SearchEpisodesParams{
-		LOWER:        cleaned,
-		SeasonNumber: sql.NullInt64{Int64: seasonNum, Valid: true},
-		Number:       sql.NullInt64{Int64: epNum, Valid: true},
-	})
+	codeFound := episodeCodeRe.MatchString(strings.TrimSpace(cleaned))
+	epRows, err := s.deps.Queries.ListEpisodesForSearch(ctx)
 	if err != nil {
 		return nil, internalErr(s, "unified search episodes", err)
 	}
+	type scoredEpisode struct {
+		r     sqlc.ListEpisodesForSearchRow
+		score nameMatchScore
+	}
+	var epMatched []scoredEpisode
 	for _, r := range epRows {
+		var sc nameMatchScore
+		var ok bool
+		if codeFound && r.SeasonNumber.Valid && r.Number.Valid &&
+			r.SeasonNumber.Int64 == seasonNum && r.Number.Int64 == epNum {
+			sc, ok = nameMatchScore{tier: 0}, true
+		} else {
+			epName := ""
+			if r.Name.Valid {
+				epName = r.Name.String
+			}
+			sc, ok = scoreNameMatch(queryNorm, queryToks, normalizeSearchText(epName), epName, int64Ptr(r.TitleYear), queryYear, hasYear)
+		}
+		if ok {
+			epMatched = append(epMatched, scoredEpisode{r, sc})
+		}
+	}
+	sort.SliceStable(epMatched, func(i, j int) bool {
+		if c := compareScores(epMatched[i].score, epMatched[j].score); c != 0 {
+			return c < 0
+		}
+		li, lj := strings.ToLower(epMatched[i].r.TitleName), strings.ToLower(epMatched[j].r.TitleName)
+		if li != lj {
+			return li < lj
+		}
+		return epMatched[i].r.ID < epMatched[j].r.ID
+	})
+	for i, m := range epMatched {
+		if i >= 8 {
+			break
+		}
+		r := m.r
 		episodes = append(episodes, EpisodeSearchOut{
 			ID:            r.ID,
 			TitleID:       r.TitleID,
@@ -843,6 +882,7 @@ func (s *Server) unifiedSearch(ctx context.Context, cleaned string) (*unifiedSea
 			Filename:      strPtr(r.Filename),
 		})
 	}
+
 	out := UnifiedSearchOut{Library: library, Episodes: episodes, Remote: []PostSummaryOut{}}
 	results, err := s.deps.Scraper.SearchPosts(ctx, cleaned)
 	if err != nil {
@@ -851,6 +891,13 @@ func (s *Server) unifiedSearch(ctx context.Context, cleaned string) (*unifiedSea
 		return &unifiedSearchOutput{Body: out}, nil
 	}
 	out.Remote = postSummaryOuts(results, 8)
+	if len(library) == 0 && len(episodes) == 0 && len(out.Remote) == 0 {
+		names := make([]string, 0, len(allTitles))
+		for _, t := range allTitles {
+			names = append(names, t.Name)
+		}
+		out.DidYouMean = bestDidYouMean(queryToks, names)
+	}
 	return &unifiedSearchOutput{Body: out}, nil
 }
 

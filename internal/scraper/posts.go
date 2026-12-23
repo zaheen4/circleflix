@@ -165,12 +165,30 @@ func (c *Client) storeSearch(key string, results []PostSummary) {
 
 // SearchPosts mirrors posts.search_posts: cached 300s (successes only,
 // including empty lists), guarded fetch, PostsAPIError on failure.
+// An empty multi-token result retries once with the first token
+// only: users type word order and extra words unreliably, and the
+// index is substring-oriented.
 func (c *Client) SearchPosts(ctx context.Context, query string) ([]PostSummary, error) {
 	cleaned := strings.TrimSpace(query)
 	key := strings.ToLower(cleaned)
 	if cached := c.cachedSearch(key); cached != nil {
 		return cached, nil
 	}
+	results, err := c.fetchPosts(ctx, cleaned)
+	if err == nil && len(results) == 0 {
+		if toks := strings.Fields(cleaned); len(toks) > 1 {
+			if relaxed, rerr := c.fetchPosts(ctx, toks[0]); rerr == nil && len(relaxed) > 0 {
+				results = relaxed
+			}
+		}
+	}
+	if err == nil {
+		c.storeSearch(key, results)
+	}
+	return results, err
+}
+
+func (c *Client) fetchPosts(ctx context.Context, cleaned string) ([]PostSummary, error) {
 	q := url.Values{"searchTerm": {cleaned}, "order": {"desc"}}
 	reqURL := c.postsAPI() + "/posts?" + q.Encode()
 	resp, err := c.GuardedGet(ctx, reqURL)
@@ -208,7 +226,6 @@ func (c *Client) SearchPosts(ctx context.Context, query string) ([]PostSummary, 
 			results = append(results, *s)
 		}
 	}
-	c.storeSearch(key, results)
 	return results, nil
 }
 

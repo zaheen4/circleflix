@@ -58,23 +58,20 @@ SELECT * FROM download_jobs
 WHERE status IN ('queued', 'active', 'paused') AND episode_id = ?
 ORDER BY id ASC;
 
--- name: SearchTitlesByName :many
+-- name: ListTitlesForSearch :many
+-- Full title rows for in-Go fuzzy scoring (see search_fuzzy.go);
+-- local libraries are small enough that scoring every title per
+-- search is cheaper than maintaining an FTS index.
 SELECT * FROM titles
-WHERE name LIKE '%' || ? || '%'
-ORDER BY id ASC;
+ORDER BY name ASC, id ASC;
 
--- name: SearchEpisodes :many
--- Episode name substring, or exact season/episode code when the
--- caller parsed one (pass -1/-1 when the query has no code).
+-- name: ListEpisodesForSearch :many
 SELECT e.id, e.title_id, e.season_number, e.number, e.name, e.filename,
        t.name AS title_name, t.kind AS title_kind, t.year AS title_year,
        t.poster_relpath AS title_poster_relpath
 FROM episodes e
 JOIN titles t ON t.id = e.title_id
-WHERE lower(e.name) LIKE '%' || lower(?) || '%'
-   OR (e.season_number = ? AND e.number = ?)
-ORDER BY t.name ASC, e.season_number ASC, e.number ASC
-LIMIT 8;
+ORDER BY t.name ASC, e.season_number ASC, e.number ASC;
 
 -- name: GetTitleByExternalID :one
 SELECT * FROM titles

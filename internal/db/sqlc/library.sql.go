@@ -603,6 +603,62 @@ func (q *Queries) ListEpisodesBySeasonNumber(ctx context.Context, arg ListEpisod
 	return items, nil
 }
 
+const listEpisodesForSearch = `-- name: ListEpisodesForSearch :many
+SELECT e.id, e.title_id, e.season_number, e.number, e.name, e.filename,
+       t.name AS title_name, t.kind AS title_kind, t.year AS title_year,
+       t.poster_relpath AS title_poster_relpath
+FROM episodes e
+JOIN titles t ON t.id = e.title_id
+ORDER BY t.name ASC, e.season_number ASC, e.number ASC
+`
+
+type ListEpisodesForSearchRow struct {
+	ID                 int64
+	TitleID            int64
+	SeasonNumber       sql.NullInt64
+	Number             sql.NullInt64
+	Name               sql.NullString
+	Filename           sql.NullString
+	TitleName          string
+	TitleKind          string
+	TitleYear          sql.NullInt64
+	TitlePosterRelpath sql.NullString
+}
+
+func (q *Queries) ListEpisodesForSearch(ctx context.Context) ([]ListEpisodesForSearchRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEpisodesForSearch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEpisodesForSearchRow
+	for rows.Next() {
+		var i ListEpisodesForSearchRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TitleID,
+			&i.SeasonNumber,
+			&i.Number,
+			&i.Name,
+			&i.Filename,
+			&i.TitleName,
+			&i.TitleKind,
+			&i.TitleYear,
+			&i.TitlePosterRelpath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIncompleteJobsByEpisode = `-- name: ListIncompleteJobsByEpisode :many
 SELECT id, episode_id, title_id, url, dest_path, aria2_gid, status, bytes_downloaded, total_bytes, download_speed_bps, error, priority, attempts, retry_at, created_at, updated_at FROM download_jobs
 WHERE status IN ('queued', 'active') AND episode_id = ?
@@ -760,6 +816,52 @@ func (q *Queries) ListSourcesByTitle(ctx context.Context, titleID int64) ([]Sour
 	return items, nil
 }
 
+const listTitlesForSearch = `-- name: ListTitlesForSearch :many
+SELECT id, kind, name, year, synopsis, genres, rating, poster_relpath, backdrop_relpath, tvmaze_id, tmdb_id, source_url, auto_download_next, created_at FROM titles
+ORDER BY name ASC, id ASC
+`
+
+// Full title rows for in-Go fuzzy scoring (see search_fuzzy.go);
+// local libraries are small enough that scoring every title per
+// search is cheaper than maintaining an FTS index.
+func (q *Queries) ListTitlesForSearch(ctx context.Context) ([]Title, error) {
+	rows, err := q.db.QueryContext(ctx, listTitlesForSearch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Title
+	for rows.Next() {
+		var i Title
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Name,
+			&i.Year,
+			&i.Synopsis,
+			&i.Genres,
+			&i.Rating,
+			&i.PosterRelpath,
+			&i.BackdropRelpath,
+			&i.TvmazeID,
+			&i.TmdbID,
+			&i.SourceUrl,
+			&i.AutoDownloadNext,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnwatchedDownloadedEpisodes = `-- name: ListUnwatchedDownloadedEpisodes :many
 SELECT id, title_id, season_number, number, name, airdate, filename, file_url, size_bytes, quality, host, status, watched_at, progress_seconds, runtime_seconds, thumb_relpath FROM episodes
 WHERE status = 'downloaded' AND watched_at IS NULL
@@ -838,117 +940,6 @@ func (q *Queries) ListWatchedDownloadedEpisodes(ctx context.Context) ([]Episode,
 			&i.ProgressSeconds,
 			&i.RuntimeSeconds,
 			&i.ThumbRelpath,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const searchEpisodes = `-- name: SearchEpisodes :many
-SELECT e.id, e.title_id, e.season_number, e.number, e.name, e.filename,
-       t.name AS title_name, t.kind AS title_kind, t.year AS title_year,
-       t.poster_relpath AS title_poster_relpath
-FROM episodes e
-JOIN titles t ON t.id = e.title_id
-WHERE lower(e.name) LIKE '%' || lower(?) || '%'
-   OR (e.season_number = ? AND e.number = ?)
-ORDER BY t.name ASC, e.season_number ASC, e.number ASC
-LIMIT 8
-`
-
-type SearchEpisodesParams struct {
-	LOWER        string
-	SeasonNumber sql.NullInt64
-	Number       sql.NullInt64
-}
-
-type SearchEpisodesRow struct {
-	ID                 int64
-	TitleID            int64
-	SeasonNumber       sql.NullInt64
-	Number             sql.NullInt64
-	Name               sql.NullString
-	Filename           sql.NullString
-	TitleName          string
-	TitleKind          string
-	TitleYear          sql.NullInt64
-	TitlePosterRelpath sql.NullString
-}
-
-// Episode name substring, or exact season/episode code when the
-// caller parsed one (pass -1/-1 when the query has no code).
-func (q *Queries) SearchEpisodes(ctx context.Context, arg SearchEpisodesParams) ([]SearchEpisodesRow, error) {
-	rows, err := q.db.QueryContext(ctx, searchEpisodes, arg.LOWER, arg.SeasonNumber, arg.Number)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []SearchEpisodesRow
-	for rows.Next() {
-		var i SearchEpisodesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.TitleID,
-			&i.SeasonNumber,
-			&i.Number,
-			&i.Name,
-			&i.Filename,
-			&i.TitleName,
-			&i.TitleKind,
-			&i.TitleYear,
-			&i.TitlePosterRelpath,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const searchTitlesByName = `-- name: SearchTitlesByName :many
-SELECT id, kind, name, year, synopsis, genres, rating, poster_relpath, backdrop_relpath, tvmaze_id, tmdb_id, source_url, auto_download_next, created_at FROM titles
-WHERE name LIKE '%' || ? || '%'
-ORDER BY id ASC
-`
-
-func (q *Queries) SearchTitlesByName(ctx context.Context, dollar_1 sql.NullString) ([]Title, error) {
-	rows, err := q.db.QueryContext(ctx, searchTitlesByName, dollar_1)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Title
-	for rows.Next() {
-		var i Title
-		if err := rows.Scan(
-			&i.ID,
-			&i.Kind,
-			&i.Name,
-			&i.Year,
-			&i.Synopsis,
-			&i.Genres,
-			&i.Rating,
-			&i.PosterRelpath,
-			&i.BackdropRelpath,
-			&i.TvmazeID,
-			&i.TmdbID,
-			&i.SourceUrl,
-			&i.AutoDownloadNext,
-			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

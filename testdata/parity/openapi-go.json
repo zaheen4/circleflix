@@ -2643,6 +2643,12 @@
       "UnifiedSearchOut": {
         "additionalProperties": false,
         "properties": {
+          "did_you_mean": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "episodes": {
             "items": {
               "$ref": "#/components/schemas/EpisodeSearchOut"
@@ -2672,7 +2678,8 @@
           "library",
           "episodes",
           "remote",
-          "remote_error"
+          "remote_error",
+          "did_you_mean"
         ],
         "type": "object"
       },
