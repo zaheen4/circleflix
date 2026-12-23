@@ -1,7 +1,9 @@
 version: "2"
 sql:
   - engine: "sqlite"
-    schema: "migrations/0001_baseline.sql"
+    schema:
+      - "migrations/0001_baseline.sql"
+      - "migrations/0002_move_journal.sql"
     queries: "internal/db/queries"
     gen:
       go:

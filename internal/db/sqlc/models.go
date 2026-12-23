@@ -47,6 +47,16 @@ type Episode struct {
 	ThumbRelpath    sql.NullString
 }
 
+type MoveJournal struct {
+	ID              int64
+	Kind            string
+	CreatedAt       time.Time
+	Moves           string
+	TitleIds        string
+	PrevLibraryPath sql.NullString
+	UndoneAt        sql.NullTime
+}
+
 type Season struct {
 	ID      int64
 	TitleID int64

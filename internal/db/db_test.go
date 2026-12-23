@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,6 +18,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/zaheen4/circleflix/internal/db/sqlc"
+	"github.com/zaheen4/circleflix/migrations"
 )
 
 func openTemp(t *testing.T) (*sql.DB, string) {
@@ -106,8 +108,8 @@ func TestReopenIsIdempotent(t *testing.T) {
 	if err := second.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 1 {
-		t.Errorf("schema_migrations count = %d, want 1", count)
+	if count != 2 {
+		t.Errorf("schema_migrations count = %d, want 2", count)
 	}
 }
 
@@ -194,7 +196,10 @@ func TestMigratedSchemaMatchesParitySchemaSQL(t *testing.T) {
 func buildLegacyDB(t *testing.T, path string) {
 	t.Helper()
 	ctx := context.Background()
-	parityData, err := os.ReadFile(filepath.Join("..", "..", "testdata", "parity", "schema.sql"))
+	// A legacy DB is exactly the baseline schema (the parity file
+	// now also carries later migrations' tables, which would
+	// collide with applying them here).
+	parityData, err := fs.ReadFile(migrations.FS, "0001_baseline.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,11 +238,13 @@ func TestExistingLegacyDBStampedWithoutDDL(t *testing.T) {
 	}
 	var version int
 	if err := db.QueryRowContext(context.Background(),
-		`SELECT version FROM schema_migrations`).Scan(&version); err != nil {
+		`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatalf("read stamped version: %v", err)
 	}
-	if version != 1 {
-		t.Errorf("stamped version = %d, want 1", version)
+	// Stamped at 1 without re-running baseline DDL, then later
+	// migrations apply normally on top.
+	if version != 2 {
+		t.Errorf("stamped version = %d, want 2", version)
 	}
 }
 
@@ -298,8 +305,8 @@ func TestOpenFutureVersionReadOnly(t *testing.T) {
 	if err := handle.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatalf("read on read-only handle: %v", err)
 	}
-	if count != 2 {
-		t.Errorf("schema_migrations rows = %d, want 2 (baseline + future)", count)
+	if count != 3 {
+		t.Errorf("schema_migrations rows = %d, want 3 (baseline + journal + future)", count)
 	}
 }
 func TestMigrateWithCustomFSAppliesInOrder(t *testing.T) {

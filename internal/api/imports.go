@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,6 +23,7 @@ import (
 	"github.com/zaheen4/circleflix/internal/config"
 	"github.com/zaheen4/circleflix/internal/db/sqlc"
 	"github.com/zaheen4/circleflix/internal/downloads"
+	"github.com/zaheen4/circleflix/internal/filemove"
 	"github.com/zaheen4/circleflix/internal/scraper"
 	"github.com/zaheen4/circleflix/internal/streaming"
 )
@@ -146,7 +146,8 @@ type ImportCommitResultOut struct {
 
 // ImportCommitOut mirrors schemas.ImportCommitOut.
 type ImportCommitOut struct {
-	Results []ImportCommitResultOut `json:"results"`
+	Results   []ImportCommitResultOut `json:"results"`
+	JournalID *int64                  `json:"journal_id,omitempty"`
 }
 
 type scanOutput struct{ Body ImportScanOut }
@@ -167,6 +168,7 @@ type commitInput struct {
 }
 
 func registerImports(api huma.API, s *Server) {
+	registerMoveUndo(api, s)
 	huma.Register(api, huma.Operation{
 		OperationID: "scan_import_api_import_scan_post",
 		Method:      http.MethodPost,
@@ -226,10 +228,27 @@ func registerImports(api huma.API, s *Server) {
 		}
 		dryRun := in.Body.DryRun != nil && *in.Body.DryRun
 		results := make([]ImportCommitResultOut, 0, len(in.Body.Items))
+		var journalMoves []filemove.Pair
+		var journalTitleIDs []int64
 		for _, item := range in.Body.Items {
-			results = append(results, s.commitOne(ctx, item, dryRun))
+			res, outcome := s.commitOne(ctx, item, dryRun)
+			results = append(results, res)
+			if outcome != nil {
+				journalMoves = append(journalMoves, outcome.pairs...)
+				if outcome.titleID > 0 {
+					journalTitleIDs = append(journalTitleIDs, outcome.titleID)
+				}
+			}
 		}
-		return &commitOutput{Body: ImportCommitOut{Results: results}}, nil
+		out := ImportCommitOut{Results: results}
+		if !dryRun && len(journalMoves) > 0 {
+			if id, err := s.recordMoveJournal(ctx, "import", journalMoves, journalTitleIDs, ""); err != nil {
+				s.deps.Logger.Warn("import: record move journal failed", "error", err)
+			} else {
+				out.JournalID = &id
+			}
+		}
+		return &commitOutput{Body: out}, nil
 	})
 }
 
@@ -731,11 +750,16 @@ func int64PtrOrNil(v sql.NullInt64) *int64 {
 
 // commitOne mirrors imports._commit_one: move into the library layout
 // and record a complete job; per-item errors never abort the batch.
-func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bool) ImportCommitResultOut {
+type commitOutcome struct {
+	pairs   []filemove.Pair
+	titleID int64
+}
+
+func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bool) (ImportCommitResultOut, *commitOutcome) {
 	home := resolvePath(importsHome())
 	libraryRoot := resolvePath(s.deps.Config.LibraryPath)
-	result := func(errText string) ImportCommitResultOut {
-		return ImportCommitResultOut{SrcPath: item.SrcPath, Error: &errText}
+	result := func(errText string) (ImportCommitResultOut, *commitOutcome) {
+		return ImportCommitResultOut{SrcPath: item.SrcPath, Error: &errText}, nil
 	}
 	src := resolvePath(pathFromUser(item.SrcPath, home))
 	if s.deps.Config != nil && importPathDenied(src, s.deps.Config) {
@@ -830,18 +854,22 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 		// Validation passed; report the planned destination without
 		// moving the file or writing any rows.
 		destCopy := dest
-		return ImportCommitResultOut{SrcPath: item.SrcPath, OK: true, DestPath: &destCopy}
+		return ImportCommitResultOut{SrcPath: item.SrcPath, OK: true, DestPath: &destCopy}, nil
 	}
 
-	moved := false
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return result(err.Error())
 	}
-	if err := moveFile(src, dest); err != nil {
+	movedPairs, moveErr := filemove.MoveWithSidecars(src, dest)
+	if moveErr != nil && len(movedPairs) == 0 {
 		cleanupPartialDest(dest, s)
-		return result(err.Error())
+		return result(moveErr.Error())
 	}
-	moved = true
+	if moveErr != nil {
+		// Video moved but a sidecar failed: keep the video (the
+		// import itself can still succeed) and warn.
+		s.deps.Logger.Warn("import: sidecar move failed", "src", src, "error", moveErr)
+	}
 
 	err = s.withTxQueries(ctx, func(q *sqlc.Queries) error {
 		if episode == nil {
@@ -899,19 +927,16 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 	})
 	_ = hasTitle
 	if err != nil {
-		if moved {
-			if _, statErr := os.Stat(dest); statErr == nil {
-				if _, srcStatErr := os.Stat(src); os.IsNotExist(srcStatErr) {
-					if moveErr := moveFile(dest, src); moveErr != nil {
-						s.deps.Logger.Warn("failed to roll back import move", "src", src, "error", moveErr)
-					}
-				}
+		for i := len(movedPairs) - 1; i >= 0; i-- {
+			if rbErr := filemove.MoveOne(movedPairs[i].To, movedPairs[i].From); rbErr != nil {
+				s.deps.Logger.Warn("failed to roll back import move", "src", src, "error", rbErr)
 			}
 		}
 		return result(err.Error())
 	}
 	destCopy := dest
-	return ImportCommitResultOut{SrcPath: item.SrcPath, OK: true, DestPath: &destCopy}
+	return ImportCommitResultOut{SrcPath: item.SrcPath, OK: true, DestPath: &destCopy},
+		&commitOutcome{pairs: movedPairs, titleID: title.ID}
 }
 
 func cleanupPartialDest(dest string, s *Server) {
@@ -931,25 +956,3 @@ func cleanupPartialDest(dest string, s *Server) {
 }
 
 // moveFile is rename with a cross-device copy+remove fallback.
-func moveFile(src, dest string) error {
-	if err := os.Rename(src, dest); err == nil {
-		return nil
-	}
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	out, err := os.Create(dest)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return err
-	}
-	if err := out.Close(); err != nil {
-		return err
-	}
-	return os.Remove(src)
-}

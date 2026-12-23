@@ -10,8 +10,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/zaheen4/circleflix/internal/db/sqlc"
+	"github.com/zaheen4/circleflix/internal/filemove"
 )
 
 // LibraryMigration is a pending library move: files downloaded under
@@ -202,6 +204,7 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 	w.migrationMu.Unlock()
 
 	failures := []MigrationFailure{}
+	var journalMoves []filemove.Pair
 	done := 0
 	for _, ep := range episodes {
 		if runCtx.Err() != nil {
@@ -224,6 +227,15 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 		if err := moveLibraryFile(runCtx, src, dst); err != nil {
 			failures = append(failures, MigrationFailure{Filename: epFilename(ep), Error: err.Error()})
 			continue
+		}
+		journalMoves = append(journalMoves, filemove.Pair{From: src, To: dst})
+		for _, sc := range filemove.SidecarPathsFor(src) {
+			scDst := migrationSidecarDest(src, dst, sc)
+			if err := moveLibraryFile(runCtx, sc, scDst); err != nil {
+				failures = append(failures, MigrationFailure{Filename: filepath.Base(sc), Error: err.Error()})
+			} else {
+				journalMoves = append(journalMoves, filemove.Pair{From: sc, To: scDst})
+			}
 		}
 		w.updateJobDests(runCtx, ep.ID, src, dst)
 		done++
@@ -271,11 +283,24 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 				if err := moveLibraryFile(runCtx, fresh.DestPath, newDest); err != nil {
 					failures = append(failures, MigrationFailure{Filename: filepath.Base(fresh.DestPath), Error: err.Error()})
 					failed = true
-				} else if _, err := os.Stat(fresh.DestPath + ".aria2"); err == nil {
-					if err := moveLibraryFile(runCtx, fresh.DestPath+".aria2", newDest+".aria2"); err != nil {
-						// Partial moved but its resume state did not:
-						// the job still retargets and restarts cleanly.
-						failures = append(failures, MigrationFailure{Filename: filepath.Base(fresh.DestPath) + ".aria2", Error: err.Error()})
+				} else {
+					journalMoves = append(journalMoves, filemove.Pair{From: fresh.DestPath, To: newDest})
+					if _, err := os.Stat(fresh.DestPath + ".aria2"); err == nil {
+						if err := moveLibraryFile(runCtx, fresh.DestPath+".aria2", newDest+".aria2"); err != nil {
+							// Partial moved but its resume state did not:
+							// the job still retargets and restarts cleanly.
+							failures = append(failures, MigrationFailure{Filename: filepath.Base(fresh.DestPath) + ".aria2", Error: err.Error()})
+						} else {
+							journalMoves = append(journalMoves, filemove.Pair{From: fresh.DestPath + ".aria2", To: newDest + ".aria2"})
+						}
+					}
+					for _, sc := range filemove.SidecarPathsFor(fresh.DestPath) {
+						scDst := migrationSidecarDest(fresh.DestPath, newDest, sc)
+						if err := moveLibraryFile(runCtx, sc, scDst); err != nil {
+							failures = append(failures, MigrationFailure{Filename: filepath.Base(sc), Error: err.Error()})
+						} else {
+							journalMoves = append(journalMoves, filemove.Pair{From: sc, To: scDst})
+						}
 					}
 				}
 			}
@@ -320,6 +345,21 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 			"moved", done, "failures", len(failures))
 		return
 	}
+	if len(journalMoves) > 0 {
+		movesJSON, mErr := json.Marshal(journalMoves)
+		if mErr == nil {
+			if _, jErr := w.queries.InsertMoveJournal(runCtx, sqlc.InsertMoveJournalParams{
+				Kind:            "migration",
+				Moves:           string(movesJSON),
+				TitleIds:        "[]",
+				PrevLibraryPath: sql.NullString{String: pending.FromPath, Valid: true},
+			}); jErr != nil {
+				w.logger().Warn("library migration: record move journal failed", "error", jErr)
+			} else {
+				_ = w.queries.PruneMoveJournals(runCtx)
+			}
+		}
+	}
 	w.setMigration(MigrationStatus{
 		State: "done", FromPath: pending.FromPath, ToPath: pending.ToPath,
 		Total: total, Done: done, Failures: failures,
@@ -330,6 +370,14 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 	w.logger().Info("library migration finished",
 		"from", pending.FromPath, "to", pending.ToPath,
 		"moved", done, "failures", len(failures))
+}
+
+// migrationSidecarDest maps a sidecar next to src onto the
+// destination stem at dst (mirrors filemove's naming rule).
+func migrationSidecarDest(src, dst, sidecar string) string {
+	srcStem := strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))
+	dstStem := strings.TrimSuffix(filepath.Base(dst), filepath.Ext(dst))
+	return filepath.Join(filepath.Dir(dst), dstStem+filepath.Base(sidecar)[len(srcStem):])
 }
 
 func epFilename(ep sqlc.Episode) string {
