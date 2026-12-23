@@ -42,16 +42,24 @@ func TestDueForUpdateCheck(t *testing.T) {
 }
 
 func TestAutoUpdateCheckGating(t *testing.T) {
-	// Not parallel: overrides the package-level githubAPIBase.
-	orig := githubAPIBase
-	defer func() { githubAPIBase = orig }()
+	// Not parallel: overrides the package-level github bases.
+	origAPI, origWeb := githubAPIBase, githubWebBase
+	defer func() { githubAPIBase, githubWebBase = origAPI, origWeb }()
 	var calls atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var upstream *httptest.Server
+	upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		if !strings.HasPrefix(r.URL.Path, "/repos/") {
+			// Web redirect probe: /<slug>/releases/latest -> tag page.
+			w.Header().Set("Location", upstream.URL+"/releases/tag/v9.9.9")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v9.9.9", "html_url": "https://example.invalid/release"})
 	}))
 	defer upstream.Close()
 	githubAPIBase = upstream.URL
+	githubWebBase = upstream.URL
 
 	seedState := func(t *testing.T, srv *Server, age time.Duration) {
 		t.Helper()
