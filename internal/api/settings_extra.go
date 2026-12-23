@@ -38,6 +38,12 @@ type PickFolderOut struct {
 }
 
 type pickFolderOutput struct{ Body PickFolderOut }
+
+type pickFolderInput struct {
+	Body struct {
+		Start *string `json:"start,omitempty" nullable:"true"`
+	}
+}
 type playerTestOutput struct{ Body PlayerTestOut }
 
 type playerTestInput struct {
@@ -55,11 +61,15 @@ func registerSettingsExtra(api huma.API, s *Server) {
 		Path:        "/api/settings/library/pick",
 		Summary:     "Pick Library Folder",
 		Tags:        []string{"settings"},
-	}, func(ctx context.Context, _ *struct{}) (*pickFolderOutput, error) {
+	}, func(ctx context.Context, in *pickFolderInput) (*pickFolderOutput, error) {
 		if err := s.openGuards(remoteAddrFromCtx(ctx)); err != nil {
 			return nil, err
 		}
-		chosen, err := s.pickFolder()
+		start := ""
+		if in.Body.Start != nil {
+			start = *in.Body.Start
+		}
+		chosen, err := s.pickFolder(start)
 		if err != nil {
 			var derr *detailError
 			if errorsAsDetail(err, &derr) {
@@ -124,11 +134,36 @@ func errorsAsDetail(err error, target **detailError) bool {
 
 // ---- folder picker -----------------------------------------------------
 
-func (s *Server) pickFolder() (*string, error) {
+func (s *Server) pickFolder(start string) (*string, error) {
+	resolved := s.resolvePickStart(start)
 	if s.deps.PickFolder != nil {
-		return s.deps.PickFolder()
+		return s.deps.PickFolder(resolved)
 	}
-	return defaultPickFolder()
+	return defaultPickFolder(resolved)
+}
+
+// resolvePickStart picks the directory the dialog opens in: the
+// requested start when it is an existing directory, else the
+// configured library path when usable, else the user's home.
+func (s *Server) resolvePickStart(start string) string {
+	homeDir, _ := os.UserHomeDir()
+	start = pathFromUser(start, homeDir)
+	if isExistingDir(start) {
+		return start
+	}
+	if s.deps.Config != nil && isExistingDir(s.deps.Config.LibraryPath) {
+		return s.deps.Config.LibraryPath
+	}
+	home, _ := os.UserHomeDir()
+	return home
+}
+
+func isExistingDir(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 const pickerUnavailableDetail = "No folder picker available on this system — type the path manually"
@@ -202,27 +237,14 @@ func pickerChoice(stdout, stderr string, exitCode int, cancelCodes []int) (*stri
 	return nil, &pickerError{msg: fmt.Sprintf("Folder picker failed (exit %d)%s", exitCode, suffix)}
 }
 
-func defaultPickFolder() (*string, error) {
+func defaultPickFolder(startDir string) (*string, error) {
 	if runtimeGOOS() == "windows" {
-		return pickFolderWindows()
+		return pickFolderWindows(startDir)
 	}
-	return pickFolderLinux()
+	return pickFolderLinux(startDir)
 }
 
-// pickFolderWindows mirrors _pick_folder_windows (PowerShell dialog).
-func pickFolderWindows() (*string, error) {
-	script := "Add-Type -AssemblyName System.Windows.Forms; " +
-		"$folder = New-Object System.Windows.Forms.FolderBrowserDialog; " +
-		"if ($folder.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) " +
-		"{ $folder.SelectedPath }"
-	stdout, stderr, code, err := runPicker([]string{"powershell", "-NoProfile", "-STA", "-Command", script})
-	if err != nil {
-		return nil, err
-	}
-	return pickerChoice(stdout, stderr, code, []int{0})
-}
-
-func pickFolderLinux() (*string, error) {
+func pickFolderLinux(startDir string) (*string, error) {
 	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return nil, httpErr(http.StatusNotImplemented, pickerUnavailableDetail)
 	}
@@ -234,7 +256,10 @@ func pickFolderLinux() (*string, error) {
 		return pickerChoice(stdout, stderr, code, []int{0, 1})
 	}
 	if kdialog, err := exec.LookPath("kdialog"); err == nil {
-		home, _ := os.UserHomeDir()
+		home := startDir
+		if home == "" {
+			home, _ = os.UserHomeDir()
+		}
 		stdout, stderr, code, err := runPicker([]string{kdialog, "--getexistingdirectory", home})
 		if err != nil {
 			return nil, err

@@ -275,10 +275,10 @@ func TestPickLibraryFolderSeam(t *testing.T) {
 	srv := NewServer(Deps{
 		Port: 18765, Config: cfg,
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		PickFolder: func() (*string, error) { return &chosen, nil },
+		PickFolder: func(string) (*string, error) { return &chosen, nil },
 	})
 	handler := srv.Handler(fstest.MapFS{"index.html": {Data: []byte("x")}})
-	rec := requestJSON(handler, http.MethodPost, "/api/settings/library/pick", "")
+	rec := requestJSON(handler, http.MethodPost, "/api/settings/library/pick", "{}")
 	out := decodeBody[PickFolderOut](t, rec)
 	if out.Cancelled || out.Path == nil || *out.Path != chosen {
 		t.Errorf("pick = %+v", out)
@@ -286,9 +286,9 @@ func TestPickLibraryFolderSeam(t *testing.T) {
 	srv2 := NewServer(Deps{
 		Port: 18765, Config: cfg,
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		PickFolder: func() (*string, error) { return nil, nil },
+		PickFolder: func(string) (*string, error) { return nil, nil },
 	})
-	rec = requestJSON(srv2.Handler(fstest.MapFS{"index.html": {Data: []byte("x")}}), http.MethodPost, "/api/settings/library/pick", "")
+	rec = requestJSON(srv2.Handler(fstest.MapFS{"index.html": {Data: []byte("x")}}), http.MethodPost, "/api/settings/library/pick", "{}")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"cancelled":true`) {
 		t.Errorf("cancel = %d (%s)", rec.Code, rec.Body.String())
 	}

@@ -75,7 +75,7 @@ type Deps struct {
 	OpenFile func(path string) error
 	// PickFolder is the native folder-dialog seam (settings pick);
 	// nil uses the platform picker.
-	PickFolder func() (*string, error)
+	PickFolder func(startDir string) (*string, error)
 	// PlayerTestRunner probes `<binary> --version` for settings player
 	// test; nil runs the real command with a 3s bound.
 	PlayerTestRunner func(binary string) (stdout, stderr string, exitCode int, err error)

@@ -1438,6 +1438,18 @@
         ],
         "type": "object"
       },
+      "PickFolderInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "start": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "PickFolderOut": {
         "additionalProperties": false,
         "properties": {
@@ -4205,6 +4217,16 @@
     "/api/settings/library/pick": {
       "post": {
         "operationId": "pick_library_folder_api_settings_library_pick_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PickFolderInputBody"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
