@@ -72,6 +72,7 @@ Source: "..\..\dist\CircleFlix.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Shortcut/uninstaller icon (the exe also embeds this icon and its
 ; version resources via packaging/build-go.sh).
 Source: "..\assets\circleflix.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\circleflix.png"; DestDir: "{app}"; Flags: ignoreversion
 ; Download engine beside the exe (discovery and the worker spawn it from
 ; the exe directory).
 Source: "..\..\packaging\staging\aria2c\aria2c.exe"; DestDir: "{app}"; Flags: ignoreversion

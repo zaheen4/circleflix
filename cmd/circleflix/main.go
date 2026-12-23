@@ -192,6 +192,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if bindPort < 0 || bindPort > 65535 {
 		return fmt.Errorf("port %d out of range 0-65535", bindPort)
 	}
+	// Toast click activation always targets the local UI, whatever
+	// interface the server bound to.
+	toastBaseURL := fmt.Sprintf("http://127.0.0.1:%d", bindPort)
 	// Resources created by the startup hook run only after the
 	// single-instance classification: a duplicate launch creates nothing.
 	logPath := shell.LogFilePath(cfg.StateDir)
@@ -242,7 +245,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 				"schema_version", info.SchemaVersion, "latest_known", info.LatestKnown)
 			return func(c context.Context) { runCleanups(cleanups, c) }, nil
 		}
-		startedWorker := downloads.NewWorker(cfg, sqlc.New(sqldb), downloads.NewClient(cfg.Aria2cPath), downloads.Options{Logger: serverLogger, DB: sqldb, Notify: downloads.NewCompletionNotifier(cfg)})
+		startedWorker := downloads.NewWorker(cfg, sqlc.New(sqldb), downloads.NewClient(cfg.Aria2cPath), downloads.Options{Logger: serverLogger, DB: sqldb, Notify: downloads.NewCompletionNotifier(cfg, toastBaseURL)})
 		if err := startedWorker.Start(ctx); err != nil {
 			runCleanups(cleanups, ctx)
 			return nil, fmt.Errorf("start download worker: %w", err)
@@ -271,7 +274,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		LogPath:       logPath,
 		LibraryPath:   cfg.LibraryPath,
 		Logger:        logger,
-		Notify:        downloads.NewToastNotifier(cfg),
+		Notify:        downloads.NewToastNotifier(cfg, toastBaseURL),
 		Restart:       shell.DefaultRestart(os.Args[1:]),
 		RestartSignal: restartCh,
 		Startup:       startup,

@@ -50,6 +50,7 @@ STAGE="packaging/portable-stage/CircleFlix-Portable-$VERSION"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
 cp "$BINARY" "$STAGE/$EXE_NAME"
+cp packaging/assets/circleflix.png "$STAGE/"
 chmod +x "$STAGE/$EXE_NAME"
 # Portable marker: beside the exe, switches config/state to
 # <exe_dir>/data[/state] (config.resolveDirs), same layout as Python.

@@ -66,15 +66,6 @@ func TestNotifierArgvPerPlatform(t *testing.T) {
 			name: "linux notify-send", platform: "linux", wantRun: true,
 			wantArgv: []string{"notify-send", "-a", "CircleFlix", "Download complete", "Parity Show S01E02"},
 		},
-		{
-			name: "windows powershell toast", platform: "windows", wantRun: true,
-			wantArgv: []string{"powershell", "-NoProfile", "-NonInteractive", "-Command"},
-			wantInArgv: []string{
-				"ToastText02", "CreateToastNotifier('CircleFlix')",
-				"CreateTextNode('Download complete')",
-				"CreateTextNode('Parity Show S01E02')",
-			},
-		},
 		{name: "unsupported platform no exec", platform: "darwin", wantRun: false},
 	}
 	for _, tt := range tests {
@@ -116,18 +107,40 @@ func TestNotifierArgvPerPlatform(t *testing.T) {
 	}
 }
 
-func TestNotifierEscapesWindowsToastText(t *testing.T) {
+type recordedToast struct {
+	title, message, launch string
+	calls                  int
+}
+
+func TestNotifierWindowsSeam(t *testing.T) {
 	t.Parallel()
-	record := &recordedRun{}
+	record := &recordedToast{}
 	notifier := &Notifier{
 		Platform: "windows",
-		Run:      fakeRun(record, 0, nil),
-		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		BaseURL:  "http://127.0.0.1:18765",
+		WindowsToast: func(title, message, launch string) error {
+			record.title, record.message, record.launch, record.calls = title, message, launch, record.calls+1
+			return nil
+		},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
+	// Raw text passes through untouched (the WinRT layer escapes XML).
 	notifier.Notify(strp("O'Brien Show"), nil)
-	script := record.argv[len(record.argv)-1]
-	if !strings.Contains(script, "CreateTextNode('O''Brien Show')") {
-		t.Errorf("script missing doubled single quote: %s", script)
+	if record.calls != 1 || record.title != "Download complete" || record.message != "O'Brien Show" {
+		t.Errorf("toast = %+v", record)
+	}
+	if record.launch != "http://127.0.0.1:18765/downloads" {
+		t.Errorf("completion launch = %q, want /downloads URL", record.launch)
+	}
+	notifier.Toast("Update available", "v9.9.9")
+	if record.launch != "http://127.0.0.1:18765/" {
+		t.Errorf("generic launch = %q, want root URL", record.launch)
+	}
+	// No BaseURL: no activation argument.
+	notifier.BaseURL = ""
+	notifier.Toast("T", "M")
+	if record.launch != "" {
+		t.Errorf("launch without BaseURL = %q, want empty", record.launch)
 	}
 }
 
@@ -152,6 +165,15 @@ func TestNotifierFailureNeverPanics(t *testing.T) {
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	notifier.Notify(nil, nil)
+	// Same containment for a panicking Windows push seam.
+	winNotifier := &Notifier{
+		Platform: "windows",
+		WindowsToast: func(string, string, string) error {
+			panic("com exploded")
+		},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	winNotifier.Toast("T", "M")
 }
 
 func TestDefaultRunCommandTimeoutKills(t *testing.T) {
@@ -176,14 +198,14 @@ func TestDefaultRunCommandTimeoutKills(t *testing.T) {
 func TestNewCompletionNotifierGating(t *testing.T) {
 	t.Parallel()
 	enabled := &config.Config{NotificationsEnabled: true}
-	if sink := NewCompletionNotifier(enabled); sink == nil {
+	if sink := NewCompletionNotifier(enabled, "http://127.0.0.1:18765"); sink == nil {
 		t.Error("enabled: sink = nil, want a notifier")
 	}
 	disabled := &config.Config{NotificationsEnabled: false}
-	if sink := NewCompletionNotifier(disabled); sink != nil {
+	if sink := NewCompletionNotifier(disabled, "http://127.0.0.1:18765"); sink != nil {
 		t.Error("disabled: sink non-nil, want documented no-op (nil)")
 	}
-	if sink := NewCompletionNotifier(nil); sink != nil {
+	if sink := NewCompletionNotifier(nil, "http://127.0.0.1:18765"); sink != nil {
 		t.Error("nil config: sink non-nil")
 	}
 }

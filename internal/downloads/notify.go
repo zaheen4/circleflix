@@ -23,14 +23,24 @@ const (
 // A non-nil error means it could not run or was killed at the bound.
 type RunCommand func(ctx context.Context, argv []string, timeout time.Duration) (int, error)
 
+// WindowsToastFunc pushes one toast on Windows (in-process WinRT via
+// go-toast; see notify_windows.go). It is the Windows counterpart of
+// Run: production leaves it nil (real COM push), tests inject a fake.
+type WindowsToastFunc func(title, message, launch string) error
+
 // Notifier is the best-effort desktop completion notifier: notify-send on
-// Linux, a PowerShell WinRT toast on Windows (no cgo), a logged no-op
-// elsewhere. Failures are logged, never returned.
+// Linux, an in-process WinRT toast on Windows (no cgo, registered
+// AUMID), a logged no-op elsewhere. Failures are logged, never returned.
 type Notifier struct {
 	Platform string // runtime.GOOS when empty
 	Run      RunCommand
-	Timeout  time.Duration
-	Logger   *slog.Logger
+	// WindowsToast is the Windows push seam (nil = real WinRT push).
+	WindowsToast WindowsToastFunc
+	// BaseURL is the local app origin used for toast click activation
+	// (e.g. http://127.0.0.1:18765). Empty disables activation.
+	BaseURL string
+	Timeout time.Duration
+	Logger  *slog.Logger
 }
 
 // CompletionMessage mirrors notify.completion_message.
@@ -60,46 +70,38 @@ func defaultRunCommand(ctx context.Context, argv []string, timeout time.Duration
 	return -1, err
 }
 
-// powershellQuote escapes a value for a PowerShell single-quoted string.
-func powershellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
-}
-
-// windowsToastScript builds the WinRT toast script (ToastText02 template,
-// CreateToastNotifier with the CircleFlix AppId). Best effort: an AppId
-// without a Start-menu shortcut may have its toast suppressed by Windows;
-// that limitation is documented, not worked around.
-func windowsToastScript(title, message string) string {
-	lines := []string{
-		`[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null`,
-		`$Template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)`,
-		`$RawXml = [xml] $Template.GetXml()`,
-		`($RawXml.toast.visual.binding.text|where {$_.id -eq "1"}).AppendChild($RawXml.CreateTextNode(` + powershellQuote(title) + `)) > $null`,
-		`($RawXml.toast.visual.binding.text|where {$_.id -eq "2"}).AppendChild($RawXml.CreateTextNode(` + powershellQuote(message) + `)) > $null`,
-		`$SerializedXml = New-Object Windows.Data.Xml.Dom.XmlDocument`,
-		`$SerializedXml.LoadXml($RawXml.OuterXml)`,
-		`$Toast = [Windows.UI.Notifications.ToastNotification]::new($SerializedXml)`,
-		`$Notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('CircleFlix')`,
-		`$Notifier.Show($Toast)`,
-	}
-	return strings.Join(lines, "\n")
-}
-
 // Notify dispatches one completion notification. It never panics and
 // never returns an error; the caller (worker dispatch) is already
 // bounded and recovered.
 func (n *Notifier) Notify(titleName, episodeCode *string) {
-	n.dispatch(NotifyTitle, CompletionMessage(titleName, episodeCode))
+	n.dispatch(NotifyTitle, CompletionMessage(titleName, episodeCode), "/downloads")
 }
 
 // Toast dispatches a generic desktop toast (the tray update-check
 // outcome shares the completion channel so both land in the same
 // OS notification grouping).
 func (n *Notifier) Toast(title, message string) {
-	n.dispatch(title, message)
+	n.dispatch(title, message, "/")
 }
 
-func (n *Notifier) dispatch(title, message string) {
+// launchURL builds the click-activation URL for a toast, or "" when no
+// BaseURL is configured (clicking then just dismisses the toast).
+func (n *Notifier) launchURL(path string) string {
+	base := strings.TrimRight(n.BaseURL, "/")
+	if base == "" {
+		return ""
+	}
+	return base + path
+}
+
+func (n *Notifier) pushWindows(title, message, launch string) error {
+	if n.WindowsToast != nil {
+		return n.WindowsToast(title, message, launch)
+	}
+	return windowsToastPush(title, message, launch)
+}
+
+func (n *Notifier) dispatch(title, message, launchPath string) {
 	defer func() {
 		if r := recover(); r != nil {
 			n.logger().Warn("desktop notification panicked", "panic", r)
@@ -114,7 +116,10 @@ func (n *Notifier) dispatch(title, message string) {
 	case "linux":
 		argv = []string{"notify-send", "-a", NotifyAppName, title, message}
 	case "windows":
-		argv = []string{"powershell", "-NoProfile", "-NonInteractive", "-Command", windowsToastScript(title, message)}
+		if err := n.pushWindows(title, message, n.launchURL(launchPath)); err != nil {
+			n.logger().Warn("desktop notification failed", "platform", platform, "error", err)
+		}
+		return
 	default:
 		n.logger().Debug("desktop notifications unsupported on this platform", "platform", platform)
 		return
@@ -146,11 +151,11 @@ func (n *Notifier) logger() *slog.Logger {
 
 // NewToastNotifier returns a generic toast sink (title, message), or
 // nil when notifications are disabled in config.
-func NewToastNotifier(cfg *config.Config) func(title, message string) {
+func NewToastNotifier(cfg *config.Config, baseURL string) func(title, message string) {
 	if cfg == nil || !cfg.NotificationsEnabled {
 		return nil
 	}
-	notifier := &Notifier{Platform: runtime.GOOS}
+	notifier := &Notifier{Platform: runtime.GOOS, BaseURL: baseURL}
 	return notifier.Toast
 }
 
@@ -158,10 +163,10 @@ func NewToastNotifier(cfg *config.Config) func(title, message string) {
 // notifications are disabled in config (the documented no-op sink: the
 // worker skips dispatch entirely). The CIRCLEFLIX_NOTIFICATIONS kill
 // switch is resolved into Config.NotificationsEnabled by config.Load.
-func NewCompletionNotifier(cfg *config.Config) func(titleName, episodeCode *string) {
+func NewCompletionNotifier(cfg *config.Config, baseURL string) func(titleName, episodeCode *string) {
 	if cfg == nil || !cfg.NotificationsEnabled {
 		return nil
 	}
-	notifier := &Notifier{Platform: runtime.GOOS}
+	notifier := &Notifier{Platform: runtime.GOOS, BaseURL: baseURL}
 	return notifier.Notify
 }
