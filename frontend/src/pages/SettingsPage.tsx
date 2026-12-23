@@ -499,7 +499,7 @@ export function SettingsPage() {
           {/* Stick offset per shell: phone header is static (top-0);
               the sticky desktop strip is 57px incl. border (md+). */}
           <div
-            className={`sticky top-0 z-10 -mx-4 mb-6 md:top-[57px] @min-[52rem]:top-24 @min-[52rem]:mx-0 @min-[52rem]:mb-0 @min-[52rem]:w-48 @min-[52rem]:shrink-0 ${
+            className={`sticky top-0 z-20 -mx-4 mb-6 bg-bg md:top-[57px] @min-[52rem]:top-24 @min-[52rem]:mx-0 @min-[52rem]:mb-0 @min-[52rem]:w-48 @min-[52rem]:shrink-0 @min-[52rem]:bg-transparent ${
               barStuck
                 ? "@max-[52rem]:shadow-sticky"
                 : ""

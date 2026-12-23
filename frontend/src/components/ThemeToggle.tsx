@@ -33,7 +33,7 @@ export function ThemeToggle({ variant }: { variant: "wide" | "rail" }) {
       <div
         role="group"
         aria-label="Theme"
-        className="mt-1 flex items-center gap-1 rounded-lg border border-border bg-surface2 p-1"
+        className="mt-1 flex h-11 items-center gap-1"
       >
         {THEME_OPTIONS.map((option) => {
           const active = pref === option.value;
@@ -46,10 +46,10 @@ export function ThemeToggle({ variant }: { variant: "wide" | "rail" }) {
                   onClick={() => setPref(option.value)}
                   aria-pressed={active}
                   aria-label={`${option.label} theme`}
-                  className={`flex min-h-11 flex-1 items-center justify-center rounded-md transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text ${
+                  className={`flex h-11 flex-1 items-center justify-center rounded-md transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text ${
                     active
-                      ? "bg-accent text-on-accent"
-                      : "text-muted hover:bg-surface hover:text-text"
+                      ? "bg-surface2 text-accent-text"
+                      : "text-muted hover:bg-surface2 hover:text-text"
                   }`}
                 >
                   <Icon aria-hidden="true" className="size-5" />

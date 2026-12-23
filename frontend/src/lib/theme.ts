@@ -55,10 +55,20 @@ export function persistThemePref(pref: ThemePref): void {
   }
 }
 
+const THEME_COLORS: Record<EffectiveTheme, string> = {
+  dark: "#0b0b0e",
+  light: "#f3f3f5",
+};
+
 /** Apply the effective theme for a pref; returns what was applied. */
 export function applyTheme(pref: ThemePref): EffectiveTheme {
   const effective = resolveTheme(pref, systemPrefersDark());
   document.documentElement.dataset.theme = effective;
   document.documentElement.style.colorScheme = effective;
+  // Browser chrome (mobile URL bar etc.) follows the effective
+  // theme, not just the OS one the meta media queries describe.
+  document
+    .querySelectorAll('meta[name="theme-color"]')
+    .forEach((meta) => meta.setAttribute("content", THEME_COLORS[effective]));
   return effective;
 }

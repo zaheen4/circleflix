@@ -4,8 +4,8 @@
   --color-bg: #0b0b0e;
   --color-surface: #181822;
   --color-surface2: #20202b;
-  --color-border: #4c4c5f;
-  --color-border-strong: #6e6e84;
+  --color-border: #3b3b4c;
+  --color-border-strong: #5a5a72;
   --color-text: #ececf1;
   --color-muted: #bcbcc7;
   --color-accent: #e8a33d;
@@ -128,8 +128,8 @@
   --color-bg: #0b0b0e;
   --color-surface: #181822;
   --color-surface2: #20202b;
-  --color-border: #4c4c5f;
-  --color-border-strong: #6e6e84;
+  --color-border: #3b3b4c;
+  --color-border-strong: #5a5a72;
   --color-text: #ececf1;
   --color-muted: #bcbcc7;
   --color-accent: #e8a33d;
@@ -143,11 +143,29 @@
   --color-overlay: rgb(11 11 14 / 0.72);
 }
 
+/* Increased-contrast preference: deepen the secondary text and
+   border roles in both themes (forced-colors mode needs no help —
+   the UA substitutes system colors there by design). */
+@media (prefers-contrast: more) {
+  :root {
+    --color-muted: #c9c9d4;
+    --color-border: #55556c;
+    --color-border-strong: #6e6e84;
+  }
+  :root[data-theme="light"] {
+    --color-muted: #3d3d4a;
+    --color-border: #a9a8bc;
+    --color-border-strong: #73728c;
+  }
+}
+
 @layer base {
   :root {
-    /* Dark is the design's native scheme until a light token set
-       lands; keeps UA widgets (scrollbars, controls) matched. */
+    /* Dark is the design's native scheme; the light block above
+       flips this when data-theme="light". Keeps UA widgets
+       (scrollbars, controls) matched to the theme. */
     color-scheme: dark;
+    scrollbar-color: var(--color-border-strong) transparent;
     --space-page-x: 1rem;
     --space-page-y: 1.5rem;
     --space-section-y: 2rem;
@@ -183,6 +201,17 @@
   :focus-visible {
     outline: 2px solid var(--color-text);
     outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+
+  input,
+  textarea,
+  select {
+    caret-color: var(--color-accent-text);
   }
 
   /* Subtitle cues: readable box, viewport-scaled size (the
