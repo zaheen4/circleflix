@@ -441,7 +441,7 @@ export type ImportScanRequest = Schemas["ScanInputBody"];
 
 export type ParsedEpisodeOut = Schemas["ParsedEpisodeOut"];
 
-export type ImportSuggestionOut = Schemas["ImportSuggestionOut"];
+export type ImportGroupSuggestionOut = Schemas["ImportGroupSuggestionOut"];
 
 export type ImportScanItemOut = Omit<
   Schemas["ImportScanItemOut"],
@@ -452,8 +452,12 @@ export type ImportScanItemOut = Omit<
   parsed_episode: ParsedEpisodeOut | null;
 };
 
-export type ImportScanOut = Omit<Schemas["ImportScanOut"], "items"> & {
+export type ImportGroupOut = Omit<Schemas["ImportGroupOut"], "items"> & {
   items: ImportScanItemOut[];
+};
+
+export type ImportScanOut = Omit<Schemas["ImportScanOut"], "groups"> & {
+  groups: ImportGroupOut[];
 };
 
 export type NewMovieIn = Schemas["NewMovieIn"];

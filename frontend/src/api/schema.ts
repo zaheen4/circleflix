@@ -445,6 +445,11 @@ export interface components {
       season_number?: number | null;
       /** @description Scanned source file path */
       src_path: string;
+      /**
+       * Format: int64
+       * @description Existing title to attach to (folder-scoped assignment); episode resolved server-side for TV, first episode for movies
+       */
+      title_id?: number | null;
     };
     ImportCommitOut: {
       /** Format: int64 */
@@ -457,36 +462,51 @@ export interface components {
       ok: boolean;
       src_path: string;
     };
+    ImportGroupOut: {
+      folder_name: string;
+      folder_path: string;
+      id: string;
+      items: components["schemas"]["ImportScanItemOut"][];
+      /** @description series, movie, or file (loose single file) */
+      kind: string;
+      suggestions: components["schemas"]["ImportGroupSuggestionOut"][];
+    };
+    ImportGroupSuggestionOut: {
+      kind: string;
+      preselect: boolean;
+      /** Format: int64 */
+      score: number;
+      /** Format: int64 */
+      title_id: number;
+      title_name: string;
+      /** Format: int64 */
+      year?: number | null;
+    };
     ImportScanItemOut: {
       /**
        * Format: int64
        * @description Probed runtime when ffprobe is available; null when probing is unavailable or fails
        */
       duration_seconds?: number | null;
+      /**
+       * Format: int64
+       * @description Episode number from tag or trailing bare number, when determinable
+       */
+      number_hint?: number | null;
       parent_name: string;
       parsed_episode: components["schemas"]["ParsedEpisodeOut"];
       path: string;
+      /**
+       * Format: int64
+       * @description Season from tag or season folder, when determinable
+       */
+      season_hint?: number | null;
       /** Format: int64 */
       size_bytes: number;
-      suggestions: components["schemas"]["ImportSuggestionOut"][];
     };
     ImportScanOut: {
-      items: components["schemas"]["ImportScanItemOut"][];
+      groups: components["schemas"]["ImportGroupOut"][];
       path: string;
-    };
-    ImportSuggestionOut: {
-      /** Format: int64 */
-      episode_id: number;
-      file_url_filename: string;
-      /** Format: int64 */
-      number: number | null;
-      /** Format: int64 */
-      score: number;
-      /** Format: int64 */
-      season_number: number | null;
-      /** Format: int64 */
-      title_id: number;
-      title_name: string;
     };
     IndexRootOut: {
       group: string;
