@@ -81,6 +81,7 @@ export function PlayerPanel() {
   const [playerMessage, setPlayerMessage] = useState<string | null>(null);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<PlayerTestOut | null>(null);
+  const [showOptions, setShowOptions] = useState(false);
 
   // Seed the editable fields once from the loaded settings; afterwards the
   // cache merges PATCH responses, so later refetches must not snap the
@@ -191,11 +192,26 @@ export function PlayerPanel() {
     : detected?.default_player
       ? `Use your default app (${detectedLabel}).`
       : "Use your default app if one is set.";
-  const headline = detected?.tracked
-    ? `${detectedLabel} — CircleFlix remembers where you stopped.`
+  // Hero card: the effective player (what Auto resolves to right
+  // now), its consequence, and where it came from. The option list
+  // behind Change is the exception path, not the default view.
+  const heroName =
+    detectedLabel === "No player detected" ? "No player found yet" : detectedLabel;
+  const heroConsequence = detected?.tracked
+    ? "CircleFlix remembers where you stopped."
     : detected?.default_player
-      ? `Videos open in your default app (${detectedLabel}) — CircleFlix can't remember your place there. Choose VLC, mpv, or MPC below to enable resume tracking.`
-      : "No player found yet — videos will open in your default app if one is set.";
+      ? "Plays your videos, but CircleFlix can't remember your place there."
+      : "Videos will open in your default app if one is set.";
+  const heroChip =
+    !detected?.binary && !detected?.default_player
+      ? "Not found yet"
+      : detected?.source === "bundled"
+        ? "Bundled with CircleFlix"
+        : detected?.source === "association"
+          ? "Your default app"
+          : detected?.source === "player_path"
+            ? "Custom path"
+            : "Found on this computer";
 
   const playerOptions: {
     value: string;
@@ -212,7 +228,31 @@ export function PlayerPanel() {
 
   return (
           <form onSubmit={handleSavePlayer} className="space-y-4">
-            <p className="text-sm text-text">{headline}</p>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3">
+              <div className="min-w-0 space-y-1">
+                <p className="text-base font-semibold text-text">{heroName}</p>
+                <p className="text-sm text-muted">{heroConsequence}</p>
+                <span
+                  className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                    detected?.tracked
+                      ? "border-success text-success"
+                      : "border-border text-muted"
+                  }`}
+                >
+                  {heroChip}
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                aria-expanded={showOptions}
+                onClick={() => setShowOptions((v) => !v)}
+              >
+                {showOptions ? "Hide options" : "Change"}
+              </Button>
+            </div>
+            {showOptions ? (
             <fieldset>
               <legend className="sr-only">Player</legend>
               <div className="space-y-2" role="radiogroup" aria-label="Player">
@@ -250,6 +290,7 @@ export function PlayerPanel() {
                 })}
               </div>
             </fieldset>
+            ) : null}
             <details>
               <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
                 Player details
