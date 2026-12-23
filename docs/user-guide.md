@@ -231,7 +231,7 @@ Home — Continue Watching, recently watched, and the library grid.
   stretched poster. Adding a TMDB token (see
   [Requirements](../INSTALL.md#requirements)) unlocks real backdrops;
   nothing else changes.
-- **Typography:** IBM Plex Sans (interface), Newsreader (display),
+- **Typography:** IBM Plex Sans (interface and display headings)
   and IBM Plex Mono (code) are self-hosted — no webfont requests leave
   the machine; the billboard title uses a display size, section
   headings one consistent step. Details:

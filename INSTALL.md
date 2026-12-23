@@ -51,14 +51,14 @@ The wizard pages, in order:
    Defaults to `%USERPROFILE%\Videos\CircleLibrary`; the page shows
    the free space on that drive. Pick a drive with room (see
    Requirements).
-5. **Select Components** — two optional components, both unchecked by
-   default:
+5. **Select Components** — two optional components, both checked by
+   default (so first-run playback simply works):
    *Bundled mpv player (~35 MB download): tracked playback with resume
-   via the mpv IPC pipe.* Check it only if you have no suitable
+   via the mpv IPC pipe.* Uncheck if you already have a suitable
    VLC/mpv installed. *Bundled FFmpeg tools (~120 MB download):
    enables the built-in browser player (file probing and remuxing).*
-   Check it only if you want to play in the browser and don't
-   already have ffmpeg installed.
+   Uncheck if you don't play in the browser and don't already have
+   ffmpeg installed.
 6. **Select Start Menu Folder** — the Start menu program group
    (default `CircleFlix`).
 7. **Select Additional Tasks** — under *Additional shortcuts:*, both

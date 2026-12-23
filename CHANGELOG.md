@@ -7,13 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-24
+
 ### Added
 
 - Light theme: choose Dark, Light, or System in Settings → Appearance, or flip between dark and light with the sidebar footer button on desktop. The choice applies immediately, is remembered per browser profile, and syncs through CircleFlix's preference store. The video player's on-screen controls stay dark in both themes for legibility over video.
+- Forgiving search everywhere: the Ctrl+K palette and the Add page now match titles with partial words, words in any order, and small typos, use the year as a hint, and suggest a correction when nothing matches. The palette also searches episode names and codes (e.g. `S01E02`), shows Continue Watching and recently opened titles when empty, and highlights the matching text.
+- Add page polish: results already in your library are labelled, matching text is highlighted, movie/series filter chips with counts narrow the list, recent searches (last three) are one click away, and instant suggestions appear while the remote search runs.
+- Import matches whole folders: scanning groups files by their series or movie folder, so you assign a title once per folder instead of per file. Folder-name matches are scored, and a title is only pre-selected on an exact match — anything else starts unassigned for you to pick. Episode numbers come from filename tags, season folders, or trailing numbers, with a helper that numbers the rest in order. Subtitle files (`.srt`, `.ass`, `.vtt` and friends, including language suffixes) move alongside their video.
+- Undo for file moves: the last 20 import batches and library migrations can be undone from the Import page and Downloads — files move back, and titles created by an import are removed again when nothing was watched or downloaded since.
+- Settings reorganized around the things you actually change (playback, library, languages, download speed, updates), with technical options tucked under Advanced & support, and a player selector that shows the player that will actually be used with the consequences of each choice.
+- Windows: folder browsing now uses the modern Explorer-style picker (address bar, recent places, opens at the current folder) instead of the old tree dialog, and completion/update notifications are proper Windows toasts with the CircleFlix name and icon that open the app when clicked.
+
+### Changed
+
+- Import scan results are grouped by folder; the review step before moving files is unchanged.
+- The Windows installer now selects the bundled mpv and FFmpeg components by default, so tracked playback and the browser player work on first run (both remain uncheckable in the wizard, and `/COMPONENTS` still overrides for silent installs).
+- Tray "Check for updates" now reports its outcome with a notification instead of only changing the tray tooltip, and no longer opens the browser when there is nothing to act on.
 
 ### Removed
 
 - Tracked playback via MPC-HC/MPC-BE. MPC could record progress but never resume from it, and only worked after enabling its web interface by hand, so it is no longer a player option: it now plays untracked through your default app like any other player. Existing `player_mode` settings of `mpc` are treated as `auto`.
+
+### Fixed
+
+- Settings saves no longer overwrite each other when two changes land quickly in different sections.
+- Pausing or resuming the whole queue no longer pops a success toast for what is only a status change.
+- On Windows, background tools (download engine, media probing, notifications) no longer flash a console window on screen.
 
 ## [0.5.0] - 2026-12-22
 
