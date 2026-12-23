@@ -13,11 +13,16 @@ import {
   X,
 } from "lucide-react";
 import { Command } from "cmdk";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
-import type { PostSummaryOut, TitleOut } from "../api/client";
-import { useGlobalSearch, useHome } from "../api/hooks";
+import type {
+  EpisodeSearchOut,
+  GlobalSearchOut,
+  PostSummaryOut,
+  TitleOut,
+} from "../api/client";
+import { useGlobalSearch, useHome, useTitles } from "../api/hooks";
 import {
   commandKLabel,
   episodeCleanName,
@@ -71,21 +76,107 @@ export type SearchNavTarget = {
   state?: { post: PostSummaryOut };
 };
 
+/** Palette group order for a typed query: episode-code queries
+ * ("S01E02") lead with episodes; everything else leads with the
+ * library. Remote (CircleFTP) is always last. */
+export function episodeCodeQuery(query: string): boolean {
+  return /^\s*s?\d{1,2}[xe]\d{1,3}\s*$/i.test(query);
+}
+
 export function navTargetAt(
   index: number,
   library: TitleOut[],
+  episodes: EpisodeSearchOut[],
   remote: PostSummaryOut[],
+  episodeFirst = false,
 ): SearchNavTarget | null {
   if (index < 0) return null;
-  if (index < library.length) {
-    return { to: titlePath(library[index]) };
-  }
-  const remoteIndex = index - library.length;
-  if (remoteIndex < remote.length) {
-    const post = remote[remoteIndex];
-    return { to: `/add?post=${post.post_id}`, state: { post } };
+  const episodeTarget = (ep: EpisodeSearchOut): SearchNavTarget => ({
+    to: playPath(ep, {
+      id: ep.title_id,
+      name: ep.title_name,
+      year: ep.title_year,
+    }),
+  });
+  const groups: SearchNavTarget[][] = episodeFirst
+    ? [
+        episodes.map(episodeTarget),
+        library.map((t) => ({ to: titlePath(t) })),
+        remote.map((post) => ({
+          to: `/add?post=${post.post_id}`,
+          state: { post },
+        })),
+      ]
+    : [
+        library.map((t) => ({ to: titlePath(t) })),
+        episodes.map(episodeTarget),
+        remote.map((post) => ({
+          to: `/add?post=${post.post_id}`,
+          state: { post },
+        })),
+      ];
+  let rest = index;
+  for (const group of groups) {
+    if (rest < group.length) return group[rest];
+    rest -= group.length;
   }
   return null;
+}
+
+const RECENTS_STORAGE_KEY = "circleflix-palette-recents";
+
+/** Most-recent palette opens (title ids, newest first). */
+export function readRecentTitleIds(): number[] {
+  try {
+    const raw = window.localStorage.getItem(RECENTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (v): v is number => typeof v === "number" && Number.isFinite(v),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function recordRecentTitle(titleId: number): void {
+  try {
+    const next = [
+      titleId,
+      ...readRecentTitleIds().filter((id) => id !== titleId),
+    ].slice(0, 6);
+    window.localStorage.setItem(RECENTS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Storage unavailable: recents are best-effort.
+  }
+}
+
+/** Bold every case-insensitive occurrence of the query in text. */
+export function highlightMatch(text: string, query: string): ReactNode {
+  const q = query.trim().toLowerCase();
+  if (!q) return text;
+  const lower = text.toLowerCase();
+  const parts: ReactNode[] = [];
+  let i = 0;
+  let key = 0;
+  for (;;) {
+    const idx = lower.indexOf(q, i);
+    if (idx < 0) break;
+    if (idx > i) parts.push(text.slice(i, idx));
+    parts.push(
+      <mark
+        key={key++}
+        className="bg-transparent font-semibold text-accent-text"
+      >
+        {text.slice(idx, idx + q.length)}
+      </mark>,
+    );
+    i = idx + q.length;
+  }
+  if (parts.length === 0) return text;
+  if (i < text.length) parts.push(text.slice(i));
+  return parts;
 }
 
 function LibraryThumb({ title }: { title: TitleOut }) {
@@ -131,13 +222,17 @@ function RemoteThumb({ post }: { post: PostSummaryOut }) {
   );
 }
 
+// Ordered by task frequency: landing spot, active downloads,
+// the add flow, occasional import, the raw archive (a massive
+// folder collection most users rarely open), then Settings as
+// the utility entry pinned last.
 const PAGE_ACTIONS = [
   { label: "Home", to: "/", icon: Home },
   { label: "Downloads", to: "/downloads", icon: Download },
-  { label: "Browse archive", to: "/browse", icon: FolderOpen },
-  { label: "Import", to: "/import", icon: Import },
-  { label: "Settings", to: "/settings", icon: Settings },
   { label: "Add title", to: "/add", icon: Plus },
+  { label: "Import", to: "/import", icon: Import },
+  { label: "Browse archive", to: "/browse", icon: FolderOpen },
+  { label: "Settings", to: "/settings", icon: Settings },
 ] as const;
 
 const itemClass =
@@ -167,18 +262,39 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
   }, [query]);
 
   const search = useGlobalSearch(debouncedQuery);
+  const titlesQuery = useTitles();
   const shortQuery = debouncedQuery.trim().length < 2;
-  const library = search.data?.library ?? [];
-  const remote = search.data?.remote ?? [];
-  const remoteError = search.data?.remote_error ?? null;
-  const topContinue = home.data?.continue_watching[0] ?? null;
-  const topContinueCode = topContinue ? episodeCode(topContinue.episode) : "";
-  const topContinueClean = topContinue
-    ? episodeCleanName(topContinue.episode)
-    : null;
-  const topContinueMeta = topContinueCode
-    ? `Resume · ${topContinueCode}${topContinueClean ? ` ${topContinueClean}` : ""}`
-    : "Resume";
+  // Keep the previous result set on screen while a refetch is in
+  // flight (dimmed + spinner) instead of flashing a spinner-only
+  // list on every keystroke pause.
+  const [lastSearchData, setLastSearchData] = useState<
+    GlobalSearchOut | undefined
+  >(undefined);
+  useEffect(() => {
+    if (search.data) setLastSearchData(search.data);
+  }, [search.data]);
+  const shown = search.data ?? lastSearchData;
+  const library = shown?.library ?? [];
+  const episodes = shown?.episodes ?? [];
+  const remote = shown?.remote ?? [];
+  const remoteError = shown?.remote_error ?? null;
+  const episodeFirst = episodeCodeQuery(debouncedQuery);
+  const continueItems = (home.data?.continue_watching ?? []).slice(0, 2);
+  const continueMeta = (item: (typeof continueItems)[number]): string => {
+    const code = episodeCode(item.episode);
+    const clean = episodeCleanName(item.episode);
+    return code ? `Resume · ${code}${clean ? ` ${clean}` : ""}` : "Resume";
+  };
+  // Recents: last palette opens, most-recent first, skipping
+  // titles already shown under Continue watching.
+  const continueIds = new Set(continueItems.map((c) => c.title.id));
+  const titlesById = new Map(
+    (titlesQuery.data ?? []).map((t) => [t.id, t]),
+  );
+  const recentTitles = readRecentTitleIds()
+    .map((id) => titlesById.get(id))
+    .filter((t): t is TitleOut => t != null && !continueIds.has(t.id))
+    .slice(0, 2);
 
   // Preselection (critic PL-M2): cmdk seeds nothing after typing, so
   // the muscle-memory type -> Enter flow silently did nothing until
@@ -191,13 +307,28 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
   // item when the controlled value is empty or uncontrolled, which
   // made Cmd+K+Enter start playback. The sentinel matches no item, so
   // nothing is selected until the user types or arrows.
+  const libValue = (t: TitleOut) => `library ${t.name} ${t.year ?? ""}`;
+  const epValue = (ep: EpisodeSearchOut) =>
+    `episode ${ep.title_name} ${episodeCode(ep)} ${ep.name ?? ""}`;
+  const remoteValue = (p: PostSummaryOut) =>
+    `circleftp ${p.name ?? p.post_id} ${p.year ?? ""}`;
   const firstItemValue = shortQuery
     ? "__no-selection__"
-    : library[0]
-      ? `library ${library[0].name} ${library[0].year ?? ""}`
-      : remote[0]
-        ? `circleftp ${remote[0].name ?? remote[0].post_id} ${remote[0].year ?? ""}`
-        : "__no-selection__";
+    : episodeFirst
+      ? episodes[0]
+        ? epValue(episodes[0])
+        : library[0]
+          ? libValue(library[0])
+          : remote[0]
+            ? remoteValue(remote[0])
+            : "__no-selection__"
+      : library[0]
+        ? libValue(library[0])
+        : episodes[0]
+          ? epValue(episodes[0])
+          : remote[0]
+            ? remoteValue(remote[0])
+            : "__no-selection__";
   const [selectedValue, setSelectedValue] = useState<string>("__no-selection__");
   useEffect(() => {
     if (open) setSelectedValue(firstItemValue);
@@ -260,6 +391,106 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
   // trigger at all rather than a dead-looking search box.
   if (suppressPalette) return null;
 
+  const libraryGroup =
+    library.length > 0 ? (
+      <Command.Group heading="In your library">
+        {library.map((title) => (
+          <Command.Item
+            key={title.id}
+            value={libValue(title)}
+            className={itemClass}
+            onSelect={() => {
+              recordRecentTitle(title.id);
+              go(titlePath(title));
+            }}
+          >
+            <LibraryThumb title={title} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium text-text">
+                {highlightMatch(title.name, debouncedQuery)}
+              </span>
+              <span className="block truncate text-meta text-muted">
+                {libraryMeta(title)}
+              </span>
+            </span>
+          </Command.Item>
+        ))}
+      </Command.Group>
+    ) : null;
+  const episodesGroup =
+    episodes.length > 0 ? (
+      <Command.Group heading="Episodes">
+        {episodes.map((ep) => (
+          <Command.Item
+            key={ep.id}
+            value={epValue(ep)}
+            className={itemClass}
+            onSelect={() => {
+              recordRecentTitle(ep.title_id);
+              go(
+                playPath(ep, {
+                  id: ep.title_id,
+                  name: ep.title_name,
+                  year: ep.title_year,
+                }),
+              );
+            }}
+          >
+            <LibraryThumb
+              title={{ poster_relpath: ep.poster_relpath } as TitleOut}
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium text-text">
+                {highlightMatch(ep.name ?? episodeCode(ep), debouncedQuery)}
+              </span>
+              <span className="block truncate text-meta text-muted">
+                {highlightMatch(ep.title_name, debouncedQuery)} ·{" "}
+                {episodeCode(ep)}
+              </span>
+            </span>
+          </Command.Item>
+        ))}
+      </Command.Group>
+    ) : null;
+  const remoteGroup =
+    remote.length > 0 || remoteError ? (
+      <Command.Group heading="On CircleFTP">
+        {remoteError ? (
+          <p
+            role="alert"
+            className="flex items-start gap-2 px-2 py-1.5 text-xs text-danger"
+          >
+            <AlertCircle
+              aria-hidden="true"
+              className="mt-0.5 size-3.5 shrink-0"
+            />
+            {remoteError}
+          </p>
+        ) : null}
+        {remote.map((post) => (
+          <Command.Item
+            key={post.post_id}
+            value={remoteValue(post)}
+            className={itemClass}
+            onSelect={() => go(`/add?post=${post.post_id}`, { post })}
+          >
+            <RemoteThumb post={post} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium text-text">
+                {highlightMatch(
+                  post.name || `Post ${post.post_id}`,
+                  debouncedQuery,
+                )}
+              </span>
+              <span className="block truncate text-meta text-muted">
+                {remoteMeta(post)}
+              </span>
+            </span>
+          </Command.Item>
+        ))}
+      </Command.Group>
+    ) : null;
+
   return (
     <div className={`relative ${className}`}>
       <div className="relative hidden md:block">
@@ -320,7 +551,14 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
             aria-label="Search your library and CircleFTP"
             className="w-full bg-transparent px-3 py-3.5 text-sm text-text outline-none placeholder:text-muted"
           />
-          <Kbd className="max-sm:hidden shrink-0 text-muted">ESC</Kbd>
+          {search.isPending && shown ? (
+            <Loader2
+              aria-hidden="true"
+              className="size-4 shrink-0 animate-spin text-muted"
+            />
+          ) : (
+            <Kbd className="max-sm:hidden shrink-0 text-muted">ESC</Kbd>
+          )}
           {/* Touch devices have no Esc key: give the palette a visible
               close affordance where the chip is hidden (audit G4). */}
           <button
@@ -332,28 +570,59 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
             <X aria-hidden="true" className="size-5" />
           </button>
         </div>
-        <Command.List className="max-h-[50vh] overflow-y-auto p-2 [&_[cmdk-group-heading]]:sticky [&_[cmdk-group-heading]]:top-0 [&_[cmdk-group-heading]]:z-10 [&_[cmdk-group-heading]]:bg-surface [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-wide [&_[cmdk-group-heading]]:text-muted [&_[cmdk-group-heading]]:uppercase [&_[cmdk-separator]]:my-2 [&_[cmdk-separator]]:h-px [&_[cmdk-separator]]:bg-border">
+        <Command.List
+          className={`max-h-[50vh] overflow-y-auto p-2 transition-opacity duration-[var(--dur-hover)] [&_[cmdk-group-heading]]:sticky [&_[cmdk-group-heading]]:top-0 [&_[cmdk-group-heading]]:z-10 [&_[cmdk-group-heading]]:bg-surface [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-wide [&_[cmdk-group-heading]]:text-muted [&_[cmdk-group-heading]]:uppercase [&_[cmdk-separator]]:my-2 [&_[cmdk-separator]]:h-px [&_[cmdk-separator]]:bg-border ${search.isPending && shown ? "opacity-60" : ""}`}
+        >
           {shortQuery ? (
             <>
-              {topContinue ? (
+              {continueItems.length > 0 ? (
                 <Command.Group heading="Continue watching">
-                  <Command.Item
-                    value={`resume ${topContinue.title.name}`}
-                    className={itemClass}
-                    onSelect={() =>
-                      go(playPath(topContinue.episode, topContinue.title))
-                    }
-                  >
-                    <LibraryThumb title={topContinue.title} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-text">
-                        {topContinue.title.name}
+                  {continueItems.map((item) => (
+                    <Command.Item
+                      key={item.episode.id}
+                      value={`resume ${item.title.name} ${episodeCode(item.episode)}`}
+                      className={itemClass}
+                      onSelect={() => {
+                        recordRecentTitle(item.title.id);
+                        go(playPath(item.episode, item.title));
+                      }}
+                    >
+                      <LibraryThumb title={item.title} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-text">
+                          {item.title.name}
+                        </span>
+                        <span className="block truncate text-meta text-muted">
+                          {continueMeta(item)}
+                        </span>
                       </span>
-                      <span className="block truncate text-meta text-muted">
-                        {topContinueMeta}
+                    </Command.Item>
+                  ))}
+                </Command.Group>
+              ) : null}
+              {recentTitles.length > 0 ? (
+                <Command.Group heading="Recent">
+                  {recentTitles.map((title) => (
+                    <Command.Item
+                      key={title.id}
+                      value={libValue(title)}
+                      className={itemClass}
+                      onSelect={() => {
+                        recordRecentTitle(title.id);
+                        go(titlePath(title));
+                      }}
+                    >
+                      <LibraryThumb title={title} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-text">
+                          {title.name}
+                        </span>
+                        <span className="block truncate text-meta text-muted">
+                          {libraryMeta(title)}
+                        </span>
                       </span>
-                    </span>
-                  </Command.Item>
+                    </Command.Item>
+                  ))}
                 </Command.Group>
               ) : null}
               <Command.Group heading="Pages">
@@ -376,7 +645,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
                 Type at least 2 characters to search titles and CircleFTP.
               </p>
             </>
-          ) : search.isPending ? (
+          ) : search.isPending && !shown ? (
             <Command.Loading>
               <p
                 role="status"
@@ -386,7 +655,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
                 Searching…
               </p>
             </Command.Loading>
-          ) : search.isError ? (
+          ) : search.isError && !shown ? (
             <p role="alert" className="px-2 py-2 text-sm text-danger">
               {errorDetail(search.error, "Search unavailable.")}
             </p>
@@ -395,58 +664,9 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
               <Command.Empty className="px-2 py-2 text-sm text-muted">
                 No results for &ldquo;{debouncedQuery.trim()}&rdquo;.
               </Command.Empty>
-              {library.length > 0 ? (
-                <Command.Group heading="In your library">
-                  {library.map((title) => (
-                    <Command.Item
-                      key={title.id}
-                      value={`library ${title.name} ${title.year ?? ""}`}
-                      className={itemClass}
-                      onSelect={() => go(titlePath(title))}
-                    >
-                      <LibraryThumb title={title} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-text">
-                          {title.name}
-                        </span>
-                        <span className="block truncate text-meta text-muted">
-                          {libraryMeta(title)}
-                        </span>
-                      </span>
-                    </Command.Item>
-                  ))}
-                </Command.Group>
-              ) : null}
-              {remote.length > 0 || remoteError ? (
-                <Command.Group heading="On CircleFTP">
-                  {remoteError ? (
-                    <p role="alert" className="flex items-start gap-2 px-2 py-1.5 text-xs text-danger">
-                      <AlertCircle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                      {remoteError}
-                    </p>
-                  ) : null}
-                  {remote.map((post) => (
-                    <Command.Item
-                      key={post.post_id}
-                      value={`circleftp ${post.name ?? post.post_id} ${post.year ?? ""}`}
-                      className={itemClass}
-                      onSelect={() =>
-                        go(`/add?post=${post.post_id}`, { post })
-                      }
-                    >
-                      <RemoteThumb post={post} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-text">
-                          {post.name || `Post ${post.post_id}`}
-                        </span>
-                        <span className="block truncate text-meta text-muted">
-                          {remoteMeta(post)}
-                        </span>
-                      </span>
-                    </Command.Item>
-                  ))}
-                </Command.Group>
-              ) : null}
+              {episodeFirst
+                ? [episodesGroup, libraryGroup, remoteGroup]
+                : [libraryGroup, episodesGroup, remoteGroup]}
             </>
           )}
         </Command.List>

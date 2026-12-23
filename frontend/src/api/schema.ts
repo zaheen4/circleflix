@@ -381,6 +381,23 @@ export interface components {
       /** Format: int64 */
       season_number?: number | null;
     };
+    EpisodeSearchOut: {
+      filename: string | null;
+      /** Format: int64 */
+      id: number;
+      name: string | null;
+      /** Format: int64 */
+      number: number | null;
+      poster_relpath: string | null;
+      /** Format: int64 */
+      season_number: number | null;
+      /** Format: int64 */
+      title_id: number;
+      title_kind: string;
+      title_name: string;
+      /** Format: int64 */
+      title_year: number | null;
+    };
     FolderEntryOut: {
       /** Format: int64 */
       child_count: number | null;
@@ -882,6 +899,7 @@ export interface components {
       video_codec: string | null;
     };
     UnifiedSearchOut: {
+      episodes: components["schemas"]["EpisodeSearchOut"][];
       library: components["schemas"]["TitleOut"][];
       remote: components["schemas"]["PostSummaryOut"][];
       remote_error: string | null;

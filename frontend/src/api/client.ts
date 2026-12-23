@@ -211,12 +211,15 @@ export type PostSearchOut = Omit<Schemas["PostSearchOut"], "results"> & {
 /** GET /api/search payload: unified library + CircleFTP groups. */
 export type GlobalSearchOut = Omit<
   Schemas["UnifiedSearchOut"],
-  "library" | "remote" | "remote_error"
+  "library" | "episodes" | "remote" | "remote_error"
 > & {
   library: TitleOut[];
+  episodes: EpisodeSearchOut[];
   remote: PostSummaryOut[];
   remote_error?: string | null;
 };
+
+export type EpisodeSearchOut = Schemas["EpisodeSearchOut"];
 
 export type WatchedRequest = Schemas["WatchedInputBody"];
 
