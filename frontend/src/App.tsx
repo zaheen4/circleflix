@@ -932,7 +932,6 @@ export function App() {
   };
   const collapsedRail = isWide && sidebarCollapsed;
   const sidebarRailMode = isRail || collapsedRail;
-  const settingsActive = location.pathname.startsWith("/settings");
 
   return (
     <ToastProvider>
@@ -979,29 +978,10 @@ export function App() {
                 </span>
                 <MobilePageLabel />
               </Link>
-              <GlobalSearch className="ml-auto min-w-0 md:ml-6 md:max-w-md md:flex-1" />
-              <TooltipPrimitive.Root>
-                <TooltipPrimitive.Trigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    to="/settings"
-                    aria-label="Settings"
-                    aria-current={settingsActive ? "page" : undefined}
-                    icon={<Settings aria-hidden="true" className="size-5" />}
-                    className={`min-w-11 shrink-0 px-2 ${settingsActive ? "text-accent-text" : ""}`}
-                  />
-                </TooltipPrimitive.Trigger>
-                <TooltipPrimitive.Portal>
-                  <TooltipPrimitive.Content
-                    side="bottom"
-                    sideOffset={6}
-                    className="cf-menu-content z-[var(--z-toast)] rounded-md border border-border bg-surface2 px-2 py-1 text-meta text-text shadow-menu"
-                  >
-                    Settings
-                  </TooltipPrimitive.Content>
-                </TooltipPrimitive.Portal>
-              </TooltipPrimitive.Root>
+              <GlobalSearch className="mx-3 min-w-0 flex-1 md:ml-6 md:max-w-md md:flex-1" />
+              {/* Theme flip takes the former header-gear slot:
+                  Settings stays one tap away in the bottom nav. */}
+              <ThemeToggle variant="mobile" />
             </div>
           </header>
         ) : (

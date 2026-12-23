@@ -18,14 +18,19 @@ const tooltipContentClass =
   "cf-menu-content z-[var(--z-toast)] rounded-md border border-border bg-surface2 px-2 py-1 text-meta text-text shadow-menu";
 
 /**
- * Sidebar theme switcher. Wide sidebar: a three-way segmented row
- * (Dark/Light/System, icon-only with tooltips — the choice is
- * fully visible, unlike a flip toggle). Rail: a single flip
- * button pinning the explicit opposite of the effective theme,
- * tooltip + aria-label state the target. Both bind the same
- * ThemeProvider pref as Settings → Appearance.
+ * Theme switcher surfaces. Wide sidebar: a three-way segmented
+ * row (Light/Dark/System, icon-only with tooltips — the choice
+ * is fully visible, unlike a flip toggle). Rail and mobile
+ * header: a single flip button pinning the explicit opposite of
+ * the effective theme (rail gets a tooltip; mobile header has no
+ * hover, so the aria-label alone states the target). All bind
+ * the same ThemeProvider pref as Settings → Appearance.
  */
-export function ThemeToggle({ variant }: { variant: "wide" | "rail" }) {
+export function ThemeToggle({
+  variant,
+}: {
+  variant: "wide" | "rail" | "mobile";
+}) {
   const { pref, resolved, setPref } = useThemeContext();
 
   if (variant === "wide") {
@@ -74,6 +79,22 @@ export function ThemeToggle({ variant }: { variant: "wide" | "rail" }) {
   const target = resolved === "light" ? "dark" : "light";
   const label = target === "light" ? "Light" : "Dark";
   const Icon = target === "light" ? Sun : Moon;
+  const flipClassName =
+    "flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-muted transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
+  if (variant === "mobile") {
+    // Mobile header: same flip as rail, but no tooltip (touch has
+    // no hover; the aria-label carries the target).
+    return (
+      <button
+        type="button"
+        onClick={() => setPref(target)}
+        aria-label={`Switch to ${label.toLowerCase()} theme`}
+        className={flipClassName}
+      >
+        <Icon aria-hidden="true" className="size-5" />
+      </button>
+    );
+  }
   return (
     <TooltipPrimitive.Root>
       <TooltipPrimitive.Trigger asChild>
@@ -81,7 +102,7 @@ export function ThemeToggle({ variant }: { variant: "wide" | "rail" }) {
           type="button"
           onClick={() => setPref(target)}
           aria-label={`Switch to ${label.toLowerCase()} theme`}
-          className="flex min-h-11 min-w-11 items-center justify-center rounded-md text-muted transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+          className={flipClassName}
         >
           <Icon aria-hidden="true" className="size-5" />
         </button>

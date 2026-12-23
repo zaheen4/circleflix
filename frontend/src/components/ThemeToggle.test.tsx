@@ -60,3 +60,23 @@ describe("ThemeToggle rail", () => {
     ).toBeTruthy();
   });
 });
+
+describe("ThemeToggle mobile", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    delete document.documentElement.dataset.theme;
+  });
+
+  it("flips like rail but without a tooltip", () => {
+    render(
+      <ThemeProvider>
+        <ThemeToggle variant="mobile" />
+      </ThemeProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch to light theme" }),
+    );
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
+});

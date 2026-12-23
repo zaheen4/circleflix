@@ -18,7 +18,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import type { PostSummaryOut, TitleOut } from "../api/client";
 import { useGlobalSearch, useHome } from "../api/hooks";
-import { Button } from "./Button";
 import {
   commandKLabel,
   episodeCleanName,
@@ -284,15 +283,20 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
         </button>
       </div>
 
-      <Button
-        variant="ghost"
-        size="sm"
+      {/* Mobile header search is a flexible pill (not an icon
+          button) so it stays the dominant header control next to
+          the theme flip; the label truncates when space is tight. */}
+      <button
+        type="button"
         aria-label="Search your library and CircleFTP"
+        aria-haspopup="dialog"
         disabled={suppressPalette}
         onClick={() => setOpen(true)}
-        className="min-w-11 px-2 md:hidden"
-        icon={<Search aria-hidden="true" className="size-5" />}
-      />
+        className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-md border border-border bg-surface2 px-3 text-sm text-muted transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:border-border-strong hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text disabled:cursor-not-allowed disabled:opacity-50 md:hidden"
+      >
+        <Search aria-hidden="true" className="size-4 shrink-0" />
+        <span className="truncate">Search…</span>
+      </button>
 
       <Command.Dialog
         open={open}
