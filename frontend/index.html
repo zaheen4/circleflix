@@ -5,6 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <title>CircleFlix</title>
+    <script>
+      // Pre-paint theme: apply the stored preference before first
+      // render so a light/system choice never flashes dark. Mirrors
+      // resolveTheme in src/lib/theme.ts; unset/invalid means dark.
+      try {
+        var pref = localStorage.getItem("circleflix-theme");
+        var light =
+          pref === "light" ||
+          (pref === "system" &&
+            window.matchMedia("(prefers-color-scheme: light)").matches);
+        document.documentElement.setAttribute(
+          "data-theme",
+          light ? "light" : "dark",
+        );
+        document.documentElement.style.colorScheme = light
+          ? "light"
+          : "dark";
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

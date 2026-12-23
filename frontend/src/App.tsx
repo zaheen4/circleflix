@@ -41,6 +41,7 @@ import { Tooltip as TooltipPrimitive } from "radix-ui";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { ToastProvider } from "./components/Toast";
 import { DUR, EASE } from "./lib/motion";
+import { useTheme } from "./lib/useTheme";
 
 interface NavItem {
   to: string;
@@ -870,6 +871,11 @@ function PageShell({ children }: { children: ReactNode }) {
 }
 
 export function App() {
+  // Theme plumbing: applies the stored pref (the index.html
+  // pre-paint script already set it for first paint) and follows
+  // OS switches while the pref is "system". The Settings control
+  // lands with the light token set.
+  useTheme();
   const location = useLocation();
   // Mount the bottom bar only below the md breakpoint. The single shared
   // downloads SSE subscription lives in LiveJobsProvider above.

@@ -16,7 +16,7 @@ const userPrefsMaxBytes = 64 << 10
 // userPrefsHandler serves GET/PUT /api/user-prefs (runtime-only, like
 // the SSE streams): the browser-independent player/UI preference
 // blob (volume, speed, subtitle size, language lists, sidebar
-// state). Stored verbatim as a JSON object in user-prefs.json next
+// state, theme). Stored verbatim as a JSON object in user-prefs.json next
 // to the other state files; writes are atomic (tmp + rename).
 func (s *Server) userPrefsHandler(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Config == nil {

@@ -1,4 +1,9 @@
 import { api } from "./client";
+import {
+  THEME_STORAGE_KEY,
+  parseThemePref,
+  type ThemePref,
+} from "../lib/theme";
 
 /**
  * Browser-independent user preferences: player/UI prefs used to
@@ -18,6 +23,7 @@ export interface UserPrefsBlob {
   sidebarCollapsed?: boolean;
   autoplayNext?: boolean;
   dismissedUpdate?: string;
+  theme?: ThemePref;
 }
 
 const LS_KEYS = {
@@ -29,6 +35,7 @@ const LS_KEYS = {
   subtitlePref: "circleflix-player-subtitle-pref",
   sidebarCollapsed: "circleflix-sidebar-collapsed",
   autoplayNext: "circleflix-player-autoplay-next",
+  theme: THEME_STORAGE_KEY,
 } as const;
 
 const DISMISSED_UPDATE_PREFIX = "circleflix-dismissed-update=";
@@ -78,6 +85,8 @@ export function readLocalUserPrefs(): UserPrefsBlob {
   if (localStorage.getItem(LS_KEYS.autoplayNext) != null) {
     blob.autoplayNext = localStorage.getItem(LS_KEYS.autoplayNext) === "1";
   }
+  const theme = localStorage.getItem(LS_KEYS.theme);
+  if (theme != null) blob.theme = parseThemePref(theme);
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
     if (
@@ -136,6 +145,9 @@ export function applyUserPrefs(blob: UserPrefsBlob): void {
       LS_KEYS.autoplayNext,
       blob.autoplayNext ? "1" : "0",
     );
+  if (blob.theme !== undefined) {
+    localStorage.setItem(LS_KEYS.theme, parseThemePref(blob.theme));
+  }
   if (blob.dismissedUpdate !== undefined) {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const key = localStorage.key(i);
