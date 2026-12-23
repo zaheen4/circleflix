@@ -15,7 +15,7 @@ import {
 import { AnimatePresence, motion, usePresence } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import logoUrl from "./assets/logo.png";
+import { LogoMark, Wordmark } from "./components/Wordmark";
 import {
   Link,
   NavLink,
@@ -437,10 +437,7 @@ function SidebarWideContent({
           to="/"
           className="flex items-center gap-2.5 text-base font-semibold tracking-tight text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
         >
-          <img src={logoUrl} alt="" className="size-7 shrink-0 rounded-md" />
-          <span>
-            Circle<span className="text-accent-text">Flix</span>
-          </span>
+          <Wordmark />
         </Link>
       </div>
       <nav aria-label="Primary" className="flex-1 overflow-y-auto px-3 pb-3">
@@ -602,7 +599,7 @@ function SidebarRailContent({ onExpand }: { onExpand?: () => void }) {
         title="Home"
         className="mb-3 flex size-10 items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
       >
-        <img src={logoUrl} alt="" className="size-9 rounded-md" />
+        <LogoMark className="size-9" />
       </Link>
       <nav aria-label="Primary" className="flex w-full flex-col items-center gap-1">
         <RailLink to="/" label="Home" icon={Home} active={view.home} />
@@ -972,10 +969,7 @@ export function App() {
                 to="/"
                 className="flex items-center gap-2 text-base font-semibold tracking-tight text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
               >
-                <img src={logoUrl} alt="" className="size-6 shrink-0 rounded-md" />
-                <span className="shrink-0">
-                  Circle<span className="text-accent-text">Flix</span>
-                </span>
+                <Wordmark className="shrink-0" markClassName="size-6" />
                 <MobilePageLabel />
               </Link>
               <GlobalSearch className="mx-3 min-w-0 flex-1 md:ml-6 md:max-w-md md:flex-1" />
