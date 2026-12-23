@@ -26,16 +26,12 @@ const REPO_URL = "https://github.com/zaheen4/circleflix";
 
 const SETTINGS_SECTIONS = [
   { id: "playback", label: "Playback" },
-  { id: "audio-language", label: "Audio language" },
-  { id: "subtitle-language", label: "Subtitle language" },
   { id: "library", label: "Library" },
-  { id: "library-files", label: "Library files" },
-  { id: "metadata", label: "Metadata" },
+  { id: "languages", label: "Languages" },
   { id: "downloads", label: "Downloads" },
   { id: "updates", label: "Updates" },
-  { id: "about", label: "About" },
+  { id: "advanced", label: "Advanced" },
 ] as const;
-const INSTALL_GUIDE_URL = `${REPO_URL}/blob/main/INSTALL.md`;
 const SECURITY_ADVISORY_URL = `${REPO_URL}/security/advisories/new`;
 
 /** Smooth-scroll unless the user prefers reduced motion (TitlePage pattern). */
@@ -382,6 +378,16 @@ export function SettingsPage() {
   ]
     .filter(Boolean)
     .join(" · ");
+  // Docs links pin to the installed release tag when the build
+  // version is a release; dev builds follow main.
+  const docsBase = (() => {
+    const v = settings?.app_version ?? "";
+    return /^v?\d+\.\d+\.\d+/.test(v)
+      ? `${REPO_URL}/blob/${v.startsWith("v") ? v : `v${v}`}`
+      : `${REPO_URL}/blob/main`;
+  })();
+  const userGuideUrl = `${docsBase}/docs/user-guide.md`;
+  const troubleshootingUrl = `${docsBase}/INSTALL.md#troubleshooting`;
   const logFolder = settings?.log_file
     ? settings.log_file.slice(
         0,
@@ -574,55 +580,35 @@ export function SettingsPage() {
           </div>
           <div className="min-w-0 max-w-[45rem] flex-1 space-y-10">
           <section id="playback" aria-label="Playback settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
-            <h2 className="text-section font-semibold text-text">Playback</h2>
+            <h2 className="text-section font-semibold text-text">Videos and playback</h2>
             <PlayerPanel />
-            <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
-              <p className="text-sm text-text">Keyboard shortcuts</p>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() =>
-                  window.dispatchEvent(new Event("circleflix:shortcuts"))
-                }
-              >
-                View shortcuts
-              </Button>
+          </section>
+
+          <section id="languages" aria-label="Language preferences" className="scroll-mt-32 space-y-6 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
+            <h2 className="text-section font-semibold text-text">Languages</h2>
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold text-text">Audio language</h3>
+              <AudioLanguagePanel />
+            </div>
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold text-text">Subtitle language</h3>
+              <SubtitleLanguagePanel />
             </div>
           </section>
 
-          <section id="audio-language" aria-label="Audio language preferences" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
-            <h2 className="text-section font-semibold text-text">Audio language</h2>
-            <AudioLanguagePanel />
-          </section>
-
-          <section id="subtitle-language" aria-label="Subtitle language preferences" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
-            <h2 className="text-section font-semibold text-text">Subtitle language</h2>
-            <SubtitleLanguagePanel />
-          </section>
-
           <section id="library" aria-label="Library settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
-            <h2 className="text-section font-semibold text-text">Library</h2>
+            <h2 className="text-section font-semibold text-text">Where downloads are saved</h2>
             <LibraryPanel />
           </section>
 
-          <section id="library-files" aria-label="Library files" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
-            <h2 className="text-section font-semibold text-text">Library files</h2>
-            <OrphanFilesPanel />
-          </section>
-
-          <section id="metadata" aria-label="Metadata settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
-            <h2 className="text-section font-semibold text-text">Metadata</h2>
-            <TmdbPanel />
-          </section>
-
           <section id="downloads" aria-label="Download limits" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
-            <h2 className="text-section font-semibold text-text">Downloads</h2>
+            <h2 className="text-section font-semibold text-text">Download speed</h2>
             {limitsError ? (
               <p role="alert" className="text-sm text-danger">
                 {limitsError}
               </p>
             ) : null}
-            <LimitsPanel onError={setLimitsError} />
+            <LimitsPanel onError={setLimitsError} compact />
           </section>
 
           <section id="updates" aria-label="Update settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
@@ -630,25 +616,54 @@ export function SettingsPage() {
             <UpdatePanel />
           </section>
 
-          <section id="about" aria-label="About CircleFlix" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
-            <h2 className="text-section font-semibold text-text">About</h2>
+          <section id="advanced" aria-label="Advanced and support" className="scroll-mt-32 space-y-8 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
+            <h2 className="text-section font-semibold text-text">Advanced &amp; support</h2>
+
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold text-text">
+                Movie and TV details (optional)
+              </h3>
+              <p className="text-sm text-muted">
+                Richer descriptions and artwork from TMDB. CircleFlix works
+                fine without a key.
+              </p>
+              <TmdbPanel />
+            </div>
+
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold text-text">
+                Files CircleFlix doesn&apos;t recognize
+              </h3>
+              <OrphanFilesPanel />
+            </div>
+
             <div className="space-y-4">
+              <h3 className="text-sm font-semibold text-text">About</h3>
               <dl className="space-y-3">
                 <AboutRow label="Version" value={version} />
                 <AboutRow label="Platform" value={platformText || "—"} />
               </dl>
-              <dl className="space-y-3 border-t border-border pt-3">
-                <AboutRow label="Config directory" value={settings?.config_dir ?? "—"} mono />
-                <AboutRow label="State directory" value={settings?.state_dir ?? "—"} mono />
-                <AboutRow label="Database" value={settings?.db_path ?? "—"} mono />
-                <AboutRow label="Logs" value={logFolder} mono />
-                <AboutRow
-                  label="Install guide"
-                  value="CircleFlix installation guide"
-                  href={INSTALL_GUIDE_URL}
-                />
-              </dl>
               <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  href={userGuideUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-accent hover:text-accent"
+                >
+                  User guide
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  href={troubleshootingUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-accent hover:text-accent"
+                >
+                  Troubleshooting
+                </Button>
                 {releasesUrl ? (
                   <Button
                     variant="ghost"
@@ -676,6 +691,29 @@ export function SettingsPage() {
                 Opens GitHub in your browser. Nothing is sent
                 automatically, and no paths or settings are attached.
               </p>
+              <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+                <p className="text-sm text-text">Keyboard shortcuts</p>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() =>
+                    window.dispatchEvent(new Event("circleflix:shortcuts"))
+                  }
+                >
+                  View shortcuts
+                </Button>
+              </div>
+              <details>
+                <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+                  App data locations
+                </summary>
+                <dl className="mt-3 space-y-3 border-t border-border pt-3">
+                  <AboutRow label="Config directory" value={settings?.config_dir ?? "—"} mono />
+                  <AboutRow label="State directory" value={settings?.state_dir ?? "—"} mono />
+                  <AboutRow label="Database" value={settings?.db_path ?? "—"} mono />
+                  <AboutRow label="Logs" value={logFolder} mono />
+                </dl>
+              </details>
               <div className="border-t border-border pt-3">
                 <a
                   href={SECURITY_ADVISORY_URL}

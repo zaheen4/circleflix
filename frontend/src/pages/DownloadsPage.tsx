@@ -721,9 +721,13 @@ function QueueReorderList({
 
 interface LimitsPanelProps {
   onError: (detail: string | null) => void;
+  /** Compact (Settings page): presets lead, numeric fields collapse
+   * under Advanced, and the panel's own heading is omitted (the
+   * section supplies it). */
+  compact?: boolean;
 }
 
-export function LimitsPanel({ onError }: LimitsPanelProps) {
+export function LimitsPanel({ onError, compact = false }: LimitsPanelProps) {
   const limitsQuery = useDownloadLimits();
   const update = useUpdateDownloadLimits();
   const [mbps, setMbps] = useState("");
@@ -812,40 +816,8 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
     "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 ";
   const labelClass = "block text-meta font-medium text-muted";
 
-  return (
-    <form onSubmit={handleSave} className="space-y-4 @container" aria-label="Download limits">
-      <div className="flex items-center gap-2">
-        <Gauge aria-hidden="true" className="size-5 text-accent" />
-        <h2 className="text-base font-semibold text-text">Download limits</h2>
-      </div>
-
-      {limitsQuery.isPending ? (
-        <Skeleton className="h-16 w-full" />
-      ) : limitsQuery.isError ? (
-        <ErrorState
-          message={limitsQuery.error.message || "Could not load download limits."}
-          detail={apiErrorDetail(limitsQuery.error)}
-          onRetry={() => void limitsQuery.refetch()}
-        />
-      ) : (
-        <>
-          <div className="space-y-2">
-            <span className="block text-xs font-medium text-muted">
-              Speed preset
-            </span>
-            <SegmentedControl
-              padded
-              options={[...SPEED_PRESETS]}
-              value={activePreset}
-              onChange={(value) => {
-                editedRef.current = true;
-                setMbps(value);
-              }}
-              ariaLabel="Speed limit presets"
-              className="grid w-full grid-cols-4 gap-1"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-4 @md:grid-cols-3 lg:grid-cols-3">
+  const advancedFields = (
+<div className="grid grid-cols-2 gap-4 @md:grid-cols-3 lg:grid-cols-3">
             <label className={`${labelClass} col-span-2 @md:col-span-1 lg:col-span-1`}>
               <span className="hidden @md:inline">Overall speed limit</span>
               <span className="@md:hidden">Speed limit</span>
@@ -908,6 +880,53 @@ export function LimitsPanel({ onError }: LimitsPanelProps) {
               </span>
             </label>
           </div>
+  );
+
+  return (
+    <form onSubmit={handleSave} className="space-y-4 @container" aria-label="Download limits">
+      {!compact ? (
+        <div className="flex items-center gap-2">
+          <Gauge aria-hidden="true" className="size-5 text-accent" />
+          <h2 className="text-base font-semibold text-text">Download limits</h2>
+        </div>
+      ) : null}
+
+      {limitsQuery.isPending ? (
+        <Skeleton className="h-16 w-full" />
+      ) : limitsQuery.isError ? (
+        <ErrorState
+          message={limitsQuery.error.message || "Could not load download limits."}
+          detail={apiErrorDetail(limitsQuery.error)}
+          onRetry={() => void limitsQuery.refetch()}
+        />
+      ) : (
+        <>
+          <div className="space-y-2">
+            <span className="block text-xs font-medium text-muted">
+              Speed preset
+            </span>
+            <SegmentedControl
+              padded
+              options={[...SPEED_PRESETS]}
+              value={activePreset}
+              onChange={(value) => {
+                editedRef.current = true;
+                setMbps(value);
+              }}
+              ariaLabel="Speed limit presets"
+              className="grid w-full grid-cols-4 gap-1"
+            />
+          </div>
+          {compact ? (
+            <details>
+              <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+                Advanced
+              </summary>
+              <div className="mt-3">{advancedFields}</div>
+            </details>
+          ) : (
+            advancedFields
+          )}
         </>
       )}
 

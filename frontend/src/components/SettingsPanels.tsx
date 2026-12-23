@@ -142,12 +142,10 @@ export function PlayerPanel() {
     return base;
   };
   let detectedLabel: string;
-  let headlineFromDefault = false;
   if (detected?.tracked && detected.binary) {
     detectedLabel = nameFromBinary(detected.binary);
   } else if (detected?.default_player) {
     detectedLabel = labelForPlayer(detected.default_player);
-    headlineFromDefault = true;
   } else {
     detectedLabel = "No player detected";
   }
@@ -170,49 +168,119 @@ export function PlayerPanel() {
     (mode !== settingsQuery.data.player_mode ||
       playerPath.trim() !== (settingsQuery.data.player_path ?? ""));
 
+  const candidateFor = (m: string) =>
+    detectionsQuery.data?.find((c) => c.mode === m);
+  const playerOptionDesc = (m: string): string => {
+    if (detectionsQuery.isLoading) return "Checking…";
+    const c = candidateFor(m);
+    if (!c?.found) {
+      return m === "mpv"
+        ? "Not found — usually bundled with the CircleFlix installer."
+        : "Not found on this computer.";
+    }
+    if (m === "mpc") {
+      return "Found. Remembers your place when MPC's web interface is enabled in MPC Options.";
+    }
+    if (m === "mpv" && c.source === "bundled") {
+      return "Bundled with CircleFlix. Remembers where you stopped.";
+    }
+    return "Found. Remembers where you stopped.";
+  };
+  const autoOptionDesc = detected?.tracked
+    ? `Use ${detectedLabel} automatically. CircleFlix remembers where you stopped.`
+    : detected?.default_player
+      ? `Use your default app (${detectedLabel}).`
+      : "Use your default app if one is set.";
+  const headline = detected?.tracked
+    ? `${detectedLabel} — CircleFlix remembers where you stopped.`
+    : detected?.default_player
+      ? `Videos open in your default app (${detectedLabel}) — CircleFlix can't remember your place there. Choose VLC, mpv, or MPC below to enable resume tracking.`
+      : "No player found yet — videos will open in your default app if one is set.";
+
+  const playerOptions: {
+    value: string;
+    label: string;
+    desc: string;
+    disabled: boolean;
+  }[] = [
+    { value: "auto", label: "Automatic (recommended)", desc: autoOptionDesc, disabled: false },
+    { value: "vlc", label: "VLC", desc: playerOptionDesc("vlc"), disabled: !trackedEnabled("vlc") },
+    { value: "mpv", label: "mpv", desc: playerOptionDesc("mpv"), disabled: !trackedEnabled("mpv") },
+    { value: "mpc", label: "MPC", desc: playerOptionDesc("mpc"), disabled: !trackedEnabled("mpc") },
+    { value: "none", label: "None", desc: "Don't open an external player.", disabled: false },
+  ];
+
   return (
           <form onSubmit={handleSavePlayer} className="space-y-4">
-            <p className="text-sm text-text">
-              {detected?.tracked
-                ? `${detectedLabel} — resume tracking on`
-                : detected?.default_player
-                  ? "System default player — resume tracking off"
-                  : "No player detected"}
-            </p>
-            {detected && !detected.tracked && detected.default_player ? (
-              <p className="text-meta text-muted">
-                Choose VLC, mpv, or MPC above for tracked resume.
-              </p>
-            ) : null}
-            <PlayerDetectionsList inUseBinary={detected?.binary} />
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className={labelClass}>
-                Player mode
-                <RadixSelect
-                  value={mode}
-                  onValueChange={setMode}
-                  ariaLabel="Player mode"
-                  className={selectClass}
-                  options={[
-                    { value: "auto", label: "Auto" },
-                    { value: "vlc", label: "VLC", disabled: !trackedEnabled("vlc") },
-                    { value: "mpv", label: "mpv", disabled: !trackedEnabled("mpv") },
-                    { value: "mpc", label: "MPC", disabled: !trackedEnabled("mpc") },
-                    { value: "none", label: "None" },
-                  ]}
-                />
-              </label>
-              <label className={labelClass}>
-                Player path (optional)
-                <input
-                  type="text"
-                  value={playerPath}
-                  onChange={(event) => setPlayerPath(event.target.value)}
-                  placeholder={playerPathPlaceholder}
-                  className={`${inputClass} font-mono`}
-                />
-              </label>
-            </div>
+            <p className="text-sm text-text">{headline}</p>
+            <fieldset>
+              <legend className="sr-only">Player</legend>
+              <div className="space-y-2" role="radiogroup" aria-label="Player">
+                {playerOptions.map((option) => {
+                  const selected = mode === option.value;
+                  return (
+                    <label
+                      key={option.value}
+                      className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-md border px-3 py-2.5 transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
+                        selected
+                          ? "border-accent bg-surface2"
+                          : "border-border hover:bg-surface2"
+                      } ${option.disabled ? "cursor-not-allowed opacity-50" : ""}`}
+                    >
+                      <input
+                        type="radio"
+                        name="player-mode"
+                        value={option.value}
+                        checked={selected}
+                        disabled={option.disabled}
+                        onChange={() => setMode(option.value)}
+                        style={{ accentColor: "var(--color-accent)" }}
+                        className="mt-0.5 size-4 shrink-0"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-medium text-text">
+                          {option.label}
+                        </span>
+                        <span className="block text-xs text-muted">
+                          {option.desc}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+            <details>
+              <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+                Player details
+              </summary>
+              <div className="mt-3 space-y-4">
+                <PlayerDetectionsList inUseBinary={detected?.binary} />
+                <div>
+                  <label className={labelClass}>
+                    Custom player path (advanced)
+                    <input
+                      type="text"
+                      value={playerPath}
+                      onChange={(event) => setPlayerPath(event.target.value)}
+                      placeholder={playerPathPlaceholder}
+                      className={`${inputClass} font-mono`}
+                    />
+                  </label>
+                  {playerPath.trim() !== "" ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="mt-2"
+                      onClick={() => setPlayerPath("")}
+                    >
+                      Clear custom path
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            </details>
             {playerError ? (
               <p role="alert" className="text-sm text-danger">
                 {playerError}
@@ -250,7 +318,7 @@ export function PlayerPanel() {
                 disabled={testPlayer.isPending}
                 onClick={handleTestPlayer}
               >
-                {testPlayer.isPending ? "Testing..." : "Test"}
+                {testPlayer.isPending ? "Checking..." : "Check player"}
               </Button>
             </div>
           </form>
@@ -381,7 +449,7 @@ export function LibraryPanel() {
   const pickFolder = usePickLibraryFolder();
   const [synced, setSynced] = useState(false);
   const [libraryPath, setLibraryPath] = useState("");
-  const [moveFiles, setMoveFiles] = useState(false);
+  const [moveChoice, setMoveChoice] = useState<"keep" | "move">("keep");
   const planMigration = usePlanLibraryMigration();
   const [libraryMessage, setLibraryMessage] = useState<string | null>(null);
   const [libraryError, setLibraryError] = useState<string | null>(null);
@@ -412,7 +480,7 @@ export function LibraryPanel() {
     setLibraryError(null);
     const oldPath = settingsQuery.data?.library_path ?? "";
     const newPath = libraryPath.trim();
-    const scheduleMove = moveFiles && newPath !== "" && newPath !== oldPath;
+    const scheduleMove = moveChoice === "move" && newPath !== "" && newPath !== oldPath;
     updateLibrary.mutate(
       { path: newPath },
       {
@@ -430,7 +498,7 @@ export function LibraryPanel() {
                 setLibraryMessage(
                   "Library path saved — restart CircleFlix to apply the new location. Existing files will move after the restart; progress appears on the Downloads page.",
                 );
-                setMoveFiles(false);
+                setMoveChoice("keep");
               },
               onError: (error) =>
                 setLibraryError(
@@ -467,75 +535,146 @@ export function LibraryPanel() {
       ].join(" · ")
     : "—";
 
+  const currentPath = settingsQuery.data?.library_path ?? "";
+  const currentFolderName =
+    currentPath.split(/[\\/]/).filter(Boolean).pop() ?? currentPath;
+  const pendingFolderName =
+    libraryPath.trim().split(/[\\/]/).filter(Boolean).pop() ?? libraryPath.trim();
+  const statusSentence = !libraryInfo
+    ? "—"
+    : libraryInfo.exists
+      ? libraryInfo.is_dir
+        ? writableValue
+          ? `Folder found${freeBytes != null ? ` · ${formatBytes(freeBytes)} free` : ""} · CircleFlix can save here.`
+          : "CircleFlix can't save here — choose another folder."
+        : "That path is a file, not a folder."
+      : "This folder doesn't exist yet — CircleFlix will create it when you save.";
+
   return (
           <form
             onSubmit={handleSaveLibrary}
             className="space-y-4"
           >
-            <label className={labelClass}>
-              Library path
-              <input
-                type="text"
-                value={libraryPath}
-                onChange={(event) => setLibraryPath(event.target.value)}
-                className={`${inputClass} font-mono`}
-              />
-            </label>
-            <p className="text-[13px] text-muted">
-              {libraryDirty
-                ? "New path — not saved yet"
-                : libraryStatusText}
-            </p>
+            <div className="space-y-1.5 rounded-md border border-border bg-surface2 px-3 py-2.5">
+              <p className="text-sm font-medium break-all text-text">
+                {currentFolderName}
+              </p>
+              <p className="font-mono text-xs break-all text-muted">
+                {currentPath || "—"}
+              </p>
+              <p className="text-xs text-muted">{statusSentence}</p>
+            </div>
             {libraryError ? (
               <p role="alert" className="text-sm text-danger">
                 {libraryError}
               </p>
             ) : null}
             {libraryMessage ? <SavedNote message={libraryMessage} /> : null}
-            {libraryDirty ? (
-              <label className="flex min-h-11 items-center gap-2 text-sm text-text">
-                <Checkbox
-                  checked={moveFiles}
-                  onCheckedChange={setMoveFiles}
-                  ariaLabel="Move existing downloaded files to the new location after restart"
-                />
-                Move existing downloaded files to the new location after
-                restart
-              </label>
-            ) : null}
-            <p className="text-sm text-text">
-              {moveFiles && libraryDirty ? (
-                <>
-                  Downloaded files move in the background after restart —
-                  progress on the Downloads page. New downloads use the
-                  new location either way.
-                </>
-              ) : (
-                <>
-                  Changing this only affects new downloads — existing
-                  files stay where they are. Restart required.
-                </>
-              )}
-            </p>
             <div className="flex flex-wrap gap-3">
-              <Button
-                type="submit"
-                variant={libraryDirty || updateLibrary.isPending ? "primary" : "secondary"}
-                loading={updateLibrary.isPending}
-                disabled={updateLibrary.isPending || !libraryDirty}
-              >
-                {updateLibrary.isPending ? "Saving..." : "Save library path"}
-              </Button>
               <Button
                 type="button"
                 variant="secondary"
                 loading={pickFolder.isPending}
-                disabled={pickFolder.isPending}
+                disabled={pickFolder.isPending || updateLibrary.isPending}
                 onClick={handlePickFolder}
               >
-                {pickFolder.isPending ? "Choosing..." : "Choose…"}
+                {pickFolder.isPending ? "Choosing..." : "Choose folder…"}
               </Button>
             </div>
+            {libraryDirty ? (
+              <div className="space-y-3 rounded-md border border-accent px-3 py-3">
+                <p className="text-sm text-text">
+                  Save downloads to{" "}
+                  <span className="font-medium">{pendingFolderName}</span>?
+                </p>
+                <p className="font-mono text-xs break-all text-muted">
+                  {libraryPath.trim()}
+                </p>
+                <fieldset>
+                  <legend className="sr-only">Existing downloaded files</legend>
+                  <div className="space-y-2" role="radiogroup" aria-label="Existing downloaded files">
+                    {(
+                      [
+                        {
+                          value: "keep",
+                          label: "Keep existing files where they are",
+                          desc: "New downloads go to the new folder. Existing files stay put.",
+                        },
+                        {
+                          value: "move",
+                          label: "Move existing downloads too",
+                          desc: "Files move in the background after restart. Progress appears on the Downloads page.",
+                        },
+                      ] as const
+                    ).map((option) => (
+                      <label
+                        key={option.value}
+                        className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-md border px-3 py-2.5 transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
+                          moveChoice === option.value
+                            ? "border-accent bg-surface2"
+                            : "border-border hover:bg-surface2"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="move-existing-files"
+                          value={option.value}
+                          checked={moveChoice === option.value}
+                          onChange={() => setMoveChoice(option.value)}
+                          style={{ accentColor: "var(--color-accent)" }}
+                          className="mt-0.5 size-4 shrink-0"
+                        />
+                        <span className="min-w-0">
+                          <span className="block text-sm font-medium text-text">
+                            {option.label}
+                          </span>
+                          <span className="block text-xs text-muted">
+                            {option.desc}
+                          </span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                <div className="flex flex-wrap gap-3">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    loading={updateLibrary.isPending || planMigration.isPending}
+                    disabled={updateLibrary.isPending || planMigration.isPending}
+                  >
+                    {updateLibrary.isPending || planMigration.isPending
+                      ? "Saving..."
+                      : "Save folder"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={updateLibrary.isPending || planMigration.isPending}
+                    onClick={() => {
+                      setLibraryPath(currentPath);
+                      setMoveChoice("keep");
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+            <details>
+              <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+                Advanced: type path manually
+              </summary>
+              <label className={`${labelClass} mt-2`}>
+                Library path
+                <input
+                  type="text"
+                  value={libraryPath}
+                  onChange={(event) => setLibraryPath(event.target.value)}
+                  className={`${inputClass} font-mono`}
+                />
+              </label>
+            </details>
           </form>
   );
 }
