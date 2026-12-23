@@ -7,7 +7,7 @@ Contributing process lives in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Typefaces
 
-IBM Plex Sans (interface and display headings — semibold with tight tracking), Newsreader (italic only, reserved for the wordmark's accent "Flix"), and IBM Plex Mono (code) are self-hosted — no webfont requests leave the machine.
+IBM Plex Sans (interface and display headings — semibold with tight tracking; its italic face is used only for the wordmark's accent "Flix") and IBM Plex Mono (code) are self-hosted — no webfont requests leave the machine.
 
 All interactive controls go through the shared primitives in
 `frontend/src/components/` — don't hand-roll button classes:

@@ -22,9 +22,7 @@
   --color-strip-track: rgb(11 11 14 / 0.8);
 
   --font-sans: "IBM Plex Sans Variable", "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  /* Display headings use the UI sans (semibold, tight tracking);
-     the Newsreader serif now appears only as the wordmark's
-     italic accent (see components/Wordmark.tsx). */
+  /* Display headings use the UI sans (semibold, tight tracking). */
   --font-display: "IBM Plex Sans Variable", "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 

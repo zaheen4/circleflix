@@ -1,9 +1,8 @@
 /**
  * CircleFlix lockup: aperture-ring mark + wordmark where "Flix"
- * is set in the serif italic display face in the accent text
- * colour — the one place the serif still appears, as a brand
- * signature against the sans UI. Mark strokes/fills use
- * accent-text so they read in both themes.
+ * is set in Plex italic accent-text — same family as the UI,
+ * slant + colour carry the brand accent. Mark strokes/fills
+ * use accent-text so they read in both themes.
  */
 export function Wordmark({
   className = "",
@@ -20,7 +19,7 @@ export function Wordmark({
       <LogoMark className={`${markClassName} shrink-0 translate-y-[0.14em]`} />
       <span>
         Circle
-        <span className="font-display text-[1.08em] font-semibold tracking-normal text-accent-text italic">
+        <span className="text-[1.08em] font-semibold tracking-normal text-accent-text italic">
           Flix
         </span>
       </span>
@@ -41,7 +40,6 @@ export function LogoMark({ className = "" }: { className?: string }) {
         stroke="var(--color-accent-text)"
         strokeWidth="21"
         strokeDasharray="490 70"
-        strokeLinecap="round"
         transform="rotate(-45 128 128)"
       />
       <polygon points="102,82 102,174 186,128" fill="var(--color-accent-text)" />
