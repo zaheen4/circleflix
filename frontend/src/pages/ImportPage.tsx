@@ -14,6 +14,7 @@ import {
 } from "../api/client";
 import {
   useImportCommit,
+  useMoveJournals,
   usePickLibraryFolder,
   useScanImport,
   useUndoMoveJournal,
@@ -444,6 +445,15 @@ export function ImportPage() {
   const [resolvedPath, setResolvedPath] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterMode>("all");
   const [lastJournalId, setLastJournalId] = useState<number | null>(null);
+  const moveJournals = useMoveJournals();
+  // Offer undo for the latest import batch even after a reload.
+  useEffect(() => {
+    if (lastJournalId != null) return;
+    const latest = (moveJournals.data ?? []).find(
+      (j) => j.kind === "import" && !j.undone_at,
+    );
+    if (latest) setLastJournalId(latest.id);
+  }, [moveJournals.data, lastJournalId]);
   const [undoConfirmOpen, setUndoConfirmOpen] = useState(false);
   const undoMove = useUndoMoveJournal();
   const [results, setResults] = useState<
