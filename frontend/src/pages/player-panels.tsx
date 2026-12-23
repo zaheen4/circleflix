@@ -109,7 +109,7 @@ export function PrepareOverlay({
     >
       <Loader2
         aria-hidden="true"
-        className="size-8 animate-spin text-accent motion-reduce:animate-none"
+        className="size-8 animate-spin text-accent-text motion-reduce:animate-none"
       />
       <h2 className="text-sm font-medium text-text">Preparing playback…</h2>
       <p className="max-w-sm text-center text-xs">{detail}</p>
@@ -133,7 +133,7 @@ export function LoadingPlayer() {
     >
       <Loader2
         aria-hidden="true"
-        className="size-8 animate-spin text-accent motion-reduce:animate-none"
+        className="size-8 animate-spin text-accent-text motion-reduce:animate-none"
       />
       Loading player…
     </div>
@@ -197,7 +197,7 @@ export function UpNextBar({
         >
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1 space-y-1">
-              <p className="text-eyebrow text-accent uppercase">Up next</p>
+              <p className="text-eyebrow text-accent-text uppercase">Up next</p>
               <p
                 className="text-sm font-medium break-words text-text line-clamp-2"
                 title={episodeLabel}
@@ -536,7 +536,7 @@ function SettingsSegmentedRow({
                 {checked ? (
                   <Check
                     aria-hidden="true"
-                    className="size-4 shrink-0 text-accent"
+                    className="size-4 shrink-0 text-accent-text"
                   />
                 ) : null}
               </button>
@@ -1568,7 +1568,7 @@ export function PreparingChip({
     >
       <Loader2
         aria-hidden="true"
-        className="size-8 animate-spin text-accent motion-reduce:animate-none"
+        className="size-8 animate-spin text-accent-text motion-reduce:animate-none"
       />
       <p className="text-sm font-medium">{heading}</p>
       <p className="max-w-sm text-center text-xs text-white/80 max-sm:hidden">{detail}</p>

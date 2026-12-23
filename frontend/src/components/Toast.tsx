@@ -58,7 +58,7 @@ const TYPE_ICON = {
   success: <CheckCircle2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />,
   error: <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-danger" />,
   info: <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted" />,
-  warning: <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent" />,
+  warning: <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent-text" />,
 } as const;
 
 const TYPE_HAIRLINE = {

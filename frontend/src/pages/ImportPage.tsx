@@ -206,7 +206,7 @@ function confidenceChip(score: number): { text: string; className: string } {
   if (score >= 50) {
     return {
       text: `Possible match · ${score}%`,
-      className: "border-accent text-accent",
+      className: "border-accent-text text-accent-text",
     };
   }
   return {
@@ -239,7 +239,7 @@ function ImportRow({
     /sample/i.test(item.parent_name);
 
   const inputClass =
-    "mt-1 min-h-11 w-full rounded-md border border-border bg-surface2 px-2.5 py-2 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
+    "mt-1 min-h-11 w-full rounded-md border border-border bg-surface2 px-2.5 py-2 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent-text disabled:opacity-50";
 
   return (
     <li className="space-y-3 py-4 first:pt-0 last:pb-0">
@@ -256,7 +256,7 @@ function ImportRow({
           </p>
           <p className="flex flex-wrap items-center gap-1.5">
             {parsedBadge ? (
-              <span className="rounded-full border border-accent px-2 py-0.5 text-xs font-medium text-accent">
+              <span className="rounded-full border border-accent-text px-2 py-0.5 text-xs font-medium text-accent-text">
                 {parsedBadge}
               </span>
             ) : null}
@@ -746,7 +746,7 @@ export function ImportPage() {
               value={pathInput}
               onChange={(event) => setPathInput(event.target.value)}
               placeholder="~/Downloads/Videos"
-              className="min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2.5 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+              className="min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2.5 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent-text"
             />
           </label>
           <label className="block">
@@ -923,7 +923,7 @@ export function ImportPage() {
                         return next;
                       });
                     }}
-                    className="mt-1 min-h-11 w-full rounded-md border border-border bg-surface2 px-2.5 py-2 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+                    className="mt-1 min-h-11 w-full rounded-md border border-border bg-surface2 px-2.5 py-2 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent-text"
                   />
                 </label>
                 <label className="block text-xs font-medium text-muted">
@@ -944,7 +944,7 @@ export function ImportPage() {
                       });
                     }}
                     placeholder="2020"
-                    className="mt-1 min-h-11 w-full rounded-md border border-border bg-surface2 px-2.5 py-2 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+                    className="mt-1 min-h-11 w-full rounded-md border border-border bg-surface2 px-2.5 py-2 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent-text"
                   />
                 </label>
               </div>

@@ -131,7 +131,7 @@ export function PosterCard({ title, to, children, className = "", sharedPoster =
       <motion.div
         layoutId={sharedPoster ? `poster-${title.id}` : undefined}
         transition={{ layout: { duration: DUR.shared, ease: EASE.expoOut } }}
-        className="relative aspect-[2/3] w-full overflow-hidden rounded-poster bg-surface2 transition-[box-shadow,outline-color] duration-[var(--dur-hover)] ease-[var(--ease-expo-out)] outline-1 outline-transparent group-hover:shadow-poster-hover group-hover:outline-accent/55 group-focus-visible:shadow-[var(--focus-ring)]"
+        className="relative aspect-[2/3] w-full overflow-hidden rounded-poster bg-surface2 transition-[box-shadow,outline-color] duration-[var(--dur-hover)] ease-[var(--ease-expo-out)] outline-1 outline-transparent group-hover:shadow-poster-hover group-hover:outline-accent-text/55 group-focus-visible:shadow-[var(--focus-ring)]"
       >
         <PosterArtwork
           title={title}
@@ -187,7 +187,7 @@ export function PosterCard({ title, to, children, className = "", sharedPoster =
         {showDownloadedDisc ? (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute top-2 left-2 flex size-5 items-center justify-center rounded-full bg-black/60 text-accent ring-1 ring-white/15"
+            className="pointer-events-none absolute top-2 left-2 flex size-5 items-center justify-center rounded-full bg-black/60 text-accent-text ring-1 ring-white/15"
           >
             <ArrowDownToLine aria-hidden="true" className="size-3.5" />
           </span>

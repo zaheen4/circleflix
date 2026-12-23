@@ -94,7 +94,7 @@ const STATUS_LABEL: Record<DownloadJobOut["status"], string> = {
 const STATUS_PILL: Record<DownloadJobOut["status"], string> = {
   active: "",
   queued: "border-border bg-surface2 font-medium text-muted",
-  paused: "border-transparent bg-accent-soft font-semibold text-accent",
+  paused: "border-transparent bg-accent-soft font-semibold text-accent-text",
   complete: "",
   error: "border-transparent bg-danger-soft font-semibold text-danger",
 };
@@ -430,7 +430,7 @@ function JobCard({
             <Link
               data-rove=""
               to={title ? titlePath(title) : `/title/${job.title_id}`}
-              className="block text-sm font-medium break-words text-text hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent line-clamp-2 sm:truncate"
+              className="block text-sm font-medium break-words text-text hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text line-clamp-2 sm:truncate"
               title={heading}
             >
               {heading}
@@ -811,9 +811,9 @@ export function LimitsPanel({ onError, compact = false }: LimitsPanelProps) {
   };
 
   const inputClass =
-    "h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text [appearance:textfield] focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none ";
+    "h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text [appearance:textfield] focus-visible:outline-2 focus-visible:outline-accent-text disabled:opacity-50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none ";
   const selectClass =
-    "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 ";
+    "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent-text disabled:opacity-50 ";
   const labelClass = "block text-meta font-medium text-muted";
 
   const advancedFields = (
@@ -886,7 +886,7 @@ export function LimitsPanel({ onError, compact = false }: LimitsPanelProps) {
     <form onSubmit={handleSave} className="space-y-4 @container" aria-label="Download limits">
       {!compact ? (
         <div className="flex items-center gap-2">
-          <Gauge aria-hidden="true" className="size-5 text-accent" />
+          <Gauge aria-hidden="true" className="size-5 text-accent-text" />
           <h2 className="text-base font-semibold text-text">Download limits</h2>
         </div>
       ) : null}
@@ -919,7 +919,7 @@ export function LimitsPanel({ onError, compact = false }: LimitsPanelProps) {
           </div>
           {compact ? (
             <details>
-              <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+              <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent-text hover:underline focus-visible:outline-2 focus-visible:outline-accent-text">
                 Advanced
               </summary>
               <div className="mt-3">{advancedFields}</div>
@@ -1041,7 +1041,7 @@ function LibraryStorageCard({
   return (
     <section aria-label="Library storage" className="space-y-3">
       <div className="flex items-center gap-2">
-        <HardDrive aria-hidden="true" className="size-5 text-accent" />
+        <HardDrive aria-hidden="true" className="size-5 text-accent-text" />
         <h2 className="text-base font-semibold text-text">Library storage</h2>
         {stats && totalBytes > 0 ? (
           <span className="ml-auto text-meta text-muted tabular-nums">
@@ -1687,7 +1687,7 @@ export function DownloadsPage() {
         {queuePaused ? (
           <p
             role="status"
-            className="rounded-md border border-accent/40 bg-surface px-3 py-2 text-sm text-accent"
+            className="rounded-md border border-accent-text/40 bg-surface px-3 py-2 text-sm text-accent-text"
           >
             Queue paused — downloads resume when you press Resume all
           </p>

@@ -167,7 +167,7 @@ function UnmatchedRemapRow({
           value={season}
           onChange={(event) => setSeason(event.target.value)}
           aria-label={`Season for ${episodeDisplayName(episode)}`}
-          className="mt-1 min-h-11 w-20 rounded-md border border-border bg-surface2 px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent"
+          className="mt-1 min-h-11 w-20 rounded-md border border-border bg-surface2 px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent-text"
         />
       </label>
       <label className="text-xs text-muted">
@@ -178,7 +178,7 @@ function UnmatchedRemapRow({
           value={number}
           onChange={(event) => setNumber(event.target.value)}
           aria-label={`Episode number for ${episodeDisplayName(episode)}`}
-          className="mt-1 min-h-11 w-20 rounded-md border border-border bg-surface2 px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent"
+          className="mt-1 min-h-11 w-20 rounded-md border border-border bg-surface2 px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent-text"
         />
       </label>
       <Button
@@ -1500,7 +1500,7 @@ export function TitlePage() {
             </div>
           )}
           <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <p className="order-1 text-eyebrow truncate text-accent uppercase">
+            <p className="order-1 text-eyebrow truncate text-accent-text uppercase">
               {data.kind === "tv" ? "TV series" : "Movie"}
               {data.year ? ` · ${data.year}` : ""}
             </p>
@@ -1751,7 +1751,7 @@ export function TitlePage() {
                   <span className="inline-flex shrink-0 items-center gap-1 font-medium whitespace-nowrap text-text">
                     <Star
                       aria-hidden="true"
-                      className="size-3.5 fill-accent text-accent"
+                      className="size-3.5 fill-accent text-accent-text"
                     />
                     {data.rating.toFixed(1)}/10
                   </span>
@@ -1794,7 +1794,7 @@ export function TitlePage() {
                     type="button"
                     onClick={() => setSynopsisExpanded((v) => !v)}
                     aria-expanded={synopsisExpanded}
-                    className="mt-1 inline-flex min-h-11 items-center text-xs font-medium text-accent outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    className="mt-1 inline-flex min-h-11 items-center text-xs font-medium text-accent-text outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
                   >
                     {synopsisExpanded ? "Show less" : "Show more"}
                   </button>
@@ -1831,7 +1831,7 @@ export function TitlePage() {
               aria-hidden="true"
               className={`inline-flex h-6 w-11 items-center rounded-full border px-0.5 transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] motion-reduce:transition-none ${
                 autoDownloadNext
-                  ? "border-accent bg-accent"
+                  ? "border-accent-text bg-accent"
                   : "border-border bg-surface2"
               }`}
             >

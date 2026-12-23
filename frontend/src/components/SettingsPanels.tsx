@@ -37,9 +37,9 @@ import { useToast } from "./Toast";
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 
 const inputClass =
-  "mt-1 h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 ";
+  "mt-1 h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent-text disabled:opacity-50 ";
 const selectClass =
-  "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 ";
+  "h-11 w-full appearance-none rounded-md border border-border bg-surface2 py-2 pl-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent-text disabled:opacity-50 ";
 const labelClass = "block text-meta font-medium text-muted";
 
 function detailOf(error: Error, fallback: string): string {
@@ -291,7 +291,7 @@ export function PlayerPanel() {
             </fieldset>
             ) : null}
             <details>
-              <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+              <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent-text hover:underline focus-visible:outline-2 focus-visible:outline-accent-text">
                 Player details
               </summary>
               <div className="mt-3 space-y-4">
@@ -622,7 +622,7 @@ export function LibraryPanel() {
               </Button>
             </div>
             {libraryDirty ? (
-              <div className="space-y-3 rounded-md border border-accent px-3 py-3">
+              <div className="space-y-3 rounded-md border border-accent-text px-3 py-3">
                 <p className="text-sm text-text">
                   Save downloads to{" "}
                   <span className="font-medium">{pendingFolderName}</span>?
@@ -651,7 +651,7 @@ export function LibraryPanel() {
                         key={option.value}
                         className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-md border px-3 py-2.5 transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] ${
                           moveChoice === option.value
-                            ? "border-accent bg-surface2"
+                            ? "border-accent-text bg-surface2"
                             : "border-border hover:bg-surface2"
                         }`}
                       >
@@ -702,7 +702,7 @@ export function LibraryPanel() {
               </div>
             ) : null}
             <details>
-              <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+              <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent-text hover:underline focus-visible:outline-2 focus-visible:outline-accent-text">
                 Advanced: type path manually
               </summary>
               <label className={`${labelClass} mt-2`}>
@@ -890,7 +890,7 @@ export function UpdatePanel() {
                 <span
                   aria-hidden="true"
                   className={`inline-flex h-6 w-11 items-center rounded-full border px-0.5 transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] motion-reduce:transition-none ${
-                    updateEnabled ? "border-accent bg-accent" : "border-text/40 bg-surface2"
+                    updateEnabled ? "border-accent-text bg-accent" : "border-text/40 bg-surface2"
                   }`}
                 >
                   <span
@@ -918,7 +918,7 @@ export function UpdatePanel() {
               </p>
             ) : null}
             {updateQuery.data?.update_available && updateQuery.data.latest_version ? (
-              <p className="text-sm text-accent">
+              <p className="text-sm text-accent-text">
                 Version {updateQuery.data.latest_version} is available.
               </p>
             ) : null}

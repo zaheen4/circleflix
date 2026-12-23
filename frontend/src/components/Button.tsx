@@ -41,7 +41,7 @@ const variantClasses: Record<ButtonVariant, string> = {
     "cf-focus-primary bg-accent text-bg hover:brightness-105 hover:shadow-accent-glow",
   // aria-pressed tints the secondary button when toggled on, so
   // toggle rows (player settings) read as ON at a glance.
-  secondary: `border border-border bg-surface2 text-text hover:bg-surface aria-pressed:border-accent/40 aria-pressed:bg-accent/15 aria-pressed:text-accent ${focusClasses}`,
+  secondary: `border border-border bg-surface2 text-text hover:bg-surface aria-pressed:border-accent-text/40 aria-pressed:bg-accent/15 aria-pressed:text-accent-text ${focusClasses}`,
   ghost: `text-muted hover:bg-surface2 hover:text-text ${focusClasses}`,
   danger: `border border-danger/60 text-danger hover:bg-danger/10 ${focusClasses}`,
 };

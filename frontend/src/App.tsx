@@ -95,8 +95,8 @@ function MobileBottomNav() {
                 className={({ isActive }) => {
                   const active =
                     item.to === "/" ? inLibrary : isActive;
-                  return `relative flex h-full min-w-0 flex-col items-center justify-center gap-0.5 px-1 transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                    active ? "text-accent" : "text-muted hover:text-text"
+                  return `relative flex h-full min-w-0 flex-col items-center justify-center gap-0.5 px-1 transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text ${
+                    active ? "text-accent-text" : "text-muted hover:text-text"
                   }`;
                 }}
               >
@@ -196,7 +196,7 @@ function RestartBanner() {
   if (!statusQuery.data?.restart_required) return null;
   const available = statusQuery.data.restart_available;
   return (
-    <div className="border-b border-accent/40 bg-surface2">
+    <div className="border-b border-accent-text/40 bg-surface2">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-2">
         <p className="min-w-0 flex-1 text-sm break-words text-text">
           Settings saved — restart CircleFlix to apply them.
@@ -245,7 +245,7 @@ function DatabaseReadOnlyBanner() {
   const statusQuery = useSystemStatus();
   if (!statusQuery.data?.db_read_only) return null;
   return (
-    <div className="border-b border-accent/40 bg-surface2">
+    <div className="border-b border-accent-text/40 bg-surface2">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-2">
         <p className="min-w-0 flex-1 text-sm break-words text-text">
           This library was upgraded by a newer CircleFlix — you&apos;re
@@ -290,7 +290,7 @@ function MigrationBanner() {
         </p>
         <Link
           to="/downloads"
-          className="shrink-0 text-sm font-medium text-accent outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          className="shrink-0 text-sm font-medium text-accent-text outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
         >
           View progress
         </Link>
@@ -343,7 +343,7 @@ function UpdateBanner() {
             href={safeHttpsUrl(data.release_url)!}
             target="_blank"
             rel="noopener noreferrer"
-            className="shrink-0 text-accent hover:bg-accent/10 hover:text-accent"
+            className="shrink-0 text-accent-text hover:bg-accent/10 hover:text-accent-text"
           >
             View release
           </Button>
@@ -384,9 +384,9 @@ function SidebarLink({
       aria-label={badgeCount > 0 ? `${label}, ${badgeCount} active` : label}
       aria-current={active ? "page" : undefined}
       title={label}
-      className={`flex min-h-11 items-center gap-3 rounded-md px-3 font-medium transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+      className={`flex min-h-11 items-center gap-3 rounded-md px-3 font-medium transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text ${
         sub ? "pl-4 text-[13px]" : "text-sm"
-      } ${active ? "bg-surface2 text-accent" : "text-muted hover:bg-surface2 hover:text-text"}`}
+      } ${active ? "bg-surface2 text-accent-text" : "text-muted hover:bg-surface2 hover:text-text"}`}
     >
       <Icon aria-hidden="true" className="size-5 shrink-0" />
       <span className="min-w-0 truncate">{label}</span>
@@ -434,11 +434,11 @@ function SidebarWideContent({
       <div className="px-4 pt-4 pb-2">
         <Link
           to="/"
-          className="flex items-center gap-2.5 text-base font-semibold tracking-tight text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          className="flex items-center gap-2.5 text-base font-semibold tracking-tight text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
         >
           <img src={logoUrl} alt="" className="size-7 shrink-0 rounded-md" />
           <span>
-            Circle<span className="text-accent">Flix</span>
+            Circle<span className="text-accent-text">Flix</span>
           </span>
         </Link>
       </div>
@@ -556,8 +556,8 @@ function RailLink({ to, label, icon: Icon, active, badgeCount = 0 }: SidebarLink
           to={to}
           aria-label={badgeCount > 0 ? `${label}, ${badgeCount} active` : label}
           aria-current={active ? "page" : undefined}
-          className={`relative flex min-h-11 min-w-11 items-center justify-center rounded-md transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-            active ? "bg-surface2 text-accent" : "text-muted hover:bg-surface2 hover:text-text"
+          className={`relative flex min-h-11 min-w-11 items-center justify-center rounded-md transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text ${
+            active ? "bg-surface2 text-accent-text" : "text-muted hover:bg-surface2 hover:text-text"
           }`}
         >
           <Icon aria-hidden="true" className="size-5" />
@@ -596,7 +596,7 @@ function SidebarRailContent({ onExpand }: { onExpand?: () => void }) {
         to="/"
         aria-label="Home"
         title="Home"
-        className="mb-3 flex size-10 items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        className="mb-3 flex size-10 items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
       >
         <img src={logoUrl} alt="" className="size-9 rounded-md" />
       </Link>
@@ -969,11 +969,11 @@ export function App() {
             <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
               <Link
                 to="/"
-                className="flex items-center gap-2 text-base font-semibold tracking-tight text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                className="flex items-center gap-2 text-base font-semibold tracking-tight text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
               >
                 <img src={logoUrl} alt="" className="size-6 shrink-0 rounded-md" />
                 <span className="shrink-0">
-                  Circle<span className="text-accent">Flix</span>
+                  Circle<span className="text-accent-text">Flix</span>
                 </span>
                 <MobilePageLabel />
               </Link>
@@ -987,7 +987,7 @@ export function App() {
                     aria-label="Settings"
                     aria-current={settingsActive ? "page" : undefined}
                     icon={<Settings aria-hidden="true" className="size-5" />}
-                    className={`min-w-11 shrink-0 px-2 ${settingsActive ? "text-accent" : ""}`}
+                    className={`min-w-11 shrink-0 px-2 ${settingsActive ? "text-accent-text" : ""}`}
                   />
                 </TooltipPrimitive.Trigger>
                 <TooltipPrimitive.Portal>

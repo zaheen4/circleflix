@@ -80,7 +80,7 @@ function AboutRow({
             target="_blank"
             rel="noopener noreferrer"
             aria-label={`${label} — ${value}`}
-            className="text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className="text-accent-text hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
           >
             {value}
           </a>
@@ -551,7 +551,7 @@ export function SettingsPage() {
                       }}
                       className={`relative flex min-h-11 items-center justify-center @min-[52rem]:justify-start rounded-full px-2.5 text-sm whitespace-nowrap transition-[color,transform] duration-[var(--dur-hover)] ease-[var(--ease-standard)] active:scale-[0.96] motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text sm:px-3 @min-[52rem]:rounded-none @min-[52rem]:border-l-2 @min-[52rem]:pl-3 ${
                         active
-                          ? "font-medium text-accent @min-[52rem]:border-accent @min-[52rem]:bg-transparent"
+                          ? "font-medium text-accent-text @min-[52rem]:border-accent-text @min-[52rem]:bg-transparent"
                           : "text-muted hover:text-text @min-[52rem]:border-transparent"
                       }`}
                     >
@@ -650,7 +650,7 @@ export function SettingsPage() {
                   href={userGuideUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-accent hover:text-accent"
+                  className="text-accent-text hover:text-accent-text"
                 >
                   User guide
                 </Button>
@@ -660,7 +660,7 @@ export function SettingsPage() {
                   href={troubleshootingUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-accent hover:text-accent"
+                  className="text-accent-text hover:text-accent-text"
                 >
                   Troubleshooting
                 </Button>
@@ -671,7 +671,7 @@ export function SettingsPage() {
                     href={releasesUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-accent hover:text-accent"
+                    className="text-accent-text hover:text-accent-text"
                   >
                     View releases
                   </Button>
@@ -682,7 +682,7 @@ export function SettingsPage() {
                   href={reportIssueUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-accent hover:text-accent"
+                  className="text-accent-text hover:text-accent-text"
                 >
                   Report an issue
                 </Button>
@@ -704,7 +704,7 @@ export function SettingsPage() {
                 </Button>
               </div>
               <details>
-                <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+                <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent-text hover:underline focus-visible:outline-2 focus-visible:outline-accent-text">
                   App data locations
                 </summary>
                 <dl className="mt-3 space-y-3 border-t border-border pt-3">
@@ -719,7 +719,7 @@ export function SettingsPage() {
                   href={SECURITY_ADVISORY_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-h-11 items-center text-xs font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  className="inline-flex min-h-11 items-center text-xs font-medium text-accent-text hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
                 >
                   Report a vulnerability privately
                 </a>

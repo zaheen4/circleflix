@@ -106,7 +106,7 @@ function QualityRadio({
         name={name}
         checked={checked}
         onChange={onChange}
-        className="peer size-4 cursor-pointer appearance-none rounded-full border border-muted bg-transparent checked:border-accent checked:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        className="peer size-4 cursor-pointer appearance-none rounded-full border border-muted bg-transparent checked:border-accent-text checked:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
       />
       <span
         aria-hidden="true"
@@ -258,7 +258,7 @@ function ResolveSteps({ onCancel }: { onCancel?: () => void }) {
   }, []);
   return (
     <div className="flex items-center gap-3" role="status">
-      <Loader2 aria-hidden="true" className="size-5 shrink-0 animate-spin text-accent" />
+      <Loader2 aria-hidden="true" className="size-5 shrink-0 animate-spin text-accent-text" />
       <p className="min-w-0 flex-1 text-sm text-text">
         Contacting CircleFTP…
         <span className="cf-numeric text-muted"> {elapsed}s</span>
@@ -342,9 +342,9 @@ function SpacePreflightWarning({
   return (
     <div
       role="alert"
-      className="flex items-start gap-2 rounded-md border border-accent bg-surface2 px-3 py-2 text-sm text-text"
+      className="flex items-start gap-2 rounded-md border border-accent-text bg-surface2 px-3 py-2 text-sm text-text"
     >
-      <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent" />
+      <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent-text" />
       <span>
         Needs {formatBytes(neededBytes)} · {formatBytes(freeBytes)} free on
         this machine. The server will refuse downloads that don&apos;t fit.
@@ -791,7 +791,7 @@ export function AddPage() {
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
                 placeholder="Search CircleFTP (e.g. Example Title)"
-                className={`w-full rounded-md border border-border bg-surface py-2.5 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent ${searchQuery !== "" ? "pr-11" : ""}`}
+                className={`w-full rounded-md border border-border bg-surface py-2.5 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent-text ${searchQuery !== "" ? "pr-11" : ""}`}
               />
               {searchQuery !== "" ? (
                 <Button
@@ -917,7 +917,7 @@ export function AddPage() {
             onChange={(event) => setUrl(event.target.value)}
             placeholder="http://ftp6.circleftp.net/FILE/English%20%26%20Foreign%20TV%20Series/"
             required
-            className="w-full rounded-md border border-border bg-surface px-3 py-2.5 font-mono text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+            className="w-full rounded-md border border-border bg-surface px-3 py-2.5 font-mono text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent-text"
           />
         </label>
         <Button

@@ -275,7 +275,7 @@ export function BrowsePage() {
                     ) : (
                       <Link
                         to={browseHref(crumb.url)}
-                        className="inline-flex min-h-11 max-w-48 items-center truncate text-muted hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:max-w-none"
+                        className="inline-flex min-h-11 max-w-48 items-center truncate text-muted hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text sm:max-w-none"
                       >
                         {crumb.label}
                       </Link>
@@ -328,7 +328,7 @@ export function BrowsePage() {
 
         <Link
           to="/browse"
-          className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
         >
           <FolderOpen aria-hidden="true" className="size-4" />
           All roots
@@ -367,7 +367,7 @@ export function BrowsePage() {
                     onChange={(event) => setFilterQuery(event.target.value)}
                     placeholder="Filter…"
                     aria-label="Filter"
-                    className="min-h-11 w-full rounded-md border border-border bg-surface py-2.5 pr-12 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+                    className="min-h-11 w-full rounded-md border border-border bg-surface py-2.5 pr-12 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent-text"
                   />
                   {filterQuery !== "" ? (
                     <Button
@@ -407,9 +407,9 @@ export function BrowsePage() {
                 <li key={entry.url}>
                   <Link
                     to={browseHref(entry.url)}
-                    className="flex min-h-11 items-center gap-3 px-3 py-2.5 transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
+                    className="flex min-h-11 items-center gap-3 px-3 py-2.5 transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent-text"
                   >
-                    <Folder aria-hidden="true" className="size-4 shrink-0 text-accent" />
+                    <Folder aria-hidden="true" className="size-4 shrink-0 text-accent-text" />
                     <span className="min-w-0 flex-1 truncate text-sm text-text" title={entry.name}>
                       {entry.name}
                     </span>
@@ -496,9 +496,9 @@ export function BrowsePage() {
                     onClick={() =>
                       setExpandedGroups((prev) => ({ ...prev, [group]: !expanded }))
                     }
-                    className="flex min-h-11 w-full items-center gap-3 px-3 py-2.5 text-left transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
+                    className="flex min-h-11 w-full items-center gap-3 px-3 py-2.5 text-left transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent-text"
                   >
-                    <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-surface2 text-accent">
+                    <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-surface2 text-accent-text">
                       <GroupIcon aria-hidden="true" className="size-4" />
                     </span>
                     <span className="min-w-0 flex-1 text-sm font-medium text-text">
@@ -518,7 +518,7 @@ export function BrowsePage() {
                       <li key={root.url}>
                         <Link
                           to={browseHref(root.url)}
-                          className="flex min-h-11 items-center gap-3 px-3 py-2.5 pl-9 transition-colors sm:pl-[60px] transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent"
+                          className="flex min-h-11 items-center gap-3 px-3 py-2.5 pl-9 transition-colors sm:pl-[60px] transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-accent-text"
                         >
                           <span className="min-w-0 flex-1 truncate font-mono text-sm text-text" title={root.name}>
                             {hostOf(root.url)}

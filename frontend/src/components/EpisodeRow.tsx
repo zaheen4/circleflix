@@ -772,7 +772,7 @@ export function EpisodeRow({
                       setResumeError(null);
                     }}
                     placeholder="12:30, 1:02:30, or 750"
-                    className="min-h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+                    className="min-h-11 w-full rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent-text"
                   />
                 </div>
                 {resumeError ? (

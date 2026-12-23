@@ -11,6 +11,9 @@
   --color-accent: #e8a33d;
   --color-on-accent: #0b0b0e;
   --color-accent-soft: rgb(232 163 61 / 0.14);
+  /* Accent as text: same hue darker; equal to accent in dark, AA on
+     light surfaces (the fill amber is ~2:1 on white). */
+  --color-accent-text: #e8a33d;
   --color-success: #53c98a;
   --color-success-soft: rgb(83 201 138 / 0.14);
   --color-danger: #e97068;
@@ -82,6 +85,62 @@
   --z-dialog: 80;
   --z-palette: 85;
   --z-toast: 90;
+}
+
+/* Light theme: same token names, light values. Utilities reference
+   the variables, so components do not change. Values chosen for
+   WCAG AA on bg/surface/surface2 (text, muted, accent-text,
+   success, danger all ≥4.5:1); accent fill stays vivid with a
+   near-black on-accent. Scrims fade artwork into the light page
+   bg instead of the dark one. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-bg: #f3f3f5;
+  --color-surface: #ffffff;
+  --color-surface2: #e8e8ee;
+  --color-border: #d5d5df;
+  --color-border-strong: #aeaebb;
+  --color-text: #15151d;
+  --color-muted: #595968;
+  --color-on-accent: #17171f;
+  --color-accent-soft: rgb(232 163 61 / 0.16);
+  --color-accent-text: #8a5a08;
+  --color-success: #14663c;
+  --color-success-soft: rgb(20 102 60 / 0.12);
+  --color-danger: #b02a21;
+  --color-danger-soft: rgb(176 42 33 / 0.1);
+  --color-overlay: rgb(21 21 29 / 0.45);
+  --shadow-menu: 0 12px 32px rgb(21 21 29 / 0.14), 0 2px 8px rgb(21 21 29 / 0.1);
+  --shadow-dialog: 0 24px 64px rgb(21 21 29 / 0.18), 0 4px 16px rgb(21 21 29 / 0.12);
+  --shadow-toast: 0 8px 24px rgb(21 21 29 / 0.16), 0 1px 4px rgb(21 21 29 / 0.1);
+  --shadow-poster-hover: 0 10px 28px rgb(21 21 29 / 0.28);
+  --shadow-sticky: 0 16px 24px -16px rgb(21 21 29 / 0.35);
+  --scrim-hero: linear-gradient(to top, rgb(243 243 245 / 0.97) 0%, rgb(243 243 245 / 0.62) 38%, rgb(243 243 245 / 0.08) 72%, rgb(243 243 245 / 0) 100%);
+  --scrim-left: linear-gradient(to right, rgb(243 243 245 / 0.92) 0%, rgb(243 243 245 / 0.5) 55%, transparent 82%);
+  --scrim-wash: rgb(243 243 245 / 0.45);
+}
+
+/* Player stage stays dark in both themes: its chrome sits over
+   video, where light surfaces would wash out. Scoped redeclaration
+   of the dark color tokens around the stage only. */
+.cf-player-dark {
+  color-scheme: dark;
+  --color-bg: #0b0b0e;
+  --color-surface: #181822;
+  --color-surface2: #20202b;
+  --color-border: #2e2e3a;
+  --color-border-strong: #3d3d4d;
+  --color-text: #ececf1;
+  --color-muted: #adadb8;
+  --color-accent: #e8a33d;
+  --color-on-accent: #0b0b0e;
+  --color-accent-soft: rgb(232 163 61 / 0.14);
+  --color-accent-text: #e8a33d;
+  --color-success: #53c98a;
+  --color-success-soft: rgb(83 201 138 / 0.14);
+  --color-danger: #e97068;
+  --color-danger-soft: rgb(233 112 104 / 0.14);
+  --color-overlay: rgb(11 11 14 / 0.72);
 }
 
 @layer base {

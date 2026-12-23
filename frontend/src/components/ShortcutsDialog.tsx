@@ -104,7 +104,7 @@ export function ShortcutsDialog() {
             type="button"
             aria-expanded={secondaryOpen}
             onClick={() => setSecondaryOpen((v) => !v)}
-            className="flex min-h-11 w-full items-center gap-1.5 rounded-md border border-border bg-surface2 px-3 text-section text-muted outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:hidden"
+            className="flex min-h-11 w-full items-center gap-1.5 rounded-md border border-border bg-surface2 px-3 text-section text-muted outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text sm:hidden"
           >
             <ChevronDown
               aria-hidden="true"

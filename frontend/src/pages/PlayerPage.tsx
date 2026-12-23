@@ -2678,7 +2678,7 @@ export function PlayerPage() {
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 space-y-1">
           {title?.name ? (
-            <p className="text-eyebrow truncate font-medium text-accent uppercase">
+            <p className="text-eyebrow truncate font-medium text-accent-text uppercase">
               {title.name}
             </p>
           ) : null}
@@ -2743,7 +2743,7 @@ export function PlayerPage() {
       ) : showPlayer ? (
         <div
           ref={handleStageRef}
-          className={`player-stage relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:rounded-none max-sm:border-x-0 lg:mx-auto lg:max-w-5xl${chromeHidden ? " cursor-none" : ""}`}
+          className={`player-stage cf-player-dark relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:rounded-none max-sm:border-x-0 lg:mx-auto lg:max-w-5xl${chromeHidden ? " cursor-none" : ""}`}
           style={
             { "--subtitle-size": subtitleSizeCue(subtitleSize) } as CSSProperties
           }

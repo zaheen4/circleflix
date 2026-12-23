@@ -314,7 +314,7 @@ function ContinueWatchingBillboard({
       <Link
         to={href}
         aria-label={`View ${entry.title.name}`}
-        className="absolute inset-0 z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+        className="absolute inset-0 z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-text"
       />
       <div
         className={`pointer-events-none relative z-20 flex gap-5 p-5 sm:p-6 ${
@@ -330,7 +330,7 @@ function ContinueWatchingBillboard({
         ) : null}
         <div className="min-w-0 flex-1 space-y-2">
           <h2
-            className="cf-display line-clamp-2 text-[length:var(--text-display)] leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text transition-colors group-hover:text-accent"
+            className="cf-display line-clamp-2 text-[length:var(--text-display)] leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text transition-colors group-hover:text-accent-text"
             title={entry.title.name}
           >
             {entry.title.name}
@@ -469,11 +469,11 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
       : null;
 
   return (
-    <li className="group flex items-center gap-4 rounded-lg border border-border bg-surface p-3 transition-[border-color,background-color,transform] duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] hover:-translate-y-0.5 hover:border-accent/60 hover:bg-surface2 motion-reduce:transition-none motion-reduce:hover:translate-y-0">
+    <li className="group flex items-center gap-4 rounded-lg border border-border bg-surface p-3 transition-[border-color,background-color,transform] duration-[var(--dur-enter)] ease-[var(--ease-expo-out)] hover:-translate-y-0.5 hover:border-accent-text/60 hover:bg-surface2 motion-reduce:transition-none motion-reduce:hover:translate-y-0">
       <Link
         to={href}
         aria-label={`View ${entry.title.name}`}
-        className="shrink-0 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        className="shrink-0 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
       >
         <div className="aspect-[2/3] h-28 overflow-hidden rounded-md">
           <PosterArtwork
@@ -486,7 +486,7 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
         <p className="truncate text-sm font-medium text-text">
           <Link
             to={href}
-            className="hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className="hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
           >
             {entry.title.name}
           </Link>
@@ -912,7 +912,7 @@ const isFiltered =
               <button
                 type="button"
                 onClick={clearAllFilters}
-                className="inline-flex min-h-11 items-center text-xs font-medium text-accent outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                className="inline-flex min-h-11 items-center text-xs font-medium text-accent-text outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
               >
                 Clear all
               </button>
@@ -952,7 +952,7 @@ const isFiltered =
                   : "Filter titles…"
               }
               aria-label="Filter library"
-              className="min-h-[2.875rem] w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+              className="min-h-[2.875rem] w-full rounded-md border border-border bg-surface py-2 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent-text"
             />
           </div>
 
@@ -1003,7 +1003,7 @@ const isFiltered =
                     type="button"
                     onClick={chip.onRemove}
                     aria-label={`Remove filter ${chip.label}`}
-                    className="inline-flex min-h-[2.875rem] shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface2 px-3 text-xs font-medium text-text outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    className="inline-flex min-h-[2.875rem] shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface2 px-3 text-xs font-medium text-text outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
                   >
                     {chip.label}
                     <X aria-hidden="true" className="size-3.5 shrink-0" />
@@ -1057,7 +1057,7 @@ const isFiltered =
                       role="radio"
                       aria-checked={active}
                       onClick={() => updateSort(option.value)}
-                      className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-3 text-left text-sm outline-none transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                      className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-3 text-left text-sm outline-none transition-colors duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text ${
                         active
                           ? "bg-accent-soft font-semibold text-text"
                           : "text-text hover:bg-surface2"
@@ -1067,7 +1067,7 @@ const isFiltered =
                       {active ? (
                         <Check
                           aria-hidden="true"
-                          className="size-4 shrink-0 text-accent"
+                          className="size-4 shrink-0 text-accent-text"
                         />
                       ) : null}
                     </button>
