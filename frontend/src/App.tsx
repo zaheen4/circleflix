@@ -969,7 +969,7 @@ export function App() {
                 to="/"
                 className="flex items-center gap-2 text-base font-semibold tracking-tight text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
               >
-                <Wordmark className="shrink-0" markClassName="size-6" />
+                <Wordmark className="shrink-0" markClassName="size-[1.6em]" />
                 <MobilePageLabel />
               </Link>
               <GlobalSearch className="mx-3 min-w-0 flex-1 md:ml-6 md:max-w-md md:flex-1" />

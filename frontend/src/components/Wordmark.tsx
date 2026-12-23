@@ -7,17 +7,20 @@
  */
 export function Wordmark({
   className = "",
-  markClassName = "size-7",
+  markClassName = "size-[1.75em]",
 }: {
   className?: string;
   markClassName?: string;
 }) {
   return (
     <span className={`inline-flex items-center gap-2.5 ${className}`}>
-      <LogoMark className={`${markClassName} shrink-0`} />
+      {/* Optical alignment: flex centers the line box, but the
+          glyphs' visual centre (cap height) sits above it, so
+          nudge the mark down to the cap-height centre. */}
+      <LogoMark className={`${markClassName} shrink-0 translate-y-[0.14em]`} />
       <span>
         Circle
-        <span className="font-display font-medium text-accent-text italic">
+        <span className="font-display text-[1.08em] font-semibold tracking-normal text-accent-text italic">
           Flix
         </span>
       </span>
@@ -33,15 +36,15 @@ export function LogoMark({ className = "" }: { className?: string }) {
       <circle
         cx="128"
         cy="128"
-        r="86"
+        r="89"
         fill="none"
         stroke="var(--color-accent-text)"
-        strokeWidth="26"
-        strokeDasharray="470 70"
+        strokeWidth="21"
+        strokeDasharray="490 70"
         strokeLinecap="round"
         transform="rotate(-45 128 128)"
       />
-      <polygon points="112,88 112,168 182,128" fill="var(--color-accent-text)" />
+      <polygon points="102,82 102,174 186,128" fill="var(--color-accent-text)" />
     </svg>
   );
 }
