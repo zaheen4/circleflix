@@ -519,12 +519,6 @@ function SidebarWideContent({
         </div>
       </nav>
       <div className="border-t border-border px-3 py-3">
-        <SidebarLink
-          to="/settings"
-          label="Settings"
-          icon={Settings}
-          active={location.pathname.startsWith("/settings")}
-        />
         <ThemeToggle variant="wide" />
         <Button
           variant="ghost"
@@ -545,6 +539,14 @@ function SidebarWideContent({
         >
           Collapse sidebar
         </Button>
+        <div className="mt-1">
+          <SidebarLink
+            to="/settings"
+            label="Settings"
+            icon={Settings}
+            active={location.pathname.startsWith("/settings")}
+          />
+        </div>
       </div>
     </>
   );
@@ -641,12 +643,6 @@ function SidebarRailContent({ onExpand }: { onExpand?: () => void }) {
         />
       </nav>
       <div className="mt-auto flex w-full flex-col items-center gap-1">
-        <RailLink
-          to="/settings"
-          label="Settings"
-          icon={Settings}
-          active={location.pathname.startsWith("/settings")}
-        />
         <ThemeToggle variant="rail" />
         {onExpand ? (
           <Button
@@ -667,6 +663,12 @@ function SidebarRailContent({ onExpand }: { onExpand?: () => void }) {
             className="min-h-11 w-11 px-0 sm:min-h-11"
           />
         ) : null}
+        <RailLink
+          to="/settings"
+          label="Settings"
+          icon={Settings}
+          active={location.pathname.startsWith("/settings")}
+        />
       </div>
     </>
   );

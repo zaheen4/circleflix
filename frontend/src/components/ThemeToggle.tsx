@@ -33,7 +33,7 @@ export function ThemeToggle({ variant }: { variant: "wide" | "rail" }) {
       <div
         role="group"
         aria-label="Theme"
-        className="mt-1 flex h-11 items-center gap-1"
+        className="flex h-11 items-center gap-1"
       >
         {THEME_OPTIONS.map((option) => {
           const active = pref === option.value;
