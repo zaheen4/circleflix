@@ -50,15 +50,17 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Types]
 ; A custom type must exist or Setup ignores /COMPONENTS in silent
 ; installs (only the specified components would never be selected).
-; The optional components below belong to no type, so they start
-; unchecked under the custom type. Do not add Check: functions
-; returning False to them: that makes them unselectable via
-; /COMPONENTS in silent installs (verified by SAVEINF output).
+; The optional components below belong to the custom type so they
+; start checked (bundled players/tools are the recommended setup);
+; users can still uncheck them here, and /COMPONENTS overrides in
+; silent installs. Do not add Check: functions returning False to
+; them: that makes them unselectable via /COMPONENTS in silent
+; installs (verified by SAVEINF output).
 Name: "custom"; Description: "Custom installation"; Flags: iscustom
 
 [Components]
-Name: "mpv"; Description: "Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead."; Flags: checkedonce
-Name: "ffmpeg"; Description: "Bundled FFmpeg tools (~120 MB download): enables the built-in browser player (file probing and remuxing). Leave unchecked if you only use external players or already have ffmpeg installed."; Flags: checkedonce
+Name: "mpv"; Description: "Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead."; Types: custom
+Name: "ffmpeg"; Description: "Bundled FFmpeg tools (~120 MB download): enables the built-in browser player (file probing and remuxing). Leave unchecked if you only use external players or already have ffmpeg installed."; Types: custom
 
 [Tasks]
 Name: "autostart"; Description: "Start CircleFlix at sign-in (background tray)"; GroupDescription: "Additional shortcuts:"
