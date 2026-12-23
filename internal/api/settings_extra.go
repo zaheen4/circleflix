@@ -570,6 +570,8 @@ func (s *Server) fetchLatestRelease(ctx context.Context) (string, *string, error
 	slug := updateRepoSlug()
 	if latest, releaseURL, err := fetchLatestViaRedirect(ctx, slug, s.deps.AppVersion); err == nil {
 		return latest, releaseURL, nil
+	} else {
+		s.deps.Logger.Debug("release redirect probe failed; falling back to API", "error", err)
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
