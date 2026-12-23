@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/zaheen4/circleflix/internal/config"
 )
 
 // SettingsOut mirrors schemas.SettingsOut. The TMDB key is never
@@ -210,6 +212,58 @@ type UpdateCheckPatchOut struct {
 
 var tmdbKeyRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
+// configForSave returns the live config overlaid with whatever is
+// currently persisted in config.json. PATCH handlers save a whole
+// clone of the live singleton, which intentionally stays stale for
+// restart-required settings — without the overlay, saving panel B
+// after panel A (same session, before any restart) silently reverts
+// A's change on disk. Only keys actually present in the file overlay,
+// so env-derived live values survive when the file omits them.
+func (s *Server) configForSave() config.Config {
+	clone := *s.deps.Config
+	data, err := os.ReadFile(filepath.Join(clone.ConfigDir, "config.json"))
+	if err != nil {
+		return clone
+	}
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(data, &raw) != nil {
+		return clone
+	}
+	var persisted config.Config
+	if json.Unmarshal(data, &persisted) != nil {
+		return clone
+	}
+	overlay := []struct {
+		key string
+		set func()
+	}{
+		{"db_path", func() { clone.DBPath = persisted.DBPath }},
+		{"library_path", func() { clone.LibraryPath = persisted.LibraryPath }},
+		{"port", func() { clone.Port = persisted.Port }},
+		{"player_mode", func() { clone.PlayerMode = persisted.PlayerMode }},
+		{"player_path", func() { clone.PlayerPath = persisted.PlayerPath }},
+		{"tmdb_api_key", func() { clone.TMDBAPIKey = persisted.TMDBAPIKey }},
+		{"lan", func() { clone.LAN = persisted.LAN }},
+		{"pause_on_low_battery", func() { clone.PauseOnLowBattery = persisted.PauseOnLowBattery }},
+		{"update_check_enabled", func() { clone.UpdateCheckEnabled = persisted.UpdateCheckEnabled }},
+		{"aria2c_path", func() { clone.Aria2cPath = persisted.Aria2cPath }},
+		{"max_download_kbps", func() { clone.MaxDownloadKBPS = persisted.MaxDownloadKBPS }},
+		{"max_concurrent_downloads", func() { clone.MaxConcurrentDownloads = persisted.MaxConcurrentDownloads }},
+		{"max_connections_per_file", func() { clone.MaxConnectionsPerFile = persisted.MaxConnectionsPerFile }},
+		{"notifications_enabled", func() { clone.NotificationsEnabled = persisted.NotificationsEnabled }},
+		{"stream_cache_max_bytes", func() { clone.StreamCacheMaxBytes = persisted.StreamCacheMaxBytes }},
+		{"stream_cache_max_age_seconds", func() { clone.StreamCacheMaxAgeSeconds = persisted.StreamCacheMaxAgeSeconds }},
+		{"ffmpeg_path", func() { clone.FFmpegPath = persisted.FFmpegPath }},
+		{"ffprobe_path", func() { clone.FFprobePath = persisted.FFprobePath }},
+	}
+	for _, o := range overlay {
+		if _, present := raw[o.key]; present {
+			o.set()
+		}
+	}
+	return clone
+}
+
 func registerSettings(api huma.API, s *Server) {
 	huma.Register(api, huma.Operation{
 		OperationID: "get_settings_api_settings_get",
@@ -275,8 +329,7 @@ func registerSettings(api huma.API, s *Server) {
 				newPath = expanded
 			}
 		}
-		cfg := s.deps.Config
-		clone := *cfg
+		clone := s.configForSave()
 		if in.Body.Mode != nil {
 			clone.PlayerMode = newMode
 		}
@@ -333,7 +386,7 @@ func registerSettings(api huma.API, s *Server) {
 		if !isWritableDir(ancestor) {
 			return nil, errUnprocessable(fmt.Sprintf("Nearest existing parent of the library path is not writable: %s", ancestor))
 		}
-		clone := *cfg
+		clone := s.configForSave()
 		clone.LibraryPath = resolved
 		if err := clone.Save(); err != nil {
 			s.deps.Logger.Error("save library settings failed", "error", err)
@@ -360,8 +413,11 @@ func registerSettings(api huma.API, s *Server) {
 			if len(apiKey) < 32 || hasSpace || !tmdbKeyRe.MatchString(apiKey) {
 				return nil, errUnprocessable("TMDB API key looks incomplete. Paste the full key from your TMDB account settings.")
 			}
+			if !strings.HasPrefix(apiKey, "eyJ") {
+				return nil, errUnprocessable("That looks like a TMDB v3 API key. CircleFlix needs the longer Read Access Token from your TMDB account settings (it starts with “eyJ”).")
+			}
 		}
-		clone := *s.deps.Config
+		clone := s.configForSave()
 		clone.TMDBAPIKey = apiKey
 		if err := clone.Save(); err != nil {
 			s.deps.Logger.Error("save tmdb settings failed", "error", err)
@@ -393,7 +449,7 @@ func registerSettings(api huma.API, s *Server) {
 		s.settingsMu.Lock()
 		defer s.settingsMu.Unlock()
 		enabled := in.Body.Enabled
-		clone := *s.deps.Config
+		clone := s.configForSave()
 		clone.UpdateCheckEnabled = enabled
 		if err := clone.Save(); err != nil {
 			s.deps.Logger.Error("save update-check settings failed", "error", err)

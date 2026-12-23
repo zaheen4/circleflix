@@ -111,6 +111,44 @@ func TestSettingsPatchPlayerValidation(t *testing.T) {
 	}
 }
 
+// TestSettingsPatchesDoNotClobberEachOther pins the lost-update fix:
+// restart-required saves go to disk without mutating the live singleton,
+// so a later panel's Save (which rewrites the whole file) must start
+// from the on-disk values, not the stale live ones.
+func TestSettingsPatchesDoNotClobberEachOther(t *testing.T) {
+	t.Parallel()
+	_, handler, cfg, _ := settingsTestServer(t)
+
+	rec := doJSON(handler, http.MethodPatch, "/api/settings/player", `{"mode":"mpv"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch player = %d (%s)", rec.Code, rec.Body.String())
+	}
+	token := "eyJ" + strings.Repeat("b", 60)
+	rec = doJSON(handler, http.MethodPatch, "/api/settings/tmdb", `{"api_key":"`+token+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch tmdb = %d (%s)", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(handler, http.MethodPatch, "/api/settings/tmdb", `{"api_key":""}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear tmdb = %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	data, err := os.ReadFile(filepath.Join(cfg.ConfigDir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"player_mode": "mpv"`) {
+		t.Errorf("persisted config lost the player change: %s", data)
+	}
+	if strings.Contains(string(data), token) {
+		t.Errorf("persisted config still holds the cleared token: %s", data)
+	}
+	// Live singleton stays stale by design (restart semantics).
+	if cfg.PlayerMode != "auto" {
+		t.Errorf("live cfg mutated to %q, want stale auto", cfg.PlayerMode)
+	}
+}
+
 func TestSettingsPatchTMDBValidation(t *testing.T) {
 	t.Parallel()
 	_, handler, cfg, _ := settingsTestServer(t)
@@ -121,11 +159,21 @@ func TestSettingsPatchTMDBValidation(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "TMDB API key looks incomplete") {
 		t.Errorf("body = %s", rec.Body.String())
 	}
-	rec = doJSON(handler, http.MethodPatch, "/api/settings/tmdb", `{"api_key":"`+strings.Repeat("a", 40)+`"}`)
+	// A v3-shaped key (32 hex chars, no eyJ prefix) gets the specific
+	// Read Access Token guidance instead of a silent save.
+	rec = doJSON(handler, http.MethodPatch, "/api/settings/tmdb",
+		`{"api_key":"`+strings.Repeat("a", 40)+`"}`)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("v3-shaped key = %d (%s), want 422", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Read Access Token") {
+		t.Errorf("body = %s, want Read Access Token guidance", rec.Body.String())
+	}
+	rec = doJSON(handler, http.MethodPatch, "/api/settings/tmdb", `{"api_key":"`+"eyJ"+strings.Repeat("a", 40)+`"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("valid key = %d (%s)", rec.Code, rec.Body.String())
 	}
-	if strings.Contains(rec.Body.String(), strings.Repeat("a", 40)) {
+	if strings.Contains(rec.Body.String(), "eyJ"+strings.Repeat("a", 40)) {
 		t.Fatal("PATCH tmdb echoed the API key in response")
 	}
 	if !strings.Contains(rec.Body.String(), `"configured":true`) {
@@ -135,7 +183,7 @@ func TestSettingsPatchTMDBValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), strings.Repeat("a", 40)) {
+	if !strings.Contains(string(data), "eyJ"+strings.Repeat("a", 40)) {
 		t.Errorf("persisted config does not contain the new key")
 	}
 }
