@@ -435,8 +435,10 @@ var probeImportDuration = func(ctx context.Context, ffprobe, path string) *int64
 	}
 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(pctx, ffprobe, "-v", "error",
-		"-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path).Output()
+	cmd := exec.CommandContext(pctx, ffprobe, "-v", "error",
+		"-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path)
+	hideConsoleWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return nil
 	}

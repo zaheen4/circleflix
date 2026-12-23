@@ -280,10 +280,12 @@ func (m *Manager) measureSpanFile(segPath, initPath string) (span, pres0 float64
 	}
 	ctx, cancel := context.WithTimeout(m.ctxOrBackground(), 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, ffprobe, "-v", "error",
+	cmd := exec.CommandContext(ctx, ffprobe, "-v", "error",
 		"-select_streams", "v:0", "-show_packets",
 		"-show_entries", "packet=pts_time", "-of", "csv=p=0",
-		tmpName).Output()
+		tmpName)
+	hideConsoleWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return 0, 0, false, err
 	}
@@ -391,10 +393,12 @@ func (m *Manager) measurePacketPres(segPath, initPath string) (map[uint32][]int6
 			entries = "packet=pts_time,flags"
 		}
 		ctx, cancel := context.WithTimeout(m.ctxOrBackground(), 15*time.Second)
-		res, perr := exec.CommandContext(ctx, ffprobe, "-v", "error",
+		cmd := exec.CommandContext(ctx, ffprobe, "-v", "error",
 			"-select_streams", spec, "-show_packets",
 			"-show_entries", entries, "-of", "csv=p=0",
-			tmpName).Output()
+			tmpName)
+		hideConsoleWindow(cmd)
+		res, perr := cmd.Output()
 		cancel()
 		if perr != nil {
 			if isVideo {
@@ -479,6 +483,7 @@ func (m *Manager) decodeCheckFile(segPath, initPath, ffmpeg string, durSec float
 	ctx, cancel := context.WithTimeout(m.ctxOrBackground(), time.Duration(timeoutSec)*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, ffmpeg, "-v", "error", "-i", tmpName, "-f", "null", "-")
+	hideConsoleWindow(cmd)
 	cmd.Stdout = io.Discard
 	var errBuf bytes.Buffer
 	cmd.Stderr = &errBuf

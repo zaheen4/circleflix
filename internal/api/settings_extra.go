@@ -146,6 +146,7 @@ func runPicker(argv []string) (stdout, stderr string, exitCode int, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), pickerTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	hideConsoleWindow(cmd)
 	var outBuf, errBuf strings.Builder
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
@@ -348,6 +349,7 @@ func (s *Server) runPlayerVersion(ctx context.Context, binary string) (stdout, s
 	runCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, binary, "--version")
+	hideConsoleWindow(cmd)
 	var outBuf, errBuf strings.Builder
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf

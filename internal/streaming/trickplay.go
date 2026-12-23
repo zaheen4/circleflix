@@ -187,6 +187,7 @@ func (m *Manager) trickThumbDims(dir, ffprobe string, videoWidth, videoHeight in
 func probeImageDims(ffprobe, path string) (int, int, bool) {
 	cmd := exec.Command(ffprobe, "-v", "error", "-select_streams", "v:0",
 		"-show_entries", "stream=width,height", "-of", "csv=p=0", path)
+	hideConsoleWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return 0, 0, false

@@ -52,6 +52,7 @@ func defaultRunCommand(ctx context.Context, argv []string, timeout time.Duration
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...)
+	hideConsoleWindow(cmd)
 	err := cmd.Run()
 	if cmd.ProcessState != nil {
 		return cmd.ProcessState.ExitCode(), err

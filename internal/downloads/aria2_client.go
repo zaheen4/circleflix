@@ -61,6 +61,7 @@ type ProcessFactory func(argv []string) (Process, error)
 
 func defaultProcessFactory(argv []string) (Process, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
+	hideConsoleWindow(cmd)
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	if err := cmd.Start(); err != nil {

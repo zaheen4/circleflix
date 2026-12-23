@@ -119,6 +119,7 @@ func Probe(ctx context.Context, ffprobe *string, path string, cache *ProbeCache)
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(probeCtx, *ffprobe, "-v", "error", "-show_streams", "-show_format", "-show_chapters", "-of", "json", path)
+	hideConsoleWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, httpError(503, "Could not probe media file")

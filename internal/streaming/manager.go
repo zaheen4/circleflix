@@ -995,6 +995,7 @@ func (m *Manager) execRemux(ctx context.Context, argv []string, episodeID int64,
 func (m *Manager) execFFmpeg(ctx context.Context, argv []string, token string, onProgress func(float64)) (int, error) {
 	argv = wrapNice(argv) // background priority; see signal_*.go
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	hideConsoleWindow(cmd)
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
 		return -1, err
@@ -1277,10 +1278,12 @@ func segmentBoundaries(keyframes []float64) []float64 {
 func probeKeyframeTimes(ffprobe, sourcePath string) ([]float64, error) {
 	probeCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(probeCtx, ffprobe, "-v", "error",
+	cmd := exec.CommandContext(probeCtx, ffprobe, "-v", "error",
 		"-select_streams", "v:0", "-show_packets",
 		"-show_entries", "packet=pts_time,flags", "-of", "csv=p=0",
-		sourcePath).Output()
+		sourcePath)
+	hideConsoleWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
 	}
@@ -1571,6 +1574,7 @@ func (m *Manager) extractSubtitlesUncached(ctx context.Context, ffmpeg, sourcePa
 	defer cancel()
 	cmd := exec.CommandContext(extractCtx, ffmpeg, "-v", "error", "-i", sourcePath,
 		"-map", fmt.Sprintf("0:%d", trackIndex), "-f", "webvtt", "pipe:1")
+	hideConsoleWindow(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, httpError(503, "Could not extract subtitles")
