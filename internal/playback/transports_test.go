@@ -89,6 +89,33 @@ func TestVLCStatusFilenameFallback(t *testing.T) {
 	}
 }
 
+// MPC-BE on Windows silently fails to start its web server when
+// launched with a bare `--` separator, which would break position
+// tracking entirely; the separator is only for dash-leading paths.
+func TestMPCArgvSeparatorOnlyForDashPaths(t *testing.T) {
+	t.Parallel()
+	got := MPCArgv("mpc-be64.exe", `C:\lib\Movie.mkv`)
+	want := []string{"mpc-be64.exe", `C:\lib\Movie.mkv`}
+	if len(got) != len(want) {
+		t.Fatalf("MPCArgv normal = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("argv[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+	got = MPCArgv("mpc-be64.exe", "-weird.mkv")
+	want = []string{"mpc-be64.exe", "--", "-weird.mkv"}
+	if len(got) != len(want) {
+		t.Fatalf("MPCArgv dash = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("argv[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
 func TestMPCVariablesParsing(t *testing.T) {
 	t.Parallel()
 	html := `<span id="positionstring">0:01:30</span><span id="durationstring">0:45:00</span><span id="state">2</span><span id="filename">ep2.mkv</span><span id="filedir">C:\Media\Show</span>`

@@ -69,8 +69,17 @@ func MPVArgv(binary, socketPath string, resume int, paths ...string) []string {
 }
 
 // MPCArgv mirrors the mpc spawn argv (no resume seek exists).
+// The `--` separator is only emitted when a path could be mistaken
+// for an option: MPC-BE on Windows silently fails to start its web
+// server (breaking position tracking) when launched with `--`.
 func MPCArgv(binary string, paths ...string) []string {
-	argv := []string{binary, "--"}
+	argv := []string{binary}
+	for _, p := range paths {
+		if strings.HasPrefix(p, "-") {
+			argv = append(argv, "--")
+			break
+		}
+	}
 	argv = append(argv, paths...)
 	return argv
 }
