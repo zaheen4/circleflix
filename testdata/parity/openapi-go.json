@@ -683,6 +683,77 @@
         },
         "type": "object"
       },
+      "EpisodeSearchOut": {
+        "additionalProperties": false,
+        "properties": {
+          "filename": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "poster_relpath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "season_number": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title_kind": {
+            "type": "string"
+          },
+          "title_name": {
+            "type": "string"
+          },
+          "title_year": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "title_id",
+          "title_name",
+          "title_kind",
+          "title_year",
+          "poster_relpath",
+          "season_number",
+          "number",
+          "name",
+          "filename"
+        ],
+        "type": "object"
+      },
       "FolderEntryOut": {
         "additionalProperties": false,
         "properties": {
@@ -2572,6 +2643,12 @@
       "UnifiedSearchOut": {
         "additionalProperties": false,
         "properties": {
+          "episodes": {
+            "items": {
+              "$ref": "#/components/schemas/EpisodeSearchOut"
+            },
+            "type": "array"
+          },
           "library": {
             "items": {
               "$ref": "#/components/schemas/TitleOut"
@@ -2593,6 +2670,7 @@
         },
         "required": [
           "library",
+          "episodes",
           "remote",
           "remote_error"
         ],

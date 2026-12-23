@@ -63,6 +63,19 @@ SELECT * FROM titles
 WHERE name LIKE '%' || ? || '%'
 ORDER BY id ASC;
 
+-- name: SearchEpisodes :many
+-- Episode name substring, or exact season/episode code when the
+-- caller parsed one (pass -1/-1 when the query has no code).
+SELECT e.id, e.title_id, e.season_number, e.number, e.name, e.filename,
+       t.name AS title_name, t.kind AS title_kind, t.year AS title_year,
+       t.poster_relpath AS title_poster_relpath
+FROM episodes e
+JOIN titles t ON t.id = e.title_id
+WHERE lower(e.name) LIKE '%' || lower(?) || '%'
+   OR (e.season_number = ? AND e.number = ?)
+ORDER BY t.name ASC, e.season_number ASC, e.number ASC
+LIMIT 8;
+
 -- name: GetTitleByExternalID :one
 SELECT * FROM titles
 WHERE tvmaze_id = ?;

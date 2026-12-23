@@ -92,11 +92,28 @@ type PostSearchOut struct {
 	Results []PostSummaryOut `json:"results"`
 }
 
+// EpisodeSearchOut is one unified-search episode hit: enough to
+// render the palette row and deep-link playback (playPath needs
+// id/season/number/name + the title's name/year).
+type EpisodeSearchOut struct {
+	ID            int64   `json:"id"`
+	TitleID       int64   `json:"title_id"`
+	TitleName     string  `json:"title_name"`
+	TitleKind     string  `json:"title_kind"`
+	TitleYear     *int64  `json:"title_year"`
+	PosterRelpath *string `json:"poster_relpath"`
+	SeasonNumber  *int64  `json:"season_number"`
+	Number        *int64  `json:"number"`
+	Name          *string `json:"name"`
+	Filename      *string `json:"filename"`
+}
+
 // UnifiedSearchOut mirrors schemas.UnifiedSearchOut.
 type UnifiedSearchOut struct {
-	Library     []TitleOut       `json:"library"`
-	Remote      []PostSummaryOut `json:"remote"`
-	RemoteError *string          `json:"remote_error"`
+	Library     []TitleOut         `json:"library"`
+	Episodes    []EpisodeSearchOut `json:"episodes"`
+	Remote      []PostSummaryOut   `json:"remote"`
+	RemoteError *string            `json:"remote_error"`
 }
 
 // IndexRootOut mirrors schemas.IndexRootOut.
@@ -745,6 +762,24 @@ func registerUnifiedSearch(api huma.API, s *Server) {
 	})
 }
 
+var episodeCodeRe = regexp.MustCompile(`(?i)^s?(\d{1,2})[xe](\d{1,3})$`)
+
+// parseEpisodeCode extracts (season, episode) from queries like
+// "S01E02" or "1x02"; returns (-1, -1) when the query is not a
+// bare episode code (the SQL sentinel that never matches).
+func parseEpisodeCode(cleaned string) (int64, int64) {
+	m := episodeCodeRe.FindStringSubmatch(strings.TrimSpace(cleaned))
+	if m == nil {
+		return -1, -1
+	}
+	season, err1 := strconv.ParseInt(m[1], 10, 64)
+	episode, err2 := strconv.ParseInt(m[2], 10, 64)
+	if err1 != nil || err2 != nil {
+		return -1, -1
+	}
+	return season, episode
+}
+
 func (s *Server) unifiedSearch(ctx context.Context, cleaned string) (*unifiedSearchOutput, error) {
 	matches, err := s.deps.Queries.SearchTitlesByName(ctx, sql.NullString{String: cleaned, Valid: true})
 	if err != nil {
@@ -784,7 +819,31 @@ func (s *Server) unifiedSearch(ctx context.Context, cleaned string) (*unifiedSea
 		}
 		library = append(library, titleOutFrom(t, aggByTitle[t.ID]))
 	}
-	out := UnifiedSearchOut{Library: library, Remote: []PostSummaryOut{}}
+	episodes := []EpisodeSearchOut{}
+	seasonNum, epNum := parseEpisodeCode(cleaned)
+	epRows, err := s.deps.Queries.SearchEpisodes(ctx, sqlc.SearchEpisodesParams{
+		LOWER:        cleaned,
+		SeasonNumber: sql.NullInt64{Int64: seasonNum, Valid: true},
+		Number:       sql.NullInt64{Int64: epNum, Valid: true},
+	})
+	if err != nil {
+		return nil, internalErr(s, "unified search episodes", err)
+	}
+	for _, r := range epRows {
+		episodes = append(episodes, EpisodeSearchOut{
+			ID:            r.ID,
+			TitleID:       r.TitleID,
+			TitleName:     r.TitleName,
+			TitleKind:     r.TitleKind,
+			TitleYear:     int64Ptr(r.TitleYear),
+			PosterRelpath: strPtr(r.TitlePosterRelpath),
+			SeasonNumber:  int64Ptr(r.SeasonNumber),
+			Number:        int64Ptr(r.Number),
+			Name:          strPtr(r.Name),
+			Filename:      strPtr(r.Filename),
+		})
+	}
+	out := UnifiedSearchOut{Library: library, Episodes: episodes, Remote: []PostSummaryOut{}}
 	results, err := s.deps.Scraper.SearchPosts(ctx, cleaned)
 	if err != nil {
 		msg := err.Error()
