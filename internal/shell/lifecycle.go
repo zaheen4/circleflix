@@ -371,16 +371,17 @@ func (a *App) notifyTray(message string) {
 }
 
 // checkUpdates asks the local API for a manual update check and makes
-// the outcome visible: a tray notification plus opening the relevant
-// page. Silence on "up to date" reads as failure to the user who just
-// clicked the menu item, so every outcome produces feedback.
+// the outcome visible via a tray notification. Silence on "up to
+// date" reads as failure to the user who just clicked the menu item,
+// so every outcome produces feedback — but the browser is only opened
+// when there is somewhere useful to go (the release page), never just
+// to prove the check ran.
 func (a *App) checkUpdates(ctx context.Context, port int) {
 	logger := a.opts.Logger
 	client := &http.Client{
 		Transport: &http.Transport{Proxy: nil},
 		Timeout:   5 * time.Second,
 	}
-	settingsURL := fmt.Sprintf("http://127.0.0.1:%d/settings", port)
 	fail := func(err error) {
 		logger.Warn("update check failed", "error", err)
 		a.notifyTray("Couldn't check for updates")
@@ -418,7 +419,6 @@ func (a *App) checkUpdates(ctx context.Context, port int) {
 	case payload.Error != nil:
 		logger.Info("update check failed", "error", *payload.Error)
 		a.notifyTray("Couldn't check for updates")
-		a.opts.OpenURL(settingsURL)
 	case payload.UpdateAvailable && payload.ReleaseURL != nil && strings.HasPrefix(*payload.ReleaseURL, "https://"):
 		logger.Info("update available", "latest", *payload.LatestVersion)
 		if payload.LatestVersion != nil {
@@ -436,7 +436,6 @@ func (a *App) checkUpdates(ctx context.Context, port int) {
 		} else {
 			a.notifyTray("You're up to date")
 		}
-		a.opts.OpenURL(settingsURL)
 	}
 }
 

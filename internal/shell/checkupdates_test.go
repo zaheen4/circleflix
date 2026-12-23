@@ -30,13 +30,13 @@ func TestCheckUpdatesGivesVisibleFeedback(t *testing.T) {
 		name       string
 		body       string
 		wantNotice string
-		wantOpen   string // substring of the opened URL
+		wantOpen   string // substring of the opened URL; "" = opens nothing
 	}{
 		{
-			name:       "up to date notifies and opens settings",
+			name:       "up to date notifies without opening the browser",
 			body:       `{"current_version":"0.5.0","latest_version":"0.5.0","update_available":false}`,
 			wantNotice: "You're up to date (0.5.0)",
-			wantOpen:   "/settings",
+			wantOpen:   "",
 		},
 		{
 			name:       "update available notifies and opens release",
@@ -45,10 +45,10 @@ func TestCheckUpdatesGivesVisibleFeedback(t *testing.T) {
 			wantOpen:   "example.com/releases/v0.6.0",
 		},
 		{
-			name:       "failed check notifies and opens settings",
+			name:       "failed check notifies without opening the browser",
 			body:       `{"current_version":"0.5.0","error":"Update check failed: HTTP 403"}`,
 			wantNotice: "Couldn't check for updates",
-			wantOpen:   "/settings",
+			wantOpen:   "",
 		},
 	}
 	for _, tt := range cases {
@@ -89,7 +89,11 @@ func TestCheckUpdatesGivesVisibleFeedback(t *testing.T) {
 			if len(notices) != 1 || notices[0] != tt.wantNotice {
 				t.Errorf("notices = %v, want [%q]", notices, tt.wantNotice)
 			}
-			if !strings.Contains(opened, tt.wantOpen) {
+			if tt.wantOpen == "" {
+				if opened != "" {
+					t.Errorf("opened = %q, want nothing opened", opened)
+				}
+			} else if !strings.Contains(opened, tt.wantOpen) {
 				t.Errorf("opened = %q, want containing %q", opened, tt.wantOpen)
 			}
 		})
