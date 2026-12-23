@@ -178,9 +178,9 @@ describe("recent titles", () => {
     expect(readRecentTitleIds()).toEqual([5, 3]);
   });
 
-  it("caps stored recents at six", () => {
+  it("caps stored recents at three", () => {
     for (const id of [1, 2, 3, 4, 5, 6, 7, 8]) recordRecentTitle(id);
-    expect(readRecentTitleIds()).toEqual([8, 7, 6, 5, 4, 3]);
+    expect(readRecentTitleIds()).toEqual([8, 7, 6]);
   });
 
   it("returns empty for missing or corrupt storage", () => {

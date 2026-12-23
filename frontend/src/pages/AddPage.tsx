@@ -474,7 +474,7 @@ export function AddPage() {
       const next = [
         query,
         ...prev.filter((q) => q.toLowerCase() !== query.toLowerCase()),
-      ].slice(0, 6);
+      ].slice(0, 3);
       try {
         window.localStorage.setItem(ADD_RECENTS_KEY, JSON.stringify(next));
       } catch {

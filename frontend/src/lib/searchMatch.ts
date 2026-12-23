@@ -26,6 +26,14 @@ function searchTokens(norm: string): string[] {
   return norm === "" ? [] : norm.split(" ");
 }
 
+const SEARCH_STOPWORDS = new Set(["the", "a", "an"]);
+
+/** Drop article stopwords from query tokens (when others remain). */
+function dropStopwords(toks: string[]): string[] {
+  const out = toks.filter((t) => !SEARCH_STOPWORDS.has(t));
+  return out.length > 0 ? out : toks;
+}
+
 function splitQueryYear(toks: string[]): {
   year: number;
   rest: string[];
@@ -164,7 +172,8 @@ export function rankNamesForQuery<T extends { name: string; year?: number | null
 ): T[] {
   const queryNorm = normalizeSearchText(query);
   if (!queryNorm) return [];
-  const { year, rest: qToks, found } = splitQueryYear(searchTokens(queryNorm));
+  const { year, rest, found } = splitQueryYear(searchTokens(queryNorm));
+  const qToks = dropStopwords(rest);
   const scored: { item: T; score: NameMatchScore }[] = [];
   for (const item of items) {
     const score = scoreNameMatch(
@@ -194,7 +203,7 @@ export function bestDidYouMeanForQuery(
   names: readonly string[],
 ): string | null {
   const queryNorm = normalizeSearchText(query);
-  const qToks = searchTokens(queryNorm);
+  const qToks = dropStopwords(searchTokens(queryNorm));
   if (qToks.length === 0) return null;
   let bestTotal = Number.POSITIVE_INFINITY;
   let best: string | null = null;

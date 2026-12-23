@@ -58,6 +58,12 @@ describe("rankNamesForQuery", () => {
     expect(ranked).toEqual([2025, 2024]);
   });
 
+  it("ignores article stopwords in the query", () => {
+    expect(rankNamesForQuery("the example manor", TITLES)[0]?.name).toBe(
+      "Example Manor",
+    );
+  });
+
   it("returns nothing for unrelated queries", () => {
     expect(rankNamesForQuery("zzzzz", TITLES)).toEqual([]);
   });

@@ -145,7 +145,7 @@ export function recordRecentTitle(titleId: number): void {
     const next = [
       titleId,
       ...readRecentTitleIds().filter((id) => id !== titleId),
-    ].slice(0, 6);
+    ].slice(0, 3);
     window.localStorage.setItem(RECENTS_STORAGE_KEY, JSON.stringify(next));
   } catch {
     // Storage unavailable: recents are best-effort.
