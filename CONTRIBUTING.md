@@ -24,8 +24,9 @@ Prerequisites on both platforms:
   not on `PATH`.
   - Linux: `sudo pacman -S aria2` (Arch), `sudo apt install aria2`
     (Debian), or your distribution's equivalent.
-  - Windows: install aria2 and ensure `aria2c` is on `PATH`, or set
-    `CIRCLEFLIX_ARIA2C_PATH` to its full path.
+  - Windows: packaged builds bundle `aria2c.exe` beside the app and
+    find it automatically; for a bare dev binary, install aria2 and
+    ensure `aria2c` is on `PATH`, or set `CIRCLEFLIX_ARIA2C_PATH`.
 
 Optional: put a TMDB Read Access Token in the in-app Settings panel
 (or the `CIRCLEFLIX_TMDB_API_KEY` environment variable) to enable

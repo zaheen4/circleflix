@@ -50,14 +50,17 @@ failures never fail
 
 ## Library layout
 
-Downloads land under `~/Videos/CircleLibrary` (you can choose another folder in Settings; see [Configuration](configuration.md)) in a Jellyfin-compatible naming scheme:
+Downloads land in your library folder — `CircleLibrary` inside your
+user profile's Videos folder unless you chose another during setup
+(you can change it in Settings; see [Configuration](configuration.md)) —
+in a Jellyfin-compatible naming scheme:
 
 ```text
 TV/<Show> (<year>)/Season NN/<episode filename>
 Movies/<Movie> (<year>)/<movie filename>
 ```
 
-Point Jellyfin at the same `~/Videos/CircleLibrary` root and it will
+Point Jellyfin at the same library folder and it will
 pick the files up as-is. Illegal filename characters are sanitized to
 `_`; episode filenames from the source listing are otherwise kept.
 
@@ -268,15 +271,15 @@ directory). Movies also
 
 ![Settings page showing playback detection and language preferences](../packaging/assets/readme/settings.png)
 
-The **Settings** page groups configuration by area:
+The **Settings** page is grouped by task, with technical options
+collapsed under **Advanced & support** at the bottom:
 
-- **Playback** — detected player and whether playback is tracked; player mode and path override, with a test action.
-- **Audio language** and **Subtitle language** — your preferred languages, in order (also used by the browser player).
-- **Library** — current folder and picker. Changing it takes effect at the next restart; you can also move already-downloaded files to the new folder (see the migration card on the Downloads page).
-- **Library files** — scan the library folder for files CircleFlix does not track, and delete the ones you pick.
-- **Metadata** — your TMDB token (write-only: the page only shows whether one is configured, never the value).
-- **Downloads** — the same editable download-limits panel as the Downloads page.
+- **Videos and playback** — which app plays your videos and whether CircleFlix remembers your place; player choices show what's found on this computer, and **Check player** verifies the selection.
+- **Where downloads are saved** — your library folder, chosen with the folder picker; changing it reviews whether to move existing files too, and takes effect at the next restart.
+- **Languages** — audio and subtitle preferences, in priority order (also used by the browser player).
+- **Download speed** — the same speed presets as the Downloads page panel; numeric limits sit under Advanced.
 - **Updates** — the weekly automatic update check toggle (on by default) and **Check now**.
+- **Advanced & support** — optional TMDB token (write-only: the page only shows whether one is saved, never the value), cleanup for files CircleFlix doesn't recognize, keyboard shortcuts, app data locations, and help links.
 - **About** — version, platform, config/state/database/log paths, and links.
 
 Saved player, library, and TMDB changes take effect at the next restart; the update toggle and download limits apply immediately. Every key and environment variable is listed in [Configuration](configuration.md).
