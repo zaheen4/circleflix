@@ -37,6 +37,7 @@ import { SegmentedControl } from "../components/SegmentedControl";
 import { useToast } from "../components/Toast";
 import { Skeleton } from "../components/Skeleton";
 import { formatBytes, posterUrl, titlePath } from "../lib/format";
+import { bestDidYouMeanForQuery, rankNamesForQuery } from "../lib/searchMatch";
 import { useSpatialGrid } from "../lib/useSpatialGrid";
 
 /** Backend transport errors read as Go dumps; say it plainly. */
@@ -588,7 +589,7 @@ export function AddPage() {
   // modal). Back then lands on the previous entry without the param —
   // the param-absent effect below clears the pick and the layout effect
   // closes the dialog; Forward returns to the ?post= entry and the
-  // deep-link effect reopens it. Deep-link Example Titles pass
+  // deep-link effect reopens it. Deep-linked posts pass
   // pushParam: false because their entry already carries the param.
   const handlePickResult = (
     post: PostSummaryOut,
@@ -774,17 +775,17 @@ export function AddPage() {
       debouncedQuery.trim().toLowerCase() === suggestionQuery &&
       postSearch.isSuccess
     );
-  const librarySuggestions = (
-    (titlesQuery.data ?? []).filter((t) =>
-      t.name.toLowerCase().includes(suggestionQuery),
-    )
-  )
-    .sort((a, b) => {
-      const ap = a.name.toLowerCase().startsWith(suggestionQuery) ? 0 : 1;
-      const bp = b.name.toLowerCase().startsWith(suggestionQuery) ? 0 : 1;
-      return ap - bp || a.name.localeCompare(b.name);
-    })
-    .slice(0, 4);
+  const librarySuggestions = rankNamesForQuery(
+    searchQuery,
+    titlesQuery.data ?? [],
+  ).slice(0, 4);
+  const didYouMean =
+    postSearch.isSuccess && allResults.length === 0
+      ? bestDidYouMeanForQuery(
+          debouncedQuery,
+          (titlesQuery.data ?? []).map((t) => t.name),
+        )
+      : null;
   const recentSuggestions = recentSearches
     .filter(
       (q) =>
@@ -920,7 +921,7 @@ export function AddPage() {
                 onBlur={() =>
                   window.setTimeout(() => setSuggestOpen(false), 150)
                 }
-                placeholder="Search CircleFTP (e.g. Example Title)"
+                placeholder="Search CircleFTP"
                 className={`w-full rounded-md border border-border bg-surface py-2.5 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent-text ${searchQuery !== "" ? "pr-11" : ""}`}
               />
               {searchQuery !== "" ? (
@@ -1039,7 +1040,7 @@ export function AddPage() {
                 </div>
               ) : null}
               <p className="mt-1 text-sm text-muted">
-                Try &ldquo;Example Title&rdquo;, or start from the archive.
+                Try a few words from the name, or start from the archive.
               </p>
               <div className="mt-3 flex flex-wrap justify-center gap-2">
                 <Button variant="secondary" size="sm" to="/browse">
@@ -1088,6 +1089,22 @@ export function AddPage() {
               <p className="mt-1 text-sm text-muted">
                 Check the spelling, or try fewer words.
               </p>
+              {didYouMean ? (
+                <p className="mt-2 text-sm text-muted">
+                  Did you mean:{" "}
+                  <button
+                    type="button"
+                    className="font-medium text-accent-text underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
+                    onClick={() => {
+                      setSearchQuery(didYouMean);
+                      setDebouncedQuery(didYouMean);
+                    }}
+                  >
+                    {didYouMean}
+                  </button>
+                  ?
+                </p>
+              ) : null}
               <div className="mt-3 flex flex-wrap justify-center gap-2">
                 <Button variant="secondary" size="sm" to="/browse">
                   Browse archive

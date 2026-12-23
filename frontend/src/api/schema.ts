@@ -899,6 +899,7 @@ export interface components {
       video_codec: string | null;
     };
     UnifiedSearchOut: {
+      did_you_mean: string | null;
       episodes: components["schemas"]["EpisodeSearchOut"][];
       library: components["schemas"]["TitleOut"][];
       remote: components["schemas"]["PostSummaryOut"][];

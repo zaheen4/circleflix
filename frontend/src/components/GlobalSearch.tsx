@@ -664,6 +664,19 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
               <Command.Empty className="px-2 py-2 text-sm text-muted">
                 No results for &ldquo;{debouncedQuery.trim()}&rdquo;.
               </Command.Empty>
+              {shown?.did_you_mean ? (
+                <p className="px-2 py-1 text-sm text-muted">
+                  Did you mean:{" "}
+                  <button
+                    type="button"
+                    className="font-medium text-accent-text underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
+                    onClick={() => setQuery(shown.did_you_mean ?? "")}
+                  >
+                    {shown.did_you_mean}
+                  </button>
+                  ?
+                </p>
+              ) : null}
               {episodeFirst
                 ? [episodesGroup, libraryGroup, remoteGroup]
                 : [libraryGroup, episodesGroup, remoteGroup]}
