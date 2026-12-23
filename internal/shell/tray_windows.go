@@ -32,9 +32,11 @@ type systrayTray struct {
 	notifySeq   atomic.Uint64
 }
 
-// Notify shows a transient tray message by swapping the tooltip text
-// (the systray library exposes no balloon API), restoring the base
-// tooltip after a few seconds unless a newer message arrived.
+// Notify shows a transient tray message by swapping the tooltip text,
+// restoring the base tooltip after a few seconds unless a newer
+// message arrived. The primary visible channel is the desktop toast
+// dispatched by the lifecycle (Options.Notify); this is the fallback
+// for tray-only contexts.
 func (t *systrayTray) Notify(message string) {
 	seq := t.notifySeq.Add(1)
 	systray.SetTooltip("CircleFlix — " + message)

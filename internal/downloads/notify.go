@@ -88,12 +88,22 @@ func windowsToastScript(title, message string) string {
 // never returns an error; the caller (worker dispatch) is already
 // bounded and recovered.
 func (n *Notifier) Notify(titleName, episodeCode *string) {
+	n.dispatch(NotifyTitle, CompletionMessage(titleName, episodeCode))
+}
+
+// Toast dispatches a generic desktop toast (the tray update-check
+// outcome shares the completion channel so both land in the same
+// OS notification grouping).
+func (n *Notifier) Toast(title, message string) {
+	n.dispatch(title, message)
+}
+
+func (n *Notifier) dispatch(title, message string) {
 	defer func() {
 		if r := recover(); r != nil {
-			n.logger().Warn("download-complete notification panicked", "panic", r)
+			n.logger().Warn("desktop notification panicked", "panic", r)
 		}
 	}()
-	message := CompletionMessage(titleName, episodeCode)
 	platform := n.Platform
 	if platform == "" {
 		platform = runtime.GOOS
@@ -101,9 +111,9 @@ func (n *Notifier) Notify(titleName, episodeCode *string) {
 	var argv []string
 	switch platform {
 	case "linux":
-		argv = []string{"notify-send", "-a", NotifyAppName, NotifyTitle, message}
+		argv = []string{"notify-send", "-a", NotifyAppName, title, message}
 	case "windows":
-		argv = []string{"powershell", "-NoProfile", "-NonInteractive", "-Command", windowsToastScript(NotifyTitle, message)}
+		argv = []string{"powershell", "-NoProfile", "-NonInteractive", "-Command", windowsToastScript(title, message)}
 	default:
 		n.logger().Debug("desktop notifications unsupported on this platform", "platform", platform)
 		return
@@ -118,11 +128,11 @@ func (n *Notifier) Notify(titleName, episodeCode *string) {
 	}
 	code, err := run(context.Background(), argv, timeout)
 	if err != nil {
-		n.logger().Warn("download-complete notification failed", "platform", platform, "error", err)
+		n.logger().Warn("desktop notification failed", "platform", platform, "error", err)
 		return
 	}
 	if code != 0 {
-		n.logger().Warn("download-complete notification exited nonzero", "platform", platform, "exit", code)
+		n.logger().Warn("desktop notification exited nonzero", "platform", platform, "exit", code)
 	}
 }
 
@@ -131,6 +141,16 @@ func (n *Notifier) logger() *slog.Logger {
 		return n.Logger
 	}
 	return slog.Default()
+}
+
+// NewToastNotifier returns a generic toast sink (title, message), or
+// nil when notifications are disabled in config.
+func NewToastNotifier(cfg *config.Config) func(title, message string) {
+	if cfg == nil || !cfg.NotificationsEnabled {
+		return nil
+	}
+	notifier := &Notifier{Platform: runtime.GOOS}
+	return notifier.Toast
 }
 
 // NewCompletionNotifier returns the worker's Notify sink, or nil when

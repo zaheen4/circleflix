@@ -73,8 +73,12 @@ func TestCheckUpdatesGivesVisibleFeedback(t *testing.T) {
 
 			tray := &fakeNotifyTray{}
 			var opened string
+			var toasts [][2]string
 			app := New(Options{
 				Tray: tray,
+				Notify: func(title, message string) {
+					toasts = append(toasts, [2]string{title, message})
+				},
 				OpenURL: func(s string) bool {
 					opened = s
 					return true
@@ -88,6 +92,9 @@ func TestCheckUpdatesGivesVisibleFeedback(t *testing.T) {
 			tray.mu.Unlock()
 			if len(notices) != 1 || notices[0] != tt.wantNotice {
 				t.Errorf("notices = %v, want [%q]", notices, tt.wantNotice)
+			}
+			if len(toasts) != 1 || toasts[0] != [2]string{"CircleFlix", tt.wantNotice} {
+				t.Errorf("toasts = %v, want [[CircleFlix %q]]", toasts, tt.wantNotice)
 			}
 			if tt.wantOpen == "" {
 				if opened != "" {

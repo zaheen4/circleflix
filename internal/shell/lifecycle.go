@@ -55,7 +55,10 @@ type Options struct {
 	Tray     Tray
 	OpenURL  func(string) bool
 	OpenPath func(string) bool
-	Restart  func() error
+	// Notify shows a desktop toast (title, message) for tray action
+	// outcomes; nil leaves only the tray tooltip feedback.
+	Notify  func(title, message string)
+	Restart func() error
 	// RestartSignal, when set, fires the same restart as the tray item
 	// (the web UI's POST /api/system/restart sends on it).
 	RestartSignal <-chan struct{}
@@ -365,6 +368,9 @@ type trayNotifier interface {
 }
 
 func (a *App) notifyTray(message string) {
+	if a.opts.Notify != nil {
+		a.opts.Notify("CircleFlix", message)
+	}
 	if n, ok := a.opts.Tray.(trayNotifier); ok {
 		n.Notify(message)
 	}

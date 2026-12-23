@@ -271,6 +271,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		LogPath:       logPath,
 		LibraryPath:   cfg.LibraryPath,
 		Logger:        logger,
+		Notify:        downloads.NewToastNotifier(cfg),
 		Restart:       shell.DefaultRestart(os.Args[1:]),
 		RestartSignal: restartCh,
 		Startup:       startup,
