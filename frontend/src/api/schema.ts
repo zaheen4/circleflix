@@ -91,6 +91,14 @@ export interface paths {
     /** Scan Import */
     post: operations["scan_import_api_import_scan_post"];
   };
+  "/api/imports/journal": {
+    /** List Move Journals */
+    get: operations["list_move_journals_api_imports_journal_get"];
+  };
+  "/api/imports/undo": {
+    /** Undo Move Journal */
+    post: operations["undo_move_api_imports_undo_post"];
+  };
   "/api/library/delete-files": {
     /** Delete Files */
     post: operations["delete_files_api_library_delete_files_post"];
@@ -439,6 +447,8 @@ export interface components {
       src_path: string;
     };
     ImportCommitOut: {
+      /** Format: int64 */
+      journal_id?: number;
       results: components["schemas"]["ImportCommitResultOut"][];
     };
     ImportCommitResultOut: {
@@ -551,6 +561,20 @@ export interface components {
       rating?: number | null;
       /** Format: int64 */
       year?: number | null;
+    };
+    MoveJournalListOutputBody: {
+      journals: components["schemas"]["MoveJournalOut"][];
+    };
+    MoveJournalOut: {
+      /** Format: date-time */
+      created_at: string;
+      /** Format: int64 */
+      id: number;
+      kind: string;
+      /** Format: int64 */
+      move_count: number;
+      /** Format: date-time */
+      undone_at: string | null;
     };
     NewMovieIn: {
       /** @description Movie title name */
@@ -897,6 +921,20 @@ export interface components {
       container: string | null;
       subtitles: components["schemas"]["Track"][];
       video_codec: string | null;
+    };
+    UndoInputBody: {
+      /** Format: int64 */
+      id: number | null;
+    };
+    UndoOut: {
+      errors: string[];
+      /** Format: int64 */
+      journal_id: number;
+      kind: string;
+      /** Format: int64 */
+      moved_back: number;
+      /** Format: int64 */
+      titles_removed: number;
     };
     UnifiedSearchOut: {
       did_you_mean: string | null;
@@ -1433,6 +1471,45 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["ImportScanOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** List Move Journals */
+  list_move_journals_api_imports_journal_get: {
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["MoveJournalListOutputBody"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** Undo Move Journal */
+  undo_move_api_imports_undo_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UndoInputBody"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["UndoOut"];
         };
       };
       /** @description Error */

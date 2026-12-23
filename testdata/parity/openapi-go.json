@@ -893,6 +893,10 @@
       "ImportCommitOut": {
         "additionalProperties": false,
         "properties": {
+          "journal_id": {
+            "format": "int64",
+            "type": "integer"
+          },
           "results": {
             "items": {
               "$ref": "#/components/schemas/ImportCommitResultOut"
@@ -1290,6 +1294,56 @@
           "external_source",
           "external_id",
           "name"
+        ],
+        "type": "object"
+      },
+      "MoveJournalListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "journals": {
+            "items": {
+              "$ref": "#/components/schemas/MoveJournalOut"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "journals"
+        ],
+        "type": "object"
+      },
+      "MoveJournalOut": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "move_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "undone_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "created_at",
+          "move_count",
+          "undone_at"
         ],
         "type": "object"
       },
@@ -2640,6 +2694,56 @@
         ],
         "type": "object"
       },
+      "UndoInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "UndoOut": {
+        "additionalProperties": false,
+        "properties": {
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "journal_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "moved_back": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "titles_removed": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "journal_id",
+          "kind",
+          "moved_back",
+          "titles_removed",
+          "errors"
+        ],
+        "type": "object"
+      },
       "UnifiedSearchOut": {
         "additionalProperties": false,
         "properties": {
@@ -3720,6 +3824,78 @@
           }
         },
         "summary": "Scan Import",
+        "tags": [
+          "import"
+        ]
+      }
+    },
+    "/api/imports/journal": {
+      "get": {
+        "operationId": "list_move_journals_api_imports_journal_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveJournalListOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List Move Journals",
+        "tags": [
+          "import"
+        ]
+      }
+    },
+    "/api/imports/undo": {
+      "post": {
+        "operationId": "undo_move_api_imports_undo_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UndoInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Undo Move Journal",
         "tags": [
           "import"
         ]
