@@ -277,7 +277,7 @@ collapsed under **Advanced & support** at the bottom:
 - **Where downloads are saved** — your library folder, chosen with the folder picker; changing it reviews whether to move existing files too, and takes effect at the next restart.
 - **Languages** — audio and subtitle preferences, in priority order (also used by the browser player).
 - **Download speed** — the same speed presets as the Downloads page panel; numeric limits sit under Advanced.
-- **Appearance** — Dark, Light, or System (follows your computer's appearance). Applies immediately; the sidebar footer has a one-click Dark/Light flip on desktop. The choice is stored per browser profile and syncs through CircleFlix's own preference store.
+- **Appearance** — Light, Dark, or System (follows your computer's appearance). Applies immediately; the sidebar footer has a one-click Dark/Light flip on desktop. The choice is stored per browser profile and syncs through CircleFlix's own preference store.
 - **Updates** — the weekly automatic update check toggle (on by default) and **Check now**.
 - **Advanced & support** — optional TMDB token (write-only: the page only shows whether one is saved, never the value), cleanup for files CircleFlix doesn't recognize, keyboard shortcuts, app data locations, and help links.
 - **About** — version, platform, config/state/database/log paths, and links.

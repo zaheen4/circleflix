@@ -9,8 +9,8 @@ const THEME_OPTIONS: {
   label: string;
   icon: typeof Moon;
 }[] = [
-  { value: "dark", label: "Dark", icon: Moon },
   { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
   { value: "system", label: "System", icon: Monitor },
 ];
 

@@ -82,9 +82,10 @@ export function AppearancePanel() {
         ariaLabel="Theme"
         value={pref}
         onChange={setPref}
+        className="grid w-full max-w-72 grid-cols-3 gap-1"
         options={[
-          { value: "dark", label: "Dark" },
           { value: "light", label: "Light" },
+          { value: "dark", label: "Dark" },
           { value: "system", label: "System" },
         ]}
       />
