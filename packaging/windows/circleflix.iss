@@ -57,8 +57,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "custom"; Description: "Custom installation"; Flags: iscustom
 
 [Components]
-Name: "mpv"; Description: "Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead."; Types:
-Name: "ffmpeg"; Description: "Bundled FFmpeg tools (~120 MB download): enables the built-in browser player (file probing and remuxing). Leave unchecked if you only use external players or already have ffmpeg installed."; Types:
+Name: "mpv"; Description: "Bundled mpv player (~35 MB download): tracked playback with resume via the mpv IPC pipe. Leave unchecked to use your own installed VLC/mpv/MPC instead."; Flags: checkedonce
+Name: "ffmpeg"; Description: "Bundled FFmpeg tools (~120 MB download): enables the built-in browser player (file probing and remuxing). Leave unchecked if you only use external players or already have ffmpeg installed."; Flags: checkedonce
 
 [Tasks]
 Name: "autostart"; Description: "Start CircleFlix at sign-in (background tray)"; GroupDescription: "Additional shortcuts:"
