@@ -168,7 +168,7 @@ func isExistingDir(path string) bool {
 
 const pickerUnavailableDetail = "No folder picker available on this system — type the path manually"
 
-const pickerTimeout = 180 * time.Second
+const pickerTimeout = 600 * time.Second
 
 // pickerError carries Python's exact user-facing picker messages (the
 // capitalization is parity text, not a formatted error string).
