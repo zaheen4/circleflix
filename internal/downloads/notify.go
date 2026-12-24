@@ -39,8 +39,11 @@ type Notifier struct {
 	// BaseURL is the local app origin used for toast click activation
 	// (e.g. http://127.0.0.1:18765). Empty disables activation.
 	BaseURL string
-	Timeout time.Duration
-	Logger  *slog.Logger
+	// BaseURLFunc, when set, is evaluated at dispatch time so the
+	// origin reflects the actual bound port (including ephemeral 0).
+	BaseURLFunc func() string
+	Timeout     time.Duration
+	Logger      *slog.Logger
 }
 
 // CompletionMessage mirrors notify.completion_message.
@@ -87,7 +90,11 @@ func (n *Notifier) Toast(title, message string) {
 // launchURL builds the click-activation URL for a toast, or "" when no
 // BaseURL is configured (clicking then just dismisses the toast).
 func (n *Notifier) launchURL(path string) string {
-	base := strings.TrimRight(n.BaseURL, "/")
+	base := n.BaseURL
+	if n.BaseURLFunc != nil {
+		base = n.BaseURLFunc()
+	}
+	base = strings.TrimRight(base, "/")
 	if base == "" {
 		return ""
 	}
@@ -95,6 +102,9 @@ func (n *Notifier) launchURL(path string) string {
 }
 
 func (n *Notifier) pushWindows(title, message, launch string) error {
+	// ]]> would terminate the CDATA section in go-toast's XML payload.
+	title = strings.ReplaceAll(title, "]]>", "")
+	message = strings.ReplaceAll(message, "]]>", "")
 	if n.WindowsToast != nil {
 		return n.WindowsToast(title, message, launch)
 	}
@@ -168,5 +178,25 @@ func NewCompletionNotifier(cfg *config.Config, baseURL string) func(titleName, e
 		return nil
 	}
 	notifier := &Notifier{Platform: runtime.GOOS, BaseURL: baseURL}
+	return notifier.Notify
+}
+
+// NewToastNotifierWithBaseURLFunc is NewToastNotifier with an origin
+// resolved lazily at dispatch time (for ephemeral bound ports).
+func NewToastNotifierWithBaseURLFunc(cfg *config.Config, baseURLFunc func() string) func(title, message string) {
+	if cfg == nil || !cfg.NotificationsEnabled {
+		return nil
+	}
+	notifier := &Notifier{Platform: runtime.GOOS, BaseURLFunc: baseURLFunc}
+	return notifier.Toast
+}
+
+// NewCompletionNotifierWithBaseURLFunc is NewCompletionNotifier with an
+// origin resolved lazily at dispatch time (for ephemeral bound ports).
+func NewCompletionNotifierWithBaseURLFunc(cfg *config.Config, baseURLFunc func() string) func(titleName, episodeCode *string) {
+	if cfg == nil || !cfg.NotificationsEnabled {
+		return nil
+	}
+	notifier := &Notifier{Platform: runtime.GOOS, BaseURLFunc: baseURLFunc}
 	return notifier.Notify
 }

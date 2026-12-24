@@ -59,10 +59,21 @@ func (c *MPVClient) Position(ctx context.Context) (Position, error) {
 		return Position{}, err
 	}
 	defer func() { _ = conn.Close() }()
+	// Blocking named-pipe handles do not support deadlines, so a
+	// cancel watcher closes the connection to unblock a pending Read.
+	watchDone := make(chan struct{})
+	defer close(watchDone)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-watchDone:
+		}
+	}()
 	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
+		_ = conn.SetDeadline(deadline) // named pipes ignore deadlines; cancellation closes conn
 	} else {
-		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second)) // named pipes ignore deadlines
 	}
 	requests := []struct {
 		id   int
@@ -117,7 +128,7 @@ func (c *MPVClient) Position(ctx context.Context) (Position, error) {
 	}
 	// Brief drain for playlist-pos/path replies (mpv answers in order).
 	for i := 0; i < 2 && (currentPath == nil || playlistPos == nil); i++ {
-		_ = conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		_ = conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond)) // named pipes ignore deadlines; cancellation closes conn
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
 			consume(line)

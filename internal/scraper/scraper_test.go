@@ -323,6 +323,52 @@ func TestSourceFoldersFromPost(t *testing.T) {
 	}
 }
 
+func TestResolveContentPropagatesSeasonName(t *testing.T) {
+	t.Parallel()
+	postJSON := `{"type":"series","content":[
+		{"seasonName":"Season 1","episodes":[
+			{"link":"http://ftp16.circleftp.net/FILE/Show/ep1.mkv"},
+			{"link":"http://ftp16.circleftp.net/FILE/Show/ep2.mkv"}]},
+		{"seasonName":"Season 2","episodes":[
+			{"link":"http://ftp16.circleftp.net/FILE/Show/ep3.mkv"}]},
+		"http://ftp16.circleftp.net/FILE/Extras/bonus.mkv"
+	]}`
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case strings.HasPrefix(r.URL.String(), APIPostBase+"/posts/42"):
+			return cannedResponse(200, postJSON, nil), nil
+		case strings.HasPrefix(r.URL.String(), "http://ftp16.circleftp.net/FILE/"):
+			return cannedResponse(200, "", nil), nil
+		default:
+			return cannedResponse(404, "", nil), nil
+		}
+	})
+	folders, err := testClient(rt).resolveContent(context.Background(), "42")
+	if err != nil {
+		t.Fatalf("resolveContent: %v", err)
+	}
+	want := map[string]string{
+		"http://ftp16.circleftp.net/FILE/Show/|ep1.mkv":     "Season 1",
+		"http://ftp16.circleftp.net/FILE/Show/|ep3.mkv":     "Season 2",
+		"http://ftp16.circleftp.net/FILE/Extras/|bonus.mkv": "",
+	}
+	got := map[string]string{}
+	for _, f := range folders {
+		if len(f.Entries) == 0 {
+			t.Fatalf("empty folder %+v", f)
+		}
+		got[f.BaseURL+"|"+f.Entries[0].Name] = f.SeasonName
+	}
+	if len(got) != len(want) {
+		t.Fatalf("folders = %+v, want %d groups", got, len(want))
+	}
+	for key, season := range want {
+		if got[key] != season {
+			t.Errorf("SeasonName for %s = %q, want %q (all: %+v)", key, got[key], season, got)
+		}
+	}
+}
+
 func TestFetchIndexTreeFallback(t *testing.T) {
 	t.Parallel()
 	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -464,6 +510,12 @@ func TestParseEpisodeTagInContext(t *testing.T) {
 		{"glued season tag after title", "grouptheshowss01e12-blueyes.mkv", "The Show", 1, 12, true},
 		{"glued tag rejects implausible season", "grouptheshowss99e12.mkv", "The Show", 0, 0, false},
 		{"anime version-suffixed number", "[Group] Some Show - 146v2 (1080p) [ABCDEF12].mkv", "Some Show", 1, 146, true},
+		{"resolution 576 not anime absolute", "Some Show - 576.mkv", "Some Show", 0, 0, false},
+		{"resolution 1440 not anime absolute", "Some Show - 1440.mkv", "Some Show", 0, 0, false},
+		{"resolution 720 not special", "Some Show SP720.mkv", "Some Show", 0, 0, false},
+		{"resolution 1440 not absolute", "Some Anime Ep 1440.mkv", "Some Anime", 0, 0, false},
+		{"resolution 720 not bare E", "Some Show E720.mkv", "Some Show", 0, 0, false},
+		{"zero special rejected", "Some Show SP0.mkv", "Some Show", 0, 0, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -495,6 +547,7 @@ func TestCleanReleaseName(t *testing.T) {
 		{"legit trailing number kept", "Example Apollo 13", "Example Apollo 13", 0},
 		{"year only cut", "Example Film 2011 720p WEB DL", "Example Film", 2011},
 		{"dangling paren after quality cut", "[Group] Example Show - 01 (BDRip 1080p x264)", "Example Show", 0},
+		{"parenthesised year preferred over first year", "Example 1998 Film (2011)", "Example 1998 Film (2011)", 2011},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

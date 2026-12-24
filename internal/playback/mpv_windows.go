@@ -51,16 +51,22 @@ func (c *pipeConn) LocalAddr() net.Addr         { return pipeAddr(c.f.Name()) }
 func (c *pipeConn) RemoteAddr() net.Addr        { return pipeAddr(c.f.Name()) }
 
 func (c *pipeConn) SetDeadline(t time.Time) error {
-	_ = c.f.SetDeadline(t)
+	if err := c.f.SetDeadline(t); err != nil {
+		return err // blocking named-pipe handles do not support deadlines
+	}
 	return nil
 }
 
 func (c *pipeConn) SetReadDeadline(t time.Time) error {
-	_ = c.f.SetReadDeadline(t)
+	if err := c.f.SetReadDeadline(t); err != nil {
+		return err // blocking named-pipe handles do not support deadlines
+	}
 	return nil
 }
 
 func (c *pipeConn) SetWriteDeadline(t time.Time) error {
-	_ = c.f.SetWriteDeadline(t)
+	if err := c.f.SetWriteDeadline(t); err != nil {
+		return err // blocking named-pipe handles do not support deadlines
+	}
 	return nil
 }

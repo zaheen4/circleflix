@@ -650,12 +650,87 @@ func (c *Client) enrichPostFolderSizes(ctx context.Context, folders []SourceFold
 	return folders
 }
 
+// applyPostSeasonNames fills SeasonName on folders produced by
+// SourceFoldersFromPost, which groups episode links by parent folder
+// and content[].seasonName but leaves the folder's SeasonName empty.
+// Matching on the folder's own entry links keeps distinct seasons
+// that share a parent folder correctly separated.
+func applyPostSeasonNames(payload map[string]any, folders []SourceFolder) []SourceFolder {
+	if payload == nil || len(folders) == 0 {
+		return folders
+	}
+	content, ok := payload["content"].([]any)
+	if !ok {
+		return folders
+	}
+	byLink := map[string]string{}
+	byParent := map[string]string{}
+	conflictParent := map[string]bool{}
+	for _, item := range content {
+		v, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		seasonName, _ := v["seasonName"].(string)
+		eps, ok := v["episodes"].([]any)
+		if !ok {
+			continue
+		}
+		for _, epAny := range eps {
+			ep, ok := epAny.(map[string]any)
+			if !ok {
+				continue
+			}
+			link, _ := ep["link"].(string)
+			link = strings.TrimSpace(link)
+			if !strings.HasPrefix(link, "http") {
+				continue
+			}
+			parent := parentFolderURL(link)
+			byLink[link] = seasonName
+			if prev, exists := byParent[parent]; exists && prev != seasonName {
+				conflictParent[parent] = true
+			} else {
+				byParent[parent] = seasonName
+			}
+		}
+	}
+	for i := range folders {
+		if folders[i].SeasonName != "" {
+			continue
+		}
+		season := ""
+		matched := false
+		consistent := true
+		for _, entry := range folders[i].Entries {
+			if s, ok := byLink[strings.TrimSpace(entry.URL)]; ok {
+				matched = true
+				if season != "" && s != season {
+					consistent = false
+					break
+				}
+				season = s
+			}
+		}
+		if matched && consistent && season != "" {
+			folders[i].SeasonName = season
+			continue
+		}
+		if !conflictParent[folders[i].BaseURL] {
+			if s, ok := byParent[folders[i].BaseURL]; ok && s != "" {
+				folders[i].SeasonName = s
+			}
+		}
+	}
+	return folders
+}
+
 func (c *Client) resolveContent(ctx context.Context, contentID string) ([]SourceFolder, error) {
 	payload, err := c.FetchPostDetail(ctx, contentID)
 	if err != nil {
 		return nil, &UnresolvableSourceError{msg: fmt.Sprintf("Could not resolve this content link (%v). %s", err, folderGuidance)}
 	}
-	folders := SourceFoldersFromPost(payload)
+	folders := applyPostSeasonNames(payload, SourceFoldersFromPost(payload))
 	if len(folders) == 0 {
 		return nil, &UnresolvableSourceError{msg: "This content link contains no downloadable folder links. " + folderGuidance}
 	}

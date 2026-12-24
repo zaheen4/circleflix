@@ -263,10 +263,16 @@ func compareScores(a, b nameMatchScore) int {
 // minimizing total per-token edit distance, requiring at least
 // one query token within its typo allowance of a title token.
 func bestDidYouMean(qToks []string, names []string) *string {
+	if len(qToks) == 0 {
+		return nil
+	}
 	bestTotal := int(^uint(0) >> 1)
 	var best string
 	for _, name := range names {
 		cToks := searchTokens(normalizeSearchText(name))
+		if len(cToks) == 0 {
+			continue
+		}
 		total := 0
 		anyClose := false
 		for _, qt := range qToks {

@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	webui "github.com/zaheen4/circleflix/frontend/embed"
@@ -193,8 +194,13 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return fmt.Errorf("port %d out of range 0-65535", bindPort)
 	}
 	// Toast click activation always targets the local UI, whatever
-	// interface the server bound to.
-	toastBaseURL := fmt.Sprintf("http://127.0.0.1:%d", bindPort)
+	// interface the server bound to. The port is resolved lazily
+	// because Startup runs before Listen (and bindPort may be 0).
+	var boundPort atomic.Int32
+	boundPort.Store(int32(bindPort))
+	toastBaseURL := func() string {
+		return fmt.Sprintf("http://127.0.0.1:%d", boundPort.Load())
+	}
 	// Resources created by the startup hook run only after the
 	// single-instance classification: a duplicate launch creates nothing.
 	logPath := shell.LogFilePath(cfg.StateDir)
@@ -245,7 +251,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 				"schema_version", info.SchemaVersion, "latest_known", info.LatestKnown)
 			return func(c context.Context) { runCleanups(cleanups, c) }, nil
 		}
-		startedWorker := downloads.NewWorker(cfg, sqlc.New(sqldb), downloads.NewClient(cfg.Aria2cPath), downloads.Options{Logger: serverLogger, DB: sqldb, Notify: downloads.NewCompletionNotifier(cfg, toastBaseURL)})
+		startedWorker := downloads.NewWorker(cfg, sqlc.New(sqldb), downloads.NewClient(cfg.Aria2cPath), downloads.Options{Logger: serverLogger, DB: sqldb, Notify: downloads.NewCompletionNotifierWithBaseURLFunc(cfg, toastBaseURL)})
 		if err := startedWorker.Start(ctx); err != nil {
 			runCleanups(cleanups, ctx)
 			return nil, fmt.Errorf("start download worker: %w", err)
@@ -274,12 +280,13 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		LogPath:       logPath,
 		LibraryPath:   cfg.LibraryPath,
 		Logger:        logger,
-		Notify:        downloads.NewToastNotifier(cfg, toastBaseURL),
+		Notify:        downloads.NewToastNotifierWithBaseURLFunc(cfg, toastBaseURL),
 		Restart:       shell.DefaultRestart(os.Args[1:]),
 		RestartSignal: restartCh,
 		Startup:       startup,
 	})
 	return app.Run(ctx, func(port int) (http.Handler, func(context.Context)) {
+		boundPort.Store(int32(port))
 		server := api.NewServer(api.Deps{
 			Port:            port,
 			Config:          cfg,

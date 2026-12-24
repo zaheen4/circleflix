@@ -62,6 +62,16 @@ func isAlphaNum(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
+// isResolutionToken rejects resolution labels (e.g. "1080p", "2160p")
+// that otherwise look like plausible absolute episode numbers.
+func isResolutionToken(n int) bool {
+	switch n {
+	case 480, 540, 576, 720, 1080, 1440, 2160:
+		return true
+	}
+	return false
+}
+
 // ParseEpisodeTag mirrors naming.parse_episode_tag.
 func ParseEpisodeTag(filename string) (int, int, bool) {
 	return parseEpisodeTagBase(filename)
@@ -93,21 +103,27 @@ func ParseEpisodeTagInContext(filename, parentName string) (int, int, bool) {
 	}
 	if m := specialsRe.FindStringSubmatch(base); m != nil {
 		n, _ := strconv.Atoi(m[1])
-		return 0, n, true
+		if n >= 1 && !isResolutionToken(n) {
+			return 0, n, true
+		}
 	}
 	if m := absoluteEpRe.FindStringSubmatch(base); m != nil {
 		n, _ := strconv.Atoi(m[1])
-		return 1, n, true
+		if n >= 1 && !isResolutionToken(n) {
+			return 1, n, true
+		}
 	}
 	if m := partRe.FindStringSubmatch(base); m != nil {
 		n, _ := strconv.Atoi(m[1])
-		if n >= 1 && n <= 999 {
+		if n >= 1 && n <= 999 && !isResolutionToken(n) {
 			return seasonFromParent(parentName), n, true
 		}
 	}
 	if m := bareERe.FindStringSubmatch(base); m != nil {
 		n, _ := strconv.Atoi(m[1])
-		return seasonFromParent(parentName), n, true
+		if n >= 1 && !isResolutionToken(n) {
+			return seasonFromParent(parentName), n, true
+		}
 	}
 	// Anime absolute numbering: take the LAST plausible match, so a
 	// number inside the title itself ("Mob Psycho 100 - 01") does not
@@ -116,11 +132,7 @@ func ParseEpisodeTagInContext(filename, parentName string) (int, int, bool) {
 	for i := len(matches) - 1; i >= 0; i-- {
 		n, _ := strconv.Atoi(matches[i][1])
 		// Guard against resolutions masquerading as episodes.
-		switch n {
-		case 480, 540, 720, 1080:
-			continue
-		}
-		if n >= 1 && n <= 999 {
+		if n >= 1 && n <= 999 && !isResolutionToken(n) {
 			return seasonFromParent(parentName), n, true
 		}
 	}
@@ -270,17 +282,26 @@ var qualityTokenRe = regexp.MustCompile(`(?i)\b(2160p|1440p|1080p|720p|576p|480p
 // audio/codec notes, content hashes).
 var bracketSegRe = regexp.MustCompile(`\[[^\]]*\]`)
 
+var (
+	trailingYearParenRe = regexp.MustCompile(`\s*\(\s*(?:19|20)\d{2}\s*\)$`)
+	trailingDashNumRe   = regexp.MustCompile(`\s*-\s*\d{1,4}$`)
+	trailingNumRe       = regexp.MustCompile(`\s+\d{1,4}$`)
+)
+
 // CleanReleaseName reduces a CircleFTP post name or release filename
 // to a displayable title: leading release-group tags (including
 // truncated ones like "Group] Name") are dropped, the name is cut at
 // the first quality token or bracketed segment, separators collapse
 // to spaces, and a trailing bare number left behind by the cut (an
-// episode counter or the year) is dropped. The first plausible year
-// found anywhere in the raw string is returned alongside (0 if none).
+// episode counter or the year) is dropped. A parenthesised year is
+// preferred; otherwise the first plausible year anywhere in the raw
+// string is returned alongside (0 if none).
 func CleanReleaseName(raw string) (string, int) {
 	s := strings.TrimSpace(raw)
 	year := 0
-	if m := releaseYearRe.FindStringSubmatch(s); m != nil {
+	if m := yearParenRe.FindStringSubmatch(s); m != nil {
+		year, _ = strconv.Atoi(m[1])
+	} else if m := releaseYearRe.FindStringSubmatch(s); m != nil {
 		year, _ = strconv.Atoi(m[1])
 	}
 	strippedLead := false
@@ -327,9 +348,9 @@ func CleanReleaseName(raw string) (string, int) {
 	if truncated || strippedLead {
 		// Drop a parenthesised year and/or trailing episode counter
 		// left behind by the cuts above.
-		s = regexp.MustCompile(`\s*\(\s*(?:19|20)\d{2}\s*\)$`).ReplaceAllString(s, "")
-		s = regexp.MustCompile(`\s*-\s*\d{1,4}$`).ReplaceAllString(s, "")
-		s = regexp.MustCompile(`\s+\d{1,4}$`).ReplaceAllString(s, "")
+		s = trailingYearParenRe.ReplaceAllString(s, "")
+		s = trailingDashNumRe.ReplaceAllString(s, "")
+		s = trailingNumRe.ReplaceAllString(s, "")
 		s = strings.Trim(s, " -–—[")
 	}
 	if s == "" {

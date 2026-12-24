@@ -166,7 +166,7 @@ func (c *Client) resolveBinary() (string, error) {
 		if strings.Contains(candidate, "/") || strings.Contains(candidate, "\\") {
 			expanded := expandHomePath(candidate)
 			if fileExists(expanded) {
-				return candidate, nil
+				return expanded, nil
 			}
 			return "", &Aria2Unavailable{msg: fmt.Sprintf("aria2c is not installed at %s (set CIRCLEFLIX_ARIA2C_PATH or install aria2)", pythonQuote(candidate))}
 		}

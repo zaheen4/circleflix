@@ -29,7 +29,7 @@ func defaultLaunchFallback(ctx context.Context, path string) error {
 		0, 0, uintptr(syscall.SW_SHOWNORMAL),
 	)
 	if ret <= 32 {
-		return fmt.Errorf("ShellExecuteW open %s failed: %v", path, callErr)
+		return fmt.Errorf("ShellExecuteW open %s failed: %w", path, callErr)
 	}
 	return nil
 }

@@ -144,6 +144,54 @@ func TestNotifierWindowsSeam(t *testing.T) {
 	}
 }
 
+func TestNotifierWindowsSeamSanitizesCDATAEnd(t *testing.T) {
+	t.Parallel()
+	record := &recordedToast{}
+	notifier := &Notifier{
+		Platform: "windows",
+		WindowsToast: func(title, message, launch string) error {
+			record.title, record.message, record.launch, record.calls = title, message, launch, record.calls+1
+			return nil
+		},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	notifier.Toast("Show]]>", "Episode ]]> title")
+	if record.calls != 1 || strings.Contains(record.title, "]]>") || strings.Contains(record.message, "]]>") {
+		t.Errorf("toast = %+v, want ]]> removed", record)
+	}
+	if record.title != "Show" || record.message != "Episode  title" {
+		t.Errorf("toast = %+v, want sanitized text preserved", record)
+	}
+}
+
+func TestNotifierBaseURLFunc(t *testing.T) {
+	t.Parallel()
+	record := &recordedToast{}
+	notifier := &Notifier{
+		Platform: "windows",
+		BaseURL:  "http://127.0.0.1:0",
+		BaseURLFunc: func() string {
+			return "http://127.0.0.1:41234"
+		},
+		WindowsToast: func(title, message, launch string) error {
+			record.launch = launch
+			return nil
+		},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	notifier.Toast("T", "M")
+	if record.launch != "http://127.0.0.1:41234/" {
+		t.Errorf("launch = %q, want dynamic base URL", record.launch)
+	}
+	cfg := &config.Config{NotificationsEnabled: true}
+	if sink := NewCompletionNotifierWithBaseURLFunc(cfg, func() string { return "http://127.0.0.1:41234" }); sink == nil {
+		t.Error("enabled completion sink = nil")
+	}
+	if sink := NewToastNotifierWithBaseURLFunc(&config.Config{}, func() string { return "" }); sink != nil {
+		t.Error("disabled toast sink non-nil")
+	}
+}
+
 func TestNotifierFailureNeverPanics(t *testing.T) {
 	t.Parallel()
 	for _, code := range []int{0, 1} {

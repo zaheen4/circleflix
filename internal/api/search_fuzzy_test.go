@@ -105,4 +105,16 @@ func TestBestDidYouMean(t *testing.T) {
 	if got := bestDidYouMean([]string{"qqqqqq"}, names); got != nil {
 		t.Errorf("bestDidYouMean far query = %q, want nil", *got)
 	}
+	// Empty/punctuation-only names have no tokens and must never be
+	// suggested, nor should an empty query produce a suggestion.
+	got = bestDidYouMean([]string{"exampel"}, []string{"", "!!!", "---", "Example Manor"})
+	if got == nil || *got != "Example Manor" {
+		t.Errorf("bestDidYouMean skipping empty names = %v, want Example Manor", got)
+	}
+	if got := bestDidYouMean(nil, names); got != nil {
+		t.Errorf("bestDidYouMean empty query = %q, want nil", *got)
+	}
+	if got := bestDidYouMean([]string{"exampel"}, []string{"", "!!!", "---"}); got != nil {
+		t.Errorf("bestDidYouMean only empty names = %q, want nil", *got)
+	}
 }

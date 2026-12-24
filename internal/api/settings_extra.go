@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -21,6 +22,10 @@ var githubAPIBase = "https://api.github.com"
 // githubWebBase is the github.com web root used for the
 // /releases/latest redirect probe (tests override with httptest).
 var githubWebBase = "https://github.com"
+
+// pickerMu serializes folder pickers process-wide: only one native
+// dialog may be open at a time.
+var pickerMu sync.Mutex
 
 // PlayerTestOut mirrors api/settings.test_player's response dict.
 type PlayerTestOut struct {
@@ -65,11 +70,15 @@ func registerSettingsExtra(api huma.API, s *Server) {
 		if err := s.openGuards(remoteAddrFromCtx(ctx)); err != nil {
 			return nil, err
 		}
+		if !pickerMu.TryLock() {
+			return nil, httpErr(http.StatusConflict, "Folder picker is already open")
+		}
+		defer pickerMu.Unlock()
 		start := ""
 		if in.Body.Start != nil {
 			start = *in.Body.Start
 		}
-		chosen, err := s.pickFolder(start)
+		chosen, err := s.pickFolder(ctx, start)
 		if err != nil {
 			var derr *detailError
 			if errorsAsDetail(err, &derr) {
@@ -134,12 +143,12 @@ func errorsAsDetail(err error, target **detailError) bool {
 
 // ---- folder picker -----------------------------------------------------
 
-func (s *Server) pickFolder(start string) (*string, error) {
+func (s *Server) pickFolder(ctx context.Context, start string) (*string, error) {
 	resolved := s.resolvePickStart(start)
 	if s.deps.PickFolder != nil {
 		return s.deps.PickFolder(resolved)
 	}
-	return defaultPickFolder(resolved)
+	return defaultPickFolder(ctx, resolved)
 }
 
 // resolvePickStart picks the directory the dialog opens in: the
@@ -177,8 +186,8 @@ type pickerError struct{ msg string }
 func (e *pickerError) Error() string { return e.msg }
 
 // runPicker mirrors _run_picker: bounded subprocess with captured output.
-func runPicker(argv []string) (stdout, stderr string, exitCode int, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), pickerTimeout)
+func runPicker(ctx context.Context, argv []string) (stdout, stderr string, exitCode int, err error) {
+	ctx, cancel := context.WithTimeout(ctx, pickerTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	hideConsoleWindow(cmd)
@@ -237,19 +246,19 @@ func pickerChoice(stdout, stderr string, exitCode int, cancelCodes []int) (*stri
 	return nil, &pickerError{msg: fmt.Sprintf("Folder picker failed (exit %d)%s", exitCode, suffix)}
 }
 
-func defaultPickFolder(startDir string) (*string, error) {
+func defaultPickFolder(ctx context.Context, startDir string) (*string, error) {
 	if runtimeGOOS() == "windows" {
 		return pickFolderWindows(startDir)
 	}
-	return pickFolderLinux(startDir)
+	return pickFolderLinux(ctx, startDir)
 }
 
-func pickFolderLinux(startDir string) (*string, error) {
+func pickFolderLinux(ctx context.Context, startDir string) (*string, error) {
 	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return nil, httpErr(http.StatusNotImplemented, pickerUnavailableDetail)
 	}
 	if zenity, err := exec.LookPath("zenity"); err == nil {
-		stdout, stderr, code, err := runPicker([]string{zenity, "--file-selection", "--directory"})
+		stdout, stderr, code, err := runPicker(ctx, []string{zenity, "--file-selection", "--directory"})
 		if err != nil {
 			return nil, err
 		}
@@ -260,7 +269,7 @@ func pickFolderLinux(startDir string) (*string, error) {
 		if home == "" {
 			home, _ = os.UserHomeDir()
 		}
-		stdout, stderr, code, err := runPicker([]string{kdialog, "--getexistingdirectory", home})
+		stdout, stderr, code, err := runPicker(ctx, []string{kdialog, "--getexistingdirectory", home})
 		if err != nil {
 			return nil, err
 		}
@@ -576,21 +585,30 @@ func fetchLatestViaRedirect(ctx context.Context, slug, version string) (string, 
 		return "", nil, fmt.Errorf("GitHub release redirect failed with HTTP %d", resp.StatusCode)
 	}
 	loc := resp.Header.Get("Location")
-	idx := strings.LastIndex(loc, "/tag/")
+	base, err := url.Parse(strings.TrimSuffix(githubWebBase, "/") + "/" + slug + "/releases/latest")
+	if err != nil {
+		return "", nil, err
+	}
+	ref, err := url.Parse(loc)
+	if err != nil {
+		return "", nil, fmt.Errorf("GitHub release redirect invalid location: %w", err)
+	}
+	resolved := base.ResolveReference(ref)
+	if resolved.Scheme != base.Scheme || !strings.EqualFold(resolved.Host, base.Host) {
+		return "", nil, fmt.Errorf("GitHub release redirect escaped expected host: %q", loc)
+	}
+	idx := strings.LastIndex(resolved.Path, "/tag/")
 	if idx < 0 {
 		return "", nil, fmt.Errorf("GitHub release redirect missing tag: %q", loc)
 	}
-	tag := strings.TrimSuffix(loc[idx+len("/tag/"):], "/")
+	tag := strings.TrimSuffix(resolved.Path[idx+len("/tag/"):], "/")
 	if unq, err := url.PathUnescape(tag); err == nil {
 		tag = unq
 	}
 	if tag == "" {
 		return "", nil, fmt.Errorf("GitHub release redirect missing tag: %q", loc)
 	}
-	releaseURL := loc
-	if strings.HasPrefix(loc, "/") {
-		releaseURL = strings.TrimSuffix(githubWebBase, "/") + loc
-	}
+	releaseURL := resolved.String()
 	return stripLeadingV(tag), &releaseURL, nil
 }
 

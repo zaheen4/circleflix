@@ -3,6 +3,7 @@
 package winutil
 
 import (
+	"errors"
 	"path/filepath"
 	"time"
 	"unsafe"
@@ -61,18 +62,22 @@ type enumParams struct {
 	found windows.HWND
 }
 
+// enumWindowsCb is created once per process: windows.NewCallback
+// allocates a callback slot that cannot be freed, so creating it per
+// enumWindows call leaks native resources.
+var enumWindowsCb = windows.NewCallback(func(hwnd windows.HWND, lParam unsafe.Pointer) uintptr {
+	p := (*enumParams)(lParam)
+	if p.match(hwnd) {
+		p.found = hwnd
+		return 0 // stop
+	}
+	return 1 // continue
+})
+
 // enumWindows walks visible top-level windows until match hits.
 func enumWindows(match func(hwnd windows.HWND) bool) windows.HWND {
 	params := &enumParams{match: match}
-	cb := windows.NewCallback(func(hwnd windows.HWND, lParam unsafe.Pointer) uintptr {
-		p := (*enumParams)(lParam)
-		if p.match(hwnd) {
-			p.found = hwnd
-			return 0 // stop
-		}
-		return 1 // continue
-	})
-	_ = windows.EnumWindows(cb, unsafe.Pointer(params))
+	_ = windows.EnumWindows(enumWindowsCb, unsafe.Pointer(params))
 	return params.found
 }
 
@@ -120,12 +125,18 @@ func processImageBase(pid uint32) string {
 		return ""
 	}
 	defer windows.CloseHandle(h)
-	size := uint32(1024)
-	buf := make([]uint16, size)
-	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &size); err != nil {
-		return ""
+	for size := uint32(1024); size <= 32768; size *= 2 {
+		buf := make([]uint16, size)
+		got := size
+		err := windows.QueryFullProcessImageName(h, 0, &buf[0], &got)
+		if err == nil {
+			return filepath.Base(windows.UTF16ToString(buf[:got]))
+		}
+		if !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
+			return ""
+		}
 	}
-	return filepath.Base(windows.UTF16ToString(buf[:size]))
+	return ""
 }
 
 // bringToFront restores (when minimised) and foregrounds a window,
