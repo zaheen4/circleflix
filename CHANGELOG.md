@@ -18,12 +18,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Undo for file moves: the last 20 import batches and library migrations can be undone from the Import page and Downloads — files move back, and titles created by an import are removed again when nothing was watched or downloaded since.
 - Settings reorganized around the things you actually change (playback, library, languages, download speed, updates), with technical options tucked under Advanced & support, and a player selector that shows the player that will actually be used with the consequences of each choice.
 - Windows: folder browsing now uses the modern Explorer-style picker (address bar, recent places, opens at the current folder) instead of the old tree dialog, and completion/update notifications are proper Windows toasts with the CircleFlix name and icon that open the app when clicked.
+- Archive discovery: with an empty Add search, discovery rails show the most viewed and latest uploads (clicking a card opens the existing preview); duplicate uploads of the same title and year collapse into one row with an uploads count. Browse now opens on an editorial Categories tree, with the raw folder tree kept behind a Folders toggle.
+- Post metadata now contributes alias tags to search summaries and season-name context to preview parsing, so flat folders keep their season information.
 
 ### Changed
 
 - Import scan results are grouped by folder; the review step before moving files is unchanged.
-- The Windows installer now selects the bundled mpv and FFmpeg components by default, so tracked playback and the browser player work on first run (both remain uncheckable in the wizard, and `/COMPONENTS` still overrides for silent installs).
+- The Windows installer now selects the bundled mpv and FFmpeg components by default, so tracked playback and the browser player work on first run (both can still be unchecked in the wizard, and `/COMPONENTS` still overrides for silent installs).
 - Tray "Check for updates" now reports its outcome with a notification instead of only changing the tray tooltip, and no longer opens the browser when there is nothing to act on.
+- Imported title and episode names strip release-group tags, quality tails, and bracketed hashes, and fill in a missing year from the name when present. Existing library rows are not rewritten.
+- Settings sections now follow the tab order (Library before Languages). Menu and form labels use normal-case text, and on mobile the sections flow with spacing instead of individual bordered cards.
+- Folder picker requests have their own timeout budget matched to a 600-second server cap, so slow folder selections complete instead of failing with a timeout.
+- Play buttons lead their accessible names with the visible label for voice control; movie pages no longer show season-play actions, and file deletion entries are shorter.
+- Tray **Open** and app relaunches focus an existing CircleFlix browser window instead of opening duplicate tabs, and tracked VLC windows are brought to the foreground on Windows.
+- The Windows tray icon glyph is larger and legible at small sizes, and left-clicking the tray icon now opens the app directly (right-click keeps the menu).
 
 ### Removed
 
@@ -34,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Settings saves no longer overwrite each other when two changes land quickly in different sections.
 - Pausing or resuming the whole queue no longer pops a success toast for what is only a status change.
 - On Windows, background tools (download engine, media probing, notifications) no longer flash a console window on screen.
+- Episode parsing now catches glued season/episode tags, part-numbered and version-suffixed absolute numbers, and anime absolute numbering in Add preview, while keeping movie/series detection strict; unbalanced parentheses are trimmed from cleaned episode names.
+- Folder paths in Import, Settings scan results, and the player label display with the OS's own separator, home shorthand, and platform scan-folder names.
 
 ## [0.5.0] - 2026-12-22
 
@@ -97,7 +107,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Library filtering now follows in-app navigation and Back/Forward correctly.
 - Page load failures and loading placeholders present clear, stable layouts instead of shifting or stale content.
 
-[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/zaheen4/circleflix/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/zaheen4/circleflix/compare/v0.2.0...v0.5.0
 [0.2.0]: https://github.com/zaheen4/circleflix/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/zaheen4/circleflix/releases/tag/v0.1.0

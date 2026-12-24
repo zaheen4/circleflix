@@ -279,8 +279,7 @@ collapsed under **Advanced & support** at the bottom:
 - **Download speed** — the same speed presets as the Downloads page panel; numeric limits sit under Advanced.
 - **Appearance** — Light, Dark, or System (follows your computer's appearance). Applies immediately; the sidebar footer has a one-click Dark/Light flip on desktop. The choice is stored per browser profile and syncs through CircleFlix's own preference store.
 - **Updates** — the weekly automatic update check toggle (on by default) and **Check now**.
-- **Advanced & support** — optional TMDB token (write-only: the page only shows whether one is saved, never the value), cleanup for files CircleFlix doesn't recognize, keyboard shortcuts, app data locations, and help links.
-- **About** — version, platform, config/state/database/log paths, and links.
+- **Advanced & support** — optional TMDB token (write-only: the page only shows whether one is saved, never the value), cleanup for files CircleFlix doesn't recognize, and an **About** subsection with version, platform, keyboard shortcuts, app data locations (config/state/database/log paths), and help links.
 
 Saved player, library, and TMDB changes take effect at the next restart; the update toggle and download limits apply immediately. Every key and environment variable is listed in [Configuration](configuration.md).
 

@@ -77,7 +77,8 @@ A few settings also accept a shorter name in `config.json` only:
 
 TMDB is an optional supplement. Enable it with a TMDB **Read Access
 Token** (the long Bearer token from your TMDB account settings,
-starting `eyJ…`) in Settings → Metadata, or via
+starting `eyJ…`) in Settings → Advanced & support (Movie and TV
+details), or via
 `CIRCLEFLIX_TMDB_API_KEY` / `tmdb_api_key`. The short v3 API key will
 not work — searches here use Bearer auth. With no token, TMDB simply
 contributes nothing. Settings responses never echo a configured token.

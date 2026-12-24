@@ -12,12 +12,8 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
-    # Dry run: builds everything, skips the publish job (tag-gated).
-    inputs:
-      reason:
-        description: "Dry-run reason (shows in the run log only)"
-        required: false
-        default: "pre-tag verification"
+    # Retained for explicit fail-fast: releases build only from semver
+    # tags, so a manual dispatch cannot produce an untagged build.
 
 permissions:
   contents: read
@@ -27,13 +23,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  version:
+    name: validate release tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - name: Require a semver tag push
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT" != "push" ] || [[ "$REF" != refs/tags/* ]]; then
+            echo "::error::Releases build only from vMAJOR.MINOR.PATCH tag pushes; manual dispatch of '$REF_NAME' is not supported." >&2
+            exit 1
+          fi
+          if [[ ! "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$REF_NAME' is not semver (expected vMAJOR.MINOR.PATCH, e.g. v0.6.0)." >&2
+            exit 1
+          fi
+          echo "tag=$REF_NAME" >> "$GITHUB_OUTPUT"
+          echo "version=${REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
   ci:
     name: ci gate
     uses: ./.github/workflows/ci.yml
 
   windows:
     name: windows installer + portable
-    needs: ci
+    needs: [ci, version]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -57,23 +78,25 @@ jobs:
         shell: bash
         env:
           GOOS: windows
-          CIRCLEFLIX_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'dev' }}
+          CIRCLEFLIX_VERSION: ${{ needs.version.outputs.tag }}
           # systray's Windows backend is pure Go (no cgo); keep the
           # shipped binary static.
           CGO_ENABLED: "0"
         run: bash packaging/build-go.sh dist/CircleFlix.exe
       - name: Build installer
         shell: pwsh
+        env:
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: |
+          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+$') { throw "Invalid release tag '$($env:RELEASE_TAG)'; expected vMAJOR.MINOR.PATCH" }
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
-          $tag = "${{ github.ref_name }}"
-          $ver = if ($tag -match '^v\d+\.\d+\.\d+') { $tag.TrimStart('v') } else { '0.5.0' }
-          & $iscc "/DAppVersion=$ver" packaging\windows\circleflix.iss
+          & $iscc "/DAppVersion=$($env:RELEASE_VERSION)" packaging\windows\circleflix.iss
       - name: Build portable zip
         shell: bash
         env:
-          CIRCLEFLIX_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'dev' }}
+          CIRCLEFLIX_VERSION: ${{ needs.version.outputs.tag }}
         run: bash packaging/windows/build-portable.sh
       - name: Portable zip smoke (extract, launch, health)
         shell: pwsh
@@ -183,7 +206,7 @@ jobs:
 
   linux:
     name: linux binary + portable
-    needs: ci
+    needs: [ci, version]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -204,12 +227,12 @@ jobs:
         run: go run ./packaging/cmd/fetch-components
       - name: Build Go binary
         env:
-          CIRCLEFLIX_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'dev' }}
+          CIRCLEFLIX_VERSION: ${{ needs.version.outputs.tag }}
           CGO_ENABLED: "0"
         run: bash packaging/build-go.sh dist/CircleFlix
       - name: Build portable zip
         env:
-          CIRCLEFLIX_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'dev' }}
+          CIRCLEFLIX_VERSION: ${{ needs.version.outputs.tag }}
         run: bash packaging/windows/build-portable.sh
       - name: Name the Linux release asset
         # install.sh downloads CircleFlix-linux-amd64. The local build keeps
@@ -227,7 +250,7 @@ jobs:
 
   release:
     name: create GitHub release
-    if: startsWith(github.ref, 'refs/tags/')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs: [windows, linux]
     permissions:
       contents: write
@@ -257,7 +280,7 @@ jobs:
         run: |
           version="${TAG#v}"
           awk -v ver="$version" '
-            $0 ~ "^## \\[" ver "\\]" {capture=1; next}
+            index($0, "## [" ver "]") == 1 {capture=1; next}
             /^## / {if (capture) exit}
             capture {print}
           ' CHANGELOG.md > release-notes.md

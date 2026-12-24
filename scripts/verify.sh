@@ -18,14 +18,29 @@ if git grep -n -I -E '\bjudge\b|\bharsh\b|dogfood|\bPhase [0-9]|\bF-[0-9]{2}\b' 
 fi
 
 echo "== commit-message narration scan"
-# CI/local mirror of the commit-msg narration gate: catches history
-# written with --no-verify or from clones without the hook installed.
+# Local mirror of the commit-msg narration gate: catches history written
+# with --no-verify or from clones without the hook installed. CI does not
+# scan commit messages; this gate runs locally only.
 MSG_RANGE="HEAD~20..HEAD"
 if git rev-parse --verify -q origin/main >/dev/null 2>&1; then
   MSG_RANGE="origin/main..HEAD"
 fi
-if git --no-pager log --format=%B "$MSG_RANGE" 2>/dev/null | grep -Eiq 'verified live|live-verified|vm-verified|verified on the (windows|linux)|verified by running|manually verified|hand-tested|smoke[- ]tests? (pass|passed|on)|tests? (pass|passed|are green|green)|reproduced live|as discussed|in this session|this session|overnight|subagent|verify\.sh (green|pass|passes|ok)'; then
-  echo "session/verification narration found in commit messages — rewrite the message (see .githooks/commit-msg)" >&2
+if ! msg_count=$(git rev-list --count "$MSG_RANGE" 2>/dev/null); then
+  if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+    echo "  shallow clone: $MSG_RANGE unavailable; scanning the 20 newest commits" >&2
+    msg_log=$(git --no-pager log --max-count=20 --format=%B HEAD)
+  else
+    echo "commit-message narration scan: cannot resolve range '$MSG_RANGE'" >&2
+    exit 1
+  fi
+else
+  echo "  scanning $msg_count commit(s) in $MSG_RANGE"
+  msg_log=$(git --no-pager log --format=%B "$MSG_RANGE")
+fi
+# Full read (no grep -q) so pipefail cannot turn SIGPIPE into a false pass.
+# Keep this pattern in sync with .githooks/commit-msg.
+if printf '%s\n' "$msg_log" | grep -Ei '\bjudge\b|\bharsh\b|dogfood|\bPhase [0-9]|\bF-[0-9]{2}\b|(^|[^A-Za-z0-9])M[0-9]+([^A-Za-z0-9]|$)|verified live|live-verified|vm-verified|verified on the (windows|linux)|verified (by running|with (the )?tests?|via tests?)|manually verified|hand-tested|smoke[- ]tests? (pass|passed|on)|reproduced live|in this session|this session|subagent|verify\.sh (green|pass|passes|ok)|tested (on|in) (a |the )?(vm|virtual machine|windows|linux)'; then
+  echo "session/verification narration or internal codename found in commit messages — rewrite the message (see .githooks/commit-msg)" >&2
   exit 1
 fi
 
