@@ -553,14 +553,22 @@ function detailFromBody(body: unknown, fallback: string): string {
  * loading skeleton; with it the query errors and the UI can retry. */
 export const API_TIMEOUT_MS = 15_000;
 
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers = new Headers(init?.headers);
-  if (init?.body != null && !headers.has("Content-Type")) {
+/** RequestInit plus a per-request timeout override. Long-lived
+ * calls (the folder picker waits on a human) pass a budget that
+ * outlasts the server-side cap instead of dying at 15s. */
+export interface ApiInit extends RequestInit {
+  timeoutMs?: number;
+}
+
+export async function api<T>(path: string, init?: ApiInit): Promise<T> {
+  const { timeoutMs, ...requestInit } = init ?? {};
+  const headers = new Headers(requestInit.headers);
+  if (requestInit.body != null && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
   const controller = new AbortController();
-  const callerSignal = init?.signal;
+  const callerSignal = requestInit.signal;
   const onCallerAbort = () => controller.abort(callerSignal?.reason);
   if (callerSignal) {
     if (callerSignal.aborted) {
@@ -572,11 +580,11 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const timer = setTimeout(
     () =>
       controller.abort(new DOMException("Request timed out", "TimeoutError")),
-    API_TIMEOUT_MS,
+    timeoutMs ?? API_TIMEOUT_MS,
   );
 
   try {
-    return await apiWithSignal(path, init, headers, controller.signal);
+    return await apiWithSignal(path, requestInit, headers, controller.signal);
   } finally {
     clearTimeout(timer);
     callerSignal?.removeEventListener("abort", onCallerAbort);

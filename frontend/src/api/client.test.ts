@@ -71,6 +71,27 @@ describe("api timeout", () => {
     await assertion;
   });
 
+  it("honours a larger per-request timeoutMs override", async () => {
+    const pending = api("/api/settings/library/pick", {
+      method: "POST",
+      timeoutMs: 190_000,
+    });
+    const assertion = expect(pending).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
+    // The default budget expiring must not kill this request.
+    await vi.advanceTimersByTimeAsync(API_TIMEOUT_MS);
+    let settled = false;
+    void pending.then(
+      () => { settled = true; },
+      () => { settled = true; },
+    );
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(190_000 - API_TIMEOUT_MS);
+    await assertion;
+  });
+
   it("passes the caller signal through before the timeout", async () => {
     const caller = new AbortController();
     const pending = api("/api/settings", { signal: caller.signal });
