@@ -690,17 +690,19 @@ export function EpisodeRow({
                       Play in browser
                     </Link>
                   </DropdownMenuPrimitive.Item>
-                  <DropdownMenuPrimitive.Item
-                    disabled={playPlaylist.isPending}
-                    aria-label={`Play season from here starting at ${episodeAriaLabel}`}
-                    onSelect={handlePlaySeasonFromHere}
-                    className={episodeMenuItemClass}
-                  >
-                    <ListVideo aria-hidden="true" className="size-4 shrink-0" />
-                    {playPlaylist.isPending
-                      ? "Starting…"
-                      : `Play from ${code || "here"} in ${externalPlayerLabel}`}
-                  </DropdownMenuPrimitive.Item>
+                  {kind === "tv" ? (
+                    <DropdownMenuPrimitive.Item
+                      disabled={playPlaylist.isPending}
+                      aria-label={`Play season from here starting at ${episodeAriaLabel}`}
+                      onSelect={handlePlaySeasonFromHere}
+                      className={episodeMenuItemClass}
+                    >
+                      <ListVideo aria-hidden="true" className="size-4 shrink-0" />
+                      {playPlaylist.isPending
+                        ? "Starting…"
+                        : `Play from ${code || "here"} in ${externalPlayerLabel}`}
+                    </DropdownMenuPrimitive.Item>
+                  ) : null}
                   {hasDuplicates ? (
                     <DropdownMenuPrimitive.Item
                       disabled={makePrimary.isPending}

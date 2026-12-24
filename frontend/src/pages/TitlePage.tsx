@@ -1590,7 +1590,7 @@ export function TitlePage() {
                   aria-label={`More actions for ${data.name}`}
                   className="cf-menu-content z-[var(--z-menu)] min-w-56 rounded-lg border border-border bg-surface p-1 shadow-menu"
                 >
-                  {seasonDownloadedSorted.length > 0 ? (
+                  {data.kind === "tv" && seasonDownloadedSorted.length > 0 ? (
                     <DropdownMenuPrimitive.Item
                       disabled={playPlaylist.isPending}
                       onSelect={handlePlaySeason}
@@ -1666,7 +1666,7 @@ export function TitlePage() {
                   <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-eyebrow font-medium tracking-wide text-muted uppercase">Files</DropdownMenuPrimitive.Label>
                   {titleWatchedDownloaded.length > 0 ? (
                     <DropdownMenuPrimitive.Item
-                      aria-label={`Delete watched files in ${data.name} (${titleWatchedDownloaded.length} ${titleWatchedDownloaded.length === 1 ? "file" : "files"} · ${titleWatchedSize.label})`}
+                      aria-label={`Delete watched files in ${data.name} (${titleWatchedDownloaded.length} · ${titleWatchedSize.label})`}
                       onSelect={() => {
                         deleteFiles.reset();
                         setDeleteFilesScope("watched");
@@ -1674,13 +1674,13 @@ export function TitlePage() {
                       className={dangerMenuItemClass}
                     >
                       <FileX aria-hidden="true" className="size-4 shrink-0" />
-                      Delete watched files in this title (
-                      {titleWatchedDownloaded.length} · {titleWatchedSize.label})
+                      Delete watched files ({titleWatchedDownloaded.length} ·{" "}
+                      {titleWatchedSize.label})
                     </DropdownMenuPrimitive.Item>
                   ) : null}
                   {titleUnwatchedDownloaded.length > 0 ? (
                     <DropdownMenuPrimitive.Item
-                      aria-label={`Delete unwatched files in ${data.name} (${titleUnwatchedDownloaded.length} ${titleUnwatchedDownloaded.length === 1 ? "file" : "files"} · ${titleUnwatchedSize.label})`}
+                      aria-label={`Delete unwatched files in ${data.name} (${titleUnwatchedDownloaded.length} · ${titleUnwatchedSize.label})`}
                       onSelect={() => {
                         deleteFiles.reset();
                         setDeleteFilesScope("unwatched");
@@ -1688,8 +1688,8 @@ export function TitlePage() {
                       className={dangerMenuItemClass}
                     >
                       <FileX aria-hidden="true" className="size-4 shrink-0" />
-                      Delete unwatched files in this title (
-                      {titleUnwatchedDownloaded.length} · {titleUnwatchedSize.label})
+                      Delete unwatched files ({titleUnwatchedDownloaded.length} ·{" "}
+                      {titleUnwatchedSize.label})
                     </DropdownMenuPrimitive.Item>
                   ) : null}
                     </>
