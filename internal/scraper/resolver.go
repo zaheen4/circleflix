@@ -245,7 +245,10 @@ type SourceFolder struct {
 	BaseURL   string
 	Host      string
 	KindGuess string
-	Entries   []DirEntry
+	// SeasonName, when set from a post's content grouping, is the
+	// authoritative season context for episode-tag parsing.
+	SeasonName string
+	Entries    []DirEntry
 }
 
 // IndexRoot mirrors resolver.IndexRoot.
@@ -475,13 +478,8 @@ func (c *Client) fetchIndexLinksPayload(ctx context.Context) []byte {
 }
 
 func guessKind(baseURL string, entries []DirEntry, payloadType string) string {
-	if payloadType != "" {
-		switch strings.ToLower(strings.TrimSpace(payloadType)) {
-		case "series", "tv", "show":
-			return "tv"
-		case "movie":
-			return "movie"
-		}
+	if kind := KindFromPayloadType(payloadType); kind != "" {
+		return kind
 	}
 	for _, e := range entries {
 		if !e.IsDir && IsVideoFile(e.Name) {

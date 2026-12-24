@@ -40,6 +40,9 @@ type PostSummary struct {
 	// for movies (e.g. "2h 49m"), empty for series.
 	Synopsis  *string
 	WatchTime *string
+	// Tags are the post's comma-string aliases (title variants),
+	// split and trimmed; empty for posts without a tags field.
+	Tags []string
 }
 
 // ValidImageFilename mirrors posts.valid_image_filename.
@@ -122,6 +125,7 @@ func summaryFromPost(post map[string]any) *PostSummary {
 		Categories:    categories,
 		Synopsis:      cleanOptional(post["metaData"]),
 		WatchTime:     cleanOptional(post["watchTime"]),
+		Tags:          parsePostTags(post["tags"]),
 	}
 }
 
@@ -188,8 +192,43 @@ func (c *Client) SearchPosts(ctx context.Context, query string) ([]PostSummary, 
 	return results, err
 }
 
+// parsePostTags splits a post's tags field (comma string, or list
+// of strings/maps) into trimmed alias strings.
+func parsePostTags(v any) []string {
+	out := []string{}
+	add := func(s string) {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	switch t := v.(type) {
+	case string:
+		for _, part := range strings.Split(t, ",") {
+			add(part)
+		}
+	case []any:
+		for _, item := range t {
+			switch e := item.(type) {
+			case string:
+				add(e)
+			case map[string]any:
+				if n, ok := e["name"].(string); ok {
+					add(n)
+				}
+			}
+		}
+	}
+	return out
+}
+
 func (c *Client) fetchPosts(ctx context.Context, cleaned string) ([]PostSummary, error) {
 	q := url.Values{"searchTerm": {cleaned}, "order": {"desc"}}
+	return c.fetchPostList(ctx, q)
+}
+
+// fetchPostList GETs a posts-API list endpoint with the given query
+// values and parses the {posts:[...]} envelope (or a bare array).
+func (c *Client) fetchPostList(ctx context.Context, q url.Values) ([]PostSummary, error) {
 	reqURL := c.postsAPI() + "/posts?" + q.Encode()
 	resp, err := c.GuardedGet(ctx, reqURL)
 	if err != nil {
@@ -287,24 +326,26 @@ func SourceFoldersFromPost(payload map[string]any) []SourceFolder {
 		payloadType = s
 	}
 	type group struct {
-		parent  string
-		entries []DirEntry
+		parent     string
+		seasonName string
+		entries    []DirEntry
 	}
 	groups := []group{}
 	groupIndex := map[string]int{}
 	seen := map[string]bool{}
-	addLink := func(link string) {
+	addLink := func(link string, seasonName string) {
 		link = strings.TrimSpace(link)
 		if !strings.HasPrefix(link, "http") || seen[link] {
 			return
 		}
 		seen[link] = true
 		parent := parentFolderURL(link)
-		idx, ok := groupIndex[parent]
+		key := parent + "\x00" + seasonName
+		idx, ok := groupIndex[key]
 		if !ok {
 			idx = len(groups)
-			groupIndex[parent] = idx
-			groups = append(groups, group{parent: parent})
+			groupIndex[key] = idx
+			groups = append(groups, group{parent: parent, seasonName: seasonName})
 		}
 		isDir := false
 		if u, err := url.Parse(link); err == nil {
@@ -318,18 +359,19 @@ func SourceFoldersFromPost(payload map[string]any) []SourceFolder {
 	}
 	switch content := payload["content"].(type) {
 	case string:
-		addLink(strings.TrimSpace(content))
+		addLink(strings.TrimSpace(content), "")
 	case []any:
 		for _, item := range content {
 			switch v := item.(type) {
 			case string:
-				addLink(strings.TrimSpace(v))
+				addLink(strings.TrimSpace(v), "")
 			case map[string]any:
+				seasonName, _ := v["seasonName"].(string)
 				if eps, ok := v["episodes"].([]any); ok {
 					for _, epAny := range eps {
 						if ep, ok := epAny.(map[string]any); ok {
 							link, _ := ep["link"].(string)
-							addLink(link)
+							addLink(link, seasonName)
 						}
 					}
 				}
@@ -344,7 +386,7 @@ func SourceFoldersFromPost(payload map[string]any) []SourceFolder {
 				for key, value := range t {
 					if key == "link" {
 						if s, ok := value.(string); ok {
-							addLink(s)
+							addLink(s, "")
 						} else {
 							walk(value)
 						}
@@ -374,4 +416,124 @@ func SourceFoldersFromPost(payload map[string]any) []SourceFolder {
 		})
 	}
 	return folders
+}
+
+// HomeFeed is the site's homepage discovery payload (latest uploads
+// and most-viewed posts) as summaries.
+type HomeFeed struct {
+	Latest      []PostSummary
+	MostVisited []PostSummary
+}
+
+// Category is one node of the editorial categories tree.
+type Category struct {
+	ID       int64
+	Name     string
+	Type     string
+	ParentID *int64
+	Children []Category
+}
+
+// getPostsJSON GETs a posts-API URL and decodes the JSON body.
+func (c *Client) getPostsJSON(ctx context.Context, reqURL string) (any, error) {
+	resp, err := c.GuardedGet(ctx, reqURL)
+	if err != nil {
+		return nil, &PostsAPIError{msg: fmt.Sprintf("posts api fetch failed: %v", err)}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, &PostsAPIError{msg: fmt.Sprintf("posts api fetch failed (HTTP %d from %s)", resp.StatusCode, reqURL)}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return nil, &PostsAPIError{msg: "posts api fetch failed (unexpected response)"}
+	}
+	var payload any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, &PostsAPIError{msg: "posts api fetch failed (unexpected response)"}
+	}
+	return payload, nil
+}
+
+func summariesFromList(v any) []PostSummary {
+	out := []PostSummary{}
+	list, _ := v.([]any)
+	for _, item := range list {
+		if m, ok := item.(map[string]any); ok {
+			if s := summaryFromPost(m); s != nil {
+				out = append(out, *s)
+			}
+		}
+	}
+	return out
+}
+
+// FetchHomeFeed returns the homepage discovery payload.
+func (c *Client) FetchHomeFeed(ctx context.Context) (*HomeFeed, error) {
+	payload, err := c.getPostsJSON(ctx, c.postsAPI()+"/home-page/getHomePagePosts")
+	if err != nil {
+		return nil, err
+	}
+	m, ok := payload.(map[string]any)
+	if !ok {
+		return nil, &PostsAPIError{msg: "home feed fetch failed (unexpected response)"}
+	}
+	return &HomeFeed{
+		Latest:      summariesFromList(m["latestPost"]),
+		MostVisited: summariesFromList(m["mostVisitedPosts"]),
+	}, nil
+}
+
+// CategoryPosts returns one category's posts via the search
+// endpoint's categoryId filter.
+func (c *Client) CategoryPosts(ctx context.Context, categoryID int64) ([]PostSummary, error) {
+	q := url.Values{"categoryId": {fmt.Sprintf("%d", categoryID)}, "order": {"desc"}}
+	return c.fetchPostList(ctx, q)
+}
+
+func parseCategory(m map[string]any) Category {
+	cat := Category{Type: strings.TrimSpace(fmt.Sprint(m["type"]))}
+	if f, ok := m["id"].(float64); ok {
+		cat.ID = int64(f)
+	} else if s, ok := m["id"].(string); ok {
+		fmt.Sscanf(s, "%d", &cat.ID)
+	}
+	cat.Name = strings.TrimSpace(fmt.Sprint(m["name"]))
+	if f, ok := m["parentId"].(float64); ok {
+		id := int64(f)
+		cat.ParentID = &id
+	} else if s, ok := m["parentId"].(string); ok && s != "" && s != "<nil>" {
+		var id int64
+		if _, err := fmt.Sscanf(s, "%d", &id); err == nil {
+			cat.ParentID = &id
+		}
+	}
+	if subs, ok := m["subCategory"].([]any); ok {
+		for _, sub := range subs {
+			if sm, ok := sub.(map[string]any); ok {
+				cat.Children = append(cat.Children, parseCategory(sm))
+			}
+		}
+	}
+	if cat.Children == nil {
+		cat.Children = []Category{}
+	}
+	return cat
+}
+
+// FetchCategories returns the editorial categories tree.
+func (c *Client) FetchCategories(ctx context.Context) ([]Category, error) {
+	payload, err := c.getPostsJSON(ctx, c.postsAPI()+"/categories")
+	if err != nil {
+		return nil, err
+	}
+	out := []Category{}
+	if list, ok := payload.([]any); ok {
+		for _, item := range list {
+			if m, ok := item.(map[string]any); ok {
+				out = append(out, parseCategory(m))
+			}
+		}
+	}
+	return out, nil
 }

@@ -104,6 +104,57 @@
         ],
         "type": "object"
       },
+      "CategoriesOut": {
+        "additionalProperties": false,
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/CategoryOut"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "categories"
+        ],
+        "type": "object"
+      },
+      "CategoryOut": {
+        "additionalProperties": false,
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/CategoryOut"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent_id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type",
+          "parent_id",
+          "children"
+        ],
+        "type": "object"
+      },
       "Chapter": {
         "additionalProperties": false,
         "properties": {
@@ -823,6 +874,28 @@
         "required": [
           "status",
           "port"
+        ],
+        "type": "object"
+      },
+      "HomeFeedOut": {
+        "additionalProperties": false,
+        "properties": {
+          "latest": {
+            "items": {
+              "$ref": "#/components/schemas/PostSummaryOut"
+            },
+            "type": "array"
+          },
+          "most_visited": {
+            "items": {
+              "$ref": "#/components/schemas/PostSummaryOut"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "latest",
+          "most_visited"
         ],
         "type": "object"
       },
@@ -1784,6 +1857,12 @@
               "null"
             ]
           },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "type": {
             "type": "string"
           },
@@ -1802,7 +1881,8 @@
           "type",
           "image_url",
           "image_filename",
-          "categories"
+          "categories",
+          "tags"
         ],
         "type": "object"
       },
@@ -4522,6 +4602,110 @@
         "summary": "Check Update Now",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/sources/categories": {
+      "get": {
+        "operationId": "categories_api_sources_categories_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoriesOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "CircleFTP Categories",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/category-posts": {
+      "get": {
+        "operationId": "category_posts_api_sources_category_posts_get",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "category_id",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostSearchOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "CircleFTP Category Posts",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/home-feed": {
+      "get": {
+        "operationId": "home_feed_api_sources_home_feed_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeFeedOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "CircleFTP Home Feed",
+        "tags": [
+          "sources"
         ]
       }
     },

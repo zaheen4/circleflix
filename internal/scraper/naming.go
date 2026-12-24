@@ -337,3 +337,16 @@ func CleanReleaseName(raw string) (string, int) {
 	}
 	return s, year
 }
+
+// KindFromPayloadType maps a CircleFTP post type to our title kind.
+// multiFile deliberately returns "" (multi-part movies and series
+// packs share it), leaving the decision to filename heuristics.
+func KindFromPayloadType(t string) string {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "series", "tv", "show":
+		return "tv"
+	case "movie", "singlevideo", "singlefile":
+		return "movie"
+	}
+	return ""
+}

@@ -84,6 +84,7 @@ type PostSummaryOut struct {
 	ImageURL      *string  `json:"image_url"`
 	ImageFilename *string  `json:"image_filename"`
 	Categories    []string `json:"categories"`
+	Tags          []string `json:"tags"`
 }
 
 // PostSearchOut mirrors schemas.PostSearchOut.
@@ -148,9 +149,13 @@ func postSummaryOut(p scraper.PostSummary) PostSummaryOut {
 	if cats == nil {
 		cats = []string{}
 	}
+	tags := p.Tags
+	if tags == nil {
+		tags = []string{}
+	}
 	return PostSummaryOut{
 		PostID: p.PostID, Name: p.Name, Year: p.Year, Quality: p.Quality,
-		Type: p.Type, ImageURL: p.ImageURL, ImageFilename: p.ImageFilename, Categories: cats,
+		Type: p.Type, ImageURL: p.ImageURL, ImageFilename: p.ImageFilename, Categories: cats, Tags: tags,
 	}
 }
 
@@ -171,6 +176,11 @@ func folderPathSegment(baseURL string) string {
 }
 
 func folderSeasonNumber(f scraper.SourceFolder) *int64 {
+	if f.SeasonName != "" {
+		if n := scraper.ParseSeasonNumber(f.SeasonName); n != nil {
+			return n
+		}
+	}
 	u, err := url.Parse(f.BaseURL)
 	if err != nil {
 		return nil
@@ -280,7 +290,11 @@ func buildPreview(folders []scraper.SourceFolder, rawURL string) ResolveOut {
 		for _, entry := range videoEntries(folder) {
 			var season, number *int64
 			matched := true
-			if s, n, ok := scraper.ParseEpisodeTagInContext(entry.Name, folderPathSegment(folder.BaseURL)); ok {
+			parentContext := folder.SeasonName
+			if parentContext == "" {
+				parentContext = folderPathSegment(folder.BaseURL)
+			}
+			if s, n, ok := scraper.ParseEpisodeTagInContext(entry.Name, parentContext); ok {
 				si, ni := int64(s), int64(n)
 				season, number = &si, &ni
 			} else if kind == "tv" {
@@ -657,6 +671,42 @@ func countFolderChildren(ctx context.Context, client *scraper.Client, dirs []scr
 	return out
 }
 
+// HomeFeedOut mirrors the site homepage discovery payload.
+type HomeFeedOut struct {
+	Latest      []PostSummaryOut `json:"latest"`
+	MostVisited []PostSummaryOut `json:"most_visited"`
+}
+
+type homeFeedOutput struct{ Body HomeFeedOut }
+
+// CategoryOut is one editorial category node.
+type CategoryOut struct {
+	ID       int64         `json:"id"`
+	Name     string        `json:"name"`
+	Type     string        `json:"type"`
+	ParentID *int64        `json:"parent_id"`
+	Children []CategoryOut `json:"children"`
+}
+
+// CategoriesOut wraps the category tree.
+type CategoriesOut struct {
+	Categories []CategoryOut `json:"categories"`
+}
+
+type categoriesOutput struct{ Body CategoriesOut }
+
+type categoryPostsInput struct {
+	CategoryID int64 `query:"category_id"`
+}
+
+func categoryOut(c scraper.Category) CategoryOut {
+	children := []CategoryOut{}
+	for _, sub := range c.Children {
+		children = append(children, categoryOut(sub))
+	}
+	return CategoryOut{ID: c.ID, Name: c.Name, Type: c.Type, ParentID: c.ParentID, Children: children}
+}
+
 func registerSources(api huma.API, s *Server) {
 	huma.Register(api, huma.Operation{
 		OperationID: "resolve_source_api_sources_resolve_post",
@@ -757,6 +807,55 @@ func registerSources(api huma.API, s *Server) {
 			})
 		}
 		return &listOutput{Body: out}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "home_feed_api_sources_home_feed_get",
+		Method:      http.MethodGet,
+		Path:        "/api/sources/home-feed",
+		Summary:     "CircleFTP Home Feed",
+		Tags:        []string{"sources"},
+	}, func(ctx context.Context, _ *struct{}) (*homeFeedOutput, error) {
+		feed, err := s.deps.Scraper.FetchHomeFeed(ctx)
+		if err != nil {
+			return nil, httpErr(http.StatusBadGateway, fmt.Sprintf("CircleFTP home feed failed: %v", err))
+		}
+		return &homeFeedOutput{Body: HomeFeedOut{
+			Latest:      postSummaryOuts(feed.Latest, -1),
+			MostVisited: postSummaryOuts(feed.MostVisited, -1),
+		}}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "categories_api_sources_categories_get",
+		Method:      http.MethodGet,
+		Path:        "/api/sources/categories",
+		Summary:     "CircleFTP Categories",
+		Tags:        []string{"sources"},
+	}, func(ctx context.Context, _ *struct{}) (*categoriesOutput, error) {
+		cats, err := s.deps.Scraper.FetchCategories(ctx)
+		if err != nil {
+			return nil, httpErr(http.StatusBadGateway, fmt.Sprintf("CircleFTP categories failed: %v", err))
+		}
+		out := CategoriesOut{Categories: []CategoryOut{}}
+		for _, c := range cats {
+			out.Categories = append(out.Categories, categoryOut(c))
+		}
+		return &categoriesOutput{Body: out}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "category_posts_api_sources_category_posts_get",
+		Method:      http.MethodGet,
+		Path:        "/api/sources/category-posts",
+		Summary:     "CircleFTP Category Posts",
+		Tags:        []string{"sources"},
+	}, func(ctx context.Context, in *categoryPostsInput) (*searchOutput, error) {
+		results, err := s.deps.Scraper.CategoryPosts(ctx, in.CategoryID)
+		if err != nil {
+			return nil, httpErr(http.StatusBadGateway, fmt.Sprintf("CircleFTP category posts failed: %v", err))
+		}
+		return &searchOutput{Body: PostSearchOut{Results: postSummaryOuts(results, -1)}}, nil
 	})
 }
 
