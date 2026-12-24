@@ -1181,9 +1181,9 @@ export function usePickLibraryFolder() {
       api<LibraryPickOut>("/api/settings/library/pick", {
         method: "POST",
         body: JSON.stringify(vars?.start ? { start: vars.start } : {}),
-        // The dialog waits on a human; the server caps it at 180s,
+        // The dialog waits on a human; the server caps it at 600s,
         // so budget just past that instead of the default 15s.
-        timeoutMs: 190_000,
+        timeoutMs: 610_000,
       }),
   });
 }

@@ -74,7 +74,7 @@ describe("api timeout", () => {
   it("honours a larger per-request timeoutMs override", async () => {
     const pending = api("/api/settings/library/pick", {
       method: "POST",
-      timeoutMs: 190_000,
+      timeoutMs: 610_000,
     });
     const assertion = expect(pending).rejects.toMatchObject({
       name: "TimeoutError",
@@ -88,7 +88,7 @@ describe("api timeout", () => {
     );
     await Promise.resolve();
     expect(settled).toBe(false);
-    await vi.advanceTimersByTimeAsync(190_000 - API_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(610_000 - API_TIMEOUT_MS);
     await assertion;
   });
 
