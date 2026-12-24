@@ -2678,7 +2678,7 @@ export function PlayerPage() {
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 space-y-1">
           {title?.name ? (
-            <p className="text-eyebrow truncate font-medium text-accent-text uppercase">
+            <p className="text-xs font-medium truncate font-medium text-accent-text">
               {title.name}
             </p>
           ) : null}

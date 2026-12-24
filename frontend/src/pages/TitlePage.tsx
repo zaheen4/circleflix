@@ -1500,7 +1500,7 @@ export function TitlePage() {
             </div>
           )}
           <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <p className="order-1 text-eyebrow truncate text-accent-text uppercase">
+            <p className="order-1 text-xs font-medium truncate text-accent-text">
               {data.kind === "tv" ? "TV series" : "Movie"}
               {data.year ? ` · ${data.year}` : ""}
             </p>
@@ -1605,7 +1605,7 @@ export function TitlePage() {
                       {playPlaylist.isPending ? "Starting…" : "Play season"}
                     </DropdownMenuPrimitive.Item>
                   ) : null}
-                  <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-eyebrow font-medium tracking-wide text-muted uppercase">Watched state</DropdownMenuPrimitive.Label>
+                  <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-xs font-medium font-medium text-muted">Watched state</DropdownMenuPrimitive.Label>
                   <DropdownMenuPrimitive.Item
                     disabled={seasonEpisodes.length === 0 || setSeasonWatched.isPending}
                     onSelect={markSeasonWatched}
@@ -1636,7 +1636,7 @@ export function TitlePage() {
                   ) : null}
                   {menuHasMetadata ? (
                     <>
-                  <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-eyebrow font-medium tracking-wide text-muted uppercase">Metadata</DropdownMenuPrimitive.Label>
+                  <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-xs font-medium font-medium text-muted">Metadata</DropdownMenuPrimitive.Label>
                   {!data.poster_relpath ? (
                     <DropdownMenuPrimitive.Item
                       disabled={posterFallback.isPending}
@@ -1663,7 +1663,7 @@ export function TitlePage() {
                   {menuHasFiles ? (
                     <>
                   <DropdownMenuPrimitive.Separator className="my-1 border-t border-border" />
-                  <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-eyebrow font-medium tracking-wide text-muted uppercase">Files</DropdownMenuPrimitive.Label>
+                  <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-xs font-medium font-medium text-muted">Files</DropdownMenuPrimitive.Label>
                   {titleWatchedDownloaded.length > 0 ? (
                     <DropdownMenuPrimitive.Item
                       aria-label={`Delete watched files in ${data.name} (${titleWatchedDownloaded.length} · ${titleWatchedSize.label})`}
@@ -1695,7 +1695,7 @@ export function TitlePage() {
                     </>
                   ) : null}
                   <DropdownMenuPrimitive.Separator className="my-1 border-t border-border" />
-                  <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-eyebrow font-medium tracking-wide text-muted uppercase">Danger zone</DropdownMenuPrimitive.Label>
+                  <DropdownMenuPrimitive.Label className="px-3 pt-2 pb-1 text-xs font-medium font-medium text-muted">Danger zone</DropdownMenuPrimitive.Label>
                   <DropdownMenuPrimitive.Item
                     aria-label={`Remove ${data.name} from library`}
                     onSelect={() => setRemoveTitleOpen(true)}

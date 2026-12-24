@@ -971,7 +971,7 @@ const isFiltered =
             className="@max-[55rem]:hidden @min-[55rem]:shrink-0"
           />
           <div className="ml-auto hidden items-center gap-2 @min-[55rem]:flex @min-[55rem]:shrink-0">
-            <span aria-hidden="true" className="text-eyebrow text-muted uppercase">
+            <span aria-hidden="true" className="text-xs font-medium text-muted">
               Sort
             </span>
             <RadixSelect
@@ -1022,7 +1022,7 @@ const isFiltered =
         >
           <div className="space-y-4">
             <div>
-              <span className="text-eyebrow text-muted uppercase">Show</span>
+              <span className="text-xs font-medium text-muted">Show</span>
               <SegmentedControl
                 options={LIBRARY_FILTER_OPTIONS}
                 value={libraryFilter}
@@ -1032,7 +1032,7 @@ const isFiltered =
               />
             </div>
             <div>
-              <span className="text-eyebrow text-muted uppercase">Kind</span>
+              <span className="text-xs font-medium text-muted">Kind</span>
               <SegmentedControl
                 options={KIND_OPTIONS}
                 value={kindFilter}
@@ -1042,7 +1042,7 @@ const isFiltered =
               />
             </div>
             <div>
-              <span className="text-eyebrow text-muted uppercase">Sort</span>
+              <span className="text-xs font-medium text-muted">Sort</span>
               <div
                 role="radiogroup"
                 aria-label="Sort library"

@@ -197,7 +197,7 @@ export function UpNextBar({
         >
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1 space-y-1">
-              <p className="text-eyebrow text-accent-text uppercase">Up next</p>
+              <p className="text-xs font-medium text-accent-text">Up next</p>
               <p
                 className="text-sm font-medium break-words text-text line-clamp-2"
                 title={episodeLabel}
@@ -494,7 +494,7 @@ function SettingsSegmentedRow({
   /** Fixed short enums (e.g. subtitle size) always segmented. */
   forceSegmented?: boolean;
 }) {
-  const eyebrow = "text-eyebrow text-muted uppercase";
+  const eyebrow = "text-xs font-medium text-muted";
   // More than two options (e.g. Off + 2+ subtitle tracks): vertical
   // radio list. The horizontal segmented row clipped labels
   // off-edge with no scroll affordance (audit F7/F15/F20 blockers).
@@ -755,7 +755,7 @@ export function SettingsPopover({
         />
       ) : (
         <div>
-          <span className="text-eyebrow text-muted uppercase">Subtitles</span>
+          <span className="text-xs font-medium text-muted">Subtitles</span>
           <p className="mt-1.5 flex min-h-11 items-center text-sm text-muted">
             None in this file
           </p>
@@ -776,7 +776,7 @@ export function SettingsPopover({
         />
       ) : null}
       <div>
-        <span className="text-eyebrow text-muted uppercase">Playback speed</span>
+        <span className="text-xs font-medium text-muted">Playback speed</span>
         <div className="mt-1.5 flex items-center justify-between rounded-md bg-surface2 p-0.5">
           <Button
             variant="secondary"

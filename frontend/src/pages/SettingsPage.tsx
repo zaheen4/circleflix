@@ -583,17 +583,17 @@ export function SettingsPage() {
           ) : null}
           </div>
           <div className="min-w-0 max-w-[45rem] flex-1 space-y-10">
-          <section id="playback" aria-label="Playback settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
+          <section id="playback" aria-label="Playback settings" className="scroll-mt-32 space-y-3 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Videos and playback</h2>
             <PlayerPanel />
           </section>
 
-          <section id="library" aria-label="Library settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
+          <section id="library" aria-label="Library settings" className="scroll-mt-32 space-y-3 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Where downloads are saved</h2>
             <LibraryPanel />
           </section>
 
-          <section id="languages" aria-label="Language preferences" className="scroll-mt-32 space-y-6 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
+          <section id="languages" aria-label="Language preferences" className="scroll-mt-32 space-y-6 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Languages</h2>
             <div className="space-y-3">
               <h3 className="text-sm font-semibold text-text">Audio language</h3>
@@ -605,7 +605,7 @@ export function SettingsPage() {
             </div>
           </section>
 
-          <section id="downloads" aria-label="Download limits" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
+          <section id="downloads" aria-label="Download limits" className="scroll-mt-32 space-y-3 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Download speed</h2>
             {limitsError ? (
               <p role="alert" className="text-sm text-danger">
@@ -615,17 +615,17 @@ export function SettingsPage() {
             <LimitsPanel onError={setLimitsError} compact />
           </section>
 
-          <section id="appearance" aria-label="Appearance settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
+          <section id="appearance" aria-label="Appearance settings" className="scroll-mt-32 space-y-3 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Appearance</h2>
             <AppearancePanel />
           </section>
 
-          <section id="updates" aria-label="Update settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
+          <section id="updates" aria-label="Update settings" className="scroll-mt-32 space-y-3 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Updates</h2>
             <UpdatePanel />
           </section>
 
-          <section id="advanced" aria-label="Advanced and support" className="scroll-mt-32 space-y-8 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
+          <section id="advanced" aria-label="Advanced and support" className="scroll-mt-32 space-y-8 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Advanced &amp; support</h2>
 
             <div className="space-y-3">
