@@ -472,6 +472,10 @@ export type ImportCommitRequest = Omit<Schemas["CommitInputBody"], "items"> & {
 
 export type ImportCommitResultOut = Schemas["ImportCommitResultOut"];
 
+export type HomeFeedOut = Schemas["HomeFeedOut"];
+
+export type CategoryOut = Schemas["CategoryOut"];
+
 export type ImportCommitOut = Omit<Schemas["ImportCommitOut"], "results"> & {
   results: ImportCommitResultOut[];
 };

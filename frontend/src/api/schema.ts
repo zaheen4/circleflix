@@ -157,6 +157,18 @@ export interface paths {
     /** Check Update Now */
     post: operations["check_update_now_api_settings_update_check_now_post"];
   };
+  "/api/sources/categories": {
+    /** CircleFTP Categories */
+    get: operations["categories_api_sources_categories_get"];
+  };
+  "/api/sources/category-posts": {
+    /** CircleFTP Category Posts */
+    get: operations["category_posts_api_sources_category_posts_get"];
+  };
+  "/api/sources/home-feed": {
+    /** CircleFTP Home Feed */
+    get: operations["home_feed_api_sources_home_feed_get"];
+  };
   "/api/sources/list": {
     /** List Folder */
     get: operations["list_folder_api_sources_list_get"];
@@ -240,6 +252,18 @@ export interface components {
       rating: number | null;
       /** Format: int64 */
       year: number | null;
+    };
+    CategoriesOut: {
+      categories: components["schemas"]["CategoryOut"][];
+    };
+    CategoryOut: {
+      children: components["schemas"]["CategoryOut"][];
+      /** Format: int64 */
+      id: number;
+      name: string;
+      /** Format: int64 */
+      parent_id: number | null;
+      type: string;
     };
     Chapter: {
       /** Format: double */
@@ -423,6 +447,10 @@ export interface components {
       /** Format: int64 */
       port: number;
       status: string;
+    };
+    HomeFeedOut: {
+      latest: components["schemas"]["PostSummaryOut"][];
+      most_visited: components["schemas"]["PostSummaryOut"][];
     };
     HomeOut: {
       continue_watching: components["schemas"]["ContinueWatchingOut"][];
@@ -701,6 +729,7 @@ export interface components {
       /** Format: int64 */
       post_id: number;
       quality: string | null;
+      tags: string[];
       type: string;
       year: string | null;
     };
@@ -1839,6 +1868,62 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["UpdateCheckOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** CircleFTP Categories */
+  categories_api_sources_categories_get: {
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["CategoriesOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** CircleFTP Category Posts */
+  category_posts_api_sources_category_posts_get: {
+    parameters: {
+      query?: {
+        category_id?: number;
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PostSearchOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** CircleFTP Home Feed */
+  home_feed_api_sources_home_feed_get: {
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["HomeFeedOut"];
         };
       };
       /** @description Error */

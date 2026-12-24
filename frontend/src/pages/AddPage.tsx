@@ -14,7 +14,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import {
@@ -25,6 +25,7 @@ import {
 } from "../api/client";
 import {
   useAddTitle,
+  useHomeFeed,
   useLibraryStats,
   usePostSearch,
   useResolveSource,
@@ -304,18 +305,83 @@ function readAddRecents(): string[] {
   }
 }
 
+function HomeFeedRails({
+  onPick,
+}: {
+  onPick: (post: PostSummaryOut) => void;
+}) {
+  const feed = useHomeFeed();
+  if (!feed.data) return null;
+  return (
+    <div className="space-y-5">
+      <FeedRail title="Most viewed on CircleFTP" posts={feed.data.most_visited} onPick={onPick} />
+      <FeedRail title="Latest uploads" posts={feed.data.latest} onPick={onPick} />
+    </div>
+  );
+}
+
+function FeedRail({
+  title,
+  posts,
+  onPick,
+}: {
+  title: string;
+  posts: PostSummaryOut[];
+  onPick: (post: PostSummaryOut) => void;
+}) {
+  if (posts.length === 0) return null;
+  return (
+    <section aria-label={title} className="space-y-2">
+      <h3 className="text-sm font-medium text-text">{title}</h3>
+      <div className="flex snap-x gap-3 overflow-x-auto pb-2">
+        {posts.map((post) => (
+          <button
+            key={post.post_id}
+            type="button"
+            onClick={() => onPick(post)}
+            className="w-28 shrink-0 snap-start text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+          >
+            <span className="block aspect-[2/3] overflow-hidden rounded-md bg-surface2">
+              {post.image_url ? (
+                <img
+                  src={post.image_url}
+                  alt=""
+                  loading="lazy"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <span className="flex h-full w-full items-center justify-center text-muted">
+                  <ImageIcon aria-hidden="true" className="size-6" />
+                </span>
+              )}
+            </span>
+            <span className="mt-1.5 block truncate text-xs font-medium text-text">
+              {post.name || `Post ${post.post_id}`}
+            </span>
+            <span className="block truncate text-[11px] text-muted">
+              {[post.year, post.quality].filter(Boolean).join(" · ")}
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function SearchResultRow({
   post,
   selected = false,
   inLibrary = false,
   highlightQuery = "",
   onPick,
+  duplicateCount = 1,
 }: {
   post: PostSummaryOut;
   selected?: boolean;
   inLibrary?: boolean;
   highlightQuery?: string;
   onPick: (post: PostSummaryOut) => void;
+  duplicateCount?: number;
 }) {
   return (
     <li>
@@ -342,6 +408,7 @@ function SearchResultRow({
               post.year,
               post.quality,
               typeLabel(post.type),
+              duplicateCount > 1 ? `${duplicateCount} uploads` : null,
               post.categories.length > 0
                 ? `Categories: ${post.categories.join(", ")}`
                 : null,
@@ -349,7 +416,7 @@ function SearchResultRow({
               .filter(Boolean)
               .join(" · ")}
           >
-            {[post.year, post.quality, typeLabel(post.type)]
+            {[post.year, post.quality, typeLabel(post.type), duplicateCount > 1 ? `×${duplicateCount} uploads` : null]
               .filter(Boolean)
               .join(" · ") || "Unknown"}
           </span>
@@ -643,6 +710,7 @@ export function AddPage() {
         image_url: null,
         image_filename: null,
         categories: [],
+        tags: [],
       };
     handlePickResult(post, { pushParam: false });
     // handlePickResult is the existing pick flow (set post + resolve URL).
@@ -749,9 +817,22 @@ export function AddPage() {
     typeFilter === "all"
       ? allResults
       : allResults.filter((p) => postKindOf(p) === typeFilter);
+  // Collapse duplicate uploads of the same title+year: the index
+  // returns repacks and reposts side by side, and picking among
+  // near-identical rows is noise. First (server-ordered) wins.
+  const dedupedResults = useMemo(() => {
+    const byKey = new Map<string, { post: PostSummaryOut; count: number }>();
+    for (const p of filteredResults) {
+      const key = `${normTitleKey(p.name || "")}|${p.year ?? ""}`;
+      const existing = byKey.get(key);
+      if (existing) existing.count += 1;
+      else byKey.set(key, { post: p, count: 1 });
+    }
+    return [...byKey.values()];
+  }, [filteredResults]);
   const visibleResults = showAllResults
-    ? filteredResults
-    : filteredResults.slice(0, 12);
+    ? dedupedResults
+    : dedupedResults.slice(0, 12);
   // "In library" badge: normalized name match, with year agreement
   // required only when both sides carry a year.
   const postInLibrary = (post: PostSummaryOut): boolean => {
@@ -1056,6 +1137,11 @@ export function AddPage() {
               </div>
             </div>
           ) : null}
+          {searchQuery.trim().length === 0 && tab === "search" ? (
+            <HomeFeedRails
+              onPick={(post) => handlePickResult(post, { pushParam: false })}
+            />
+          ) : null}
           {postSearch.isPending && debouncedQuery.trim().length >= 2 ? (
             <div
               aria-busy="true"
@@ -1138,7 +1224,7 @@ export function AddPage() {
                 onFocus={resultsGrid.onFocus}
                 className={`divide-y divide-border transition-opacity duration-[var(--dur-hover)] ${postSearch.isFetching ? "opacity-60" : ""}`}
               >
-                {visibleResults.map((post) => (
+                {visibleResults.map(({ post, count }) => (
                   <SearchResultRow
                     key={post.post_id}
                     post={post}
@@ -1146,13 +1232,14 @@ export function AddPage() {
                     inLibrary={postInLibrary(post)}
                     highlightQuery={debouncedQuery}
                     onPick={handlePickResult}
+                    duplicateCount={count}
                   />
                 ))}
               </ul>
               <p className="text-meta text-muted">
                 ↑↓ to move · Enter to open
               </p>
-              {filteredResults.length > 12 ? (
+              {dedupedResults.length > 12 ? (
                 <Button
                   type="button"
                   variant="secondary"
@@ -1169,7 +1256,7 @@ export function AddPage() {
                 >
                   {showAllResults
                     ? "Show fewer results"
-                    : `Show all ${filteredResults.length} results`}
+                    : `Show all ${dedupedResults.length} results`}
                 </Button>
               ) : null}
             </>

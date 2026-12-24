@@ -19,10 +19,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { apiErrorDetail, type IndexRootOut } from "../api/client";
-import { useIndexRoots, useListFolder } from "../api/hooks";
+import { useCategories, useCategoryPosts, useIndexRoots, useListFolder } from "../api/hooks";
 import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
+import { SegmentedControl } from "../components/SegmentedControl";
 import { Skeleton } from "../components/Skeleton";
 import { formatBytes } from "../lib/format";
 import { useSpatialGrid } from "../lib/useSpatialGrid";
@@ -145,8 +146,159 @@ function FolderListSkeleton() {
   );
 }
 
+function CategoriesBrowser() {
+  const categories = useCategories();
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState<Record<number, boolean>>({});
+  const posts = useCategoryPosts(selectedId);
+
+  if (categories.isPending) {
+    return (
+      <div aria-busy="true" aria-label="Loading categories" className="space-y-2">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-11 w-full" />
+        ))}
+      </div>
+    );
+  }
+  if (categories.isError) {
+    return (
+      <ErrorState
+        message="Could not load categories."
+        detail={apiErrorDetail(categories.error)}
+        onRetry={() => void categories.refetch()}
+      />
+    );
+  }
+  if (!categories.data || categories.data.length === 0) {
+    return (
+      <EmptyState
+        title="No categories available"
+        message="The index returned no categories to browse."
+      />
+    );
+  }
+
+  const selectCategory = (id: number) => setSelectedId(id);
+
+  return (
+    <div className="space-y-5">
+      <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
+        {categories.data.map((cat) => {
+          const isExpanded = expanded[cat.id] ?? false;
+          const isSelected = selectedId === cat.id;
+          return (
+            <li key={cat.id}>
+              <div className="flex items-center">
+                <button
+                  type="button"
+                  onClick={() => selectCategory(cat.id)}
+                  aria-pressed={isSelected}
+                  className={`flex min-h-11 flex-1 items-center gap-3 px-3 py-2.5 text-left text-sm focus-visible:outline-2 focus-visible:outline-accent-text ${
+                    isSelected ? "font-medium text-accent-text" : "text-text hover:bg-surface2"
+                  }`}
+                >
+                  <span className="min-w-0 flex-1 truncate">{cat.name}</span>
+                  {cat.children.length > 0 ? (
+                    <span className="shrink-0 text-xs text-muted">
+                      {cat.children.length} subcategories
+                    </span>
+                  ) : null}
+                </button>
+                {cat.children.length > 0 ? (
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    aria-label={`Toggle subcategories of ${cat.name}`}
+                    onClick={() =>
+                      setExpanded((prev) => ({ ...prev, [cat.id]: !isExpanded }))
+                    }
+                    className="flex min-h-11 w-11 shrink-0 items-center justify-center text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-accent-text"
+                  >
+                    <ChevronRight
+                      aria-hidden="true"
+                      className={`size-4 transition-transform duration-[var(--dur-hover)] motion-reduce:transition-none ${isExpanded ? "rotate-90" : ""}`}
+                    />
+                  </button>
+                ) : null}
+              </div>
+              {isExpanded
+                ? cat.children.map((sub) => (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => selectCategory(sub.id)}
+                      aria-pressed={selectedId === sub.id}
+                      className={`flex min-h-11 w-full items-center gap-3 py-2.5 pr-3 pl-9 text-left text-sm focus-visible:outline-2 focus-visible:outline-accent-text ${
+                        selectedId === sub.id
+                          ? "font-medium text-accent-text"
+                          : "text-muted hover:text-text"
+                      }`}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{sub.name}</span>
+                    </button>
+                  ))
+                : null}
+            </li>
+          );
+        })}
+      </ul>
+
+      {selectedId != null ? (
+        posts.isPending ? (
+          <div aria-busy="true" aria-label="Loading category posts" className="grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-6">
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <Skeleton key={i} className="aspect-[2/3] w-full" />
+            ))}
+          </div>
+        ) : posts.isError ? (
+          <ErrorState
+            message="Could not load posts in this category."
+            detail={apiErrorDetail(posts.error)}
+            onRetry={() => void posts.refetch()}
+          />
+        ) : !posts.data || posts.data.length === 0 ? (
+          <EmptyState
+            title="No posts here yet"
+            message="This category has no listings right now."
+          />
+        ) : (
+          <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-6">
+            {posts.data.map((post) => (
+              <li key={post.post_id}>
+                <Link
+                  to={`/add?post=${post.post_id}`}
+                  className="block focus-visible:outline-2 focus-visible:outline-accent-text"
+                >
+                  <span className="block aspect-[2/3] overflow-hidden rounded-md bg-surface2">
+                    {post.image_url ? (
+                      <img src={post.image_url} alt="" loading="lazy" className="h-full w-full object-cover" />
+                    ) : (
+                      <span className="flex h-full w-full items-center justify-center">
+                        <Film aria-hidden="true" className="size-6 text-muted" />
+                      </span>
+                    )}
+                  </span>
+                  <span className="mt-1.5 block truncate text-xs font-medium text-text">
+                    {post.name || `Post ${post.post_id}`}
+                  </span>
+                  <span className="block truncate text-[11px] text-muted">
+                    {[post.year, post.quality].filter(Boolean).join(" · ")}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : null}
+    </div>
+  );
+}
+
 export function BrowsePage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const browseMode: "categories" | "folders" =
+    searchParams.get("mode") === "folders" ? "folders" : "categories";
   const currentUrl = searchParams.get("url") ?? "";
   const rootsQuery = useIndexRoots();
   const folderQuery = useListFolder(currentUrl || null);
@@ -452,11 +604,28 @@ export function BrowsePage() {
       <div className="space-y-1">
         <h1 className="text-title font-semibold text-text">Browse archive</h1>
         <p className="text-sm text-muted">
-          Choose any mirror — all hold the same folders.
+          {browseMode === "categories"
+            ? "Pick a category, then add from its posts."
+            : "Choose any mirror — all hold the same folders."}
         </p>
       </div>
+      <SegmentedControl
+        ariaLabel="Browse mode"
+        value={browseMode}
+        onChange={(value) => {
+          const next = new URLSearchParams(searchParams);
+          next.set("mode", value);
+          setSearchParams(next, { replace: true, preventScrollReset: true });
+        }}
+        options={[
+          { value: "categories", label: "Categories" },
+          { value: "folders", label: "Folders" },
+        ]}
+      />
 
-      {rootsQuery.isPending ? (
+      {browseMode === "categories" ? (
+        <CategoriesBrowser />
+      ) : rootsQuery.isPending ? (
         <div aria-busy="true" aria-label="Loading roots" className="space-y-6">
           <div className="space-y-2">
             <Skeleton className="h-5 w-32" />

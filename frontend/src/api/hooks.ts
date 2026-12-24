@@ -6,6 +6,7 @@ import {
   api,
   type AddTitleRequest,
   type ClearFinishedOut,
+  type CategoryOut,
   type ClearFinishedRequest,
   type DeleteTitleOut,
   type DeleteFilesOut,
@@ -19,6 +20,7 @@ import {
   type EpisodeOut,
   type FolderListOut,
   type GlobalSearchOut,
+  type HomeFeedOut,
   type HomeOut,
   type ImportCommitOut,
   type ImportCommitRequest,
@@ -31,6 +33,7 @@ import {
   type PauseAllOut,
   type PlayResult,
   type PlaylistPlayOut,
+  type PostSummaryOut,
   type PlaylistPlayRequest,
   type PlaybackActiveOut,
   type PlaybackTracksOut,
@@ -717,6 +720,38 @@ export function useListFolder(url: string | null | undefined) {
     queryFn: () =>
       api<FolderListOut>(`/api/sources/list?url=${encodeURIComponent(url ?? "")}`),
     enabled: url != null && url !== "",
+  });
+}
+
+export function useHomeFeed() {
+  return useQuery<HomeFeedOut>({
+    queryKey: ["home-feed"],
+    queryFn: () => api<HomeFeedOut>("/api/sources/home-feed"),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useCategories() {
+  return useQuery<CategoryOut[]>({
+    queryKey: ["circleftp-categories"],
+    queryFn: async () =>
+      (await api<{ categories: CategoryOut[] }>("/api/sources/categories"))
+        .categories,
+    staleTime: 30 * 60_000,
+  });
+}
+
+export function useCategoryPosts(categoryId: number | null) {
+  return useQuery<PostSummaryOut[]>({
+    queryKey: ["category-posts", categoryId],
+    queryFn: async () =>
+      (
+        await api<{ results: PostSummaryOut[] }>(
+          `/api/sources/category-posts?category_id=${categoryId}`,
+        )
+      ).results,
+    enabled: categoryId != null,
+    staleTime: 5 * 60_000,
   });
 }
 

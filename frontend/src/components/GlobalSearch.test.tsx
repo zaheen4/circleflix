@@ -37,6 +37,7 @@ function post(postId: number): PostSummaryOut {
     post_id: postId,
     name: `Post ${postId}`,
     categories: [],
+    tags: [],
     image_filename: null,
     image_url: null,
     quality: null,
