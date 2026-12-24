@@ -67,7 +67,11 @@ verify.sh codename scan enforce this
 (`git config core.hooksPath .githooks` once per clone). UI changes are
 verified with screenshots at 1440px and 390px widths before
 merge. Comments, commits, and docs stay factual with no session
-narration or internal codenames; search the tree for personal
+narration or internal codenames. Commit messages state the change
+and why — never how it was tested, verified, or discussed (the
+`.githooks/commit-msg` narration gate enforces this mechanically;
+never bypass it with `--no-verify`, rewrite the message instead).
+Search the tree for personal
 paths, hostnames, or credentials before committing docs or
 config. Design constraints (one token system, shared `Button`
 primitives, no decorative gradients or emoji icons, 44px

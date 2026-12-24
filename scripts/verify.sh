@@ -17,6 +17,18 @@ if git grep -n -I -E '\bjudge\b|\bharsh\b|dogfood|\bPhase [0-9]|\bF-[0-9]{2}\b' 
   exit 1
 fi
 
+echo "== commit-message narration scan"
+# CI/local mirror of the commit-msg narration gate: catches history
+# written with --no-verify or from clones without the hook installed.
+MSG_RANGE="HEAD~20..HEAD"
+if git rev-parse --verify -q origin/main >/dev/null 2>&1; then
+  MSG_RANGE="origin/main..HEAD"
+fi
+if git --no-pager log --format=%B "$MSG_RANGE" 2>/dev/null | grep -Eiq 'verified live|live-verified|vm-verified|verified on the (windows|linux)|verified by running|manually verified|hand-tested|smoke[- ]tests? (pass|passed|on)|tests? (pass|passed|are green|green)|reproduced live|as discussed|in this session|this session|overnight|subagent|verify\.sh (green|pass|passes|ok)'; then
+  echo "session/verification narration found in commit messages — rewrite the message (see .githooks/commit-msg)" >&2
+  exit 1
+fi
+
 echo "== go vet"
 go vet ./...
 

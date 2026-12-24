@@ -41,6 +41,30 @@ if printf '%s' "$full" | grep -Eiq '\bjudge\b|\bharsh\b|dogfood|\bPhase [0-9]|\b
   fail "message contains an internal codename (review-phase label, finding code, or milestone tag); describe the change itself"
 fi
 
+# Session-narration gate: history records the change, not the session
+# that produced it. Verification narration ("verified live", "smoke
+# test passed", "reproduced live", "as discussed", ...) belongs in PR
+# descriptions and changelogs, never in permanent messages. This is a
+# vocabulary blocklist, deliberately narrow so factual product words
+# ("checksum verified") still pass.
+if printf '%s' "$full" | grep -Eiq 'verified live|live-verified|vm-verified|verified on the (windows|linux)|verified by running|manually verified|hand-tested|smoke[- ]tests? (pass|passed|on)|tests? (pass|passed|are green|green)|reproduced live|as discussed|in this session|this session|overnight|subagent|verify\.sh (green|pass|passes|ok)'; then
+  fail "message contains session/verification narration; describe the change and why, not how it was tested or discussed"
+fi
+
+# Body shape: wrapped at 72 columns and capped in length. Long
+# single-line bodies are how narration sneaks in unread; the cap
+# (900 chars of non-trailer body) leaves ample room for real
+# justifications (dependency choices, breaking-change notes).
+body_text=$(grep -v '^#' "$msg_file" | sed -n '3,$p' | grep -Ev '^(commit-check|Signed-off-by|Co-authored-by):' || true)
+body_chars=$(printf '%s' "$body_text" | tr -d '[:space:]' | wc -m | tr -d ' ')
+if [ "${body_chars:-0}" -gt 900 ]; then
+  fail "body is $body_chars characters (limit 900); trim to the change and why"
+fi
+long_line=$(printf '%s\n' "$body_text" | awk 'length > 72 && $0 !~ /:\/\//' | head -1)
+if [ -n "$long_line" ]; then
+  fail "body lines must wrap at 72 columns (URLs exempt): $long_line"
+fi
+
 # Body required for multi-file commits (count staged files).
 files=$(git diff --cached --name-only 2>/dev/null | grep -c .)
 if [ "${files:-0}" -gt 1 ]; then
