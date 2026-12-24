@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -15,18 +16,50 @@ import (
 	"github.com/zaheen4/circleflix/internal/filemove"
 )
 
+// moveJournalCreation records exactly which database rows an import
+// created, so undo never removes pre-existing or reused rows. Stored as
+// structured JSON inside move_journal.title_ids for backward
+// compatibility with older journals holding a plain []int64 array.
+type moveJournalCreation struct {
+	CreatedTitleIDs   []int64 `json:"created_title_ids,omitempty"`
+	CreatedEpisodeIDs []int64 `json:"created_episode_ids,omitempty"`
+	CreatedSeasonIDs  []int64 `json:"created_season_ids,omitempty"`
+}
+
+func marshalMoveJournalCreation(c moveJournalCreation) (string, error) {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+// parseMoveJournalCreation reads both the structured format and the
+// legacy []int64 array (whose entries were treated as created titles).
+func parseMoveJournalCreation(raw string) (moveJournalCreation, error) {
+	var out moveJournalCreation
+	if raw == "" || raw == "null" {
+		return out, nil
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err == nil {
+		return out, nil
+	}
+	var legacy []int64
+	if err := json.Unmarshal([]byte(raw), &legacy); err != nil {
+		return out, err
+	}
+	return moveJournalCreation{CreatedTitleIDs: legacy}, nil
+}
+
 // recordMoveJournal persists one completed move batch (import
 // commit or library migration) so it can be undone later. Only
 // the newest 20 journals are kept.
-func (s *Server) recordMoveJournal(ctx context.Context, kind string, pairs []filemove.Pair, titleIDs []int64, prevLibraryPath string) (int64, error) {
+func (s *Server) recordMoveJournal(ctx context.Context, kind string, pairs []filemove.Pair, created moveJournalCreation, prevLibraryPath string) (int64, error) {
 	movesJSON, err := json.Marshal(pairs)
 	if err != nil {
 		return 0, err
 	}
-	if titleIDs == nil {
-		titleIDs = []int64{}
-	}
-	titlesJSON, err := json.Marshal(titleIDs)
+	titlesJSON, err := marshalMoveJournalCreation(created)
 	if err != nil {
 		return 0, err
 	}
@@ -37,7 +70,7 @@ func (s *Server) recordMoveJournal(ctx context.Context, kind string, pairs []fil
 	id, err := s.deps.Queries.InsertMoveJournal(ctx, sqlc.InsertMoveJournalParams{
 		Kind:            kind,
 		Moves:           string(movesJSON),
-		TitleIds:        string(titlesJSON),
+		TitleIds:        titlesJSON,
 		PrevLibraryPath: prev,
 	})
 	if err != nil {
@@ -119,18 +152,22 @@ func registerMoveUndo(api huma.API, s *Server) {
 	})
 }
 
-// undoMoveJournal reverses one journal batch. Preflight runs
-// before anything moves: every destination must still exist,
-// every source path must be free, and (for imports) no created
-// title may have gained watch progress or in-flight jobs since.
-// Any preflight failure aborts with a report and no changes.
+// undoMoveJournal reverses the remaining pairs of one journal batch.
+// Preflight runs before anything moves: every destination must still
+// exist, every source path must be free, and (for imports) no created
+// row may have gained watch progress or in-flight jobs since. After
+// each successful move-back, the journal's Moves column is rewritten
+// to the remaining pairs so a retry skips already-restored pairs.
 func (s *Server) undoMoveJournal(ctx context.Context, id *int64) (*undoOutput, error) {
 	var journal sqlc.MoveJournal
 	var err error
 	if id != nil {
 		journal, err = s.deps.Queries.GetMoveJournal(ctx, *id)
-		if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errUnprocessable("Move journal not found.")
+		}
+		if err != nil {
+			return nil, internalErr(s, "undo move journal", err)
 		}
 	} else {
 		rows, err := s.deps.Queries.ListMoveJournals(ctx, 20)
@@ -157,8 +194,10 @@ func (s *Server) undoMoveJournal(ctx context.Context, id *int64) (*undoOutput, e
 	if err := json.Unmarshal([]byte(journal.Moves), &pairs); err != nil {
 		return nil, internalErr(s, "undo move journal parse", err)
 	}
-	var titleIDs []int64
-	_ = json.Unmarshal([]byte(journal.TitleIds), &titleIDs)
+	created, err := parseMoveJournalCreation(journal.TitleIds)
+	if err != nil {
+		return nil, internalErr(s, "undo move journal creation parse", err)
+	}
 
 	// --- preflight: files ---
 	for _, p := range pairs {
@@ -169,7 +208,7 @@ func (s *Server) undoMoveJournal(ctx context.Context, id *int64) (*undoOutput, e
 			out.Errors = append(out.Errors, fmt.Sprintf("Original path is occupied again: %s", p.From))
 		}
 	}
-	// --- preflight: import title guards ---
+	// --- preflight: import row guards (scoped to created rows only) ---
 	if journal.Kind == "import" {
 		jobs, err := s.deps.Queries.ListDownloadJobs(ctx)
 		if err != nil {
@@ -181,20 +220,42 @@ func (s *Server) undoMoveJournal(ctx context.Context, id *int64) (*undoOutput, e
 				activeByEpisode[j.EpisodeID.Int64] = true
 			}
 		}
-		for _, tid := range titleIDs {
+		guardedEpisodes := map[int64]bool{}
+		for _, eid := range created.CreatedEpisodeIDs {
+			guardedEpisodes[eid] = true
+		}
+		for _, tid := range created.CreatedTitleIDs {
 			eps, err := s.deps.Queries.ListEpisodesByTitle(ctx, tid)
 			if err != nil {
 				return nil, internalErr(s, "undo move journal episodes", err)
 			}
 			for _, ep := range eps {
-				if ep.WatchedAt.Valid || ep.ProgressSeconds > 0 {
-					out.Errors = append(out.Errors, fmt.Sprintf("Title %d has watch progress since the import; undo refused.", tid))
-					break
-				}
-				if activeByEpisode[ep.ID] {
-					out.Errors = append(out.Errors, fmt.Sprintf("Title %d has downloads in flight; undo refused.", tid))
-					break
-				}
+				guardedEpisodes[ep.ID] = true
+			}
+		}
+		if len(created.CreatedEpisodeIDs) > 0 {
+			eps, err := s.deps.Queries.ListEpisodesByTitleIDs(ctx, created.CreatedEpisodeIDs)
+			if err != nil {
+				return nil, internalErr(s, "undo move journal created episodes", err)
+			}
+			for _, ep := range eps {
+				guardedEpisodes[ep.ID] = true
+			}
+		}
+		for eid := range guardedEpisodes {
+			ep, err := s.deps.Queries.GetEpisode(ctx, eid)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, internalErr(s, "undo move journal episode", err)
+			}
+			if ep.WatchedAt.Valid || ep.ProgressSeconds > 0 {
+				out.Errors = append(out.Errors, fmt.Sprintf("Episode %d has watch progress since the import; undo refused.", eid))
+				continue
+			}
+			if activeByEpisode[eid] {
+				out.Errors = append(out.Errors, fmt.Sprintf("Episode %d has downloads in flight; undo refused.", eid))
 			}
 		}
 	}
@@ -227,6 +288,17 @@ func (s *Server) undoMoveJournal(ctx context.Context, id *int64) (*undoOutput, e
 			continue
 		}
 		out.MovedBack++
+		journal.Moves, err = marshalPairs(pairs[:i])
+		if err != nil {
+			out.Errors = append(out.Errors, fmt.Sprintf("Moved %s back but could not persist undo progress: %v", p.To, err))
+			continue
+		}
+		if err := s.deps.Queries.UpdateMoveJournalMoves(ctx, sqlc.UpdateMoveJournalMovesParams{
+			Moves: journal.Moves, ID: journal.ID,
+		}); err != nil {
+			out.Errors = append(out.Errors, fmt.Sprintf("Moved %s back but could not persist undo progress: %v", p.To, err))
+			continue
+		}
 		if journal.Kind == "migration" {
 			// Best-effort path retarget; the file move already
 			// happened, so a failure here is reported, not fatal.
@@ -238,11 +310,21 @@ func (s *Server) undoMoveJournal(ctx context.Context, id *int64) (*undoOutput, e
 		}
 	}
 	if journal.Kind == "import" && len(out.Errors) == 0 {
-		for _, tid := range titleIDs {
+		for _, eid := range created.CreatedEpisodeIDs {
+			if err := s.deps.Queries.DeleteEpisodeRow(ctx, eid); err != nil {
+				out.Errors = append(out.Errors, fmt.Sprintf("Could not remove imported episode %d: %v", eid, err))
+			}
+		}
+		for _, tid := range created.CreatedTitleIDs {
 			if err := s.deps.Queries.DeleteTitleRow(ctx, tid); err != nil {
 				out.Errors = append(out.Errors, fmt.Sprintf("Could not remove imported title %d: %v", tid, err))
 			} else {
 				out.TitlesRemoved++
+			}
+		}
+		for _, sid := range created.CreatedSeasonIDs {
+			if err := s.deps.Queries.DeleteSeasonRowIfEmpty(ctx, sid); err != nil {
+				out.Errors = append(out.Errors, fmt.Sprintf("Could not remove imported season %d: %v", sid, err))
 			}
 		}
 	}
@@ -264,4 +346,15 @@ func (s *Server) undoMoveJournal(ctx context.Context, id *int64) (*undoOutput, e
 		out.Errors = append(out.Errors, "Undo stopped partway; journal kept for a retry.")
 	}
 	return &undoOutput{Body: out}, nil
+}
+
+func marshalPairs(pairs []filemove.Pair) (string, error) {
+	if pairs == nil {
+		pairs = []filemove.Pair{}
+	}
+	data, err := json.Marshal(pairs)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }

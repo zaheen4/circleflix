@@ -23,6 +23,23 @@ WHERE id NOT IN (
     SELECT id FROM move_journal ORDER BY id DESC LIMIT 20
 );
 
+-- name: UpdateMoveJournalMoves :exec
+UPDATE move_journal
+SET moves = ?
+WHERE id = ?;
+
+-- name: DeleteEpisodeRow :exec
+DELETE FROM episodes
+WHERE id = ?;
+
+-- name: DeleteSeasonRowIfEmpty :exec
+DELETE FROM seasons
+WHERE seasons.id = ? AND NOT EXISTS (
+    SELECT 1 FROM episodes
+    WHERE episodes.title_id = seasons.title_id
+      AND COALESCE(episodes.season_number, 1) = seasons.number
+);
+
 -- name: UpdateDownloadJobDestByPath :exec
 UPDATE download_jobs
 SET dest_path = ?

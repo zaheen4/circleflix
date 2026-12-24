@@ -10,6 +10,30 @@ import (
 	"database/sql"
 )
 
+const deleteEpisodeRow = `-- name: DeleteEpisodeRow :exec
+DELETE FROM episodes
+WHERE id = ?
+`
+
+func (q *Queries) DeleteEpisodeRow(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, deleteEpisodeRow, id)
+	return err
+}
+
+const deleteSeasonRowIfEmpty = `-- name: DeleteSeasonRowIfEmpty :exec
+DELETE FROM seasons
+WHERE seasons.id = ? AND NOT EXISTS (
+    SELECT 1 FROM episodes
+    WHERE episodes.title_id = seasons.title_id
+      AND COALESCE(episodes.season_number, 1) = seasons.number
+)
+`
+
+func (q *Queries) DeleteSeasonRowIfEmpty(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, deleteSeasonRowIfEmpty, id)
+	return err
+}
+
 const getMoveJournal = `-- name: GetMoveJournal :one
 SELECT id, kind, created_at, moves, title_ids, prev_library_path, undone_at FROM move_journal
 WHERE id = ?
@@ -128,5 +152,21 @@ type UpdateDownloadJobDestByPathParams struct {
 
 func (q *Queries) UpdateDownloadJobDestByPath(ctx context.Context, arg UpdateDownloadJobDestByPathParams) error {
 	_, err := q.db.ExecContext(ctx, updateDownloadJobDestByPath, arg.DestPath, arg.DestPath_2)
+	return err
+}
+
+const updateMoveJournalMoves = `-- name: UpdateMoveJournalMoves :exec
+UPDATE move_journal
+SET moves = ?
+WHERE id = ?
+`
+
+type UpdateMoveJournalMovesParams struct {
+	Moves string
+	ID    int64
+}
+
+func (q *Queries) UpdateMoveJournalMoves(ctx context.Context, arg UpdateMoveJournalMovesParams) error {
+	_, err := q.db.ExecContext(ctx, updateMoveJournalMoves, arg.Moves, arg.ID)
 	return err
 }

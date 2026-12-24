@@ -49,6 +49,10 @@ var importsHome = func() string {
 
 var importTokenRe = regexp.MustCompile(`[a-z0-9]+`)
 
+// importCommitMu serializes commit handlers so title/episode reuse
+// inside the transaction cannot race between concurrent imports.
+var importCommitMu sync.Mutex
+
 // importStopwords are dropped from both sides of suggestion scoring so
 // generic title words ("The Office", "Lord of the Rings") do not
 // inflate matches between unrelated titles.
@@ -226,24 +230,35 @@ func registerImports(api huma.API, s *Server) {
 		if msg := libraryUsableErr(s.deps.Config.LibraryPath); msg != "" {
 			return nil, errUnprocessable(msg)
 		}
+		importCommitMu.Lock()
+		defer importCommitMu.Unlock()
 		dryRun := in.Body.DryRun != nil && *in.Body.DryRun
 		results := make([]ImportCommitResultOut, 0, len(in.Body.Items))
 		var journalMoves []filemove.Pair
-		var journalTitleIDs []int64
+		var created moveJournalCreation
 		for _, item := range in.Body.Items {
 			res, outcome := s.commitOne(ctx, item, dryRun)
 			results = append(results, res)
 			if outcome != nil {
 				journalMoves = append(journalMoves, outcome.pairs...)
-				if outcome.titleID > 0 {
-					journalTitleIDs = append(journalTitleIDs, outcome.titleID)
-				}
+				created.CreatedTitleIDs = append(created.CreatedTitleIDs, outcome.createdTitleIDs...)
+				created.CreatedEpisodeIDs = append(created.CreatedEpisodeIDs, outcome.createdEpisodeIDs...)
+				created.CreatedSeasonIDs = append(created.CreatedSeasonIDs, outcome.createdSeasonIDs...)
 			}
 		}
 		out := ImportCommitOut{Results: results}
 		if !dryRun && len(journalMoves) > 0 {
-			if id, err := s.recordMoveJournal(ctx, "import", journalMoves, journalTitleIDs, ""); err != nil {
-				s.deps.Logger.Warn("import: record move journal failed", "error", err)
+			id, err := s.recordMoveJournal(ctx, "import", journalMoves, created, "")
+			if err != nil {
+				id, err = s.recordMoveJournal(ctx, "import", journalMoves, created, "")
+			}
+			if err != nil {
+				// Files are already in the library and rows committed:
+				// surface the missing journal visibly instead of
+				// silently pretending undo is available.
+				s.deps.Logger.Error("import: record move journal failed", "error", err)
+				errText := "Files were moved, but the undo journal could not be recorded; this batch cannot be undone."
+				out.Results = append(out.Results, ImportCommitResultOut{Error: &errText})
 			} else {
 				out.JournalID = &id
 			}
@@ -607,11 +622,20 @@ func (s *Server) groupSuggestions(ctx context.Context, matchName string) ([]Impo
 		return cands[i].out.TitleID < cands[j].out.TitleID
 	})
 	// Preselect only a lone exact match; ambiguity means the user picks.
+	// If the lone exact match ranks below the top 3, promote it into
+	// the returned slice so preselect is not silently lost.
 	exact := 0
-	for _, c := range cands {
+	exactIdx := -1
+	for i, c := range cands {
 		if c.keyMatch {
 			exact++
+			exactIdx = i
 		}
+	}
+	if exact == 1 && exactIdx >= 3 {
+		c := cands[exactIdx]
+		copy(cands[2:exactIdx], cands[3:exactIdx+1])
+		cands[2] = c
 	}
 	out := []ImportGroupSuggestionOut{}
 	for i, c := range cands {
@@ -668,7 +692,11 @@ func (s *Server) buildImportGroups(ctx context.Context, root string, paths []str
 		}
 		var key, kind, matchName string
 		if _, isSeason := seasonFolderNumber(parentName); isSeason {
-			key, kind, matchName = filepath.Dir(parent), "series", filepath.Base(filepath.Dir(parent))
+			seriesRoot := filepath.Clean(filepath.Dir(parent))
+			if seriesRoot == cleanRoot || !pathWithin(seriesRoot, cleanRoot) {
+				seriesRoot = cleanRoot
+			}
+			key, kind, matchName = seriesRoot, "series", filepath.Base(seriesRoot)
 		} else if filepath.Clean(parent) == cleanRoot {
 			key, kind = path, "file"
 			matchName = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
@@ -762,8 +790,38 @@ func int64PtrOrNil(v sql.NullInt64) *int64 {
 // commitOne mirrors imports._commit_one: move into the library layout
 // and record a complete job; per-item errors never abort the batch.
 type commitOutcome struct {
-	pairs   []filemove.Pair
-	titleID int64
+	pairs             []filemove.Pair
+	createdTitleIDs   []int64
+	createdEpisodeIDs []int64
+	createdSeasonIDs  []int64
+}
+
+func (s *Server) findReusableTitle(ctx context.Context, kind, name string, year *int64) (*sqlc.Title, error) {
+	all, err := s.deps.Queries.ListTitles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range all {
+		t := all[i]
+		if t.Kind != kind || !strings.EqualFold(t.Name, name) {
+			continue
+		}
+		if (t.Year.Valid && year != nil && t.Year.Int64 == *year) ||
+			(!t.Year.Valid && year == nil) {
+			return &t, nil
+		}
+	}
+	return nil, nil
+}
+
+func episodeBySeasonNumber(eps []sqlc.Episode, season, number int64) *sqlc.Episode {
+	for i := range eps {
+		if eps[i].SeasonNumber.Valid && eps[i].SeasonNumber.Int64 == season &&
+			eps[i].Number.Valid && eps[i].Number.Int64 == number {
+			return &eps[i]
+		}
+	}
+	return nil
 }
 
 func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bool) (ImportCommitResultOut, *commitOutcome) {
@@ -784,7 +842,6 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 
 	var episode *sqlc.Episode
 	var title sqlc.Title
-	hasTitle := false
 	var dest string
 	// Creation variables for new_tv/new_movie items.
 	var createName, createKind string
@@ -807,7 +864,7 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 		if err != nil {
 			return result(err.Error())
 		}
-		title, hasTitle = tt, true
+		title = tt
 		dest = downloads.DestPathFor(s.deps.Config.LibraryPath, title.Name, int64PtrOrNil(title.Year), title.Kind,
 			ep.ID, strPtrOrNil(ep.Filename), strPtrOrNil(ep.Name), strPtrOrNil(ep.FileUrl), int64PtrOrNil(ep.SeasonNumber))
 	} else if item.TitleID != nil {
@@ -818,7 +875,7 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 		if err != nil {
 			return result(err.Error())
 		}
-		title, hasTitle = tt, true
+		title = tt
 		if tt.Kind == "movie" {
 			ep, err := s.deps.Queries.GetFirstEpisodeByTitle(ctx, tt.ID)
 			if err == nil {
@@ -828,11 +885,8 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 			} else if errors.Is(err, sql.ErrNoRows) {
 				createName, createKind, createYear = tt.Name, "movie", int64PtrOrNil(tt.Year)
 				reuseTitle = &tt
-				titleDir := downloads.SanitizeComponent(tt.Name)
-				if tt.Year.Valid {
-					titleDir = fmt.Sprintf("%s (%d)", titleDir, tt.Year.Int64)
-				}
-				dest = filepath.Join(s.deps.Config.LibraryPath, "Movies", titleDir, downloads.SanitizeComponent(filepath.Base(src)))
+				dest = filepath.Join(s.deps.Config.LibraryPath, "Movies", titleDirName(tt.Name, int64PtrOrNil(tt.Year)),
+					downloads.SanitizeComponent(filepath.Base(src)))
 			} else {
 				return result(err.Error())
 			}
@@ -841,17 +895,11 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 			if errText != "" {
 				return result(errText)
 			}
-			var found *sqlc.Episode
-			if eps, lerr := s.deps.Queries.ListEpisodesByTitle(ctx, tt.ID); lerr == nil {
-				for i := range eps {
-					if eps[i].SeasonNumber.Valid && eps[i].SeasonNumber.Int64 == season &&
-						eps[i].Number.Valid && eps[i].Number.Int64 == number {
-						found = &eps[i]
-						break
-					}
-				}
+			eps, err := s.deps.Queries.ListEpisodesByTitle(ctx, tt.ID)
+			if err != nil {
+				return result(err.Error())
 			}
-			if found != nil {
+			if found := episodeBySeasonNumber(eps, season, number); found != nil {
 				episode = found
 				dest = downloads.DestPathFor(s.deps.Config.LibraryPath, tt.Name, int64PtrOrNil(tt.Year), tt.Kind,
 					found.ID, strPtrOrNil(found.Filename), strPtrOrNil(found.Name), strPtrOrNil(found.FileUrl), int64PtrOrNil(found.SeasonNumber))
@@ -859,11 +907,7 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 				createName, createKind, createYear = tt.Name, "tv", int64PtrOrNil(tt.Year)
 				createSeason, createNumber = season, number
 				reuseTitle = &tt
-				titleDir := downloads.SanitizeComponent(tt.Name)
-				if tt.Year.Valid {
-					titleDir = fmt.Sprintf("%s (%d)", titleDir, tt.Year.Int64)
-				}
-				dest = filepath.Join(s.deps.Config.LibraryPath, "TV", titleDir,
+				dest = filepath.Join(s.deps.Config.LibraryPath, "TV", titleDirName(tt.Name, int64PtrOrNil(tt.Year)),
 					fmt.Sprintf("Season %02d", season), downloads.SanitizeComponent(filepath.Base(src)))
 			}
 		}
@@ -879,35 +923,58 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 		if item.EpisodeNumber != nil {
 			createNumber = *item.EpisodeNumber
 		}
+		if createSeason < 0 || createNumber < 1 {
+			return result("Season must be >= 0 and episode must be >= 1")
+		}
 		// Reuse an existing series with the same name+year (also
-		// covers earlier items in the same batch, committed
-		// sequentially by the handler loop).
-		if all, err := s.deps.Queries.ListTitles(ctx); err == nil {
-			for i := range all {
-				t := all[i]
-				if t.Kind != "tv" || !strings.EqualFold(t.Name, name) {
-					continue
-				}
-				if (t.Year.Valid && createYear != nil && t.Year.Int64 == *createYear) ||
-					(!t.Year.Valid && createYear == nil) {
-					reuseTitle = &t
-					break
-				}
+		// covers earlier items in the same batch).
+		var err error
+		reuseTitle, err = s.findReusableTitle(ctx, "tv", name, createYear)
+		if err != nil {
+			return result(err.Error())
+		}
+		if reuseTitle != nil {
+			title = *reuseTitle
+			eps, err := s.deps.Queries.ListEpisodesByTitle(ctx, title.ID)
+			if err != nil {
+				return result(err.Error())
+			}
+			if found := episodeBySeasonNumber(eps, createSeason, createNumber); found != nil {
+				episode = found
+				dest = downloads.DestPathFor(s.deps.Config.LibraryPath, title.Name, int64PtrOrNil(title.Year), title.Kind,
+					found.ID, strPtrOrNil(found.Filename), strPtrOrNil(found.Name), strPtrOrNil(found.FileUrl), int64PtrOrNil(found.SeasonNumber))
 			}
 		}
-		titleDir := downloads.SanitizeComponent(name)
-		if createYear != nil {
-			titleDir = fmt.Sprintf("%s (%d)", titleDir, *createYear)
+		if episode == nil {
+			dest = filepath.Join(s.deps.Config.LibraryPath, "TV", titleDirName(createName, createYear),
+				fmt.Sprintf("Season %02d", createSeason), downloads.SanitizeComponent(filepath.Base(src)))
 		}
-		dest = filepath.Join(s.deps.Config.LibraryPath, "TV", titleDir,
-			fmt.Sprintf("Season %02d", createSeason), downloads.SanitizeComponent(filepath.Base(src)))
 	} else if item.NewMovie != nil {
-		createName, createKind, createYear = strings.TrimSpace(item.NewMovie.Name), "movie", item.NewMovie.Year
-		titleDir := downloads.SanitizeComponent(item.NewMovie.Name)
-		if item.NewMovie.Year != nil {
-			titleDir = fmt.Sprintf("%s (%d)", titleDir, *item.NewMovie.Year)
+		name := strings.TrimSpace(item.NewMovie.Name)
+		if name == "" {
+			return result("New movie name is required")
 		}
-		dest = filepath.Join(s.deps.Config.LibraryPath, "Movies", titleDir, downloads.SanitizeComponent(filepath.Base(src)))
+		createName, createKind, createYear = name, "movie", item.NewMovie.Year
+		var err error
+		reuseTitle, err = s.findReusableTitle(ctx, "movie", name, createYear)
+		if err != nil {
+			return result(err.Error())
+		}
+		if reuseTitle != nil {
+			title = *reuseTitle
+			ep, err := s.deps.Queries.GetFirstEpisodeByTitle(ctx, title.ID)
+			if err == nil {
+				episode = &ep
+				dest = downloads.DestPathFor(s.deps.Config.LibraryPath, title.Name, int64PtrOrNil(title.Year), title.Kind,
+					ep.ID, strPtrOrNil(ep.Filename), strPtrOrNil(ep.Name), strPtrOrNil(ep.FileUrl), int64PtrOrNil(ep.SeasonNumber))
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return result(err.Error())
+			}
+		}
+		if episode == nil {
+			dest = filepath.Join(s.deps.Config.LibraryPath, "Movies", titleDirName(createName, createYear),
+				downloads.SanitizeComponent(filepath.Base(src)))
+		}
 	} else {
 		return result("One of episode_id, title_id, new_tv, or new_movie is required")
 	}
@@ -939,6 +1006,7 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 		s.deps.Logger.Warn("import: sidecar move failed", "src", src, "error", moveErr)
 	}
 
+	outcome := &commitOutcome{pairs: movedPairs}
 	err = s.withTxQueries(ctx, func(q *sqlc.Queries) error {
 		if episode == nil {
 			if reuseTitle != nil {
@@ -952,12 +1020,15 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 					return err
 				}
 				title = createdTitle
+				outcome.createdTitleIDs = append(outcome.createdTitleIDs, title.ID)
 			}
-			hasTitle = true
-			if _, err := q.GetSeasonByTitleNumber(ctx, sqlc.GetSeasonByTitleNumberParams{TitleID: title.ID, Number: createSeason}); errors.Is(err, sql.ErrNoRows) {
-				if _, err := q.InsertSeason(ctx, sqlc.InsertSeasonParams{TitleID: title.ID, Number: createSeason}); err != nil {
+			season, err := q.GetSeasonByTitleNumber(ctx, sqlc.GetSeasonByTitleNumberParams{TitleID: title.ID, Number: createSeason})
+			if errors.Is(err, sql.ErrNoRows) {
+				season, err = q.InsertSeason(ctx, sqlc.InsertSeasonParams{TitleID: title.ID, Number: createSeason})
+				if err != nil {
 					return err
 				}
+				outcome.createdSeasonIDs = append(outcome.createdSeasonIDs, season.ID)
 			} else if err != nil {
 				return err
 			}
@@ -974,6 +1045,7 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 				return err
 			}
 			episode = &created
+			outcome.createdEpisodeIDs = append(outcome.createdEpisodeIDs, created.ID)
 		}
 		jobURL := "imported-local-file"
 		if episode.FileUrl.Valid && episode.FileUrl.String != "" {
@@ -993,7 +1065,6 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 		}
 		return q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{Status: "downloaded", ID: episode.ID})
 	})
-	_ = hasTitle
 	if err != nil {
 		for i := len(movedPairs) - 1; i >= 0; i-- {
 			if rbErr := filemove.MoveOne(movedPairs[i].To, movedPairs[i].From); rbErr != nil {
@@ -1003,8 +1074,15 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 		return result(err.Error())
 	}
 	destCopy := dest
-	return ImportCommitResultOut{SrcPath: item.SrcPath, OK: true, DestPath: &destCopy},
-		&commitOutcome{pairs: movedPairs, titleID: title.ID}
+	return ImportCommitResultOut{SrcPath: item.SrcPath, OK: true, DestPath: &destCopy}, outcome
+}
+
+func titleDirName(name string, year *int64) string {
+	dir := downloads.SanitizeComponent(name)
+	if year != nil {
+		dir = fmt.Sprintf("%s (%d)", dir, *year)
+	}
+	return dir
 }
 
 func cleanupPartialDest(dest string, s *Server) {

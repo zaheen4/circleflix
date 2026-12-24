@@ -20,8 +20,10 @@ import (
 // FromPath must land under ToPath after the restart that applies the
 // new library path. Persisted atomically in library-migration.json.
 type LibraryMigration struct {
-	FromPath string `json:"from_path"`
-	ToPath   string `json:"to_path"`
+	FromPath  string          `json:"from_path"`
+	ToPath    string          `json:"to_path"`
+	Moves     []filemove.Pair `json:"moves,omitempty"`
+	JournalID int64           `json:"journal_id,omitempty"`
 }
 
 // MigrationFailure is one file that could not be moved (its source
@@ -204,7 +206,47 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 	w.migrationMu.Unlock()
 
 	failures := []MigrationFailure{}
-	var journalMoves []filemove.Pair
+	journalMoves := append([]filemove.Pair{}, pending.Moves...)
+	journalID := pending.JournalID
+	if journalID == 0 {
+		id, jErr := w.queries.InsertMoveJournal(runCtx, sqlc.InsertMoveJournalParams{
+			Kind: "migration", Moves: "[]", TitleIds: "[]",
+			PrevLibraryPath: sql.NullString{String: pending.FromPath, Valid: true},
+		})
+		if jErr != nil {
+			w.logger().Error("library migration: create move journal failed", "error", jErr)
+		} else {
+			journalID = id
+			pending.JournalID = id
+			if err := WritePendingMigration(w.cfg.LibraryMigrationPath(), *pending); err != nil {
+				w.logger().Error("library migration: persist journal id failed", "error", err)
+			}
+		}
+	}
+	// Persist the undo journal and plan after each completed pair so a
+	// cancellation, crash, or failure leaves an accurate incremental
+	// record of the files that actually moved.
+	recordMove := func(pair filemove.Pair) {
+		for _, existing := range journalMoves {
+			if existing == pair {
+				return
+			}
+		}
+		journalMoves = append(journalMoves, pair)
+		pending.Moves = append(pending.Moves, pair)
+		if journalID != 0 {
+			if data, err := json.Marshal(journalMoves); err == nil {
+				if err := w.queries.UpdateMoveJournalMoves(runCtx, sqlc.UpdateMoveJournalMovesParams{
+					Moves: string(data), ID: journalID,
+				}); err != nil {
+					w.logger().Error("library migration: update move journal failed", "error", err)
+				}
+			}
+		}
+		if err := WritePendingMigration(w.cfg.LibraryMigrationPath(), *pending); err != nil {
+			w.logger().Error("library migration: persist progress failed", "error", err)
+		}
+	}
 	done := 0
 	for _, ep := range episodes {
 		if runCtx.Err() != nil {
@@ -228,13 +270,13 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 			failures = append(failures, MigrationFailure{Filename: epFilename(ep), Error: err.Error()})
 			continue
 		}
-		journalMoves = append(journalMoves, filemove.Pair{From: src, To: dst})
+		recordMove(filemove.Pair{From: src, To: dst})
 		for _, sc := range filemove.SidecarPathsFor(src) {
 			scDst := migrationSidecarDest(src, dst, sc)
 			if err := moveLibraryFile(runCtx, sc, scDst); err != nil {
 				failures = append(failures, MigrationFailure{Filename: filepath.Base(sc), Error: err.Error()})
 			} else {
-				journalMoves = append(journalMoves, filemove.Pair{From: sc, To: scDst})
+				recordMove(filemove.Pair{From: sc, To: scDst})
 			}
 		}
 		w.updateJobDests(runCtx, ep.ID, src, dst)
@@ -284,14 +326,14 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 					failures = append(failures, MigrationFailure{Filename: filepath.Base(fresh.DestPath), Error: err.Error()})
 					failed = true
 				} else {
-					journalMoves = append(journalMoves, filemove.Pair{From: fresh.DestPath, To: newDest})
+					recordMove(filemove.Pair{From: fresh.DestPath, To: newDest})
 					if _, err := os.Stat(fresh.DestPath + ".aria2"); err == nil {
 						if err := moveLibraryFile(runCtx, fresh.DestPath+".aria2", newDest+".aria2"); err != nil {
 							// Partial moved but its resume state did not:
 							// the job still retargets and restarts cleanly.
 							failures = append(failures, MigrationFailure{Filename: filepath.Base(fresh.DestPath) + ".aria2", Error: err.Error()})
 						} else {
-							journalMoves = append(journalMoves, filemove.Pair{From: fresh.DestPath + ".aria2", To: newDest + ".aria2"})
+							recordMove(filemove.Pair{From: fresh.DestPath + ".aria2", To: newDest + ".aria2"})
 						}
 					}
 					for _, sc := range filemove.SidecarPathsFor(fresh.DestPath) {
@@ -299,7 +341,7 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 						if err := moveLibraryFile(runCtx, sc, scDst); err != nil {
 							failures = append(failures, MigrationFailure{Filename: filepath.Base(sc), Error: err.Error()})
 						} else {
-							journalMoves = append(journalMoves, filemove.Pair{From: sc, To: scDst})
+							recordMove(filemove.Pair{From: sc, To: scDst})
 						}
 					}
 				}
@@ -345,7 +387,7 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 			"moved", done, "failures", len(failures))
 		return
 	}
-	if len(journalMoves) > 0 {
+	if journalID == 0 && len(journalMoves) > 0 {
 		movesJSON, mErr := json.Marshal(journalMoves)
 		if mErr == nil {
 			if _, jErr := w.queries.InsertMoveJournal(runCtx, sqlc.InsertMoveJournalParams{
@@ -354,11 +396,13 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 				TitleIds:        "[]",
 				PrevLibraryPath: sql.NullString{String: pending.FromPath, Valid: true},
 			}); jErr != nil {
-				w.logger().Warn("library migration: record move journal failed", "error", jErr)
+				w.logger().Error("library migration: record move journal failed", "error", jErr)
 			} else {
 				_ = w.queries.PruneMoveJournals(runCtx)
 			}
 		}
+	} else if journalID != 0 {
+		_ = w.queries.PruneMoveJournals(runCtx)
 	}
 	w.setMigration(MigrationStatus{
 		State: "done", FromPath: pending.FromPath, ToPath: pending.ToPath,
@@ -434,6 +478,13 @@ func moveLibraryFile(ctx context.Context, src, dst string) error {
 	info, err := os.Stat(src)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			// A previous run moved the file but was interrupted before
+			// retargeting the DB: an existing non-empty destination
+			// counts as already moved so the retry can finish the DB
+			// update instead of failing every subsequent run.
+			if dstInfo, statErr := os.Stat(dst); statErr == nil && !dstInfo.IsDir() && dstInfo.Size() > 0 {
+				return nil
+			}
 			return fmt.Errorf("source file missing: %s", filepath.Base(src))
 		}
 		return err
