@@ -692,7 +692,7 @@ function UpNextCard({
             icon={
               <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
             }
-            aria-label={`Play ${episodeAriaLabel} in ${externalPlayerLabel}`}
+            aria-label={`Play in ${externalPlayerLabel} — ${episodeAriaLabel}`}
             className="shrink-0 whitespace-nowrap"
           >
             {playEpisode.isPending ? "Starting…" : `Play in ${externalPlayerLabel}`}
@@ -1517,7 +1517,7 @@ export function TitlePage() {
               icon={
                 <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
               }
-              aria-label={`Play ${playNextCode ? `${playNextCode} ` : ""}${episodeDisplayName(playNextEpisode)} in ${externalPlayerLabel}`}
+              aria-label={`${playNextLabel} — ${episodeDisplayName(playNextEpisode)}`}
               className="w-full justify-center sm:w-auto"
             >
               {playEpisode.isPending ? (

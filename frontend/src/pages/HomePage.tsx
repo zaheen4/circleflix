@@ -416,7 +416,7 @@ function ContinueWatchingBillboard({
                   />
                 }
                 onClick={handlePlay}
-                aria-label={`Play ${episodeLine} in ${externalPlayerLabel}`}
+                aria-label={`Play in ${externalPlayerLabel} — ${episodeLine}`}
                 className="shrink-0 whitespace-nowrap"
               >
                 {playing ? "Starting…" : `Play in ${externalPlayerLabel}`}
@@ -549,7 +549,7 @@ function ContinueWatchingBanner({ entry }: { entry: ContinueWatchingOut }) {
               <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
             }
             onClick={handlePlay}
-            aria-label={`Play ${episodeLine} in ${externalPlayerLabel}`}
+            aria-label={`Play in ${externalPlayerLabel} — ${episodeLine}`}
             className="shrink-0 whitespace-nowrap"
           >
             {playing ? "Starting…" : `Play in ${externalPlayerLabel}`}

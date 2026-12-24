@@ -683,7 +683,7 @@ export function EpisodeRow({
                   <DropdownMenuPrimitive.Item asChild>
                     <Link
                       to={playPath(episode, title)}
-                      aria-label={`Play ${episodeAriaLabel} in the browser`}
+                      aria-label={`Play in the browser — ${episodeAriaLabel}`}
                       className={episodeMenuItemClass}
                     >
                       <MonitorPlay aria-hidden="true" className="size-4 shrink-0" />
@@ -731,7 +731,7 @@ export function EpisodeRow({
                 <Play aria-hidden="true" className="size-4 shrink-0 fill-current" />
               }
               onClick={handlePlay}
-              aria-label={`Play ${episodeAriaLabel} in ${externalPlayerLabel}`}
+              aria-label={`Play in ${externalPlayerLabel} — ${episodeAriaLabel}`}
               className="order-first whitespace-nowrap sm:order-none sm:flex-none sm:shrink-0"
             >
               {playEpisode.isPending ? "Starting…" : `Play in ${externalPlayerLabel}`}
