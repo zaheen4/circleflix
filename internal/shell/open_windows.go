@@ -2,11 +2,20 @@
 
 package shell
 
-import "golang.org/x/sys/windows"
+import (
+	"golang.org/x/sys/windows"
+
+	"github.com/zaheen4/circleflix/internal/winutil"
+)
 
 // OpenURL opens target with the OS default handler via ShellExecute.
-// Best-effort: it returns false instead of an error.
+// For our own loopback UI it first tries to focus an existing
+// browser window showing the app, so tray clicks and relaunch do
+// not pile up duplicate tabs. Best-effort: false instead of error.
 func OpenURL(target string) bool {
+	if isLoopbackURL(target) && winutil.FocusBrowserWindow("CircleFlix") {
+		return true
+	}
 	return shellExecute(target)
 }
 

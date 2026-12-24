@@ -20,6 +20,7 @@ import (
 
 	"github.com/zaheen4/circleflix/internal/config"
 	"github.com/zaheen4/circleflix/internal/db/sqlc"
+	"github.com/zaheen4/circleflix/internal/winutil"
 )
 
 const (
@@ -278,7 +279,18 @@ func parseHyprClients(data []byte, pid int) (string, bool) {
 // land unfocused/behind the browser while audio plays. Silent no-op
 // on other compositors or when hyprctl is unavailable.
 func (s *Service) activateSpawnedWindow(pid int) {
-	if pid <= 0 || runtime.GOOS != "linux" {
+	if pid <= 0 {
+		return
+	}
+	if runtime.GOOS == "windows" {
+		if winutil.FocusWindowByPID(pid, 3*time.Second) {
+			s.logger().Info("player window focused", "pid", pid)
+		} else {
+			s.logger().Warn("player window not found for activation", "pid", pid)
+		}
+		return
+	}
+	if runtime.GOOS != "linux" {
 		return
 	}
 	if os.Getenv("HYPRLAND_INSTANCE_SIGNATURE") == "" {

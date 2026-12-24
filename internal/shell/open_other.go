@@ -3,14 +3,32 @@
 package shell
 
 import (
+	"context"
 	"os/exec"
 	"runtime"
+	"time"
 )
 
-// OpenURL opens target with the OS default handler. Best-effort: it
-// returns false instead of an error, mirroring open_with_default.
+// OpenURL opens target with the OS default handler. For our own
+// loopback UI it first asks wmctrl (X11) to focus an existing app
+// window when available; Wayland compositors forbid cross-app focus,
+// so there this simply falls through to opening. Best-effort:
+// false instead of an error, mirroring open_with_default.
 func OpenURL(target string) bool {
+	if isLoopbackURL(target) && focusAppWindowWM() {
+		return true
+	}
 	return spawn(openerForURL(), target)
+}
+
+func focusAppWindowWM() bool {
+	wmctrl, err := exec.LookPath("wmctrl")
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, wmctrl, "-a", "CircleFlix").Run() == nil
 }
 
 // OpenPath opens a file or folder in the OS file manager.
