@@ -24,6 +24,7 @@ var (
 	// Anime/fansub absolute numbering: "Show - 01 [1080p]", "[Group] Show - 157".
 	animeAbsRe        = regexp.MustCompile(`(?i)(?:[\s\-_.\[]|^\[)[\[\(]?(\d{1,3})(?:[\s\]\)\.\-_:\[]|$)`)
 	bareERe           = regexp.MustCompile(`(?i)(?:^|[.\-_ ])e(\d{1,3})(?:[.\-_ ]|[^0-9a-z]|$)`)
+	partRe            = regexp.MustCompile(`(?i)(?:^|[.\-_ ])part[.\-_ ]?(\d{1,3})(?:[.\-_ ]|[^0-9a-z]|$)`)
 	specialsRe        = regexp.MustCompile(`(?i)(?:^|[.\-_ ])(?:sp|special|ova|ona)[.\-_ ]*(\d{1,3})(?:[^0-9]|$)`)
 	seriesWordRe      = regexp.MustCompile(`(?i)\bseries\s*(\d{1,3})\b`)
 	episodeNxNRe      = regexp.MustCompile(`(?i)(\d{1,2})x(\d{1,3})`)
@@ -85,16 +86,26 @@ func ParseEpisodeTagInContext(filename, parentName string) (int, int, bool) {
 		n, _ := strconv.Atoi(m[1])
 		return 1, n, true
 	}
+	if m := partRe.FindStringSubmatch(base); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		if n >= 1 && n <= 999 {
+			return seasonFromParent(parentName), n, true
+		}
+	}
 	if m := bareERe.FindStringSubmatch(base); m != nil {
 		n, _ := strconv.Atoi(m[1])
 		return seasonFromParent(parentName), n, true
 	}
-	if m := animeAbsRe.FindStringSubmatch(base); m != nil {
-		n, _ := strconv.Atoi(m[1])
-		// Guard against resolutions/years masquerading as episodes.
+	// Anime absolute numbering: take the LAST plausible match, so a
+	// number inside the title itself ("Mob Psycho 100 - 01") does not
+	// shadow the episode counter after it.
+	matches := animeAbsRe.FindAllStringSubmatch(base, -1)
+	for i := len(matches) - 1; i >= 0; i-- {
+		n, _ := strconv.Atoi(matches[i][1])
+		// Guard against resolutions masquerading as episodes.
 		switch n {
 		case 480, 540, 720, 1080:
-			return 0, 0, false
+			continue
 		}
 		if n >= 1 && n <= 999 {
 			return seasonFromParent(parentName), n, true

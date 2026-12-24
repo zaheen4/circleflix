@@ -457,6 +457,10 @@ func TestParseEpisodeTagInContext(t *testing.T) {
 		{"plain movie stays unmatched", "movie.2024.1080p.mkv", "Movies", 0, 0, false},
 		{"hash-like name stays unmatched", "abc123e05def.mkv", "Show", 0, 0, false},
 		{"quality tokens are not episodes", "Show.1080p.WEB.mkv", "Show", 0, 0, false},
+		{"fansub spaced dash with paren quality", "[HorribleSubs] Some Show - 01 [1080p].mkv", "Some Show", 1, 1, true},
+		{"fansub spaced dash bdrip", "[Group] Some Ghoul - 03 (BDRip 1080p x264) [AB12CD34].mkv", "Some Ghoul", 1, 3, true},
+		{"numbered title keeps episode counter", "Some Psycho 100 - 07.mkv", "Some Psycho 100", 1, 7, true},
+		{"part numbering", "some.war.2017.part03.1080p.bluray.x264.mkv", "Some War", 1, 3, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

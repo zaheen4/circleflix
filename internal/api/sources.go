@@ -156,6 +156,20 @@ func postSummaryOut(p scraper.PostSummary) PostSummaryOut {
 
 // ---- preview building (api/sources.build_preview) -----------------------
 
+// folderPathSegment is the last path segment of a folder BaseURL
+// (its display name), used as the parent context for episode tags.
+func folderPathSegment(baseURL string) string {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return ""
+	}
+	last := strings.TrimRight(unquotePath(u.Path), "/")
+	if idx := strings.LastIndex(last, "/"); idx >= 0 {
+		last = last[idx+1:]
+	}
+	return last
+}
+
 func folderSeasonNumber(f scraper.SourceFolder) *int64 {
 	u, err := url.Parse(f.BaseURL)
 	if err != nil {
@@ -266,7 +280,7 @@ func buildPreview(folders []scraper.SourceFolder, rawURL string) ResolveOut {
 		for _, entry := range videoEntries(folder) {
 			var season, number *int64
 			matched := true
-			if s, n, ok := scraper.ParseEpisodeTag(entry.Name); ok {
+			if s, n, ok := scraper.ParseEpisodeTagInContext(entry.Name, folderPathSegment(folder.BaseURL)); ok {
 				si, ni := int64(s), int64(n)
 				season, number = &si, &ni
 			} else if kind == "tv" {
