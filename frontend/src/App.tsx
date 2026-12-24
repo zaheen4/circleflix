@@ -711,14 +711,12 @@ function Sidebar({
 // right. Label is plain text (the page H1 stays the heading).
 const SETTINGS_SECTION_LABELS: Record<string, string> = {
   playback: "Playback",
-  "audio-language": "Audio language",
-  "subtitle-language": "Subtitle language",
   library: "Library",
-  "library-files": "Library files",
-  metadata: "Metadata",
+  languages: "Languages",
   downloads: "Downloads",
   appearance: "Appearance",
   updates: "Updates",
+  advanced: "Advanced",
   about: "About",
 };
 

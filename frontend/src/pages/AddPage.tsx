@@ -38,7 +38,11 @@ import { SegmentedControl } from "../components/SegmentedControl";
 import { useToast } from "../components/Toast";
 import { Skeleton } from "../components/Skeleton";
 import { formatBytes, posterUrl, titlePath } from "../lib/format";
-import { bestDidYouMeanForQuery, rankNamesForQuery } from "../lib/searchMatch";
+import {
+  bestDidYouMeanForQuery,
+  normalizeSearchText,
+  rankNamesForQuery,
+} from "../lib/searchMatch";
 import { useSpatialGrid } from "../lib/useSpatialGrid";
 
 /** Backend transport errors read as Go dumps; say it plainly. */
@@ -70,9 +74,16 @@ function postMeta(post: PostSummaryOut): string {
     .join(" · ");
 }
 
+function thumbSrc(post: PostSummaryOut): string | null {
+  return post.image_filename
+    ? `/api/sources/thumb?file=${encodeURIComponent(post.image_filename)}`
+    : null;
+}
+
 function ThumbImage({ post }: { post: PostSummaryOut }) {
   const [thumbError, setThumbError] = useState(false);
-  const showImage = Boolean(post.image_filename) && !thumbError;
+  const src = thumbSrc(post);
+  const showImage = Boolean(src) && !thumbError;
   // Placeholder box stays mounted behind the image: thumb proxy loads
   // can take seconds, and a bare empty gutter reads as a broken row.
   // The icon + surface box makes the wait look intentional; the image
@@ -82,7 +93,7 @@ function ThumbImage({ post }: { post: PostSummaryOut }) {
       <ImageIcon aria-hidden="true" className="size-5" />
       {showImage ? (
         <img
-          src={`/api/sources/thumb?file=${encodeURIComponent(post.image_filename ?? "")}`}
+          src={src ?? undefined}
           alt=""
           width={48}
           height={72}
@@ -91,6 +102,28 @@ function ThumbImage({ post }: { post: PostSummaryOut }) {
           className="absolute inset-0 h-full w-full object-cover"
         />
       ) : null}
+    </span>
+  );
+}
+
+function RailThumb({ post }: { post: PostSummaryOut }) {
+  const [thumbError, setThumbError] = useState(false);
+  const src = thumbSrc(post);
+  return (
+    <span className="block aspect-[2/3] overflow-hidden rounded-md bg-surface2">
+      {src && !thumbError ? (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          onError={() => setThumbError(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <span className="flex h-full w-full items-center justify-center text-muted">
+          <ImageIcon aria-hidden="true" className="size-6" />
+        </span>
+      )}
     </span>
   );
 }
@@ -279,7 +312,25 @@ function ResolveSteps({ onCancel }: { onCancel?: () => void }) {
 
 /** Normalized identity key for matching posts against library titles. */
 function normTitleKey(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return normalizeSearchText(name).replace(/\s+/g, "");
+}
+
+/** Collapse duplicate uploads of the same title+year: the index
+ * returns repacks and reposts side by side, and picking among
+ * near-identical rows is noise. First (server-ordered) wins. */
+export function dedupePosts(
+  posts: PostSummaryOut[],
+): Array<{ post: PostSummaryOut; count: number }> {
+  const byKey = new Map<string, { post: PostSummaryOut; count: number }>();
+  for (const p of posts) {
+    const titleKey = normTitleKey(p.name || "");
+    // Never group on an empty key: distinct unnamed posts stay distinct.
+    const key = titleKey ? `${titleKey}|${p.year ?? ""}` : `post:${p.post_id}`;
+    const existing = byKey.get(key);
+    if (existing) existing.count += 1;
+    else byKey.set(key, { post: p, count: 1 });
+  }
+  return [...byKey.values()];
 }
 
 function postKindOf(post: PostSummaryOut): "movie" | "series" | "other" {
@@ -290,6 +341,7 @@ function postKindOf(post: PostSummaryOut): "movie" | "series" | "other" {
 }
 
 const ADD_RECENTS_KEY = "circleflix-add-recents";
+const EMPTY_RESULTS: PostSummaryOut[] = [];
 
 function readAddRecents(): string[] {
   try {
@@ -341,20 +393,7 @@ function FeedRail({
             onClick={() => onPick(post)}
             className="w-28 shrink-0 snap-start text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
           >
-            <span className="block aspect-[2/3] overflow-hidden rounded-md bg-surface2">
-              {post.image_url ? (
-                <img
-                  src={post.image_url}
-                  alt=""
-                  loading="lazy"
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <span className="flex h-full w-full items-center justify-center text-muted">
-                  <ImageIcon aria-hidden="true" className="size-6" />
-                </span>
-              )}
-            </span>
+            <RailThumb post={post} />
             <span className="mt-1.5 block truncate text-xs font-medium text-text">
               {post.name || `Post ${post.post_id}`}
             </span>
@@ -561,6 +600,27 @@ export function AddPage() {
   }, [postSearch.isSuccess, debouncedQuery, recordRecentSearch]);
   const previewRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const suggestContainerRef = useRef<HTMLDivElement | null>(null);
+  const suggestBlurTimerRef = useRef<number | null>(null);
+
+  const cancelSuggestBlur = useCallback(() => {
+    if (suggestBlurTimerRef.current != null) {
+      window.clearTimeout(suggestBlurTimerRef.current);
+      suggestBlurTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => cancelSuggestBlur(), [cancelSuggestBlur]);
+
+  const handleSuggestBlur = (event: React.FocusEvent) => {
+    const next = event.relatedTarget as Node | null;
+    if (next && suggestContainerRef.current?.contains(next)) return;
+    cancelSuggestBlur();
+    suggestBlurTimerRef.current = window.setTimeout(() => {
+      suggestBlurTimerRef.current = null;
+      setSuggestOpen(false);
+    }, 150);
+  };
 
   const resolveUrl = useCallback(
     (value: string) => {
@@ -807,29 +867,23 @@ export function AddPage() {
     }
   };
 
-  const allResults = postSearch.data?.results ?? [];
+  const allResults = postSearch.data?.results ?? EMPTY_RESULTS;
   const typeCounts = {
     all: allResults.length,
     movie: allResults.filter((p) => postKindOf(p) === "movie").length,
     series: allResults.filter((p) => postKindOf(p) === "series").length,
   };
-  const filteredResults =
-    typeFilter === "all"
-      ? allResults
-      : allResults.filter((p) => postKindOf(p) === typeFilter);
-  // Collapse duplicate uploads of the same title+year: the index
-  // returns repacks and reposts side by side, and picking among
-  // near-identical rows is noise. First (server-ordered) wins.
-  const dedupedResults = useMemo(() => {
-    const byKey = new Map<string, { post: PostSummaryOut; count: number }>();
-    for (const p of filteredResults) {
-      const key = `${normTitleKey(p.name || "")}|${p.year ?? ""}`;
-      const existing = byKey.get(key);
-      if (existing) existing.count += 1;
-      else byKey.set(key, { post: p, count: 1 });
-    }
-    return [...byKey.values()];
-  }, [filteredResults]);
+  const filteredResults = useMemo(
+    () =>
+      typeFilter === "all"
+        ? allResults
+        : allResults.filter((p) => postKindOf(p) === typeFilter),
+    [allResults, typeFilter],
+  );
+  const dedupedResults = useMemo(
+    () => dedupePosts(filteredResults),
+    [filteredResults],
+  );
   const visibleResults = showAllResults
     ? dedupedResults
     : dedupedResults.slice(0, 12);
@@ -982,7 +1036,7 @@ export function AddPage() {
 
       {tab === "search" ? (
         <div className="space-y-3">
-          <div className="relative">
+          <div ref={suggestContainerRef} className="relative">
           <label className="block min-w-0">
             <span className="sr-only">Search CircleFTP</span>
             <span className="relative block">
@@ -998,10 +1052,11 @@ export function AddPage() {
                   setSearchQuery(event.target.value);
                   setSuggestOpen(true);
                 }}
-                onFocus={() => setSuggestOpen(true)}
-                onBlur={() =>
-                  window.setTimeout(() => setSuggestOpen(false), 150)
-                }
+                onFocus={() => {
+                  cancelSuggestBlur();
+                  setSuggestOpen(true);
+                }}
+                onBlur={handleSuggestBlur}
                 placeholder="Search CircleFTP"
                 className={`w-full rounded-md border border-border bg-surface py-2.5 pr-3 pl-9 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent-text ${searchQuery !== "" ? "pr-11" : ""}`}
               />
@@ -1020,7 +1075,11 @@ export function AddPage() {
           </label>
           {suggestionsVisible &&
           librarySuggestions.length + recentSuggestions.length > 0 ? (
-            <div className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-lg border border-border bg-surface shadow-dialog">
+            <div
+              onFocus={cancelSuggestBlur}
+              onBlur={handleSuggestBlur}
+              className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-lg border border-border bg-surface shadow-dialog"
+            >
               {librarySuggestions.length > 0 ? (
                 <>
                   <p className="px-3 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">

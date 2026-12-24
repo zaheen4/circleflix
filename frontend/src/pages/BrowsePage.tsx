@@ -18,7 +18,7 @@ import type { LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
-import { apiErrorDetail, type IndexRootOut } from "../api/client";
+import { apiErrorDetail, type IndexRootOut, type PostSummaryOut } from "../api/client";
 import { useCategories, useCategoryPosts, useIndexRoots, useListFolder } from "../api/hooks";
 import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
@@ -146,6 +146,30 @@ function FolderListSkeleton() {
   );
 }
 
+function CategoryThumb({ post }: { post: PostSummaryOut }) {
+  const [thumbError, setThumbError] = useState(false);
+  const src = post.image_filename
+    ? `/api/sources/thumb?file=${encodeURIComponent(post.image_filename)}`
+    : null;
+  return (
+    <span className="block aspect-[2/3] overflow-hidden rounded-md bg-surface2">
+      {src && !thumbError ? (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          onError={() => setThumbError(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <span className="flex h-full w-full items-center justify-center">
+          <Film aria-hidden="true" className="size-6 text-muted" />
+        </span>
+      )}
+    </span>
+  );
+}
+
 function CategoriesBrowser() {
   const categories = useCategories();
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -268,17 +292,10 @@ function CategoriesBrowser() {
               <li key={post.post_id}>
                 <Link
                   to={`/add?post=${post.post_id}`}
+                  state={{ post }}
                   className="block focus-visible:outline-2 focus-visible:outline-accent-text"
                 >
-                  <span className="block aspect-[2/3] overflow-hidden rounded-md bg-surface2">
-                    {post.image_url ? (
-                      <img src={post.image_url} alt="" loading="lazy" className="h-full w-full object-cover" />
-                    ) : (
-                      <span className="flex h-full w-full items-center justify-center">
-                        <Film aria-hidden="true" className="size-6 text-muted" />
-                      </span>
-                    )}
-                  </span>
+                  <CategoryThumb post={post} />
                   <span className="mt-1.5 block truncate text-xs font-medium text-text">
                     {post.name || `Post ${post.post_id}`}
                   </span>
@@ -479,7 +496,7 @@ export function BrowsePage() {
         </div>
 
         <Link
-          to="/browse"
+          to="/browse?mode=folders"
           className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
         >
           <FolderOpen aria-hidden="true" className="size-4" />
@@ -499,7 +516,7 @@ export function BrowsePage() {
             title="This folder is empty"
             message="No files or subfolders here."
             action={
-              <Button variant="secondary" to="/browse">
+              <Button variant="secondary" to="/browse?mode=folders">
                 Back to all roots
               </Button>
             }

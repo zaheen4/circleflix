@@ -780,6 +780,7 @@ export function useImportCommit() {
       void queryClient.invalidateQueries({ queryKey: downloadsQueryKey });
       void queryClient.invalidateQueries({ queryKey: libraryStatsQueryKey });
       void queryClient.invalidateQueries({ queryKey: ["global-search"] });
+      void queryClient.invalidateQueries({ queryKey: ["move-journals"] });
     },
   });
 }

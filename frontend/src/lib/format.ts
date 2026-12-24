@@ -279,7 +279,14 @@ export function dirnameDisplay(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   if (parts.length < 2) return "";
   const isDrive = /^[A-Za-z]:/.test(path);
-  const root = isDrive ? parts[0] + sep : path.startsWith("/") ? "/" : "";
+  const isUnc = path.startsWith("\\\\");
+  const root = isDrive
+    ? parts[0] + sep
+    : path.startsWith("/")
+      ? "/"
+      : isUnc
+        ? "\\\\"
+        : "";
   const body = (isDrive ? parts.slice(1, -1) : parts.slice(0, -1)).join(sep);
   return root + body + (body ? sep : "");
 }
@@ -287,6 +294,6 @@ export function dirnameDisplay(path: string): string {
 /** Collapse the user's home prefix to ~ in either OS style. */
 export function tildeHomePath(path: string): string {
   return path
-    .replace(/^\/home\/[^/]+(?=\/|$)/, "~")
+    .replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/, "~")
     .replace(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/, "~");
 }

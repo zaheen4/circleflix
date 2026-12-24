@@ -218,6 +218,10 @@ describe("OS path display helpers", () => {
       "/home/docker/Videos/",
     );
     expect(dirnameDisplay("C:\\file.mkv")).toBe("C:\\");
+    expect(dirnameDisplay("\\\\nas\\media\\Videos\\file.mkv")).toBe(
+      "\\\\nas\\media\\Videos\\",
+    );
+    expect(dirnameDisplay("\\\\nas\\file.mkv")).toBe("\\\\nas\\");
     expect(dirnameDisplay("file.mkv")).toBe("");
   });
 
@@ -225,6 +229,10 @@ describe("OS path display helpers", () => {
     expect(tildeHomePath("/home/docker/Downloads/Videos")).toBe(
       "~/Downloads/Videos",
     );
+    expect(tildeHomePath("/Users/alex/Downloads/Videos")).toBe(
+      "~/Downloads/Videos",
+    );
+    expect(tildeHomePath("/Users/alex")).toBe("~");
     expect(tildeHomePath("C:\\Users\\docker\\Downloads\\Videos")).toBe(
       "~\\Downloads\\Videos",
     );
