@@ -233,3 +233,76 @@ func ParseSeasonNumber(name string) *int64 {
 	n, _ := strconv.ParseInt(m[1], 10, 64)
 	return &n
 }
+
+// releaseYearRe extracts a plausible release year from a post or
+// filename string.
+var releaseYearRe = regexp.MustCompile(`\b((?:19|20)\d{2})\b`)
+
+// qualityTokenRe matches release-quality tokens; everything from the
+// first one onward in a release name is packaging, not title.
+var qualityTokenRe = regexp.MustCompile(`(?i)\b(2160p|1440p|1080p|720p|576p|480p|540p|4k|uhd|bluray|blu-ray|web[-_. ]?dl|webrip|hdrip|bdrip|dvdrip|h\.?264|h\.?265|x264|x265|hevc|aac|ac3|eac3|ddp\d?|dts|hdr10?\+?|remux|proper|repack|10bit|dual[- ]audio|multi[- ]audio|eng|hindi)\b`)
+
+// bracketSegRe matches one [bracketed] segment (release group tags,
+// audio/codec notes, content hashes).
+var bracketSegRe = regexp.MustCompile(`\[[^\]]*\]`)
+
+// CleanReleaseName reduces a CircleFTP post name or release filename
+// to a displayable title: leading release-group tags (including
+// truncated ones like "Group] Name") are dropped, the name is cut at
+// the first quality token or bracketed segment, separators collapse
+// to spaces, and a trailing bare number left behind by the cut (an
+// episode counter or the year) is dropped. The first plausible year
+// found anywhere in the raw string is returned alongside (0 if none).
+func CleanReleaseName(raw string) (string, int) {
+	s := strings.TrimSpace(raw)
+	year := 0
+	if m := releaseYearRe.FindStringSubmatch(s); m != nil {
+		year, _ = strconv.Atoi(m[1])
+	}
+	strippedLead := false
+	// Strip leading bracketed group tags, including truncated forms
+	// with no opening bracket ("SAD] Show", "Group]Show").
+	for {
+		t := strings.TrimLeft(s, " \t")
+		if strings.HasPrefix(t, "[") {
+			if i := strings.Index(t, "]"); i >= 0 {
+				s = t[i+1:]
+				strippedLead = true
+				continue
+			}
+			break
+		}
+		if i := strings.Index(t, "]"); i > 0 && i <= 40 && !strings.ContainsAny(t[:i], " \t") {
+			s = t[i+1:]
+			strippedLead = true
+			continue
+		}
+		s = t
+		break
+	}
+	truncated := false
+	if loc := qualityTokenRe.FindStringIndex(s); loc != nil {
+		s = s[:loc[0]]
+		truncated = true
+	}
+	if loc := bracketSegRe.FindStringIndex(s); loc != nil {
+		s = s[:loc[0]]
+		truncated = true
+	}
+	s = bracketSegRe.ReplaceAllString(s, " ")
+	s = strings.NewReplacer("_", " ", ".", " ").Replace(s)
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Trim(s, " -–—[")
+	if truncated || strippedLead {
+		// Drop a parenthesised year and/or trailing episode counter
+		// left behind by the cuts above.
+		s = regexp.MustCompile(`\s*\(\s*(?:19|20)\d{2}\s*\)$`).ReplaceAllString(s, "")
+		s = regexp.MustCompile(`\s*-\s*\d{1,4}$`).ReplaceAllString(s, "")
+		s = regexp.MustCompile(`\s+\d{1,4}$`).ReplaceAllString(s, "")
+		s = strings.Trim(s, " -–—[")
+	}
+	if s == "" {
+		s = strings.TrimSpace(raw)
+	}
+	return s, year
+}

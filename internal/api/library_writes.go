@@ -553,6 +553,9 @@ func (s *Server) mergeSourceIntoTitle(ctx context.Context, target *sqlc.Title, s
 						}
 					}
 					stem := strings.TrimSuffix(filepath.Base(ep.Filename), filepath.Ext(ep.Filename))
+					if cleanedStem, _ := scraper.CleanReleaseName(stem); cleanedStem != "" {
+						stem = cleanedStem
+					}
 					if gapName == "" {
 						gapName = stem
 					}
@@ -807,6 +810,14 @@ func dedupeMovieEpisodes(selected []selectedFolder) []selectedFolder {
 // insertTitleGraph creates the title and its seasons/sources/episodes in
 // one transaction.
 func (s *Server) insertTitleGraph(ctx context.Context, kind, name string, year *int64, sourceURL, quality string, selected []selectedFolder) (int64, error) {
+	cleanedName, cleanedYear := scraper.CleanReleaseName(name)
+	if cleanedName != "" {
+		name = cleanedName
+	}
+	if year == nil && cleanedYear > 0 {
+		y := int64(cleanedYear)
+		year = &y
+	}
 	var createdID int64
 	err := s.withTxQueries(ctx, func(q *sqlc.Queries) error {
 		title, err := q.InsertTitle(ctx, sqlc.InsertTitleParams{
@@ -889,6 +900,9 @@ func (s *Server) insertTitleGraph(ctx context.Context, kind, name string, year *
 					number = sql.NullInt64{Int64: movieCounter, Valid: true}
 				}
 				stem := strings.TrimSuffix(filepath.Base(ep.Filename), filepath.Ext(ep.Filename))
+				if cleanedStem, _ := scraper.CleanReleaseName(stem); cleanedStem != "" {
+					stem = cleanedStem
+				}
 				host := sel.folder.Host
 				var qualityParam sql.NullString
 				if ep.Quality != nil {

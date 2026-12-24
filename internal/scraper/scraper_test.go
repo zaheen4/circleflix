@@ -469,3 +469,32 @@ func TestParseEpisodeTagInContext(t *testing.T) {
 		})
 	}
 }
+
+func TestCleanReleaseName(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		in   string
+		want string
+		year int
+	}{
+		{"plain title untouched", "Example Chronicles", "Example Chronicles", 0},
+		{"leading group tag", "[ExampleGroup] Example Chronicles", "Example Chronicles", 0},
+		{"truncated leading tag", "ExampleGroup] Example Chronicles 001", "Example Chronicles", 0},
+		{"quality tail cut", "Example Film 2011 1080p BluRay x264", "Example Film", 2011},
+		{"bracket tail cut with year", "Example Film (2011) [1080p]", "Example Film", 2011},
+		{"fansub episode name", "[ExampleGroup] Example Show - 01 [1080p]", "Example Show", 0},
+		{"dot separated filename", "Example.Show.S01E01.1080p.WEB-DL", "Example Show S01E01", 0},
+		{"legit trailing number kept", "Example Apollo 13", "Example Apollo 13", 0},
+		{"year only cut", "Example Film 2011 720p WEB DL", "Example Film", 2011},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, year := CleanReleaseName(tt.in)
+			if got != tt.want || year != tt.year {
+				t.Errorf("CleanReleaseName(%q) = (%q, %d), want (%q, %d)", tt.in, got, year, tt.want, tt.year)
+			}
+		})
+	}
+}
