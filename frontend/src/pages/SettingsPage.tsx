@@ -20,7 +20,7 @@ import { ErrorState } from "../components/ErrorState";
 import { Skeleton } from "../components/Skeleton";
 import { api, apiErrorDetail } from "../api/client";
 import { useSettings, useUpdateCheck } from "../api/hooks";
-import { formatBytes , safeHttpsUrl } from "../lib/format";
+import { basenameOfPath, formatBytes, safeHttpsUrl } from "../lib/format";
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 
 const REPO_URL = "https://github.com/zaheen4/circleflix";
@@ -212,13 +212,15 @@ function OrphanFilesPanel() {
             {scan.files.map((file) => {
               const relative =
                 scan.root && file.path.startsWith(scan.root)
-                  ? file.path.slice(scan.root.length).replace(/^\/+/, "")
+                  ? file.path.slice(scan.root.length).replace(/^[\\/]+/, "")
                   : file.path;
-              const slash = relative.lastIndexOf("/");
-              const baseName =
-                slash >= 0 ? relative.slice(slash + 1) : relative;
+              const baseName = basenameOfPath(relative);
+              const sepAt = Math.max(
+                relative.lastIndexOf("/"),
+                relative.lastIndexOf("\\"),
+              );
               const dirName =
-                slash >= 0 ? relative.slice(0, slash) : "Library root";
+                sepAt >= 0 ? relative.slice(0, sepAt) : "Library root";
               return (
                 <li
                   key={file.path}
@@ -307,7 +309,7 @@ function OrphanFilesPanel() {
                     className="flex items-center justify-between gap-2 text-xs text-text"
                   >
                     <span className="min-w-0 truncate" title={path}>
-                      {path.split("/").pop() ?? path}
+                      {basenameOfPath(path)}
                     </span>
                     {found ? (
                       <span className="shrink-0 text-muted tabular-nums">

@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  basenameOfPath,
   commandKLabel,
+  dirnameDisplay,
   episodeCleanName,
+  homeVideosPathLabel,
   playPath,
   slugify,
+  tildeHomePath,
   titlePath,
   titleSegment,
 } from "./format";
@@ -184,5 +188,46 @@ describe("commandKLabel", () => {
       commandKLabel("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"),
     ).toBe("Ctrl K");
     expect(commandKLabel("Mozilla/5.0 (X11; Linux x86_64)")).toBe("Ctrl K");
+  });
+});
+
+describe("OS path display helpers", () => {
+  it("labels the default scan folder per platform", () => {
+    expect(homeVideosPathLabel("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe(
+      "~\\Downloads\\Videos",
+    );
+    expect(homeVideosPathLabel("Mozilla/5.0 (X11; Linux x86_64)")).toBe(
+      "~/Downloads/Videos",
+    );
+  });
+
+  it("basename works in both separator styles", () => {
+    expect(basenameOfPath("C:\\Users\\docker\\Videos\\Show - E01.mkv")).toBe(
+      "Show - E01.mkv",
+    );
+    expect(basenameOfPath("/home/docker/Videos/Show - E01.mkv")).toBe(
+      "Show - E01.mkv",
+    );
+  });
+
+  it("dirname display preserves the path separator style", () => {
+    expect(dirnameDisplay("C:\\Users\\docker\\Videos\\file.mkv")).toBe(
+      "C:\\Users\\docker\\Videos\\",
+    );
+    expect(dirnameDisplay("/home/docker/Videos/file.mkv")).toBe(
+      "/home/docker/Videos/",
+    );
+    expect(dirnameDisplay("C:\\file.mkv")).toBe("C:\\");
+    expect(dirnameDisplay("file.mkv")).toBe("");
+  });
+
+  it("tilde-collapses the home prefix in both styles", () => {
+    expect(tildeHomePath("/home/docker/Downloads/Videos")).toBe(
+      "~/Downloads/Videos",
+    );
+    expect(tildeHomePath("C:\\Users\\docker\\Downloads\\Videos")).toBe(
+      "~\\Downloads\\Videos",
+    );
+    expect(tildeHomePath("/media/nas/Videos")).toBe("/media/nas/Videos");
   });
 });

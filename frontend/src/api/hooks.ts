@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { basenameOfPath } from "../lib/format";
+
 import {
   api,
   type AddTitleRequest,
@@ -945,7 +947,7 @@ export function useExternalPlayerLabel(): string {
   const settingsQuery = useSettings();
   const detected = settingsQuery.data?.detected;
   if (detected?.tracked && detected.binary) {
-    const base = (detected.binary.split("/").pop() ?? detected.binary)
+    const base = basenameOfPath(detected.binary)
       .replace(/\.[a-z0-9]+$/i, "")
       .toLowerCase();
     if (base.includes("vlc")) return "VLC";

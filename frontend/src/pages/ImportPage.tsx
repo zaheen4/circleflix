@@ -29,7 +29,13 @@ import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { Skeleton } from "../components/Skeleton";
 import { useToast } from "../components/Toast";
-import { formatBytes } from "../lib/format";
+import {
+  basenameOfPath,
+  dirnameDisplay,
+  formatBytes,
+  homeVideosPathLabel,
+  tildeHomePath,
+} from "../lib/format";
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 
 const NEW_MOVIE_VALUE = "__new_movie__";
@@ -44,13 +50,7 @@ function detailOf(error: unknown, fallback: string): string {
 }
 
 function basename(path: string): string {
-  const parts = path.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] ?? path;
-}
-
-function dirname(path: string): string {
-  const parts = path.split(/[\\/]/).filter(Boolean);
-  return parts.slice(0, -1).join("/");
+  return basenameOfPath(path);
 }
 
 function formatDuration(totalSeconds: number): string {
@@ -809,7 +809,7 @@ export function ImportPage() {
               type="text"
               value={pathInput}
               onChange={(event) => setPathInput(event.target.value)}
-              placeholder="~/Downloads/Videos"
+              placeholder={homeVideosPathLabel()}
               className="min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2.5 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent-text"
             />
           </label>
@@ -863,11 +863,11 @@ export function ImportPage() {
         <p className="text-meta text-muted">
           {resolvedPath ? (
             <span className="font-mono">
-              Scanned {resolvedPath.replace(/^\/home\/[^/]+/, "~")}
+              Scanned {tildeHomePath(resolvedPath)}
             </span>
           ) : (
             <>
-              Leave empty to scan <span className="font-mono">~/Downloads/Videos</span>
+              Leave empty to scan <span className="font-mono">{homeVideosPathLabel()}</span>
               {" "}— <span className="font-mono">~</span> is your home folder;
               any other folder works too, except your library folder itself.
             </>
@@ -879,7 +879,7 @@ export function ImportPage() {
         <EmptyState
           icon={FolderSearch}
           title="No folder scanned yet"
-          message="Scan ~/Downloads/Videos to match files you already have to your library."
+          message={`Scan ${homeVideosPathLabel()} to match files you already have to your library.`}
         />
       ) : null}
 
@@ -1141,7 +1141,7 @@ export function ImportPage() {
                 </p>
               ) : (
                 <p className="cf-numeric truncate text-xs text-muted" title={row.dest ?? ""}>
-                  → {row.dest ? `${dirname(row.dest)}/` : ""}
+                  → {row.dest ? dirnameDisplay(row.dest) : ""}
                   <span className="text-text">{row.dest ? basename(row.dest) : ""}</span>
                 </p>
               )}

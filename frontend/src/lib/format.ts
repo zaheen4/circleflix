@@ -251,3 +251,42 @@ export function commandKLabel(
 ): string {
   return /Macintosh|Mac OS X/.test(userAgent) ? "⌘K" : "Ctrl K";
 }
+
+/** True when the browser runs on Windows (path-display flavour). */
+export function isWindowsPlatform(
+  userAgent: string = navigator.userAgent,
+): boolean {
+  return /Win/.test(userAgent);
+}
+
+/** Default scan folder label, OS-flavoured (~ is expanded by the server). */
+export function homeVideosPathLabel(
+  userAgent: string = navigator.userAgent,
+): string {
+  return isWindowsPlatform(userAgent) ? "~\\Downloads\\Videos" : "~/Downloads/Videos";
+}
+
+/** Final component of a filesystem path in either separator style. */
+export function basenameOfPath(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}
+
+/** Parent of a filesystem path, joined with the path's own separator
+ * and a trailing separator ("" when there is no parent to show). */
+export function dirnameDisplay(path: string): string {
+  const sep = path.includes("\\") ? "\\" : "/";
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  if (parts.length < 2) return "";
+  const isDrive = /^[A-Za-z]:/.test(path);
+  const root = isDrive ? parts[0] + sep : path.startsWith("/") ? "/" : "";
+  const body = (isDrive ? parts.slice(1, -1) : parts.slice(0, -1)).join(sep);
+  return root + body + (body ? sep : "");
+}
+
+/** Collapse the user's home prefix to ~ in either OS style. */
+export function tildeHomePath(path: string): string {
+  return path
+    .replace(/^\/home\/[^/]+(?=\/|$)/, "~")
+    .replace(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/, "~");
+}
