@@ -586,6 +586,11 @@ export function SettingsPage() {
             <PlayerPanel />
           </section>
 
+          <section id="library" aria-label="Library settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
+            <h2 className="text-section font-semibold text-text">Where downloads are saved</h2>
+            <LibraryPanel />
+          </section>
+
           <section id="languages" aria-label="Language preferences" className="scroll-mt-32 space-y-6 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
             <h2 className="text-section font-semibold text-text">Languages</h2>
             <div className="space-y-3">
@@ -596,11 +601,6 @@ export function SettingsPage() {
               <h3 className="text-sm font-semibold text-text">Subtitle language</h3>
               <SubtitleLanguagePanel />
             </div>
-          </section>
-
-          <section id="library" aria-label="Library settings" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
-            <h2 className="text-section font-semibold text-text">Where downloads are saved</h2>
-            <LibraryPanel />
           </section>
 
           <section id="downloads" aria-label="Download limits" className="scroll-mt-32 space-y-3 @max-[52rem]:rounded-lg @max-[52rem]:border @max-[52rem]:border-border @max-[52rem]:bg-surface @max-[52rem]:p-4 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
