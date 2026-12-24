@@ -8,7 +8,7 @@
 // Platform-specific pieces live behind build tags:
 //   - single-instance: named mutex on Windows, advisory lock file
 //     elsewhere (singleinstance_windows.go / singleinstance_other.go)
-//   - tray: getlantern/systray on Windows, unavailable elsewhere
+//   - tray: energye/systray on Windows, unavailable elsewhere
 //     (tray_windows.go / tray_other.go)
 //   - default-handler opening: ShellExecute on Windows, xdg-open/open
 //     elsewhere (open_windows.go / open_other.go)

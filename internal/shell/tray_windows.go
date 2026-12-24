@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/getlantern/systray"
+	"github.com/energye/systray"
 )
 
 // trayIcon is a copy of packaging/assets/circleflix.ico: go:embed cannot
@@ -53,6 +53,15 @@ func (t *systrayTray) Notify(message string) {
 	}()
 }
 
+// clickAction adapts a tray action to a menu click handler: a nil
+// action becomes a no-op instead of a nil-func panic on click.
+func clickAction(fn func()) func() {
+	if fn == nil {
+		return func() {}
+	}
+	return fn
+}
+
 // Run blocks on the Win32 message loop. LockOSThread keeps window
 // creation, the message pump, and the WNDPROC callback on one OS thread;
 // without it the Go scheduler could migrate the goroutine and the window
@@ -83,28 +92,20 @@ func (t *systrayTray) onReady(opts TrayOptions) {
 		t.baseTooltip.Store(opts.Tooltip)
 		systray.SetTooltip(opts.Tooltip)
 	}
-	mOpen := systray.AddMenuItem("Open CircleFlix", "Open the CircleFlix UI")
-	mLibrary := systray.AddMenuItem("Open Library Folder", "Open the media library folder")
-	mLog := systray.AddMenuItem("View Log", "Open the CircleFlix log file")
-	mUpdates := systray.AddMenuItem("Check for Updates", "Check GitHub for a newer CircleFlix release")
-	mRestart := systray.AddMenuItem("Restart", "Restart CircleFlix")
-	mQuit := systray.AddMenuItem("Quit", "Quit CircleFlix")
+	systray.AddMenuItem("Open CircleFlix", "Open the CircleFlix UI").Click(clickAction(t.actions.OpenApp))
+	systray.AddMenuItem("Open Library Folder", "Open the media library folder").Click(clickAction(t.actions.OpenLibrary))
+	systray.AddMenuItem("View Log", "Open the CircleFlix log file").Click(clickAction(t.actions.ViewLog))
+	systray.AddMenuItem("Check for Updates", "Check GitHub for a newer CircleFlix release").Click(clickAction(t.actions.CheckUpdates))
+	systray.AddMenuItem("Restart", "Restart CircleFlix").Click(clickAction(t.actions.Restart))
+	systray.AddMenuItem("Quit", "Quit CircleFlix").Click(clickAction(t.actions.Quit))
 
-	go runClicks(mOpen.ClickedCh, t.actions.OpenApp)
-	go runClicks(mLibrary.ClickedCh, t.actions.OpenLibrary)
-	go runClicks(mLog.ClickedCh, t.actions.ViewLog)
-	go runClicks(mUpdates.ClickedCh, t.actions.CheckUpdates)
-	go runClicks(mRestart.ClickedCh, t.actions.Restart)
-	go runClicks(mQuit.ClickedCh, t.actions.Quit)
-}
-
-// runClicks runs fn for every click until the menu item is destroyed
-// (channel closed). Each call runs in its own goroutine so a slow action
-// (restart, update check) never blocks the menu.
-func runClicks(ch <-chan struct{}, fn func()) {
-	for range ch {
-		if fn != nil {
-			go fn()
+	// Left-click (and double-click, via its two button-up events plus
+	// the dblclk event we deliberately leave unregistered) opens the
+	// app — the modern tray convention. Right-click keeps the
+	// library default: show the menu.
+	systray.SetOnClick(func(systray.IMenu) {
+		if t.actions.OpenApp != nil {
+			go t.actions.OpenApp()
 		}
-	}
+	})
 }
