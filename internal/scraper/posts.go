@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -496,7 +497,9 @@ func parseCategory(m map[string]any) Category {
 	if f, ok := m["id"].(float64); ok {
 		cat.ID = int64(f)
 	} else if s, ok := m["id"].(string); ok {
-		fmt.Sscanf(s, "%d", &cat.ID)
+		if id, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64); err == nil {
+			cat.ID = id
+		}
 	}
 	cat.Name = strings.TrimSpace(fmt.Sprint(m["name"]))
 	if f, ok := m["parentId"].(float64); ok {

@@ -463,6 +463,7 @@ func TestParseEpisodeTagInContext(t *testing.T) {
 		{"part numbering", "some.war.2017.part03.1080p.bluray.x264.mkv", "Some War", 1, 3, true},
 		{"glued season tag after title", "grouptheshowss01e12-blueyes.mkv", "The Show", 1, 12, true},
 		{"glued tag rejects implausible season", "grouptheshowss99e12.mkv", "The Show", 0, 0, false},
+		{"anime version-suffixed number", "[Group] Some Show - 146v2 (1080p) [ABCDEF12].mkv", "Some Show", 1, 146, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

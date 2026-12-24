@@ -22,7 +22,7 @@ var (
 	episodeSXXEXXRe = regexp.MustCompile(`(?i)s[.\-_ ]?(\d{1,2})[.\-_ ]*e[.\-_ ]?(\d{1,3})`)
 	absoluteEpRe    = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])ep(?:isode)?[.\-_ ]*(\d{1,4})(?:[^0-9]|$)`)
 	// Anime/fansub absolute numbering: "Show - 01 [1080p]", "[Group] Show - 157".
-	animeAbsRe        = regexp.MustCompile(`(?i)(?:[\s\-_.\[]|^\[)[\[\(]?(\d{1,3})(?:[\s\]\)\.\-_:\[]|$)`)
+	animeAbsRe        = regexp.MustCompile(`(?i)(?:[\s\-_.\[]|^\[)[\[\(]?(\d{1,3})(?:v\d+)?(?:[\s\]\)\.\-_:\[]|$)`)
 	bareERe           = regexp.MustCompile(`(?i)(?:^|[.\-_ ])e(\d{1,3})(?:[.\-_ ]|[^0-9a-z]|$)`)
 	partRe            = regexp.MustCompile(`(?i)(?:^|[.\-_ ])part[.\-_ ]?(\d{1,3})(?:[.\-_ ]|[^0-9a-z]|$)`)
 	specialsRe        = regexp.MustCompile(`(?i)(?:^|[.\-_ ])(?:sp|special|ova|ona)[.\-_ ]*(\d{1,3})(?:[^0-9]|$)`)
