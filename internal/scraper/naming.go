@@ -78,6 +78,19 @@ func ParseEpisodeTagInContext(filename, parentName string) (int, int, bool) {
 	if s, n, ok := parseEpisodeTagBase(filename); ok {
 		return s, n, true
 	}
+	// Glued scene names ("...titles01e12-05.mkv") fail the base
+	// parser's left-boundary guard; as a last resort accept a
+	// plausible season range with no digit tail.
+	if loc := episodeSXXEXXRe.FindStringIndex(base); loc != nil {
+		if loc[1] >= len(base) || base[loc[1]] < '0' || base[loc[1]] > '9' {
+			m := episodeSXXEXXRe.FindStringSubmatch(base)
+			season, _ := strconv.Atoi(m[1])
+			number, _ := strconv.Atoi(m[2])
+			if season <= 20 && number >= 1 && number <= 999 {
+				return season, number, true
+			}
+		}
+	}
 	if m := specialsRe.FindStringSubmatch(base); m != nil {
 		n, _ := strconv.Atoi(m[1])
 		return 0, n, true
@@ -301,6 +314,13 @@ func CleanReleaseName(raw string) (string, int) {
 		truncated = true
 	}
 	s = bracketSegRe.ReplaceAllString(s, " ")
+	// A quality cut inside parentheses leaves a dangling "(" tail
+	// ("Show - 01 (BDRip 1080p" cut at 1080p -> "Show - 01 (").
+	if strings.Count(s, "(") > strings.Count(s, ")") {
+		if i := strings.LastIndex(s, "("); i >= 0 {
+			s = s[:i]
+		}
+	}
 	s = strings.NewReplacer("_", " ", ".", " ").Replace(s)
 	s = strings.Join(strings.Fields(s), " ")
 	s = strings.Trim(s, " -–—[")

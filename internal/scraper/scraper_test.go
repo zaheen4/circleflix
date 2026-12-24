@@ -461,6 +461,8 @@ func TestParseEpisodeTagInContext(t *testing.T) {
 		{"fansub spaced dash bdrip", "[Group] Some Ghoul - 03 (BDRip 1080p x264) [AB12CD34].mkv", "Some Ghoul", 1, 3, true},
 		{"numbered title keeps episode counter", "Some Psycho 100 - 07.mkv", "Some Psycho 100", 1, 7, true},
 		{"part numbering", "some.war.2017.part03.1080p.bluray.x264.mkv", "Some War", 1, 3, true},
+		{"glued season tag after title", "grouptheshowss01e12-blueyes.mkv", "The Show", 1, 12, true},
+		{"glued tag rejects implausible season", "grouptheshowss99e12.mkv", "The Show", 0, 0, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -491,6 +493,7 @@ func TestCleanReleaseName(t *testing.T) {
 		{"dot separated filename", "Example.Show.S01E01.1080p.WEB-DL", "Example Show S01E01", 0},
 		{"legit trailing number kept", "Example Apollo 13", "Example Apollo 13", 0},
 		{"year only cut", "Example Film 2011 720p WEB DL", "Example Film", 2011},
+		{"dangling paren after quality cut", "[Group] Example Show - 01 (BDRip 1080p x264)", "Example Show", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
