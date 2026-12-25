@@ -813,7 +813,15 @@ function DesktopHeaderStrip() {
  * instantly (enter fade only) so text pages never double-expose.
  * Reduced motion collapses transforms via the root MotionConfig.
  */
-function PageShell({ children }: { children: ReactNode }) {
+function PageShell({
+  children,
+  navType,
+  navFlagRef,
+}: {
+  children: ReactNode;
+  navType: string;
+  navFlagRef: { current: boolean };
+}) {
   const [isPresent, safeToRemove] = usePresence();
   const { pathname } = useLocation();
   // Route change moves keyboard/SR focus to the main landmark and
@@ -823,7 +831,21 @@ function PageShell({ children }: { children: ReactNode }) {
   // return focus to the element the user left from (signature saved
   // into this entry's history.state on focusin) instead of main.
   const shellRef = useRef<HTMLDivElement | null>(null);
-  const navTypeAtMount = useRef(useNavigationType());
+  const navTypeAtMount = useRef(navType);
+  // A cfFocus signature in this entry's state means the user was
+  // here before and left focus somewhere: a traversal return, not
+  // a fresh push (new entries carry no cfFocus). Combined with
+  // the popstate flag this is race-free, unlike reading the
+  // router's navigation type at mount.
+  const entryVisited = useRef(
+    typeof (history.state as { cfFocus?: unknown } | null)?.cfFocus ===
+      "string",
+  );
+  const popAtMount = useRef(
+    navTypeAtMount.current === "POP" ||
+      entryVisited.current ||
+      navFlagRef.current,
+  );
   const lastFocusSig = useRef<string | null>(null);
   useEffect(() => {
     const shell = shellRef.current;
@@ -849,14 +871,15 @@ function PageShell({ children }: { children: ReactNode }) {
         main.focus({ preventScroll: true });
       }
     };
-    if (navTypeAtMount.current === "POP") {
+    if (popAtMount.current) {
+      navFlagRef.current = false;
       const saved = (history.state as { cfFocus?: unknown } | null)?.cfFocus;
       const tryRestore = (): boolean => {
         if (typeof saved !== "string") return false;
         const target = findFocusTarget(document, saved);
         if (target && shell?.contains(target)) {
           target.focus({ preventScroll: true });
-          return true;
+          return document.activeElement === target;
         }
         return false;
       };
@@ -865,8 +888,15 @@ function PageShell({ children }: { children: ReactNode }) {
         // Async page data may mount the target a beat later (any
         // query not covered by a route loader): retry against DOM
         // mutations, bounded so a never-rendering target cannot
-        // leave an observer behind.
+        // leave an observer behind — and never steal focus back
+        // once the user has moved it elsewhere.
+        const mainEl = shell?.closest("main");
         const observer = new MutationObserver(() => {
+          const active = document.activeElement;
+          if (active && active !== document.body && active !== mainEl) {
+            observer.disconnect();
+            return;
+          }
           if (tryRestore()) observer.disconnect();
         });
         observer.observe(document.body, { childList: true, subtree: true });
@@ -888,6 +918,22 @@ function PageShell({ children }: { children: ReactNode }) {
     }
     return () => document.removeEventListener("focusin", onFocusIn);
   }, []);
+  const crossfadeRef = useRef(false);
+  // onAnimationComplete does not fire reliably for zero-duration
+  // exits, which leaked the exiting shell forever: AnimatePresence
+  // then reused it on return (no remount, no restore effect) and
+  // its Outlet rendered the new route a second time (duplicate
+  // headings). Guarantee removal shortly after the exit window.
+  const safeToRemoveRef = useRef(safeToRemove);
+  safeToRemoveRef.current = safeToRemove;
+  useEffect(() => {
+    if (isPresent) return;
+    const t = window.setTimeout(
+      () => safeToRemoveRef.current?.(),
+      (crossfadeRef.current ? DUR.pageExit : 0) * 1000 + 60,
+    );
+    return () => window.clearTimeout(t);
+  }, [isPresent]);
   // Captured at mount: the exiting shell still knows its own route
   // after the router location already points at the destination.
   const ownPathRef = useRef(pathname);
@@ -898,14 +944,13 @@ function PageShell({ children }: { children: ReactNode }) {
   // while instant swap + enter fade reads as a normal page change.
   const crossfade =
     /^\/title\//.test(ownPathRef.current) || /^\/title\//.test(pathname);
+  crossfadeRef.current = crossfade;
   // Back/Forward skips the enter fade and poster morph (the
   // choreography is for fresh forward navigation; playing it over
   // a restored scroll position reads as lag). The exit fade stays:
   // it masks the destination loader gap instead of flashing the
   // empty outlet.
-  const liveNavType = useNavigationType();
-  const isPopNavigation =
-    navTypeAtMount.current === "POP" || liveNavType === "POP";
+  const isPopNavigation = popAtMount.current;
   return (
     <motion.div
       initial={isPopNavigation ? false : { opacity: 0 }}
@@ -942,6 +987,57 @@ function PageShell({ children }: { children: ReactNode }) {
 
 export function App() {
   const location = useLocation();
+  // Threaded into PageShell: the root re-renders only after the
+  // navigation commits, so this is the completed navigation's
+  // type — reading it inside the entering shell races the
+  // crossfade mount and reports the previous navigation.
+  const navType = useNavigationType();
+  // popstate fires (for Back/Forward only) before React commits
+  // the traversal, so this flag reliably marks POP arrivals even
+  // when the entering shell mounts before the root re-renders.
+  const popPendingRef = useRef(false);
+  useEffect(() => {
+    const onPop = () => {
+      popPendingRef.current = true;
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  // Safety net for focus restoration: PageShell's mount effect
+  // only runs on remount, but AnimatePresence can reactivate an
+  // exiting shell on Back instead of remounting it. This effect
+  // runs on every committed traversal (root re-renders after the
+  // navigation commits, so navType is reliable here) and retries
+  // against late mounts without ever stealing focus back.
+  useEffect(() => {
+    if (navType !== "POP") return;
+    const saved = (history.state as { cfFocus?: unknown } | null)?.cfFocus;
+    if (typeof saved !== "string") return;
+    const attempt = (): boolean => {
+      const target = findFocusTarget(document, saved);
+      if (target) {
+        target.focus({ preventScroll: true });
+        return document.activeElement === target;
+      }
+      return false;
+    };
+    if (attempt()) return;
+    const observer = new MutationObserver(() => {
+      const active = document.activeElement;
+      const main = document.querySelector("main");
+      if (active && active !== document.body && active !== main) {
+        observer.disconnect();
+        return;
+      }
+      if (attempt()) observer.disconnect();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    const timer = window.setTimeout(() => observer.disconnect(), 3000);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [location.key, navType]);
   // Mount the bottom bar only below the md breakpoint. The single shared
   // downloads SSE subscription lives in LiveJobsProvider above.
   const [isMobileNav, setIsMobileNav] = useState<boolean>(() =>
@@ -1057,7 +1153,11 @@ export function App() {
           className="relative mx-auto max-w-6xl px-4 pt-6 pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] outline-none focus:outline-none md:pb-6"
         >
           <AnimatePresence>
-            <PageShell key={location.pathname}>
+            <PageShell
+              key={location.pathname}
+              navType={navType}
+              navFlagRef={popPendingRef}
+            >
               <Outlet />
             </PageShell>
           </AnimatePresence>

@@ -768,7 +768,6 @@ export function TitlePage() {
   // On Back/Forward arrival mount, scroll restoration owns the
   // position; the deep-link episode scroll below must not fight it.
   const mountNavType = useRef(useNavigationType());
-  const episodeScrollAttempted = useRef<Set<number>>(new Set());
 
   const [selectedSeason, setSelectedSeason] = useState<number | null>(
     requestedSeason != null && requestedSeason !== ""
@@ -876,14 +875,7 @@ export function TitlePage() {
   useEffect(() => {
     if (highlightedEpisodeId != null && Number.isFinite(highlightedEpisodeId)) {
       const timer = window.setTimeout(() => {
-        if (
-          mountNavType.current === "POP" &&
-          !episodeScrollAttempted.current.has(highlightedEpisodeId)
-        ) {
-          episodeScrollAttempted.current.add(highlightedEpisodeId);
-          return;
-        }
-        episodeScrollAttempted.current.add(highlightedEpisodeId);
+        if (mountNavType.current === "POP") return;
         document
           .getElementById(`episode-${highlightedEpisodeId}`)
           ?.scrollIntoView({ behavior: "smooth", block: "center" });

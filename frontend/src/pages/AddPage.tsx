@@ -1236,7 +1236,7 @@ export function AddPage() {
                 >
                   Paste a folder URL
                 </Button>
-                {homeFeedQuery.isError ? (
+                {homeFeedQuery.failureCount > 0 ? (
                   <Button
                     variant="ghost"
                     size="sm"

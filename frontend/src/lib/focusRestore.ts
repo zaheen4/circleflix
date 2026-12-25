@@ -36,6 +36,21 @@ function escapeAttrValue(v: string): string {
   return v.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
+/** Skip hidden/inert duplicates (responsive shells render the
+ * same controls twice; only the live layer may take focus). */
+function isLiveCandidate(el: Element): boolean {
+  if (el.closest("[inert]")) return false;
+  const check = (el as HTMLElement).checkVisibility;
+  if (typeof check === "function") {
+    try {
+      return check.call(el);
+    } catch {
+      return true;
+    }
+  }
+  return true;
+}
+
 export function findFocusTarget(
   root: ParentNode,
   signature: string,
@@ -53,16 +68,17 @@ export function findFocusTarget(
   };
   try {
     if (kind === "key") {
-      return root.querySelector<HTMLElement>(
+      for (const el of root.querySelectorAll(
         `[data-focus-key="${escapeAttrValue(dec(rest))}"]`,
-      );
+      )) {
+        if (isLiveCandidate(el)) return el as HTMLElement;
+      }
+      return null;
     }
     if (kind === "id") {
       const id = dec(rest);
-      const byId = (root as Document).getElementById?.(id);
-      if (byId) return byId;
       for (const el of root.querySelectorAll("[id]")) {
-        if (el.id === id) return el as HTMLElement;
+        if (el.id === id && isLiveCandidate(el)) return el as HTMLElement;
       }
       return null;
     }
@@ -74,6 +90,7 @@ export function findFocusTarget(
       for (const el of root.querySelectorAll(
         "a,button,input,select,textarea,[tabindex]",
       )) {
+        if (!isLiveCandidate(el)) continue;
         const elLabel = el.getAttribute("aria-label") ?? "";
         const elHref = el.getAttribute("href") ?? "";
         if (elLabel === label && elHref === href) {
@@ -90,6 +107,7 @@ export function findFocusTarget(
       for (const el of root.querySelectorAll(
         "a,button,input,select,textarea,[tabindex]",
       )) {
+        if (!isLiveCandidate(el)) continue;
         if (el.tagName !== tag) continue;
         const elText = (el.textContent ?? "")
           .trim()

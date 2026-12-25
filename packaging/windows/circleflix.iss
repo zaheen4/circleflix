@@ -19,7 +19,7 @@
 ; choice survives upgrades).
 
 #ifndef AppVersion
-#define AppVersion "0.5.0"
+#define AppVersion "0.6.1"
 #endif
 ; Default for local compiles. Release CI passes /DAppVersion=<tag>
 ; so the installer version always matches the binary it packages.

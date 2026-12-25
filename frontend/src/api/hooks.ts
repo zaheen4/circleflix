@@ -99,8 +99,11 @@ export function useHome() {
     queryFn: fetchHome,
     // Stable list payload: mutations and SSE transitions
     // invalidate explicitly, so a short freshness window avoids
-    // refetch storms on every mount/focus without going stale.
+    // refetch storms on every mount without going stale.
+    // Window-focus refetch stays "always": cross-tab changes to
+    // titles/continue-watching are not SSE-covered.
     staleTime: 30_000,
+    refetchOnWindowFocus: "always",
   });
 }
 
@@ -129,6 +132,7 @@ export function useTitles(params?: TitlesParams) {
     queryKey: titlesQueryKey(params),
     queryFn: () => fetchTitles(params),
     staleTime: 30_000,
+    refetchOnWindowFocus: "always",
   });
 }
 

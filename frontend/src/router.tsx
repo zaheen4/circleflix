@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { Component, lazy, Suspense, type ReactNode } from "react";
 import { createBrowserRouter } from "react-router-dom";
 
 import { App } from "./App";
@@ -40,11 +40,59 @@ const PlayerPage = lazy(() =>
   import("./pages/PlayerPage").then((m) => ({ default: m.PlayerPage })),
 );
 
+/** A failed chunk load (offline, stale tab after an upgrade)
+ * must surface as a recoverable page error, not the router's
+ * generic error screen. */
+class LazyRouteBoundary extends Component<
+  { children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (this.state.failed) {
+      return (
+        <div
+          role="alert"
+          className="mx-auto flex min-h-[50vh] max-w-md flex-col items-center justify-center gap-3 px-4 text-center"
+        >
+          <p className="text-sm text-text">
+            This page couldn’t be loaded. It may be stale after an
+            update.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="min-h-11 rounded-md border border-border bg-surface px-4 text-sm font-medium text-text"
+          >
+            Reload
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function lazyElement(node: ReactNode) {
   return (
-    <Suspense fallback={<div className="min-h-[50vh]" aria-hidden="true" />}>
-      {node}
-    </Suspense>
+    <LazyRouteBoundary>
+      <Suspense
+        fallback={
+          <div
+            role="status"
+            aria-busy="true"
+            className="flex min-h-[50vh] items-start justify-center pt-16 text-sm text-muted"
+          >
+            Loading…
+          </div>
+        }
+      >
+        {node}
+      </Suspense>
+    </LazyRouteBoundary>
   );
 }
 
@@ -124,8 +172,10 @@ export const router = createBrowserRouter([
         path: "title/:id",
         element: <TitlePage />,
         loader: ({ params }) => {
-          const id = Number(params.id);
-          if (!Number.isFinite(id)) return null;
+          // Title URLs are slugged (/title/<id>-<slug>), so parse
+          // the leading integer the way TitlePage does.
+          const id = Number.parseInt(params.id ?? "", 10);
+          if (!Number.isFinite(id) || id <= 0) return null;
           return prefetch(() =>
             queryClient.ensureQueryData({
               queryKey: titleQueryKey(id),

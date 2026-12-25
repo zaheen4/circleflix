@@ -45,14 +45,17 @@ test("back restores home scroll position and focus", async ({ page }) => {
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
   // Restoration applies after the restored view commits (loader
-  // data + render); allow it to land before measuring.
-  await page.waitForTimeout(1500);
+  // data + render) and focus may retry briefly against late
+  // mounts: poll for it rather than sleeping a fixed interval.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.activeElement?.getAttribute("href") ?? "",
+      ),
+    )
+    .toContain("/title/");
   const after = await page.evaluate(() => window.scrollY);
   expect(Math.abs(after - before)).toBeLessThan(80);
-  const focusedHref = await page.evaluate(
-    () => document.activeElement?.getAttribute("href") ?? "",
-  );
-  expect(focusedHref).toContain("/title/");
 });
 
 test("title page renders episode rows", async ({ page }) => {

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-25
+
+### Added
+
+- Add page recent searches now keep completed searches only, collapse prefix fragments, hold five entries, and can be cleared from both the empty state and the suggestion dropdown; the empty panel offers a retry when discovery fails.
+
+### Changed
+
+- Artwork downloads are downscaled to an 800px longest side at ingest (PNG stays PNG, other formats become JPEG), cutting poster payloads and first-load time; cached thumbnail proxies are downscaled on hit and poster responses revalidate so replaced artwork appears promptly.
+- Hashed static assets carry immutable cache headers; secondary routes (Downloads, Browse, Import, Settings, Player) load as separate chunks behind their data loaders, with a reload prompt if a chunk fails after an update. Stable list queries get a 30s freshness window while window-focus refetch stays enabled.
+- Continue Watching slides keep one height and poster layout with or without backdrop art; the title pins to the top and resume/progress/actions cluster at the bottom, with a visible inset ring around progress tracks.
+- Back/Forward navigation restores scroll and focus without an enter fade or poster morph on POP, and route loaders prefetch data so restoration runs against full-height documents. The title hero uses PosterArtwork so missing artwork shows a placeholder and heals on error.
+- Discovery rails show only unambiguous movie/series post types; ambiguous pack types stay available through search and direct picks.
+
+### Fixed
+
+- Missing poster files referenced by a stored relpath are healed on demand from the stored show identity or post fallback, repointing the database relpath when the replacement filename changes.
+- Enrichment tracking is per server with an atomic claim on rematch, so concurrent matching cannot collide on title IDs.
+- Slugged title URLs prefetch the leading ID correctly in route loaders.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added
@@ -107,7 +127,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Library filtering now follows in-app navigation and Back/Forward correctly.
 - Page load failures and loading placeholders present clear, stable layouts instead of shifting or stale content.
 
-[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/zaheen4/circleflix/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/zaheen4/circleflix/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/zaheen4/circleflix/compare/v0.2.0...v0.5.0
 [0.2.0]: https://github.com/zaheen4/circleflix/compare/v0.1.0...v0.2.0
