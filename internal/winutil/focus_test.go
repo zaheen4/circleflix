@@ -35,3 +35,26 @@ func TestIsBrowserImage(t *testing.T) {
 		}
 	}
 }
+
+func TestShowWindowCommand(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name           string
+		iconic, zoomed bool
+		want           int
+	}{
+		{"visible normal", false, false, 0},
+		{"visible maximized", false, true, 0},
+		{"minimized previously maximized", true, false, 9},
+		{"iconic and zoomed race", true, true, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := ShowWindowCommand(tt.iconic, tt.zoomed); got != tt.want {
+				t.Errorf("ShowWindowCommand(iconic=%v, zoomed=%v) = %d, want %d",
+					tt.iconic, tt.zoomed, got, tt.want)
+			}
+		})
+	}
+}

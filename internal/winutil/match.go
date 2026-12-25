@@ -39,3 +39,19 @@ func TitleMatchesWindow(windowTitle, appTitle string) bool {
 func IsBrowserImage(imageName string) bool {
 	return browserImages[strings.ToLower(imageName)]
 }
+
+// swRestore mirrors windows.SW_RESTORE (winuser.h). Declared here
+// so the decision logic stays testable on every platform.
+const swRestore = 9
+
+// ShowWindowCommand decides the ShowWindow command bringToFront
+// should issue for a window state, or 0 for none. Only a minimized
+// window gets SW_RESTORE — and never when it concurrently became
+// maximized, where SW_RESTORE would shrink it back to normal size.
+// Visible windows (iconic false) get no call at all.
+func ShowWindowCommand(iconic, zoomed bool) int {
+	if iconic && !zoomed {
+		return swRestore
+	}
+	return 0
+}

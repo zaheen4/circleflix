@@ -20,6 +20,7 @@ var (
 	procGetWindowTextW           = user32.NewProc("GetWindowTextW")
 	procGetWindowTextLengthW     = user32.NewProc("GetWindowTextLengthW")
 	procIsIconic                 = user32.NewProc("IsIconic")
+	procIsZoomed                 = user32.NewProc("IsZoomed")
 	procGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
 )
 
@@ -151,8 +152,10 @@ func bringToFront(hwnd windows.HWND) bool {
 	// (maximized stays maximized). Calling ShowWindow on a
 	// visible window is avoided: SW_SHOW from this background
 	// process restores a maximized window to normal size.
-	if iconic, _, _ := procIsIconic.Call(uintptr(hwnd)); iconic != 0 {
-		procShowWindow.Call(uintptr(hwnd), uintptr(windows.SW_RESTORE))
+	iconic, _, _ := procIsIconic.Call(uintptr(hwnd))
+	zoomed, _, _ := procIsZoomed.Call(uintptr(hwnd))
+	if cmd := ShowWindowCommand(iconic != 0, zoomed != 0); cmd != 0 {
+		procShowWindow.Call(uintptr(hwnd), uintptr(cmd))
 	}
 	procBringWindowToTop.Call(uintptr(hwnd))
 	if ok, _, _ := procSetForegroundWindow.Call(uintptr(hwnd)); ok != 0 {
