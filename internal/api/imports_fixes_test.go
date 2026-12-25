@@ -131,7 +131,7 @@ func TestUndoImportPartialRetryResumes(t *testing.T) {
 	if err := json.Unmarshal([]byte(journal.Moves), &remaining); err != nil {
 		t.Fatal(err)
 	}
-	if len(remaining) != 1 || remaining[0].From != srcA {
+	if len(remaining) != 1 || resolvePath(remaining[0].From) != resolvePath(srcA) {
 		t.Fatalf("journal moves after partial undo = %+v, want only srcA pair", remaining)
 	}
 
@@ -307,7 +307,7 @@ func TestImportScanSeasonFolderAtScanRootClampsRollup(t *testing.T) {
 		t.Fatalf("groups = %+v, want 1", scan.Groups)
 	}
 	g := scan.Groups[0]
-	if g.Kind != "series" || g.FolderPath != filepath.Clean(root) || g.FolderName != "Fixture Cove" {
+	if g.Kind != "series" || resolvePath(g.FolderPath) != resolvePath(filepath.Clean(root)) || g.FolderName != "Fixture Cove" {
 		t.Fatalf("group = %+v, want rollup clamped to %s", g, root)
 	}
 }

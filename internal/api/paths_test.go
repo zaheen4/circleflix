@@ -3,6 +3,7 @@ package api
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -35,8 +36,10 @@ func TestIsWritableDir(t *testing.T) {
 	}
 
 	// A read-only directory must probe unwritable (skipped as root,
-	// which bypasses permission checks).
-	if os.Geteuid() != 0 {
+	// which bypasses permission checks; on Windows a directory's
+	// read-only attribute does not block file creation, so the
+	// probe legitimately reports writable there).
+	if os.Geteuid() != 0 && runtime.GOOS != "windows" {
 		ro := filepath.Join(dir, "readonly")
 		if err := os.Mkdir(ro, 0o500); err != nil {
 			t.Fatal(err)

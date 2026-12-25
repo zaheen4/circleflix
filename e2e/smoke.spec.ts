@@ -43,15 +43,21 @@ test("title page renders episode rows", async ({ page }) => {
 test("keyboard: Tab lands on a control and Enter navigates", async ({ page }) => {
   await page.goto("/");
   await page.waitForTimeout(500);
-  let focused = "";
-  for (let i = 0; i < 25 && !focused.includes("Downloads"); i++) {
+  // Match the sidebar link itself, not any focused element whose
+  // text happens to contain the word (body textContent includes the
+  // whole page, navigation labels and all).
+  let onDownloads = false;
+  for (let i = 0; i < 25 && !onDownloads; i++) {
     await page.keyboard.press("Tab");
-    focused = await page.evaluate(() => {
+    onDownloads = await page.evaluate(() => {
       const el = document.activeElement;
-      return el ? (el.getAttribute("aria-label") || el.textContent || el.tagName).trim() : "";
+      return (
+        el?.getAttribute("aria-label") === "Downloads" ||
+        el?.getAttribute("href") === "/downloads"
+      );
     });
   }
-  expect(focused).toContain("Downloads");
+  expect(onDownloads).toBe(true);
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/downloads$/);
 });
