@@ -20,7 +20,7 @@ before enabling any network access.
 | --- | --- |
 | Operating system | Windows 10/11; Linux — the script install needs a systemd user session, the portable zip runs on any Linux desktop |
 | Download engine (aria2) | Bundled in the Windows installer and portable zip. On Linux, install your distribution's `aria2` package (`sudo apt install aria2`, `sudo pacman -S aria2`, or `sudo dnf install aria2`). Without it the app opens but downloads return `503`. |
-| Video player (optional) | Any default player works for untracked playback. VLC and mpv are tracked (resume position + watched state). The Windows installer can bundle mpv. The built-in browser player (episode row **More → Play in browser**) additionally needs `ffmpeg`/`ffprobe`: bundled as an optional Windows installer component and in the portable zips; on Linux script installs, install your distribution's `ffmpeg` package. Without them, external players are unaffected. |
+| Video player (optional) | Any default player works for untracked playback. VLC and mpv are tracked (resume position + watched state). The Windows installer can bundle mpv. The built-in browser player (episode row **More → Play in browser**) additionally needs `ffmpeg`/`ffprobe`: bundled as an optional Windows installer component and in the portable zips; Linux script installs bundle static copies beside the app when the release carries them, otherwise install your distribution's `ffmpeg` package. Without them, external players are unaffected. |
 | TMDB API key (optional) | For TMDB metadata, enter your own TMDB Read Access Token in the in-app Settings panel. TVmaze needs no key. |
 | Disk space | Large. One season of 1080p TV is roughly 40–54 GiB. The storage guardrail rejects a download that needs more known bytes than the library drive has free (`409`, showing needed vs. free), and re-checks before every download starts. |
 
@@ -32,7 +32,7 @@ macOS is not supported.
 | --- | --- | --- | --- |
 | Setup.exe (Windows) | Everyday Windows use: per-user install with shortcuts and a tray icon. | Library `%USERPROFILE%\Videos\CircleLibrary` (chosen in the wizard); start-at-sign-in and desktop shortcut checked; aria2 bundled, mpv and ffmpeg tools optional components. | Windows 10/11; per-user install, no administrator rights needed. |
 | Portable zip (Windows) | Trying CircleFlix without installing, or keeping everything in one folder. | Config and state beside the exe under `data\`; nothing registered with Windows; no autostart or shortcuts. | Windows 10/11; unzip anywhere and run `CircleFlix.exe`. |
-| Linux script | Linux desktops: runs as a systemd user service. | systemd user service (linger reminder at install; see below); desktop entry; library default `~/Videos/CircleLibrary`. | systemd-based Linux; your distribution's `aria2` package for downloads (the app runs without it; downloads return `503`). |
+| Linux script | Linux desktops: runs as a systemd user service. | systemd user service (linger check at install; see below); desktop entry; library default `~/Videos/CircleLibrary`; bundled ffmpeg/ffprobe when the release carries them. | systemd-based Linux; your distribution's `aria2` package for downloads (the app runs without it; downloads return `503`). |
 | Linux portable zip | Try CircleFlix without the script install. | Single binary; portable mode keeps config/state under `data/` beside it. | Any Linux desktop; `ffmpeg`/`ffprobe` included for the browser player; `aria2` is **not** bundled — install your distribution's package. |
 
 ## Windows
@@ -64,6 +64,13 @@ The wizard pages, in order:
 7. **Select Additional Tasks** — under *Additional shortcuts:*, both
    *Start CircleFlix at sign-in (background tray)* and *Create a
    desktop shortcut* are checked by default; uncheck either to skip it.
+   Under *Command line:* is an unchecked *Add CircleFlix to my PATH*
+   task. Checking it appends the install folder to your per-user PATH
+   (so `circleflix doctor` works in new terminals) after first saving
+   your current PATH verbatim to `circleflix-path-backup.txt` next to
+   the app; the change is read back and verified, restored on any
+   mismatch, and refused if it would exceed the 2047-character limit.
+   Uninstall removes only CircleFlix's entry.
 8. **Ready to Install** — review the settings, then click Install.
 9. **Installing** — progress page (a running CircleFlix instance is
    closed first, see below).
@@ -182,21 +189,47 @@ uninstalls always keep your data.
 ## Linux
 
 Requires a systemd user session (the normal graphical login). The
-installer at `packaging/linux/install.sh` installs the single-file
-`circleflix` binary to `~/.local/bin`, creates a systemd **user**
-service plus a desktop entry (the applications-menu entry launches
-CircleFlix and opens your browser at the configured port, default
-`18765`), seeds the library
-path through the binary's own `configure` command, and health-checks
-`/api/health` before finishing.
+installer is published as a standalone release asset (`install.sh`), so
+no repository checkout is needed. It carries its service/desktop
+templates embedded, installs the single-file `circleflix` binary to
+`~/.local/bin`, creates a systemd **user** service plus a desktop entry
+(launching it opens your browser at the configured port, default
+`18765`), seeds the library path through the binary's own `configure`
+command, and health-checks `/api/health` before finishing. Fresh
+installs leave first-run setup unfinished, so the app opens on the
+welcome wizard; upgrades over an existing config are marked onboarded
+and never show it.
+
+Verified one-liner (checksum first, script second):
 
 ```sh
-# from a repository checkout, installing a release binary you downloaded:
+cd /tmp
+curl -fsSLO https://github.com/zaheen4/circleflix/releases/latest/download/install.sh
+curl -fsSLO https://github.com/zaheen4/circleflix/releases/latest/download/SHA256SUMS.txt
+grep ' install.sh$' SHA256SUMS.txt | sha256sum -c -
+bash install.sh
+```
+
+From a repository checkout, installing a release binary you downloaded:
+
+```sh
 bash packaging/linux/install.sh --binary /path/to/CircleFlix-linux-amd64
 ```
 
 Omit `--binary` to download the latest GitHub release binary
-(`CircleFlix-linux-amd64`).
+(`CircleFlix-linux-amd64`); the download is verified against
+`SHA256SUMS.txt` and refused on mismatch. When the release carries
+`bundled-deps-linux-amd64.tar.gz`, the installer also verifies and
+extracts the pinned static `ffmpeg`/`ffprobe` (and their license)
+beside the binary; pass `--no-bundle-deps` to skip that. There is no
+bundled static aria2c for Linux — install your distribution's `aria2`
+package (the app runs without it; downloads return `503`).
+
+First-run wizard: a fresh install opens on a short setup flow (library
+folder, read-only tool status, weekly-update consent) with a skip on
+every step. Rerun it anytime from **Settings → Advanced → Run setup
+again**. Settings → Advanced also works for the TMDB key; setup never
+asks for one.
 
 Preview everything first with `--dry-run` (prints every action and
 file contents, changes nothing):
@@ -213,6 +246,7 @@ Options (`bash packaging/linux/install.sh --help`):
 | `--library <path>` | Media library folder (default: prompt on a terminal, else `~/Videos/CircleLibrary`) |
 | `--port <n>` | Loopback port for the service (default `18765`) |
 | `--no-autostart` | Do not enable the service at boot (it is still started once for the health smoke; stop it with `systemctl --user stop circleflix`) |
+| `--no-bundle-deps` | Do not install the bundled ffmpeg/ffprobe download |
 | `--dry-run` | Print every action and file contents without changes |
 
 `curl` and `sha256sum` are required only when downloading the
@@ -220,9 +254,19 @@ release binary: the download is verified against the release SHA-256
 checksums and refused on mismatch (pass `--binary` to skip both). If `aria2c` is missing, the script prints a distribution
 install hint (it does not install aria2 for you); the app still runs,
 and downloads return `503` until aria2 is installed. The built-in
-browser player additionally needs `ffmpeg`/`ffprobe` from your
-distribution (`sudo apt install ffmpeg`, `sudo pacman -S ffmpeg`, or
+browser player needs `ffmpeg`/`ffprobe`: the bundled static copies
+when the release carries them, otherwise your distribution's package
+(`sudo apt install ffmpeg`, `sudo pacman -S ffmpeg`, or
 `sudo dnf install ffmpeg`); external players work without them.
+
+Preflight checks refuse (with guidance) when there is no systemd user
+session — containers and WSL without systemd should run the binary
+directly (`./circleflix --console`) instead — or when the chosen port
+is held by another app (a healthy existing CircleFlix is treated as an
+upgrade). A library filesystem with under 1 GB free gets a warning,
+not a refusal. Linger is checked at the end; the installer attempts
+to enable it and otherwise prints the `sudo loginctl enable-linger`
+command.
 
 Re-running the installer is safe (it upgrades the binary): existing
 config and library choices are preserved, and an unchanged unit is
@@ -248,17 +292,36 @@ systemctl --user status circleflix      # state + recent log lines
 systemctl --user restart circleflix     # restart (queue state preserved)
 systemctl --user stop circleflix        # stop
 journalctl --user -u circleflix -f      # live logs
+~/.local/bin/circleflix doctor          # service, paths, tools, port report
+~/.local/bin/circleflix status          # queue summary
+~/.local/bin/circleflix open            # open the UI in your browser
 ```
+
+The `circleflix` verbs (`doctor`, `status`, `list`, `search`, `open`,
+`update`) are thin clients over the local API with `--json` output and
+documented exit codes (`circleflix --help`); they work from cron and
+scripts. If `~/.local/bin` is not on your `PATH`, use the full path
+above.
 
 Finished downloads raise a desktop notification via `notify-send`
 where available (disable with `CIRCLEFLIX_NOTIFICATIONS=0`).
 
 ### Update
 
-Download the new binary and re-run the installer (with `--binary`,
-or omit it to fetch the latest release); config and library are
-preserved. The weekly in-app update check (Settings → Updates) also
-tells you when a new release exists.
+Two ways, both prompt-to-install (nothing installs silently):
+
+- **In-app:** when the weekly check (Settings → Updates) finds a new
+  release, the banner offers **Download update**. The app downloads
+  the new binary, verifies its SHA-256 against the release checksums,
+  keeps the old binary as `circleflix.bak-<version>` beside it,
+  restarts the service, and never swaps on a checksum failure. To
+  roll back manually, copy the `.bak-<version>` file back over
+  `~/.local/bin/circleflix` and restart the service (`circleflix
+  doctor` lists backups).
+- **Script:** download the new binary and re-run the installer (with
+  `--binary`, or omit it to fetch the latest release); config and
+  library are preserved. The command-line twin of the banner is
+  `circleflix update --install --yes`.
 
 ### Uninstall
 

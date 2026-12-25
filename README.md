@@ -42,9 +42,36 @@ Downloads page: queue and library storage in a two-column layout, with download 
 
 ## Quick start
 
-1. Install from the [latest release](https://github.com/zaheen4/circleflix/releases/latest) — see [INSTALL.md](INSTALL.md) for the Windows installer/portable zip and the Linux script.
-2. Open CircleFlix in your browser (it starts automatically).
+Linux (verified download, then install):
+
+```sh
+cd /tmp
+curl -fsSLO https://github.com/zaheen4/circleflix/releases/latest/download/install.sh
+curl -fsSLO https://github.com/zaheen4/circleflix/releases/latest/download/SHA256SUMS.txt
+grep ' install.sh$' SHA256SUMS.txt | sha256sum -c -
+bash install.sh
+```
+
+The checksum must pass before the script runs; the installer then
+verifies the binary download the same way. Prefer clicking through?
+Download the release assets from the
+[latest release](https://github.com/zaheen4/circleflix/releases/latest)
+and follow [INSTALL.md](INSTALL.md) (Windows installer/portable zip,
+Linux script and portable zip).
+
+1. Open CircleFlix in your browser (it starts automatically).
+2. First run shows a short setup wizard: pick your library folder,
+   see which tools were found, and choose weekly update checks. You
+   can skip any step and rerun it from Settings → Advanced.
 3. Use **Add title** to search or paste a CircleFTP link, then download and play.
+
+Day-to-day checks from a terminal:
+
+```sh
+circleflix doctor   # service, paths, tools, port — start here when something is off
+circleflix status   # queue summary
+circleflix open     # open the UI
+```
 
 Running from source instead: `./run.sh` builds everything and serves
 the app at `http://localhost:18765`.

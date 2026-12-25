@@ -94,6 +94,41 @@ or bypass them.
 - `packaging/` — Windows installer/portable, Linux scripts;
   releases build only from `v*` tags
   (`.github/workflows/release.yml`)
+- `cmd/circleflix/cli*.go` — script/agent CLI verbs;
+  `internal/updateinstall/` — shared verify+swap+restart update path
+
+## CLI contract (agent surface)
+
+Verbs (thin loopback-API clients unless noted): `doctor`, `status`,
+`list`, `search`, `open`, `update`, plus installer-facing `configure`.
+`circleflix --help` exits 0 and documents this table; per-verb
+`--help`/`help <verb>` work too.
+
+- **Format:** `--format auto|text|json` with `--json` alias; `auto`
+  is JSON when stdout is piped, text on a terminal. Explicit wins.
+  Data goes to stdout only; diagnostics to stderr.
+- **Envelopes:** collections are `{"items":[...],"total":N}` plus
+  `"truncated":true` when `--limit` caps output; `--fields` names
+  mirror API JSON fields exactly; single records are bare objects.
+  Empty results are success (`total: 0`), never an error code.
+- **Exit codes:** 0 success · 1 general · 2 usage/validation ·
+  4 not-found · 5 conflict · 6 confirmation-required ·
+  7 service-down/upstream. JSON-mode errors end stderr with
+  `{"error":{"kind","message","hint","retryable"}}`; text mode
+  prints `error:`/`hint:` lines. Bad enum values list the valid ones.
+- **Safety:** never prompt — flags/env/stdin only. Mutations require
+  `--yes` when stdin is not a TTY (else exit 6) and support
+  `--dry-run`. `configure` keeps its legacy `key=value` stdout
+  (installers parse the first line); do not change its format.
+- **Recipes:** `circleflix doctor` first when something is off
+  (exits 7 with the report still printed when the service is down);
+  `circleflix list --kind tv --fields id,name,year --limit 20`;
+  `circleflix search "<words>"`; `circleflix update` to check,
+  `circleflix update --install --yes` to install on Linux.
+
+New verbs must follow this contract from day one; add the verb to
+`cliVerbs` in `main.go`, register help text, and pin exit codes in
+`cli_test.go`.
 
 ## Go rules
 

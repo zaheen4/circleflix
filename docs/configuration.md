@@ -54,6 +54,7 @@ directory overrides.
 | `ffprobe_path` | `CIRCLEFLIX_FFPROBE` | auto-detected or bundled | Next start |
 | `pause_on_low_battery` | `CIRCLEFLIX_PAUSE_ON_LOW_BATTERY` | `true` | When a download starts (Linux only) |
 | `update_check_enabled` | `CIRCLEFLIX_UPDATE_CHECK_ENABLED` | `true` | Immediately |
+| `onboarded` | `CIRCLEFLIX_ONBOARDED` | `false` | Immediately (first-run wizard gate) |
 | `notifications_enabled` | `CIRCLEFLIX_NOTIFICATIONS` | `true` | Immediately |
 | `max_download_kbps` | `CIRCLEFLIX_MAX_DOWNLOAD_KBPS` | `0` (unlimited) | Immediately via the Downloads panel¹ |
 | `max_concurrent_downloads` | `CIRCLEFLIX_MAX_CONCURRENT_DOWNLOADS` | `1` (range 1–4) | Immediately via the Downloads panel¹ |
