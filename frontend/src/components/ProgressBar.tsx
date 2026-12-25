@@ -52,7 +52,7 @@ export function ProgressBar({
             : `${pct}%`
       }
       className={twMerge(
-        "h-1 w-full overflow-hidden rounded-full bg-surface2",
+        "h-1 w-full overflow-hidden rounded-full bg-surface2 ring-1 ring-border-strong ring-inset",
         className,
       )}
     >
