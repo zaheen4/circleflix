@@ -1,5 +1,5 @@
 import { Check, Pause, Play, Plus, Search, SlidersHorizontal, X } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -596,8 +596,16 @@ export function HomePage() {
   // params while open, and the guard's closing navigate(-1) would pop
   // back to the pre-tray entry and silently discard the selections.
   // Back simply reverts the params like any other URL-state change.
+  // Reset only when the entry set actually changes: Activity
+  // recreates effects on reveal, and an unconditional reset
+  // would silently drop the user's carousel selection on
+  // every return to Home.
+  const rotatingKeyRef = useRef(rotatingIdsKey);
   useEffect(() => {
-    setActiveIndex(0);
+    if (rotatingKeyRef.current !== rotatingIdsKey) {
+      rotatingKeyRef.current = rotatingIdsKey;
+      setActiveIndex(0);
+    }
   }, [rotatingIdsKey]);
 
   // Mirror view state into the URL with replace-mode writes (never one

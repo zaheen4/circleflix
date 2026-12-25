@@ -13,7 +13,14 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { AnimatePresence, motion, usePresence } from "motion/react";
-import { Activity, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Activity,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { LogoMark, Wordmark } from "./components/Wordmark";
 import {
@@ -994,30 +1001,37 @@ export function App() {
   // which the router has already moved to). App-scoped to <main>
   // so Activity-retained Home is covered too; deduped against
   // the entry's own stored signature.
+  const saveFocusSignature = useCallback((t: EventTarget | null) => {
+    if (!(t instanceof HTMLElement)) return;
+    const main = document.querySelector("main");
+    if (!main?.contains(t)) return;
+    // Never record the landmark itself: programmatic focus
+    // landing on <main> (every fresh page mount) would
+    // overwrite the signature of the control the user
+    // actually left from, which is the one POP must restore.
+    if (t === main) return;
+    const sig = focusSignature(t);
+    if (!sig) return;
+    const cur = (history.state as { cfFocus?: unknown } | null)?.cfFocus;
+    if (cur === sig) return;
+    try {
+      history.replaceState({ ...history.state, cfFocus: sig }, "");
+    } catch {
+      // History state unavailable: restoration is best-effort.
+    }
+  }, []);
   useEffect(() => {
-    const onFocusIn = (e: FocusEvent) => {
-      const t = e.target;
-      if (!(t instanceof HTMLElement)) return;
-      const main = document.querySelector("main");
-      if (!main?.contains(t)) return;
-      // Never record the landmark itself: programmatic focus
-      // landing on <main> (every fresh page mount) would
-      // overwrite the signature of the control the user
-      // actually left from, which is the one POP must restore.
-      if (t === main) return;
-      const sig = focusSignature(t);
-      if (!sig) return;
-      const cur = (history.state as { cfFocus?: unknown } | null)?.cfFocus;
-      if (cur === sig) return;
-      try {
-        history.replaceState({ ...history.state, cfFocus: sig }, "");
-      } catch {
-        // History state unavailable: restoration is best-effort.
-      }
-    };
+    const onFocusIn = (e: FocusEvent) => saveFocusSignature(e.target);
     document.addEventListener("focusin", onFocusIn);
     return () => document.removeEventListener("focusin", onFocusIn);
-  }, []);
+  }, [saveFocusSignature]);
+  // Router replace writes (search/filter params) mint fresh
+  // history state without cfFocus; re-save the live signature
+  // after any committed location change while focus is still
+  // inside <main>, so the return target survives param churn.
+  useEffect(() => {
+    saveFocusSignature(document.activeElement);
+  }, [location.key, location.search, saveFocusSignature]);
   // Safety net for focus restoration: PageShell's mount effect
   // only runs on remount, but AnimatePresence can reactivate an
   // exiting shell on Back instead of remounting it. This effect
