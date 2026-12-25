@@ -238,13 +238,13 @@ func (w *Worker) RetryJob(ctx context.Context, jobID int64) (JobSnapshot, error)
 			w.logger().Debug("aria2 remove of old gid failed for job", "job_id", jobID, "error", err)
 		}
 	}
+	superseded := false
 	if err := w.withTx(ctx, func(q *sqlc.Queries) error {
-		if err := q.ResetJobForRetry(ctx, jobID); err != nil {
-			return err
-		}
 		if episodeID.Valid {
-			// Re-read inside the tx: a merge may have superseded
-			// this copy since the job was loaded above.
+			// Re-read inside the tx before requeueing: a merge may
+			// have superseded this copy since the job was loaded
+			// above. A superseded copy must never be requeued —
+			// the worker would start it and resurrect the row.
 			fresh, ferr := q.GetEpisode(ctx, episodeID.Int64)
 			if ferr != nil {
 				if errors.Is(ferr, sql.ErrNoRows) {
@@ -252,22 +252,35 @@ func (w *Worker) RetryJob(ctx context.Context, jobID int64) (JobSnapshot, error)
 				}
 				return ferr
 			}
+			if fresh.Status == "superseded" {
+				superseded = true
+				return nil
+			}
+			if err := q.ResetJobForRetry(ctx, jobID); err != nil {
+				return err
+			}
 			if fresh.SizeBytes.Valid {
 				if err := q.SetJobTotalBytes(ctx, sqlc.SetJobTotalBytesParams{TotalBytes: fresh.SizeBytes, ID: jobID}); err != nil {
 					return err
 				}
 			}
-			if fresh.Status != "downloaded" && fresh.Status != "superseded" {
+			if fresh.Status != "downloaded" {
 				return q.SetEpisodeStatus(ctx, sqlc.SetEpisodeStatusParams{Status: "queued", ID: fresh.ID})
 			}
+			return nil
 		}
-		return nil
+		return q.ResetJobForRetry(ctx, jobID)
 	}); err != nil {
 		return JobSnapshot{}, err
 	}
 	w.mu.Lock()
 	delete(w.retryWaiting, jobID)
 	w.mu.Unlock()
+	if superseded {
+		// Never requeue a superseded copy; the job keeps its
+		// error state and the snapshot reflects that.
+		return w.jobOut(ctx, jobID)
+	}
 	if err := w.Enqueue(ctx, []int64{jobID}); err != nil {
 		return JobSnapshot{}, err
 	}

@@ -75,6 +75,15 @@ func (w *Worker) tryStart(ctx context.Context, jobID int64) (bool, error) {
 			episode = &ep
 		}
 	}
+	// Defense in depth: a queued job whose episode was superseded
+	// (merge race, or a retry queued before the RetryJob guard)
+	// must never start — starting it flips the hidden copy back
+	// to a visible downloading/downloading state.
+	if episode != nil && episode.Status == "superseded" {
+		w.failJobLogged(ctx, jobID, "Superseded copy; not downloading.", nil)
+		w.maybeStopWhenIdle(ctx)
+		return false, nil
+	}
 	urlStr := job.Url
 	destPath := job.DestPath
 	// Python: needed is episode.size_bytes when the episode row exists
