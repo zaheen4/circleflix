@@ -17,7 +17,6 @@ import {
 } from "./api/hooks";
 import { queryClient } from "./api/queryClient";
 import { AddPage } from "./pages/AddPage";
-import { HomePage } from "./pages/HomePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { TitlePage } from "./pages/TitlePage";
 
@@ -122,8 +121,10 @@ export const router = createBrowserRouter([
     element: <App />,
     children: [
       {
+        // HomePage renders persistently in App (Activity
+        // keep-alive), not via Outlet; this route exists for its
+        // loader prefetch and URL matching.
         index: true,
-        element: <HomePage />,
         loader: ({ request }) => {
           // Mirror HomePage's param parsing so the grid query keys
           // match what the component subscribes to.

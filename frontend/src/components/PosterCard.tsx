@@ -41,7 +41,7 @@ export const PosterArtwork = memo(function PosterArtwork({
         alt=""
         loading="lazy"
         layoutId={layoutId}
-        layout="position"
+        layout={layoutId ? "position" : false}
         transition={{ layout: { duration: DUR.shared, ease: EASE.expoOut } }}
         className={`object-cover ${className}`}
         onError={() => {
@@ -83,7 +83,13 @@ interface PosterCardProps {
   className?: string;
 }
 
-export function PosterCard({ title, to, children, className = "", sharedPoster = false }: PosterCardProps) {
+export const PosterCard = memo(function PosterCard({
+  title,
+  to,
+  children,
+  className = "",
+  sharedPoster = false,
+}: PosterCardProps) {
   const href = to ?? titlePath(title);
   const kindLabel = title.kind === "tv" ? "TV" : "Movie";
   const { jobsByTitle } = useLiveJobs();
@@ -230,4 +236,4 @@ export function PosterCard({ title, to, children, className = "", sharedPoster =
       </div>
     </Link>
   );
-}
+});

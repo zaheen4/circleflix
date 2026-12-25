@@ -13,7 +13,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { AnimatePresence, motion, usePresence } from "motion/react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Activity, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { LogoMark, Wordmark } from "./components/Wordmark";
 import {
@@ -26,6 +26,7 @@ import {
 } from "react-router-dom";
 
 import { findFocusTarget, focusSignature } from "./lib/focusRestore";
+import { HomePage } from "./pages/HomePage";
 
 import {
   useLibraryMigration,
@@ -846,25 +847,8 @@ function PageShell({
       entryVisited.current ||
       navFlagRef.current,
   );
-  const lastFocusSig = useRef<string | null>(null);
   useEffect(() => {
     const shell = shellRef.current;
-    // Live-save the focus signature into the CURRENT history entry
-    // while this page is active (writing at unmount would land on
-    // the destination entry, which the router has already moved to).
-    const onFocusIn = (e: FocusEvent) => {
-      const t = e.target;
-      if (!(t instanceof HTMLElement) || !shell?.contains(t)) return;
-      const sig = focusSignature(t);
-      if (!sig || sig === lastFocusSig.current) return;
-      lastFocusSig.current = sig;
-      try {
-        history.replaceState({ ...history.state, cfFocus: sig }, "");
-      } catch {
-        // History state unavailable: restoration is best-effort.
-      }
-    };
-    document.addEventListener("focusin", onFocusIn);
     const focusMain = () => {
       const main = shell?.closest("main");
       if (main instanceof HTMLElement) {
@@ -893,7 +877,10 @@ function PageShell({
         const mainEl = shell?.closest("main");
         const observer = new MutationObserver(() => {
           const active = document.activeElement;
-          if (active && active !== document.body && active !== mainEl) {
+          const inExiting =
+            active instanceof HTMLElement &&
+            active.closest('[style*="pointer-events: none"]');
+          if (active && active !== document.body && active !== mainEl && !inExiting) {
             observer.disconnect();
             return;
           }
@@ -902,12 +889,11 @@ function PageShell({
         observer.observe(document.body, { childList: true, subtree: true });
         const timer = window.setTimeout(() => observer.disconnect(), 3000);
         return () => {
-          document.removeEventListener("focusin", onFocusIn);
           observer.disconnect();
           window.clearTimeout(timer);
         };
       }
-      return () => document.removeEventListener("focusin", onFocusIn);
+      return undefined;
     }
     window.scrollTo(0, 0);
     const active = document.activeElement;
@@ -916,7 +902,7 @@ function PageShell({
     if (!(active instanceof HTMLElement && shell?.contains(active))) {
       focusMain();
     }
-    return () => document.removeEventListener("focusin", onFocusIn);
+    return undefined;
   }, []);
   const crossfadeRef = useRef(false);
   // onAnimationComplete does not fire reliably for zero-duration
@@ -1003,6 +989,35 @@ export function App() {
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
+  // Live-save the focus signature into the CURRENT history entry
+  // (writing at unmount would land on the destination entry,
+  // which the router has already moved to). App-scoped to <main>
+  // so Activity-retained Home is covered too; deduped against
+  // the entry's own stored signature.
+  useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => {
+      const t = e.target;
+      if (!(t instanceof HTMLElement)) return;
+      const main = document.querySelector("main");
+      if (!main?.contains(t)) return;
+      // Never record the landmark itself: programmatic focus
+      // landing on <main> (every fresh page mount) would
+      // overwrite the signature of the control the user
+      // actually left from, which is the one POP must restore.
+      if (t === main) return;
+      const sig = focusSignature(t);
+      if (!sig) return;
+      const cur = (history.state as { cfFocus?: unknown } | null)?.cfFocus;
+      if (cur === sig) return;
+      try {
+        history.replaceState({ ...history.state, cfFocus: sig }, "");
+      } catch {
+        // History state unavailable: restoration is best-effort.
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, []);
   // Safety net for focus restoration: PageShell's mount effect
   // only runs on remount, but AnimatePresence can reactivate an
   // exiting shell on Back instead of remounting it. This effect
@@ -1010,7 +1025,11 @@ export function App() {
   // navigation commits, so navType is reliable here) and retries
   // against late mounts without ever stealing focus back.
   useEffect(() => {
-    if (navType !== "POP") return;
+    // Keyed on the entry, not navType: a saved signature exists
+    // only on entries the user previously focused within, which
+    // is exactly the traversal-return case (fresh pushes carry
+    // none). Depending on navType here let later renders restart
+    // or tear down the retry observer mid-restore.
     const saved = (history.state as { cfFocus?: unknown } | null)?.cfFocus;
     if (typeof saved !== "string") return;
     const attempt = (): boolean => {
@@ -1025,7 +1044,12 @@ export function App() {
     const observer = new MutationObserver(() => {
       const active = document.activeElement;
       const main = document.querySelector("main");
-      if (active && active !== document.body && active !== main) {
+      // Focus resting in the exiting shell (pointer-events:none
+      // during its fade-out) is not the user moving focus.
+      const inExiting =
+        active instanceof HTMLElement &&
+        active.closest('[style*="pointer-events: none"]');
+      if (active && active !== document.body && active !== main && !inExiting) {
         observer.disconnect();
         return;
       }
@@ -1037,7 +1061,27 @@ export function App() {
       observer.disconnect();
       window.clearTimeout(timer);
     };
-  }, [location.key, navType]);
+  }, [location.key]);
+  // Home now lives outside PageShell (Activity keep-alive), so
+  // fresh arrivals there need PageShell's old focus behaviour:
+  // move focus to <main> unless focus is already inside it.
+  // POP arrivals are owned by the safety net above; in-home
+  // replace writes (filters) keep prev === "/" and skip this.
+  const isHome = location.pathname === "/";
+  const prevPathnameRef = useRef(location.pathname);
+  useEffect(() => {
+    const prev = prevPathnameRef.current;
+    prevPathnameRef.current = location.pathname;
+    if (!isHome || prev === "/" || navType === "POP") return;
+    const active = document.activeElement;
+    const main = document.querySelector("main");
+    if (
+      main instanceof HTMLElement &&
+      !(active instanceof HTMLElement && main.contains(active))
+    ) {
+      main.focus({ preventScroll: true });
+    }
+  }, [location.key, isHome, navType]);
   // Mount the bottom bar only below the md breakpoint. The single shared
   // downloads SSE subscription lives in LiveJobsProvider above.
   const [isMobileNav, setIsMobileNav] = useState<boolean>(() =>
@@ -1152,15 +1196,26 @@ export function App() {
           tabIndex={-1}
           className="relative mx-auto max-w-6xl px-4 pt-6 pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] outline-none focus:outline-none md:pb-6"
         >
-          <AnimatePresence>
-            <PageShell
-              key={location.pathname}
-              navType={navType}
-              navFlagRef={popPendingRef}
-            >
-              <Outlet />
-            </PageShell>
-          </AnimatePresence>
+          {/* Home stays mounted (Activity-hidden) across routes:
+              revisits reveal the preserved DOM instead of
+              remounting the whole poster grid. Trade-off: the
+              grid<->title poster morph no longer plays (a
+              display:none source has no box to morph from);
+              title entry keeps its fade. */}
+          <Activity mode={isHome ? "visible" : "hidden"}>
+            <HomePage />
+          </Activity>
+          {!isHome ? (
+            <AnimatePresence>
+              <PageShell
+                key={location.pathname}
+                navType={navType}
+                navFlagRef={popPendingRef}
+              >
+                <Outlet />
+              </PageShell>
+            </AnimatePresence>
+          ) : null}
         </main>
         </div>
         {isMobileNav ? <MobileBottomNav /> : null}
