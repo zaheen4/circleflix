@@ -282,7 +282,7 @@ function ContinueWatchingBillboard({
 
   return (
     <div
-      className={`group relative min-h-[21rem] overflow-hidden rounded-lg border border-border bg-surface sm:min-h-[18rem] ${className}`}
+      className={`group relative min-h-[16rem] overflow-hidden rounded-lg border border-border bg-surface sm:min-h-[15rem] ${className}`}
     >
       {cover ? (
         <img
@@ -315,15 +315,19 @@ function ContinueWatchingBillboard({
         aria-label={`View ${entry.title.name}`}
         className="absolute inset-0 z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-text"
       />
-      <div className="pointer-events-none relative z-20 flex min-h-[21rem] items-center gap-5 p-5 sm:min-h-[18rem] sm:p-6">
+      <div className="pointer-events-none relative z-20 flex min-h-[16rem] items-stretch gap-5 p-5 sm:min-h-[15rem] sm:p-6">
         {poster || !cover ? (
-          <div className="w-20 shrink-0 overflow-hidden rounded-poster sm:w-28 lg:w-32">
+          <div className="w-20 shrink-0 self-center overflow-hidden rounded-poster sm:w-28 lg:w-32">
             <div className="aspect-[2/3] w-full">
               <PosterArtwork title={entry.title} className="h-full w-full" />
             </div>
           </div>
         ) : null}
-        <div className="min-w-0 flex-1 space-y-2">
+        {/* Title pinned at the top, actions pinned at the bottom by
+            the spacer: both stay at the same Y on every slide, and
+            content variance is absorbed between progress and
+            actions instead of above the title. */}
+        <div className="flex min-w-0 flex-1 flex-col space-y-2">
           <h2
             className="cf-display line-clamp-2 text-[length:var(--text-display)] leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text transition-colors group-hover:text-accent-text"
             title={entry.title.name}
@@ -364,6 +368,7 @@ function ContinueWatchingBillboard({
               {playError}
             </p>
           ) : null}
+          <div aria-hidden="true" className="flex-1" />
           <div className="pointer-events-auto flex flex-wrap gap-2 pt-1">
             {dlJob?.status === "paused" ? (
               <>
