@@ -39,7 +39,9 @@ import { useToast } from "../components/Toast";
 import { Skeleton } from "../components/Skeleton";
 import { formatBytes, posterUrl, titlePath } from "../lib/format";
 import {
+  addRecentSearch,
   bestDidYouMeanForQuery,
+  cleanRecentSearches,
   normalizeSearchText,
   rankNamesForQuery,
 } from "../lib/searchMatch";
@@ -68,10 +70,18 @@ function typeLabel(type: string): string {
   return "Other";
 }
 
+/** Year · quality · kind parts, minus a kind label the quality
+ * text already spells out ("1080p TV Series Dub" + "Series"). */
+function metaParts(post: PostSummaryOut): (string | null | undefined)[] {
+  const label = typeLabel(post.type);
+  const quality = post.quality ?? "";
+  const redundant =
+    label !== "Other" && quality.toLowerCase().includes(label.toLowerCase());
+  return [post.year, post.quality, redundant ? null : label];
+}
+
 function postMeta(post: PostSummaryOut): string {
-  return [post.year, post.quality, typeLabel(post.type)]
-    .filter(Boolean)
-    .join(" · ");
+  return metaParts(post).filter(Boolean).join(" · ");
 }
 
 function thumbSrc(post: PostSummaryOut): string | null {
@@ -120,7 +130,7 @@ function RailThumb({ post }: { post: PostSummaryOut }) {
           alt=""
           loading="lazy"
           onError={() => setThumbError(true)}
-          className="h-full w-full object-cover"
+          className="h-full w-full object-cover transition-transform duration-[var(--dur-press)] group-hover:scale-[1.03] motion-reduce:transform-none motion-reduce:transition-none"
         />
       ) : (
         <span className="flex h-full w-full items-center justify-center text-muted">
@@ -352,8 +362,9 @@ function readAddRecents(): string[] {
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (v): v is string => typeof v === "string" && v.trim() !== "",
+    // Collapse typing fragments stored by older builds on load.
+    return cleanRecentSearches(
+      parsed.filter((v): v is string => typeof v === "string"),
     );
   } catch {
     return [];
@@ -394,7 +405,7 @@ function FeedRail({
             key={post.post_id}
             type="button"
             onClick={() => onPick(post)}
-            className="w-28 shrink-0 snap-start text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+            className="group w-32 shrink-0 snap-start text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
           >
             <RailThumb post={post} />
             <span className="mt-1.5 block truncate text-xs font-medium text-text">
@@ -447,9 +458,7 @@ function SearchResultRow({
           <span
             className="cf-numeric block truncate text-xs text-muted"
             title={[
-              post.year,
-              post.quality,
-              typeLabel(post.type),
+              ...metaParts(post),
               duplicateCount > 1 ? `${duplicateCount} uploads` : null,
               post.categories.length > 0
                 ? `Categories: ${post.categories.join(", ")}`
@@ -458,7 +467,10 @@ function SearchResultRow({
               .filter(Boolean)
               .join(" · ")}
           >
-            {[post.year, post.quality, typeLabel(post.type), duplicateCount > 1 ? `×${duplicateCount} uploads` : null]
+            {[
+              ...metaParts(post),
+              duplicateCount > 1 ? `×${duplicateCount} uploads` : null,
+            ]
               .filter(Boolean)
               .join(" · ") || "Unknown"}
           </span>
@@ -575,15 +587,15 @@ export function AddPage() {
   );
   const [suggestOpen, setSuggestOpen] = useState(false);
   const titlesQuery = useTitles();
+  // Shared cache with HomeFeedRails: lets the empty state offer a
+  // retry when the feed itself failed (rails just render nothing).
+  const homeFeedQuery = useHomeFeed();
   const [recentSearches, setRecentSearches] = useState<string[]>(() =>
     readAddRecents(),
   );
   const recordRecentSearch = useCallback((query: string) => {
     setRecentSearches((prev) => {
-      const next = [
-        query,
-        ...prev.filter((q) => q.toLowerCase() !== query.toLowerCase()),
-      ].slice(0, 3);
+      const next = addRecentSearch(prev, query);
       try {
         window.localStorage.setItem(ADD_RECENTS_KEY, JSON.stringify(next));
       } catch {
@@ -591,6 +603,14 @@ export function AddPage() {
       }
       return next;
     });
+  }, []);
+  const clearRecentSearches = useCallback(() => {
+    setRecentSearches([]);
+    try {
+      window.localStorage.removeItem(ADD_RECENTS_KEY);
+    } catch {
+      // Storage unavailable: in-memory state is already cleared.
+    }
   }, []);
   // A completed remote search becomes a recent-search chip.
   const recordedQueryRef = useRef("");
@@ -1126,9 +1146,20 @@ export function AddPage() {
               ) : null}
               {recentSuggestions.length > 0 ? (
                 <>
-                  <p className="px-3 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">
-                    Recent searches
-                  </p>
+                  <div className="flex items-center justify-between px-3 pt-2 pb-1">
+                    <p className="text-[11px] font-semibold tracking-wide text-muted uppercase">
+                      Recent searches
+                    </p>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={clearRecentSearches}
+                      aria-label="Clear recent searches"
+                      className="min-h-11 rounded-sm px-2 text-xs font-medium text-muted transition-colors duration-[var(--dur-hover)] hover:text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-text"
+                    >
+                      Clear
+                    </button>
+                  </div>
                   {recentSuggestions.map((q) => (
                     <button
                       key={q}
@@ -1158,10 +1189,13 @@ export function AddPage() {
           {/* A disabled query reports isPending:true, so gate on the
               query length alone (not isPending) for the idle state. */}
           {debouncedQuery.trim().length < 2 && !postSearch.data ? (
-            <div className="rounded-lg border border-border bg-surface px-4 py-6 text-center">
+            <div className="mx-auto max-w-xl rounded-lg border border-border bg-surface px-4 py-5 text-center">
               <p className="text-sm font-medium text-text">Nothing searched yet</p>
+              <p className="mt-1 text-sm text-muted">
+                Try a few words from the name.
+              </p>
               {recentSearches.length > 0 ? (
-                <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                   <span className="text-xs font-medium text-muted">
                     Recent searches
                   </span>
@@ -1180,22 +1214,39 @@ export function AddPage() {
                       {q}
                     </Button>
                   ))}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-label="Clear recent searches"
+                    onClick={clearRecentSearches}
+                  >
+                    Clear
+                  </Button>
                 </div>
               ) : null}
-              <p className="mt-1 text-sm text-muted">
-                Try a few words from the name, or start from the archive.
-              </p>
-              <div className="mt-3 flex flex-wrap justify-center gap-2">
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
                 <Button variant="secondary" size="sm" to="/browse">
                   Browse archive
                 </Button>
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   size="sm"
                   onClick={() => handleTabChange("url")}
                 >
                   Paste a folder URL
                 </Button>
+                {homeFeedQuery.isError ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label="Retry loading latest uploads"
+                    disabled={homeFeedQuery.isFetching}
+                    onClick={() => void homeFeedQuery.refetch()}
+                  >
+                    Retry latest uploads
+                  </Button>
+                ) : null}
               </div>
             </div>
           ) : null}
@@ -1433,7 +1484,9 @@ export function AddPage() {
                         folder.season_number != null
                           ? `Season ${folder.season_number}`
                           : null,
-                        folder.kind_guess,
+                        folder.season_number != null
+                          ? null
+                          : folder.kind_guess,
                       ]
                         .filter(Boolean)
                         .join(" · ")}
@@ -1673,7 +1726,9 @@ export function AddPage() {
                                 folder.season_number != null
                                   ? `Season ${folder.season_number}`
                                   : null,
-                                folder.kind_guess,
+                                folder.season_number != null
+                                  ? null
+                                  : folder.kind_guess,
                               ]
                                 .filter(Boolean)
                                 .join(" · ")}

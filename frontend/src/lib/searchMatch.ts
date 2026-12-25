@@ -227,3 +227,41 @@ export function bestDidYouMeanForQuery(
   }
   return best;
 }
+
+/** Maximum recent searches kept (Add page chips and suggestions). */
+export const MAX_RECENT_SEARCHES = 5;
+
+/**
+ * Clean a newest-first recents list: drop blanks and duplicates
+ * (by normalized text), and collapse typing fragments — when one
+ * entry is a prefix of another, keep only the longer (more
+ * complete) query. Order follows first appearance, capped at
+ * MAX_RECENT_SEARCHES.
+ */
+export function cleanRecentSearches(list: readonly string[]): string[] {
+  const kept: { text: string; norm: string }[] = [];
+  for (const raw of list) {
+    const text = raw.trim();
+    const norm = normalizeSearchText(text);
+    if (!text || !norm) continue;
+    const clash = kept.findIndex(
+      (k) => k.norm === norm || k.norm.startsWith(norm) || norm.startsWith(k.norm),
+    );
+    if (clash >= 0) {
+      if (norm.length > kept[clash].norm.length) {
+        kept[clash] = { text, norm };
+      }
+      continue;
+    }
+    kept.push({ text, norm });
+  }
+  return kept.slice(0, MAX_RECENT_SEARCHES).map((k) => k.text);
+}
+
+/** Prepend a completed search to a recents list, cleaned and capped. */
+export function addRecentSearch(
+  prev: readonly string[],
+  query: string,
+): string[] {
+  return cleanRecentSearches([query, ...prev]);
+}

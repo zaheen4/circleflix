@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  addRecentSearch,
   bestDidYouMeanForQuery,
+  cleanRecentSearches,
   damerauLevenshtein,
   normalizeSearchText,
   rankNamesForQuery,
@@ -80,5 +82,44 @@ describe("bestDidYouMeanForQuery", () => {
 
   it("returns null when nothing is close", () => {
     expect(bestDidYouMeanForQuery("qqqqqq", ["Example Manor"])).toBeNull();
+  });
+});
+
+describe("recent searches", () => {
+  it("collapses typing fragments, keeping the longest", () => {
+    expect(cleanRecentSearches(["tokyo", "tokyo g", "tokyo ghoul"])).toEqual([
+      "tokyo ghoul",
+    ]);
+    expect(addRecentSearch(["tokyo", "tokyo g"], "tokyo ghoul")).toEqual([
+      "tokyo ghoul",
+    ]);
+  });
+
+  it("dedupes case- and punctuation-insensitively, newest wins", () => {
+    expect(addRecentSearch(["Example Manor"], "example  manor!")).toEqual([
+      "example  manor!",
+    ]);
+  });
+
+  it("keeps unrelated queries in order and caps at five", () => {
+    const prev = cleanRecentSearches([
+      "alpha",
+      "bravo",
+      "charlie",
+      "delta",
+      "echo",
+    ]);
+    expect(addRecentSearch(prev, "foxtrot")).toEqual([
+      "foxtrot",
+      "alpha",
+      "bravo",
+      "charlie",
+      "delta",
+    ]);
+  });
+
+  it("drops blanks and normalizes to nothing entries", () => {
+    expect(cleanRecentSearches(["", "  ", "!!!", "valid"])).toEqual(["valid"]);
+    expect(addRecentSearch([], "  ")).toEqual([]);
   });
 });
