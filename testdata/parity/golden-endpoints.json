@@ -347,6 +347,7 @@
           "writable": true
         },
         "tmdb_configured": true,
+        "onboarded": false,
         "queue_paused": false,
         "app_version": "<APP_VERSION>",
         "platform": "linux",

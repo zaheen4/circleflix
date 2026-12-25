@@ -8,7 +8,16 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/zaheen4/circleflix/internal/filemove"
 )
+
+// pruneEmptyDirs removes directories emptied by a file delete or
+// move-back, climbing from startDir to (but never removing) root.
+// Containment and symlink safety live in filemove.PruneEmptyDirs.
+func pruneEmptyDirs(root, startDir string) {
+	_ = filemove.PruneEmptyDirs(root, startDir)
+}
 
 // registerOrphansRoutes exposes the library hygiene endpoints:
 // files present under the library root that no download job tracks
@@ -152,12 +161,7 @@ func (s *Server) orphansDeleteHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		out.DeletedFiles++
 		out.DeletedBytes += info.Size()
-		// Prune directories emptied by the removal, up to the root.
-		for dir := filepath.Dir(abs); dir != root && pathWithin(dir, root); dir = filepath.Dir(dir) {
-			if err := os.Remove(dir); err != nil {
-				break
-			}
-		}
+		pruneEmptyDirs(root, filepath.Dir(abs))
 	}
 	writeJSON(w, http.StatusOK, out)
 }

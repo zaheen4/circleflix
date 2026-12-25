@@ -73,6 +73,40 @@ func validLangSuffix(s string) bool {
 	return true
 }
 
+// PruneEmptyDirs removes empty directories from startDir upward,
+// stopping at (never removing) root. Both paths must be absolute or
+// cleanable to absolute within the same tree; anything outside root,
+// a missing/non-directory start, or a symlinked directory stops the
+// climb without error. A non-empty directory also stops it (os.Remove
+// fails), so siblings with remaining files are preserved.
+func PruneEmptyDirs(root, startDir string) error {
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	dir, err := filepath.Abs(startDir)
+	if err != nil {
+		return err
+	}
+	rootAbs = filepath.Clean(rootAbs)
+	dir = filepath.Clean(dir)
+	for dir != rootAbs {
+		rel, rerr := filepath.Rel(rootAbs, dir)
+		if rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil
+		}
+		info, lerr := os.Lstat(dir)
+		if lerr != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if err := os.Remove(dir); err != nil {
+			return nil // non-empty: stop climbing, not a failure
+		}
+		dir = filepath.Dir(dir)
+	}
+	return nil
+}
+
 // MoveOne moves a single file: rename with a cross-device
 // copy+remove fallback.
 func MoveOne(src, dest string) error {

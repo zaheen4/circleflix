@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/zaheen4/circleflix/internal/db/sqlc"
 )
@@ -187,6 +188,11 @@ func (w *Worker) CancelJob(ctx context.Context, jobID int64) (JobSnapshot, error
 			w.logger().Debug("aria2 remove failed for job", "job_id", jobID, "error", err)
 		}
 	}
+	// Cancel is permanent deletion (the UI says the partial file will
+	// be deleted): remove the partial destination and its aria2
+	// control file. Paused/failed jobs keep theirs for resume.
+	removePartialFile(job.DestPath)
+	removePartialFile(job.DestPath + ".aria2")
 	fresh, err := w.queries.GetDownloadJob(ctx, jobID)
 	if err != nil {
 		return JobSnapshot{}, err
@@ -217,6 +223,17 @@ func (w *Worker) CancelJob(ctx context.Context, jobID int64) (JobSnapshot, error
 	}
 	w.Broadcast(ctx)
 	return out, nil
+}
+
+// removePartialFile deletes one partial-download file when it is a
+// regular file or symlink (never a directory).
+func removePartialFile(path string) {
+	if path == "" {
+		return
+	}
+	if info, err := os.Lstat(path); err == nil && !info.IsDir() {
+		_ = os.Remove(path)
+	}
 }
 
 // RetryJob mirrors worker.retry_job (same row reset).

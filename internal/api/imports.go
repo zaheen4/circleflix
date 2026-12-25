@@ -1069,6 +1069,8 @@ func (s *Server) commitOne(ctx context.Context, item ImportCommitItem, dryRun bo
 		for i := len(movedPairs) - 1; i >= 0; i-- {
 			if rbErr := filemove.MoveOne(movedPairs[i].To, movedPairs[i].From); rbErr != nil {
 				s.deps.Logger.Warn("failed to roll back import move", "src", src, "error", rbErr)
+			} else if s.deps.Config != nil {
+				pruneEmptyDirs(resolvePath(s.deps.Config.LibraryPath), filepath.Dir(movedPairs[i].To))
 			}
 		}
 		return result(err.Error())
@@ -1098,6 +1100,10 @@ func cleanupPartialDest(dest string, s *Server) {
 	}
 	if err := os.Remove(dest); err != nil {
 		s.deps.Logger.Warn("failed to clean partial import dest", "dest", dest, "error", err)
+		return
+	}
+	if s != nil && s.deps.Config != nil {
+		pruneEmptyDirs(resolvePath(s.deps.Config.LibraryPath), filepath.Dir(dest))
 	}
 }
 

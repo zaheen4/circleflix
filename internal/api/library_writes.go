@@ -1167,6 +1167,8 @@ func (s *Server) deleteTitle(ctx context.Context, titleID int64, deleteFiles boo
 			if info, err := os.Stat(dest); err == nil && !info.IsDir() {
 				if err := os.Remove(dest); err == nil {
 					filesDeleted++
+					removeAria2Sidecar(dest)
+					pruneEmptyDirs(libraryRoot, filepath.Dir(dest))
 				} else {
 					s.deps.Logger.Warn("failed to delete library file", "path", dest, "error", err)
 				}
@@ -1344,6 +1346,8 @@ func (s *Server) deleteEpisodeFiles(ctx context.Context, scope string, titleID, 
 		}
 		out.DeletedFiles++
 		out.FreedBytes += entry.bytes
+		removeAria2Sidecar(entry.path)
+		pruneEmptyDirs(libraryRoot, filepath.Dir(entry.path))
 		for id := range entry.episodeIDs {
 			purgeIDs[id] = true
 		}
@@ -1357,6 +1361,14 @@ func (s *Server) deleteEpisodeFiles(ctx context.Context, scope string, titleID, 
 		s.deps.StreamCache.PurgeAll(ids)
 	}
 	return out, nil
+}
+
+// removeAria2Sidecar deletes the aria2 control file next to a
+// permanently deleted download file, when one is present.
+func removeAria2Sidecar(dest string) {
+	if info, err := os.Lstat(dest + ".aria2"); err == nil && !info.IsDir() {
+		_ = os.Remove(dest + ".aria2")
+	}
 }
 
 // derivedLibraryDest mirrors library._derived_library_dest (canonical

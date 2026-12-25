@@ -276,6 +276,7 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 			failures = append(failures, MigrationFailure{Filename: epFilename(ep), Error: err.Error()})
 			continue
 		}
+		_ = filemove.PruneEmptyDirs(pending.FromPath, filepath.Dir(src))
 		recordMove(filemove.Pair{From: src, To: dst})
 		for _, sc := range filemove.SidecarPathsFor(src) {
 			scDst := migrationSidecarDest(src, dst, sc)
@@ -332,6 +333,7 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 					failures = append(failures, MigrationFailure{Filename: filepath.Base(fresh.DestPath), Error: err.Error()})
 					failed = true
 				} else {
+					_ = filemove.PruneEmptyDirs(pending.FromPath, filepath.Dir(fresh.DestPath))
 					recordMove(filemove.Pair{From: fresh.DestPath, To: newDest})
 					if _, err := os.Stat(fresh.DestPath + ".aria2"); err == nil {
 						if err := moveLibraryFile(runCtx, fresh.DestPath+".aria2", newDest+".aria2"); err != nil {

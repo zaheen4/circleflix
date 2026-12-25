@@ -111,3 +111,39 @@ func TestMoveWithSidecarsSkipsDestCollision(t *testing.T) {
 		t.Errorf("colliding sidecar should stay put: %v", err)
 	}
 }
+
+func TestPruneEmptyDirs(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	keep := filepath.Join(root, "Show", "Season 1", "keep.mkv")
+	writeFile(t, keep)
+	empty := filepath.Join(root, "Gone", "Season 1")
+	if err := os.MkdirAll(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(root, "..", "outside-prune-target")
+	if err := PruneEmptyDirs(root, outside); err != nil {
+		t.Fatal(err)
+	}
+	if err := PruneEmptyDirs(root, empty); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Gone")); !os.IsNotExist(err) {
+		t.Errorf("empty chain not pruned (stat err %v)", err)
+	}
+	// Non-empty chain: the season dir holding keep.mkv stops the climb.
+	if err := PruneEmptyDirs(root, filepath.Dir(keep)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Errorf("keep file removed: %v", err)
+	}
+	// Root itself is never removed, even when empty.
+	emptyRoot := t.TempDir()
+	if err := PruneEmptyDirs(emptyRoot, emptyRoot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(emptyRoot); err != nil {
+		t.Errorf("root removed: %v", err)
+	}
+}

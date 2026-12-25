@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -286,6 +287,9 @@ func (s *Server) undoMoveJournal(ctx context.Context, id *int64) (*undoOutput, e
 		if err := filemove.MoveOne(p.To, p.From); err != nil {
 			out.Errors = append(out.Errors, fmt.Sprintf("Could not move %s back: %v", p.To, err))
 			continue
+		}
+		if s.deps.Config != nil {
+			pruneEmptyDirs(resolvePath(s.deps.Config.LibraryPath), filepath.Dir(p.To))
 		}
 		out.MovedBack++
 		journal.Moves, err = marshalPairs(pairs[:i])

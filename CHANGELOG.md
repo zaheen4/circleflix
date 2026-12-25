@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - First-run setup wizard: fresh installs now land on a short welcome flow for choosing the library folder, seeing which tools (download engine, browser-player tools, player) were found, and deciding on weekly update checks. It can be skipped at any step and rerun from Settings → Advanced; existing installs are never shown it.
+- Cancelling a download now deletes its partial file and download-engine state as the confirmation dialog describes, and folders emptied by deletions, import undo, or library moves are cleaned up instead of lingering.
 
 ## [0.6.1] - 2026-12-25
 

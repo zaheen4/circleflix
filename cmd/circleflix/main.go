@@ -335,6 +335,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			defer cancel()
 			server.AutoUpdateCheck(ctx)
 		}()
+		go server.StartupSweep()
 		return server.Handler(webui.FS), server.Close
 	})
 }
