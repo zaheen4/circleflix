@@ -319,6 +319,19 @@ func TestMatchEnrichAndPosterFallback(t *testing.T) {
 	if poster.PosterRelpath == nil || poster.SourcePostID != nil {
 		t.Errorf("second poster-fallback = %+v, want unchanged relpath + null source", poster)
 	}
+	// Relpath set but file deleted: fallback heals instead of
+	// returning the stale relpath.
+	if err := os.Remove(filepath.Join(cfg.PostersDir(), "circleftp-777.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	rec = requestJSON(handler, http.MethodPost, fmt.Sprintf("/api/titles/%d/poster-fallback", posterTitle.ID), "")
+	poster = decodeBody[PosterFallbackOut](t, rec)
+	if poster.PosterRelpath == nil || *poster.PosterRelpath != "data/posters/circleftp-777.jpg" || poster.SourcePostID == nil || *poster.SourcePostID != 777 {
+		t.Errorf("healing poster-fallback = %+v, want re-fetched circleftp-777", poster)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.PostersDir(), "circleftp-777.jpg")); err != nil {
+		t.Errorf("healed poster file not rewritten: %v", err)
+	}
 }
 
 func envSeedTV(t *testing.T, queries *sqlc.Queries, name string) (sqlc.Title, sqlc.Episode) {

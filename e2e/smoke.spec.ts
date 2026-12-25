@@ -28,7 +28,7 @@ test("sidebar navigation reaches Downloads", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: "Downloads" }).first().click();
   await expect(page).toHaveURL(/\/downloads$/);
-  await expect(page.getByRole("heading", { name: "Downloads" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Downloads" }).first()).toBeVisible();
   await expect(page.getByText("Library storage")).toBeVisible();
 });
 

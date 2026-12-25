@@ -16,6 +16,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/zaheen4/circleflix/internal/config"
 	"github.com/zaheen4/circleflix/internal/db/sqlc"
 	"github.com/zaheen4/circleflix/internal/downloads"
 	"github.com/zaheen4/circleflix/internal/metadata"
@@ -171,13 +172,53 @@ func registerMetadataEndpoints(api huma.API, s *Server) {
 		if err != nil {
 			return nil, err
 		}
-		if title.PosterRelpath.Valid && title.PosterRelpath.String != "" {
+		if title.PosterRelpath.Valid && title.PosterRelpath.String != "" && posterFileExists(s.deps.Config, title.PosterRelpath.String) {
 			existing := title.PosterRelpath.String
 			return &posterFallbackOutput{Body: PosterFallbackOut{PosterRelpath: &existing}}, nil
+		}
+		if title.PosterRelpath.Valid && title.PosterRelpath.String != "" {
+			// Relpath set but the file is gone (state dir moved or
+			// partially restored): first re-download in place from
+			// TVmaze by stored show ID (deterministic, same
+			// filename); failing that, heal through the CircleFTP
+			// fallback with the stale relpath cleared for its
+			// guards. A failed heal leaves the relpath untouched.
+			if s.healPosterFromTVmaze(ctx, title) {
+				existing := title.PosterRelpath.String
+				return &posterFallbackOutput{Body: PosterFallbackOut{PosterRelpath: &existing}}, nil
+			}
+			title.PosterRelpath = sql.NullString{}
 		}
 		relpath, postID := s.ensurePostFallback(ctx, title)
 		return &posterFallbackOutput{Body: PosterFallbackOut{PosterRelpath: relpath, SourcePostID: postID}}, nil
 	})
+}
+
+// posterFileExists reports whether the artwork file a stored
+// relpath points at is present in the posters dir. A nil config
+// (unusual wiring) preserves the legacy assume-present behaviour.
+func posterFileExists(cfg *config.Config, relpath string) bool {
+	if cfg == nil {
+		return true
+	}
+	info, err := os.Stat(filepath.Join(cfg.PostersDir(), filepath.Base(relpath)))
+	return err == nil && !info.IsDir()
+}
+
+// healPosterFromTVmaze re-downloads a missing poster file from
+// TVmaze by the title's stored show ID, writing the exact filename
+// the stored relpath names. False when no TVmaze identity or image
+// is available or the download fails.
+func (s *Server) healPosterFromTVmaze(ctx context.Context, title sqlc.Title) bool {
+	if !title.TvmazeID.Valid || s.deps.TVmaze == nil || s.deps.Config == nil {
+		return false
+	}
+	show, err := s.deps.TVmaze.Show(ctx, title.TvmazeID.Int64)
+	if err != nil || show == nil || show.PosterURL == nil || *show.PosterURL == "" {
+		return false
+	}
+	dest := filepath.Join(s.deps.Config.PostersDir(), filepath.Base(title.PosterRelpath.String))
+	return metadata.DownloadImage(ctx, *show.PosterURL, dest)
 }
 
 // metadataComplete mirrors library._is_metadata_complete for one title.

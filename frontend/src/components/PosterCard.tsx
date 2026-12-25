@@ -1,9 +1,10 @@
 import { ArrowDownToLine, Check } from "lucide-react";
 import { motion } from "motion/react";
 import { Link } from "react-router-dom";
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import type { TitleOut } from "../api/client";
+import { usePosterFallback } from "../api/hooks";
 import { useLiveJobs } from "../api/liveJobs";
 import { DUR, EASE } from "../lib/motion";
 import { posterUrl, titlePath } from "../lib/format";
@@ -13,12 +14,21 @@ interface PosterArtworkProps {
   className?: string;
 }
 
+/** Poster heal attempts this session, keyed by title + failing src:
+ * a grid full of posters whose files were lost must not fire one
+ * fallback request per card instance. */
+const posterHealAttempted = new Set<string>();
+
 /** Poster image, or an editorial placeholder: oversized initial
- * bottom-left on surface2 (no stock icon). */
+ * bottom-left on surface2 (no stock icon). A stored relpath whose
+ * file 404s triggers one server-side heal attempt per title per
+ * session; the placeholder shows meanwhile and again if it fails. */
 export function PosterArtwork({ title, className = "" }: PosterArtworkProps) {
   const src = posterUrl(title);
   const initial = title.name.trim().charAt(0).toUpperCase() || "?";
-  if (src) {
+  const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
+  const posterFallback = usePosterFallback();
+  if (src && brokenSrc !== src) {
     return (
       <motion.img
         src={src}
@@ -27,6 +37,14 @@ export function PosterArtwork({ title, className = "" }: PosterArtworkProps) {
         layout="position"
         transition={{ layout: { duration: DUR.shared, ease: EASE.expoOut } }}
         className={`object-cover ${className}`}
+        onError={() => {
+          setBrokenSrc(src);
+          const key = `${title.id}:${src}`;
+          if (!posterHealAttempted.has(key)) {
+            posterHealAttempted.add(key);
+            posterFallback.mutate(title.id);
+          }
+        }}
       />
     );
   }
