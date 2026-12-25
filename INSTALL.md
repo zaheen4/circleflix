@@ -71,7 +71,11 @@ The wizard pages, in order:
     wizard starts the app.
 
 If a CircleFlix instance is already running, Setup closes it gracefully
-before overwriting files (the same path is used for upgrades).
+before overwriting files (the same path is used for upgrades). On
+upgrade, Setup selects the bundled mpv and FFmpeg components again
+even if a previous install left them out, so tracked playback and
+the browser player work after upgrading; uncheck them on the
+components page to decline.
 
 #### SmartScreen
 

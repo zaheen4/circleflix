@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Import scan results are grouped by folder; the review step before moving files is unchanged.
-- The Windows installer now selects the bundled mpv and FFmpeg components by default, so tracked playback and the browser player work on first run (both can still be unchecked in the wizard, and `/COMPONENTS` still overrides for silent installs).
+- The Windows installer now selects the bundled mpv and FFmpeg components by default, so tracked playback and the browser player work on first run (both can still be unchecked in the wizard, and `/COMPONENTS` still overrides for silent installs). Upgrades from versions where the components were unchecked select them again; uncheck them on the components page to decline.
 - Tray "Check for updates" now reports its outcome with a notification instead of only changing the tray tooltip, and no longer opens the browser when there is nothing to act on.
 - Imported title and episode names strip release-group tags, quality tails, and bracketed hashes, and fill in a missing year from the name when present. Existing library rows are not rewritten.
 - Settings sections now follow the tab order (Library before Languages). Menu and form labels use normal-case text, and on mobile the sections flow with spacing instead of individual bordered cards.

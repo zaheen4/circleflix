@@ -163,8 +163,37 @@ begin
   Result := ExpandConstant('{userappdata}\CircleFlix');
 end;
 
+function IsExistingInstall(): Boolean;
+var
+  S: String;
+begin
+  { An earlier CircleFlix install is registered under the same AppId
+    (per-user installs land in HKCU, machine-wide ones in HKLM).
+    No app-dir fallback: the app constant is not initialized yet
+    during InitializeWizard and expanding it here is fatal. }
+  Result :=
+    RegQueryStringValue(HKCU,
+      'Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E5B6F77-E334-4421-8BF1-7431518C5637}_is1',
+      'InstallLocation', S) and (S <> '');
+  if not Result then
+    Result :=
+      RegQueryStringValue(HKLM,
+        'Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E5B6F77-E334-4421-8BF1-7431518C5637}_is1',
+        'InstallLocation', S) and (S <> '');
+end;
+
 procedure InitializeWizard;
 begin
+  { Upgrade path: 0.5.0 shipped the bundled components outside any
+    type, so they started unchecked and Inno remembers that choice
+    across upgrades. Re-select them so 0.6.0's recommended setup
+    actually arrives on upgrade; wizard users can still uncheck
+    them on the components page. }
+  if IsExistingInstall then
+  begin
+    Log('existing CircleFlix install detected; selecting bundled components for upgrade');
+    WizardSelectComponents('mpv,ffmpeg');
+  end;
   { Description pane under the components list (optional components). }
   if WizardForm.ComponentsList <> nil then
   begin
