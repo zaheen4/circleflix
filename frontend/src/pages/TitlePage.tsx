@@ -317,7 +317,7 @@ function MatchMetadataSection({
         </div>
         <div className="flex gap-2">
           <Button
-            variant="primary"
+            variant={isRematch ? "primary" : "secondary"}
             loading={findCandidates.isPending}
             onClick={() => findCandidates.mutate()}
             icon={<Search aria-hidden="true" className="size-4" />}
@@ -1499,24 +1499,11 @@ export function TitlePage() {
           <div className="absolute inset-0" style={{ backgroundImage: "var(--scrim-left)" }} />
         </div>
         <div className="relative z-10 flex items-start gap-4 p-5 sm:gap-6 sm:p-8">
-          {heroPoster ? (
-            <motion.img
-              src={heroPoster}
-              alt=""
-              width={144}
-              height={216}
-              layoutId={`poster-${data.id}`}
-              transition={{ layout: { duration: DUR.shared, ease: EASE.expoOut } }}
-              className="w-[clamp(5rem,14vw,9rem)] shrink-0 self-start rounded-md border border-border object-cover shadow-menu [aspect-ratio:2/3]"
-            />
-          ) : (
-            <div
-              aria-hidden="true"
-              className="flex w-[clamp(5rem,14vw,9rem)] shrink-0 items-center justify-center rounded-md border border-border bg-surface2 text-muted [aspect-ratio:2/3]"
-            >
-              <Film className="size-6" />
-            </div>
-          )}
+          <PosterArtwork
+            title={data}
+            layoutId={`poster-${data.id}`}
+            className="w-[clamp(5rem,14vw,9rem)] shrink-0 self-start rounded-md border border-border object-cover shadow-menu [aspect-ratio:2/3]"
+          />
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             <p className="order-1 text-xs font-medium truncate text-accent-text">
               {data.kind === "tv" ? "TV series" : "Movie"}

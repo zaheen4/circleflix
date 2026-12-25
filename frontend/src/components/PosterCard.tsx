@@ -12,6 +12,8 @@ import { posterUrl, titlePath } from "../lib/format";
 interface PosterArtworkProps {
   title: TitleOut;
   className?: string;
+  /** Shared-element morph target (Title hero); grid art omits it. */
+  layoutId?: string;
 }
 
 /** Poster heal attempts this session, keyed by title + failing src:
@@ -26,6 +28,7 @@ const posterHealAttempted = new Set<string>();
 export const PosterArtwork = memo(function PosterArtwork({
   title,
   className = "",
+  layoutId,
 }: PosterArtworkProps) {
   const src = posterUrl(title);
   const initial = title.name.trim().charAt(0).toUpperCase() || "?";
@@ -37,6 +40,7 @@ export const PosterArtwork = memo(function PosterArtwork({
         src={src}
         alt=""
         loading="lazy"
+        layoutId={layoutId}
         layout="position"
         transition={{ layout: { duration: DUR.shared, ease: EASE.expoOut } }}
         className={`object-cover ${className}`}
