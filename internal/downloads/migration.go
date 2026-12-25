@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/zaheen4/circleflix/internal/db/sqlc"
 	"github.com/zaheen4/circleflix/internal/filemove"
@@ -236,7 +237,12 @@ func (w *Worker) RunLibraryMigration(ctx context.Context) {
 		pending.Moves = append(pending.Moves, pair)
 		if journalID != 0 {
 			if data, err := json.Marshal(journalMoves); err == nil {
-				if err := w.queries.UpdateMoveJournalMoves(runCtx, sqlc.UpdateMoveJournalMovesParams{
+				// Bookkeeping must survive cancellation of the run:
+				// the pair already moved, so its journal record is
+				// written on a detached context.
+				bookCtx, bookCancel := context.WithTimeout(context.WithoutCancel(runCtx), 30*time.Second)
+				defer bookCancel()
+				if err := w.queries.UpdateMoveJournalMoves(bookCtx, sqlc.UpdateMoveJournalMovesParams{
 					Moves: string(data), ID: journalID,
 				}); err != nil {
 					w.logger().Error("library migration: update move journal failed", "error", err)

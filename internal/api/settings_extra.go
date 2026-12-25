@@ -248,7 +248,7 @@ func pickerChoice(stdout, stderr string, exitCode int, cancelCodes []int) (*stri
 
 func defaultPickFolder(ctx context.Context, startDir string) (*string, error) {
 	if runtimeGOOS() == "windows" {
-		return pickFolderWindows(startDir)
+		return pickFolderWindows(ctx, startDir)
 	}
 	return pickFolderLinux(ctx, startDir)
 }

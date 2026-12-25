@@ -177,9 +177,10 @@ func folderPathSegment(baseURL string) string {
 
 func folderSeasonNumber(f scraper.SourceFolder) *int64 {
 	if f.SeasonName != "" {
-		if n := scraper.ParseSeasonNumber(f.SeasonName); n != nil {
-			return n
-		}
+		// An explicit but non-numeric season name ("Specials") must
+		// not fall back to the URL segment: parentContext already
+		// parses bare tags against SeasonName exclusively.
+		return scraper.ParseSeasonNumber(f.SeasonName)
 	}
 	u, err := url.Parse(f.BaseURL)
 	if err != nil {

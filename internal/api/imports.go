@@ -388,7 +388,7 @@ func walkVideoFiles(root string, maxDepth int) []string {
 							continue
 						}
 						resolvedTarget := resolvePath(path)
-						if runtime.GOOS != "windows" && importPathDenied(resolvedTarget, nil) {
+						if importPathDenied(resolvedTarget, nil) {
 							continue
 						}
 						subdirs = append(subdirs, struct{ subdir }{subdir{path: path, boundary: resolvedTarget}})

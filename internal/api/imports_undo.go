@@ -159,6 +159,11 @@ func registerMoveUndo(api huma.API, s *Server) {
 // each successful move-back, the journal's Moves column is rewritten
 // to the remaining pairs so a retry skips already-restored pairs.
 func (s *Server) undoMoveJournal(ctx context.Context, id *int64) (*undoOutput, error) {
+	// Serialize with import commits and other undos: pairs are
+	// rewritten from this request's snapshot, so two concurrent
+	// undos could resurrect already-restored pairs.
+	importCommitMu.Lock()
+	defer importCommitMu.Unlock()
 	var journal sqlc.MoveJournal
 	var err error
 	if id != nil {
@@ -186,6 +191,10 @@ func (s *Server) undoMoveJournal(ctx context.Context, id *int64) (*undoOutput, e
 		}
 	}
 	out := UndoOut{JournalID: journal.ID, Kind: journal.Kind, Errors: []string{}}
+	if s.deps.Worker != nil && s.deps.Worker.MigrationStatus().State == "running" {
+		out.Errors = append(out.Errors, "A library migration is running; undo refused until it finishes.")
+		return &undoOutput{Body: out}, nil
+	}
 	if journal.UndoneAt.Valid {
 		out.Errors = append(out.Errors, "This move was already undone.")
 		return &undoOutput{Body: out}, nil
@@ -228,15 +237,6 @@ func (s *Server) undoMoveJournal(ctx context.Context, id *int64) (*undoOutput, e
 			eps, err := s.deps.Queries.ListEpisodesByTitle(ctx, tid)
 			if err != nil {
 				return nil, internalErr(s, "undo move journal episodes", err)
-			}
-			for _, ep := range eps {
-				guardedEpisodes[ep.ID] = true
-			}
-		}
-		if len(created.CreatedEpisodeIDs) > 0 {
-			eps, err := s.deps.Queries.ListEpisodesByTitleIDs(ctx, created.CreatedEpisodeIDs)
-			if err != nil {
-				return nil, internalErr(s, "undo move journal created episodes", err)
 			}
 			for _, ep := range eps {
 				guardedEpisodes[ep.ID] = true

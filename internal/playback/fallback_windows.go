@@ -22,14 +22,14 @@ func defaultLaunchFallback(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	ret, _, callErr := shellExecute.Call(
+	ret, _, _ := shellExecute.Call(
 		0,
 		uintptr(unsafe.Pointer(verb)),
 		uintptr(unsafe.Pointer(file)),
 		0, 0, uintptr(syscall.SW_SHOWNORMAL),
 	)
 	if ret <= 32 {
-		return fmt.Errorf("ShellExecuteW open %s failed: %w", path, callErr)
+		return fmt.Errorf("ShellExecuteW open %s failed with shell error %d", path, ret)
 	}
 	return nil
 }

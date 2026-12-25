@@ -81,9 +81,12 @@ function thumbSrc(post: PostSummaryOut): string | null {
 }
 
 function ThumbImage({ post }: { post: PostSummaryOut }) {
-  const [thumbError, setThumbError] = useState(false);
+  // Key the error to the src that failed: the preview modal reuses
+  // this component across posts, so a stale error must not suppress
+  // the next post's thumbnail.
+  const [errorSrc, setErrorSrc] = useState<string | null>(null);
   const src = thumbSrc(post);
-  const showImage = Boolean(src) && !thumbError;
+  const showImage = Boolean(src) && errorSrc !== src;
   // Placeholder box stays mounted behind the image: thumb proxy loads
   // can take seconds, and a bare empty gutter reads as a broken row.
   // The icon + surface box makes the wait look intentional; the image
@@ -98,7 +101,7 @@ function ThumbImage({ post }: { post: PostSummaryOut }) {
           width={48}
           height={72}
           loading="lazy"
-          onError={() => setThumbError(true)}
+          onError={() => setErrorSrc(src)}
           className="absolute inset-0 h-full w-full object-cover"
         />
       ) : null}

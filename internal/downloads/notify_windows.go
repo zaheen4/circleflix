@@ -3,11 +3,13 @@
 package downloads
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	toast "git.sr.ht/~jackmordaunt/go-toast/v2"
@@ -19,6 +21,11 @@ const windowsToastPushTimeout = 10 * time.Second
 // process-wide and concurrent Push calls can deadlock.
 var toastPushMu sync.Mutex
 
+// toastPushHung latches after a push times out: the stuck goroutine
+// may still be inside COM, so later pushes are dropped instead of
+// running concurrently with it.
+var toastPushHung atomic.Bool
+
 // windowsToastPush shows a toast via the Windows Runtime COM API
 // in-process (go-toast tries COM first; its PowerShell fallback only
 // engages on COM failure). The CircleFlix AppUserModelID is
@@ -29,6 +36,10 @@ var toastPushMu sync.Mutex
 func windowsToastPush(title, message, launch string) error {
 	toastPushMu.Lock()
 	defer toastPushMu.Unlock()
+	if toastPushHung.Load() {
+		slog.Warn("desktop notification skipped: earlier push hung in COM")
+		return nil
+	}
 	ensureToastAppData()
 	title = strings.ReplaceAll(title, "]]>", "")
 	message = strings.ReplaceAll(message, "]]>", "")
@@ -48,14 +59,22 @@ func windowsToastPush(title, message, launch string) error {
 		n.Icon = icon
 	}
 	done := make(chan error, 1)
-	go func() { done <- n.Push() }()
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				done <- fmt.Errorf("toast push panic: %v", r)
+			}
+		}()
+		done <- n.Push()
+	}()
 	timer := time.NewTimer(windowsToastPushTimeout)
 	defer timer.Stop()
 	select {
 	case err := <-done:
 		return err
 	case <-timer.C:
-		slog.Warn("desktop notification push timed out")
+		toastPushHung.Store(true)
+		slog.Warn("desktop notification push timed out; later pushes dropped for this process")
 		return nil
 	}
 }

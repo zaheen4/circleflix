@@ -15,8 +15,8 @@ import (
 // address bar, breadcrumbs and recent places, hosted in-process by
 // the zenity library — no helper subprocess, no console window, and
 // the chosen path never transits a redirected stdout pipe.
-func pickFolderWindows(startDir string) (*string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), pickerTimeout)
+func pickFolderWindows(ctx context.Context, startDir string) (*string, error) {
+	ctx, cancel := context.WithTimeout(ctx, pickerTimeout)
 	defer cancel()
 	opts := []zenity.Option{
 		zenity.Context(ctx),
