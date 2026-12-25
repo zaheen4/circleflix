@@ -469,6 +469,30 @@ func summariesFromList(v any) []PostSummary {
 	return out
 }
 
+// discoverableType reports whether a post type unambiguously means
+// a movie or a series. singleFile is a generic file post (software,
+// game repacks, APKs share it with occasional single-file videos)
+// and multiFile mixes multi-part movies with series packs, so the
+// discovery rails skip both; search and direct post picks are
+// unaffected and still resolve their real content.
+func discoverableType(t string) bool {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "series", "tv", "show", "movie", "singlevideo":
+		return true
+	}
+	return false
+}
+
+func filterDiscoverable(in []PostSummary) []PostSummary {
+	out := make([]PostSummary, 0, len(in))
+	for _, s := range in {
+		if discoverableType(s.Type) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // FetchHomeFeed returns the homepage discovery payload.
 func (c *Client) FetchHomeFeed(ctx context.Context) (*HomeFeed, error) {
 	payload, err := c.getPostsJSON(ctx, c.postsAPI()+"/home-page/getHomePagePosts")
@@ -480,8 +504,8 @@ func (c *Client) FetchHomeFeed(ctx context.Context) (*HomeFeed, error) {
 		return nil, &PostsAPIError{msg: "home feed fetch failed (unexpected response)"}
 	}
 	return &HomeFeed{
-		Latest:      summariesFromList(m["latestPost"]),
-		MostVisited: summariesFromList(m["mostVisitedPosts"]),
+		Latest:      filterDiscoverable(summariesFromList(m["latestPost"])),
+		MostVisited: filterDiscoverable(summariesFromList(m["mostVisitedPosts"])),
 	}, nil
 }
 

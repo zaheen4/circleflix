@@ -559,3 +559,33 @@ func TestCleanReleaseName(t *testing.T) {
 		})
 	}
 }
+
+func TestFilterDiscoverable(t *testing.T) {
+	t.Parallel()
+	in := []PostSummary{
+		{PostID: 1, Type: "singleFile"},  // generic file post: software/game/APK
+		{PostID: 2, Type: "singleVideo"}, // movie
+		{PostID: 3, Type: "series"},      // series
+		{PostID: 4, Type: "multiFile"},   // ambiguous pack
+		{PostID: 5, Type: "Movie"},       // case-insensitive
+		{PostID: 6, Type: ""},            // unknown
+		{PostID: 7, Type: " tv "},        // trimmed
+	}
+	got := filterDiscoverable(in)
+	var ids []int64
+	for _, s := range got {
+		ids = append(ids, s.PostID)
+	}
+	want := []int64{2, 3, 5, 7}
+	if len(ids) != len(want) {
+		t.Fatalf("filterDiscoverable ids = %v, want %v", ids, want)
+	}
+	for i := range want {
+		if ids[i] != want[i] {
+			t.Errorf("ids[%d] = %d, want %d (all: %v)", i, ids[i], want[i], ids)
+		}
+	}
+	if got := filterDiscoverable(nil); len(got) != 0 {
+		t.Errorf("filterDiscoverable(nil) = %v, want empty", got)
+	}
+}
