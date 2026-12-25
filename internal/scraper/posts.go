@@ -477,7 +477,7 @@ func summariesFromList(v any) []PostSummary {
 // unaffected and still resolve their real content.
 func discoverableType(t string) bool {
 	switch strings.ToLower(strings.TrimSpace(t)) {
-	case "series", "tv", "show", "movie", "singlevideo":
+	case "series", "tv", "show", "movie", "singlevideo", "multivideo":
 		return true
 	}
 	return false

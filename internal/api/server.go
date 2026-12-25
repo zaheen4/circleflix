@@ -454,9 +454,10 @@ func registerPosters(mux *http.ServeMux, s *Server) {
 			notFoundStdlib(w, r)
 			return
 		}
-		// Content-addressed by source ID; a same-name replacement
-		// (heal/rematch) may take up to an hour to appear.
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+		// Same-name replacements (heal/rematch) must appear
+		// promptly: revalidate (cheap 304 on localhost) instead
+		// of caching by filename.
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFile(w, r, full)
 	})
 }

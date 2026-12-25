@@ -5,9 +5,10 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/gif"
 	"image/jpeg"
-	_ "image/png"
+	"image/png"
 	"io"
 	"net"
 	"net/http"
@@ -33,19 +34,35 @@ const MaxImageBytes = 5_000_000
 // downscaling at ingest is visually lossless at display size.
 const MaxArtworkDim = 800
 
+// maxArtworkPixels bounds decoded work: legitimate posters seen in
+// the wild top out near 24 MP; anything larger is passed through
+// undecoded rather than allocating hundreds of MB for a resize.
+const maxArtworkPixels = 25_000_000
+
 // DownscaleImageBytes re-encodes artwork whose longest side exceeds
-// MaxArtworkDim to that bound as JPEG. Undecodable or already-small
-// inputs pass through unchanged.
+// MaxArtworkDim to that bound. PNG stays PNG (alpha preserved);
+// other formats become JPEG composited on white. Undecodable,
+// already-small, or implausibly large inputs pass through unchanged
+// — the size check runs on the image header before any full decode,
+// so a tiny compressed decompression bomb cannot force a huge
+// allocation.
 func DownscaleImageBytes(data []byte) []byte {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return data
+	}
+	w, h := cfg.Width, cfg.Height
+	if w <= MaxArtworkDim && h <= MaxArtworkDim {
+		return data
+	}
+	if int64(w)*int64(h) > maxArtworkPixels {
+		return data
+	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return data
 	}
 	b := img.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if w <= MaxArtworkDim && h <= MaxArtworkDim {
-		return data
-	}
 	scale := float64(MaxArtworkDim) / float64(w)
 	if float64(h)*scale > MaxArtworkDim {
 		scale = float64(MaxArtworkDim) / float64(h)
@@ -56,8 +73,16 @@ func DownscaleImageBytes(data []byte) []byte {
 		return data
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
-	draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
 	var buf bytes.Buffer
+	if format == "png" {
+		draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
+		if err := png.Encode(&buf, dst); err != nil {
+			return data
+		}
+		return buf.Bytes()
+	}
+	draw.Draw(dst, dst.Bounds(), &image.Uniform{C: color.White}, image.Point{}, draw.Src)
+	draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Over, nil)
 	if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: 82}); err != nil {
 		return data
 	}

@@ -1,10 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"io"
 	"log/slog"
 	"net/http"
@@ -230,7 +234,13 @@ func TestMatchEnrichAndPosterFallback(t *testing.T) {
 		case strings.Contains(r.URL.Path, "/posts"):
 			return response(`{"posts":[{"id":777,"name":"Match Show","year":"2024","type":"series","image":"poster-777.jpg"}]}`), nil
 		case strings.Contains(r.URL.Path, "/uploads/"):
-			return response("fake-image-bytes"), nil
+			// Valid 1x1 JPEG: poster existence checks decode the
+			// file header, so fixture bytes must be a real image.
+			var buf bytes.Buffer
+			img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+			img.Set(0, 0, color.White)
+			_ = jpeg.Encode(&buf, img, nil)
+			return response(buf.String()), nil
 		default:
 			return &http.Response{StatusCode: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
 		}

@@ -48,8 +48,12 @@ func TestHealPosterFromTVmaze(t *testing.T) {
 		TvmazeID:      sql.NullInt64{Int64: 555, Valid: true},
 		PosterRelpath: sql.NullString{String: "posters/tvmaze-555.jpg", Valid: true},
 	}
-	if !s.healPosterFromTVmaze(context.Background(), title) {
-		t.Fatal("healPosterFromTVmaze = false, want true")
+	healed, ok := s.healPosterFromTVmaze(context.Background(), title)
+	if !ok {
+		t.Fatal("healPosterFromTVmaze ok = false, want true")
+	}
+	if healed != "posters/tvmaze-555.jpg" {
+		t.Errorf("healed relpath = %q, want unchanged posters/tvmaze-555.jpg", healed)
 	}
 	data, err := os.ReadFile(filepath.Join(cfg.PostersDir(), "tvmaze-555.jpg"))
 	if err != nil {
@@ -61,7 +65,7 @@ func TestHealPosterFromTVmaze(t *testing.T) {
 
 	// No TVmaze identity: no download attempted.
 	noID := sqlc.Title{PosterRelpath: title.PosterRelpath}
-	if s.healPosterFromTVmaze(context.Background(), noID) {
-		t.Error("heal without TVmaze id = true, want false")
+	if _, ok := s.healPosterFromTVmaze(context.Background(), noID); ok {
+		t.Error("heal without TVmaze id ok = true, want false")
 	}
 }

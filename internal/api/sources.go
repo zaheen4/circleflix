@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1034,7 +1035,13 @@ func (s *Server) thumbHandler(w http.ResponseWriter, r *http.Request) {
 	cachedOK := false
 	if withinResolvedDir(cacheDir, cacheFile) {
 		if cached, err := os.ReadFile(cacheFile); err == nil {
-			data = cached
+			// Downscale-on-hit: cache entries written before the
+			// ingest bound existed are shrunk (and the cache
+			// rewritten) instead of served at source size forever.
+			data = metadata.DownscaleImageBytes(cached)
+			if !bytes.Equal(data, cached) {
+				writeThumbCache(cacheFile, data)
+			}
 			cachedOK = true
 		}
 	}
@@ -1047,7 +1054,16 @@ func (s *Server) thumbHandler(w http.ResponseWriter, r *http.Request) {
 		data = metadata.DownscaleImageBytes(fetched)
 		writeThumbCache(cacheFile, data)
 	}
-	w.Header().Set("Content-Type", thumbMediaType(*image))
+	// Downscaled WebP/GIF bytes are JPEG under the source filename;
+	// sniff the magic rather than trusting the extension (nosniff).
+	contentType := thumbMediaType(*image)
+	switch {
+	case len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff:
+		contentType = "image/jpeg"
+	case len(data) >= 4 && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4e && data[3] == 0x47:
+		contentType = "image/png"
+	}
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)

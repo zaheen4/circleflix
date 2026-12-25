@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"image"
 	"net/http"
 	"os"
 	"path"
@@ -103,9 +104,12 @@ func registerMetadataEndpoints(api huma.API, s *Server) {
 			}
 		}
 		if isRematch {
-			if _, busy := s.enrichRunning.Load(title.ID); busy {
+			// Atomic claim: blocks a concurrent enrichment spawn
+			// for the rest of the rematch (Load-then-Store raced).
+			if _, busy := s.enrichRunning.LoadOrStore(title.ID, true); busy {
 				return nil, httpErr(http.StatusConflict, "Enrichment is running for this title — try matching again in a moment")
 			}
+			defer s.enrichRunning.Delete(title.ID)
 		}
 		if err := s.applyCandidateMode(ctx, title.ID, &candidate, isRematch,
 			&candidateIdentity{name: candidate.Name, year: candidate.Year}); err != nil {
@@ -150,7 +154,9 @@ func registerMetadataEndpoints(api huma.API, s *Server) {
 		if s.batteryLowNow() {
 			return &enrichOutput{Body: EnrichOut{Status: "skipped_battery"}}, nil
 		}
-		s.enrichRunning.Store(title.ID, true)
+		if _, busy := s.enrichRunning.LoadOrStore(title.ID, true); busy {
+			return &enrichOutput{Body: EnrichOut{Status: "already_running"}}, nil
+		}
 		go func(titleID int64) {
 			defer s.enrichRunning.Delete(titleID)
 			s.runLazyEnrichment(context.Background(), titleID)
@@ -180,9 +186,8 @@ func registerMetadataEndpoints(api huma.API, s *Server) {
 			// filename); failing that, heal through the CircleFTP
 			// fallback with the stale relpath cleared for its
 			// guards. A failed heal leaves the relpath untouched.
-			if s.healPosterFromTVmaze(ctx, title) {
-				existing := title.PosterRelpath.String
-				return &posterFallbackOutput{Body: PosterFallbackOut{PosterRelpath: &existing}}, nil
+			if healed, ok := s.healPosterFromTVmaze(ctx, title); ok {
+				return &posterFallbackOutput{Body: PosterFallbackOut{PosterRelpath: &healed}}, nil
 			}
 			title.PosterRelpath = sql.NullString{}
 		}
@@ -192,30 +197,58 @@ func registerMetadataEndpoints(api huma.API, s *Server) {
 }
 
 // posterFileExists reports whether the artwork file a stored
-// relpath points at is present in the posters dir. A nil config
-// (unusual wiring) preserves the legacy assume-present behaviour.
+// relpath points at is present and decodable in the posters dir.
+// A nil config (unusual wiring) preserves the legacy
+// assume-present behaviour.
 func posterFileExists(cfg *config.Config, relpath string) bool {
 	if cfg == nil {
 		return true
 	}
-	info, err := os.Stat(filepath.Join(cfg.PostersDir(), filepath.Base(relpath)))
-	return err == nil && !info.IsDir()
+	full := filepath.Join(cfg.PostersDir(), filepath.Base(relpath))
+	info, err := os.Stat(full)
+	if err != nil || info.IsDir() || info.Size() == 0 {
+		return false
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	_, _, err = image.DecodeConfig(f)
+	return err == nil
 }
 
 // healPosterFromTVmaze re-downloads a missing poster file from
-// TVmaze by the title's stored show ID, writing the exact filename
-// the stored relpath names. False when no TVmaze identity or image
-// is available or the download fails.
-func (s *Server) healPosterFromTVmaze(ctx context.Context, title sqlc.Title) bool {
+// TVmaze by the title's stored show ID. Downloads land as JPEG
+// (see DownscaleImageBytes), so a non-.jpg stored basename is
+// normalized to .jpg and the relpath updated to match. Returns
+// the relpath to serve; ok=false when no TVmaze identity/image
+// is available or the download/repoint fails.
+func (s *Server) healPosterFromTVmaze(ctx context.Context, title sqlc.Title) (string, bool) {
 	if !title.TvmazeID.Valid || s.deps.TVmaze == nil || s.deps.Config == nil {
-		return false
+		return "", false
 	}
 	show, err := s.deps.TVmaze.Show(ctx, title.TvmazeID.Int64)
 	if err != nil || show == nil || show.PosterURL == nil || *show.PosterURL == "" {
-		return false
+		return "", false
 	}
-	dest := filepath.Join(s.deps.Config.PostersDir(), filepath.Base(title.PosterRelpath.String))
-	return metadata.DownloadImage(ctx, *show.PosterURL, dest)
+	base := filepath.Base(title.PosterRelpath.String)
+	destName := strings.TrimSuffix(base, filepath.Ext(base)) + ".jpg"
+	dest := filepath.Join(s.deps.Config.PostersDir(), destName)
+	if !metadata.DownloadImage(ctx, *show.PosterURL, dest) {
+		return "", false
+	}
+	if destName == base {
+		return title.PosterRelpath.String, true
+	}
+	relpath := "data/posters/" + destName
+	if err := s.deps.Queries.UpdateTitlePosterRelpath(ctx, sqlc.UpdateTitlePosterRelpathParams{
+		PosterRelpath: sql.NullString{String: relpath, Valid: true}, ID: title.ID,
+	}); err != nil {
+		s.deps.Logger.Warn("poster heal: repoint relpath failed", "title_id", title.ID, "error", err)
+		return "", false
+	}
+	return relpath, true
 }
 
 // metadataComplete mirrors library._is_metadata_complete for one title.
@@ -612,8 +645,17 @@ func (s *Server) writePostImage(ctx context.Context, postersDir, imageFilename, 
 		return "", false
 	}
 	dest := filepath.Join(postersDir, destName)
-	tmp := filepath.Join(postersDir, "."+destName+".tmp")
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	tmpFile, err := os.CreateTemp(postersDir, "."+destName+".*.tmp")
+	if err != nil {
+		return "", false
+	}
+	tmp := tmpFile.Name()
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmp)
+		return "", false
+	}
+	if err := tmpFile.Close(); err != nil {
 		_ = os.Remove(tmp)
 		return "", false
 	}
@@ -646,7 +688,7 @@ func parseWatchTime(text string) int64 {
 	return total
 }
 
-var tvPostTypes = map[string]bool{"series": true}
+var tvPostTypes = map[string]bool{"series": true, "tv": true, "show": true}
 var moviePostTypes = map[string]bool{"singleVideo": true, "multiFile": true, "multiVideo": true}
 
 // findExactPostMatch mirrors posts.find_exact_post_match: normalized name
