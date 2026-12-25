@@ -808,6 +808,7 @@ function pageLabel(
     return section ? `Settings · ${section}` : null;
   }
   if (pathname.startsWith("/play/")) return "Now playing";
+  if (pathname === "/welcome") return null;
   return "Not found";
 }
 
