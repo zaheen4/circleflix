@@ -1,8 +1,13 @@
 package metadata
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	_ "image/gif"
+	"image/jpeg"
+	_ "image/png"
 	"io"
 	"net"
 	"net/http"
@@ -13,11 +18,51 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
 )
 
 // MaxImageBytes mirrors matcher.MAX_IMAGE_BYTES: artwork downloads
 // larger than this are rejected.
 const MaxImageBytes = 5_000_000
+
+// MaxArtworkDim caps stored artwork's longest side. Posters are
+// displayed at ≲600px even on dense displays, so originals (seen
+// up to 4000×5925, ~4.7 MB) are pure payload and decode cost;
+// downscaling at ingest is visually lossless at display size.
+const MaxArtworkDim = 800
+
+// DownscaleImageBytes re-encodes artwork whose longest side exceeds
+// MaxArtworkDim to that bound as JPEG. Undecodable or already-small
+// inputs pass through unchanged.
+func DownscaleImageBytes(data []byte) []byte {
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return data
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= MaxArtworkDim && h <= MaxArtworkDim {
+		return data
+	}
+	scale := float64(MaxArtworkDim) / float64(w)
+	if float64(h)*scale > MaxArtworkDim {
+		scale = float64(MaxArtworkDim) / float64(h)
+	}
+	nw := int(float64(w)*scale + 0.5)
+	nh := int(float64(h)*scale + 0.5)
+	if nw < 1 || nh < 1 {
+		return data
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
+	draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: 82}); err != nil {
+		return data
+	}
+	return buf.Bytes()
+}
 
 // imageTransport, when set, replaces dialing entirely (tests
 // simulate a public upstream over a local server) and skips the
@@ -144,6 +189,7 @@ func DownloadImage(ctx context.Context, url, dest string) bool {
 	if err != nil || len(data) == 0 || len(data) > MaxImageBytes {
 		return false
 	}
+	data = DownscaleImageBytes(data)
 	dir := filepath.Dir(dest)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return false

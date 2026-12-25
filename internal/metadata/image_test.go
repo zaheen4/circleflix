@@ -1,7 +1,11 @@
 package metadata
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -71,5 +75,47 @@ func TestDownloadImageGates(t *testing.T) {
 				t.Errorf("dest written on rejection (%d bytes), want no file", len(data))
 			}
 		})
+	}
+}
+
+func TestDownscaleImageBytes(t *testing.T) {
+	mkJPEG := func(w, h int) []byte {
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				img.Set(x, y, color.RGBA{R: uint8(x % 256), G: uint8(y % 256), B: 128, A: 255})
+			}
+		}
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	big := mkJPEG(1600, 1200)
+	out := DownscaleImageBytes(big)
+	decoded, _, err := image.Decode(bytes.NewReader(out))
+	if err != nil {
+		t.Fatalf("decode downscaled: %v", err)
+	}
+	b := decoded.Bounds()
+	if b.Dx() > MaxArtworkDim || b.Dy() > MaxArtworkDim {
+		t.Errorf("downscaled bounds = %dx%d, want longest side <= %d", b.Dx(), b.Dy(), MaxArtworkDim)
+	}
+	if b.Dx() != 800 || b.Dy() != 600 {
+		t.Errorf("downscaled bounds = %dx%d, want 800x600 (aspect preserved)", b.Dx(), b.Dy())
+	}
+	if len(out) >= len(big) {
+		t.Errorf("downscaled bytes = %d, want < original %d", len(out), len(big))
+	}
+
+	small := mkJPEG(400, 600)
+	if got := DownscaleImageBytes(small); !bytes.Equal(got, small) {
+		t.Error("already-small image should pass through unchanged")
+	}
+	garbage := []byte("not an image")
+	if got := DownscaleImageBytes(garbage); !bytes.Equal(got, garbage) {
+		t.Error("undecodable input should pass through unchanged")
 	}
 }

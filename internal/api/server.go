@@ -454,6 +454,9 @@ func registerPosters(mux *http.ServeMux, s *Server) {
 			notFoundStdlib(w, r)
 			return
 		}
+		// Content-addressed by source ID; a same-name replacement
+		// (heal/rematch) may take up to an hour to appear.
+		w.Header().Set("Cache-Control", "public, max-age=3600")
 		http.ServeFile(w, r, full)
 	})
 }
@@ -473,6 +476,10 @@ func spaHandler(webFS fs.FS) http.HandlerFunc {
 				return
 			}
 			name = "index.html"
+		}
+		if strings.HasPrefix(name, "assets/") {
+			// Vite content hashes make filenames immutable per build.
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		}
 		http.ServeFileFS(w, r, webFS, name)
 	}

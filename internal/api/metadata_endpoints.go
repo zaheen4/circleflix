@@ -607,6 +607,7 @@ func (s *Server) writePostImage(ctx context.Context, postersDir, imageFilename, 
 	if !ok {
 		return "", false
 	}
+	data = metadata.DownscaleImageBytes(data)
 	if err := os.MkdirAll(postersDir, 0o755); err != nil {
 		return "", false
 	}

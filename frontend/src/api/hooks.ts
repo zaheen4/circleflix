@@ -97,6 +97,10 @@ export function useHome() {
   return useQuery<HomeOut>({
     queryKey: homeQueryKey,
     queryFn: fetchHome,
+    // Stable list payload: mutations and SSE transitions
+    // invalidate explicitly, so a short freshness window avoids
+    // refetch storms on every mount/focus without going stale.
+    staleTime: 30_000,
   });
 }
 
@@ -124,6 +128,7 @@ export function useTitles(params?: TitlesParams) {
   return useQuery<TitleOut[]>({
     queryKey: titlesQueryKey(params),
     queryFn: () => fetchTitles(params),
+    staleTime: 30_000,
   });
 }
 
@@ -153,6 +158,9 @@ export function useDownloads() {
   return useQuery<DownloadJobOut[]>({
     queryKey: downloadsQueryKey,
     queryFn: fetchDownloads,
+    // Live snapshots ride SSE; the query is the seed/fallback, so
+    // a short freshness window keeps focus-refetch storms away.
+    staleTime: 30_000,
   });
 }
 

@@ -1044,7 +1044,7 @@ func (s *Server) thumbHandler(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, notFoundBody{Detail: "Thumbnail not found"})
 			return
 		}
-		data = fetched
+		data = metadata.DownscaleImageBytes(fetched)
 		writeThumbCache(cacheFile, data)
 	}
 	w.Header().Set("Content-Type", thumbMediaType(*image))

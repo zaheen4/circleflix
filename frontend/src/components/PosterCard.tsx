@@ -1,7 +1,7 @@
 import { ArrowDownToLine, Check } from "lucide-react";
 import { motion } from "motion/react";
 import { Link } from "react-router-dom";
-import { useMemo, useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 
 import type { TitleOut } from "../api/client";
 import { usePosterFallback } from "../api/hooks";
@@ -23,7 +23,10 @@ const posterHealAttempted = new Set<string>();
  * bottom-left on surface2 (no stock icon). A stored relpath whose
  * file 404s triggers one server-side heal attempt per title per
  * session; the placeholder shows meanwhile and again if it fails. */
-export function PosterArtwork({ title, className = "" }: PosterArtworkProps) {
+export const PosterArtwork = memo(function PosterArtwork({
+  title,
+  className = "",
+}: PosterArtworkProps) {
   const src = posterUrl(title);
   const initial = title.name.trim().charAt(0).toUpperCase() || "?";
   const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
@@ -58,7 +61,7 @@ export function PosterArtwork({ title, className = "" }: PosterArtworkProps) {
       </span>
     </div>
   );
-}
+});
 
 interface PosterCardProps {
   title: TitleOut;

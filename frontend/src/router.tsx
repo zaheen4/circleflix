@@ -1,3 +1,4 @@
+import { lazy, Suspense, type ReactNode } from "react";
 import { createBrowserRouter } from "react-router-dom";
 
 import { App } from "./App";
@@ -16,14 +17,36 @@ import {
 } from "./api/hooks";
 import { queryClient } from "./api/queryClient";
 import { AddPage } from "./pages/AddPage";
-import { BrowsePage } from "./pages/BrowsePage";
-import { DownloadsPage } from "./pages/DownloadsPage";
 import { HomePage } from "./pages/HomePage";
-import { ImportPage } from "./pages/ImportPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
-import { PlayerPage } from "./pages/PlayerPage";
-import { SettingsPage } from "./pages/SettingsPage";
 import { TitlePage } from "./pages/TitlePage";
+
+// Secondary pages load as separate chunks (route loaders still
+// prefetch their data in parallel). Home/Add/Title stay eager:
+// they are the entry and primary navigation destinations.
+const DownloadsPage = lazy(() =>
+  import("./pages/DownloadsPage").then((m) => ({ default: m.DownloadsPage })),
+);
+const BrowsePage = lazy(() =>
+  import("./pages/BrowsePage").then((m) => ({ default: m.BrowsePage })),
+);
+const ImportPage = lazy(() =>
+  import("./pages/ImportPage").then((m) => ({ default: m.ImportPage })),
+);
+const SettingsPage = lazy(() =>
+  import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+);
+const PlayerPage = lazy(() =>
+  import("./pages/PlayerPage").then((m) => ({ default: m.PlayerPage })),
+);
+
+function lazyElement(node: ReactNode) {
+  return (
+    <Suspense fallback={<div className="min-h-[50vh]" aria-hidden="true" />}>
+      {node}
+    </Suspense>
+  );
+}
 
 /**
  * Route loaders prefetch the page's primary query into the shared
@@ -110,10 +133,10 @@ export const router = createBrowserRouter([
           );
         },
       },
-      { path: "play/:episodeId", element: <PlayerPage /> },
+      { path: "play/:episodeId", element: lazyElement(<PlayerPage />) },
       {
         path: "downloads",
-        element: <DownloadsPage />,
+        element: lazyElement(<DownloadsPage />),
         loader: () =>
           prefetch(() =>
             queryClient.ensureQueryData({
@@ -125,7 +148,7 @@ export const router = createBrowserRouter([
       },
       {
         path: "browse",
-        element: <BrowsePage />,
+        element: lazyElement(<BrowsePage />),
         loader: () =>
           prefetch(() =>
             queryClient.ensureQueryData({
@@ -135,9 +158,9 @@ export const router = createBrowserRouter([
             }),
           ),
       },
-      { path: "import", element: <ImportPage /> },
+      { path: "import", element: lazyElement(<ImportPage />) },
       { path: "add", element: <AddPage /> },
-      { path: "settings", element: <SettingsPage /> },
+      { path: "settings", element: lazyElement(<SettingsPage />) },
       { path: "*", element: <NotFoundPage /> },
     ],
   },
