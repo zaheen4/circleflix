@@ -20,12 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Continue Watching slides keep one height and poster layout with or without backdrop art; the title pins to the top and resume/progress/actions cluster at the bottom, with a visible inset ring around progress tracks.
 - Back/Forward navigation restores scroll and focus without an enter fade or poster morph on POP, and route loaders prefetch data so restoration runs against full-height documents. The title hero uses PosterArtwork so missing artwork shows a placeholder and heals on error.
 - Discovery rails show only unambiguous movie/series post types; ambiguous pack types stay available through search and direct picks.
+- Home stays mounted while you browse elsewhere, so returning to it (Back, nav tabs, and library filters) reveals the preserved grid instantly instead of rebuilding every poster card; grid posters no longer animate layout on filter changes.
 
 ### Fixed
 
 - Missing poster files referenced by a stored relpath are healed on demand from the stored show identity or post fallback, repointing the database relpath when the replacement filename changes.
 - Enrichment tracking is per server with an atomic claim on rematch, so concurrent matching cannot collide on title IDs.
 - Slugged title URLs prefetch the leading ID correctly in route loaders.
+- Focusing an already-open browser window on Windows no longer restores it out of maximized state.
 
 ## [0.6.0] - 2026-12-24
 
