@@ -297,9 +297,5 @@ func BackupVersions(exePath string) []string {
 		}
 	}
 	matches, _ := filepath.Glob(filepath.Join(filepath.Dir(exePath), "circleflix.bak-*"))
-	out := []string{}
-	for _, m := range matches {
-		out = append(out, m)
-	}
-	return out
+	return matches
 }

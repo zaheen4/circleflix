@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -288,19 +287,6 @@ func paginateCollection(rows []map[string]any, fields []string, limit, offset in
 		items = append(items, filtered)
 	}
 	return collection{Items: items, Total: total, Truncated: truncated}
-}
-
-func decodeRows(body []byte) ([]map[string]any, *cliError) {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	var rows []map[string]any
-	if err := dec.Decode(&rows); err != nil {
-		// Single-object wrappers ({results:[...]}) are unwrapped by callers.
-		return nil, generalError("unexpected service response shape", "")
-	}
-	if rows == nil {
-		rows = []map[string]any{}
-	}
-	return rows, nil
 }
 
 func cellString(v any) string {
