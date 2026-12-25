@@ -241,11 +241,26 @@ jobs:
         # every other release asset (Windows Setup/Portable), so a future
         # arm64 binary cannot collide with it.
         run: cp dist/CircleFlix dist/CircleFlix-linux-amd64
+      - name: Stage standalone installer script + bundled deps
+        # install.sh ships as its own release asset so the verified
+        # one-liner works with no repo checkout (it carries embedded
+        # unit/desktop templates); bundled-deps carries the pinned
+        # static ffmpeg/ffprobe the installer places beside the binary.
+        run: |
+          cp packaging/linux/install.sh dist/install.sh
+          test -f packaging/staging/ffmpeg-linux/ffmpeg
+          test -f packaging/staging/ffmpeg-linux/ffprobe
+          tar -czf dist/bundled-deps-linux-amd64.tar.gz \
+            -C packaging/staging/ffmpeg-linux ffmpeg ffprobe \
+            -C ../licenses ffmpeg-binary-LICENSE.txt
+          tar -tzf dist/bundled-deps-linux-amd64.tar.gz
       - uses: actions/upload-artifact@v7
         with:
           name: linux-assets
           path: |
             dist/CircleFlix-linux-amd64
+            dist/install.sh
+            dist/bundled-deps-linux-amd64.tar.gz
             dist/CircleFlix-Portable-*-linux.zip
 
   release:

@@ -8,6 +8,8 @@
 #   __PORT_ENV__      optional Environment=CIRCLEFLIX_PORT=<n> line
 #                     (empty when the default port is used, so an
 #                     in-app port change is not overridden)
+#   __TOOL_ENV__      optional Environment= lines for bundled tools
+#                     (aria2c/ffmpeg/ffprobe beside the binary)
 #
 # --console runs the server foreground with no tray and no browser:
 # exactly what a service needs. Config lives in config.json under
@@ -22,6 +24,7 @@ StartLimitBurst=5
 [Service]
 Type=simple
 __PORT_ENV__
+__TOOL_ENV__
 ExecStart=__EXEC_START__ --console
 WorkingDirectory=__WORKING_DIR__
 Restart=on-failure

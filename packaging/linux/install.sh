@@ -24,10 +24,18 @@ LIBRARY_ARG=""
 PORT="18765"
 NO_AUTOSTART=0
 DRY_RUN=0
+NO_BUNDLE_DEPS=0
+BUNDLED_ARIA2C=""
+BUNDLED_FFMPEG=""
+BUNDLED_FFPROBE=""
+TMP_BINARY=""
+TMP_SUMS=""
+TMP_DEPS=""
+TMP_DEPS_SUMS=""
 
 usage() {
   cat <<'EOF'
-Usage: install.sh [--binary <path>] [--library <path>] [--port <n>] [--no-autostart] [--dry-run]
+Usage: install.sh [--binary <path>] [--library <path>] [--port <n>] [--no-autostart] [--no-bundle-deps] [--dry-run]
 
   --binary <path>   local circleflix binary to install (default: latest
                     GitHub release binary URL; inert until a release exists)
@@ -35,6 +43,7 @@ Usage: install.sh [--binary <path>] [--library <path>] [--port <n>] [--no-autost
                     $HOME/Videos/CircleLibrary)
   --port <n>        loopback port for the service (default 18765)
   --no-autostart    do not enable the service at boot (still smoke-starts it)
+  --no-bundle-deps  do not install the bundled ffmpeg/ffprobe download
   --dry-run         print every action (and file contents) without changes
 
 Honors HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME, CIRCLEFLIX_BINARY_URL,
@@ -49,6 +58,7 @@ while [ $# -gt 0 ]; do
     --library) LIBRARY_ARG="${2:?--library needs a path}"; shift 2 ;;
     --port) PORT="${2:?--port needs a number}"; shift 2 ;;
     --no-autostart) NO_AUTOSTART=1; shift ;;
+    --no-bundle-deps) NO_BUNDLE_DEPS=1; shift ;;
     --yes) shift ;; # accepted for compatibility; no bootstrap prompt exists anymore
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -103,6 +113,9 @@ if [ "$DRY_RUN" = "0" ]; then
   if ! systemctl --user show-environment >/dev/null 2>&1; then
     echo "error: no systemd user session reachable (systemctl --user failed)." >&2
     echo "Run this installer from a normal login session, not over a bare SSH/sudo context." >&2
+    if [ -f /.dockerenv ] || grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+      echo "note: this looks like a container or WSL without systemd. Run the binary directly instead (./circleflix --console after downloading it), or enable systemd inside WSL and re-run." >&2
+    fi
     exit 1
   fi
 fi
@@ -182,6 +195,19 @@ fi
 
 run mkdir -p "$LIBRARY_DIR" "$CONFIG_DIR" "$BIN_DIR"
 
+# Free-space sanity: warn (never refuse) when the library filesystem is
+# nearly full, since downloads would fail mysteriously later.
+LIB_PARENT="$(dirname "$LIBRARY_DIR")"
+FREE_KB="$(df -Pk "$LIB_PARENT" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+case "$FREE_KB" in
+  ''|*[!0-9]*) ;;
+  *)
+    if [ "$FREE_KB" -lt 1048576 ]; then
+      echo "note: less than 1 GB free on the library filesystem ($LIB_PARENT); downloads may fail until space is freed."
+    fi
+    ;;
+esac
+
 # ----------------------------------------------------------------- binary
 
 if [ -n "$BINARY_ARG" ]; then
@@ -225,13 +251,103 @@ else
 fi
 echo "entry point: $ENTRY_POINT"
 
+# ------------------------------------------------------------ bundled deps
+# Release downloads carry bundled-deps-linux-amd64.tar.gz (pinned static
+# ffmpeg/ffprobe + license) beside the binary. Verify it against the
+# same SHA256SUMS before extracting; when this release has no such
+# asset, note it and fall back to the distro hints above (honest
+# status, never a silent skip). Local --binary installs pick up tools
+# staged next to the script (bundled/ or packaging staging).
+install_bundled_tool() {
+  # $1 = source file, $2 = dest file
+  if [ "$DRY_RUN" = "1" ]; then
+    echo "+ install -m 755 $1 $2"
+  else
+    install -m 755 "$1" "$2"
+  fi
+}
+
+if [ "$NO_BUNDLE_DEPS" = "0" ]; then
+  if [ -n "$BINARY_ARG" ]; then
+    for cand_dir in "$SCRIPT_DIR/bundled" "$SCRIPT_DIR/../staging/ffmpeg-linux"; do
+      [ -d "$cand_dir" ] || continue
+      if [ -f "$cand_dir/ffmpeg" ]; then
+        install_bundled_tool "$cand_dir/ffmpeg" "$BIN_DIR/ffmpeg"
+        BUNDLED_FFMPEG="$BIN_DIR/ffmpeg"
+      fi
+      if [ -f "$cand_dir/ffprobe" ]; then
+        install_bundled_tool "$cand_dir/ffprobe" "$BIN_DIR/ffprobe"
+        BUNDLED_FFPROBE="$BIN_DIR/ffprobe"
+      fi
+      if [ -f "$cand_dir/aria2c" ]; then
+        install_bundled_tool "$cand_dir/aria2c" "$BIN_DIR/aria2c"
+        BUNDLED_ARIA2C="$BIN_DIR/aria2c"
+      fi
+      break
+    done
+  else
+    DEPS_ASSET="bundled-deps-linux-amd64.tar.gz"
+    DEPS_URL="${BINARY_SOURCE%/*}/$DEPS_ASSET"
+    TMP_DEPS="$(mktemp)"
+    TMP_DEPS_SUMS="$(mktemp)"
+    trap 'rm -f "$TMP_BINARY" "$TMP_SUMS" "$TMP_DEPS" "$TMP_DEPS_SUMS"' EXIT
+    if [ "$DRY_RUN" = "1" ]; then
+      echo "+ download $DEPS_URL, verify against SHA256SUMS.txt, extract ffmpeg/ffprobe beside the binary"
+    elif curl -fsSL --retry 3 -o "$TMP_DEPS_SUMS" "${BINARY_SOURCE%/*}/SHA256SUMS.txt" 2>/dev/null; then
+      DEPS_EXPECTED="$(awk -v n="$DEPS_ASSET" '$2 == n {print $1}' "$TMP_DEPS_SUMS")"
+      if [ -z "$DEPS_EXPECTED" ]; then
+        echo "note: this release carries no bundled-deps asset; ffmpeg/ffprobe stay distro-provided (see hints above)."
+      elif curl -fsSL --retry 3 -o "$TMP_DEPS" "$DEPS_URL"; then
+        DEPS_ACTUAL="$(sha256sum "$TMP_DEPS" | cut -d' ' -f1)"
+        if [ "$DEPS_ACTUAL" != "$DEPS_EXPECTED" ]; then
+          echo "error: bundled-deps checksum mismatch; refusing to extract" >&2
+          exit 1
+        fi
+        DEPS_DIR="$(mktemp -d)"
+        tar -xzf "$TMP_DEPS" -C "$DEPS_DIR"
+        if [ -f "$DEPS_DIR/ffmpeg" ]; then
+          install -m 755 "$DEPS_DIR/ffmpeg" "$BIN_DIR/ffmpeg"
+          BUNDLED_FFMPEG="$BIN_DIR/ffmpeg"
+        fi
+        if [ -f "$DEPS_DIR/ffprobe" ]; then
+          install -m 755 "$DEPS_DIR/ffprobe" "$BIN_DIR/ffprobe"
+          BUNDLED_FFPROBE="$BIN_DIR/ffprobe"
+        fi
+        if [ -f "$DEPS_DIR/aria2c" ]; then
+          install -m 755 "$DEPS_DIR/aria2c" "$BIN_DIR/aria2c"
+          BUNDLED_ARIA2C="$BIN_DIR/aria2c"
+        fi
+        if [ -f "$DEPS_DIR/ffmpeg-binary-LICENSE.txt" ]; then
+          mkdir -p "$BIN_DIR/licenses"
+          cp "$DEPS_DIR/ffmpeg-binary-LICENSE.txt" "$BIN_DIR/licenses/"
+        fi
+        rm -rf "$DEPS_DIR"
+        echo "bundled tools installed beside the binary: $BIN_DIR"
+      else
+        echo "note: bundled-deps download failed; ffmpeg/ffprobe stay distro-provided."
+      fi
+    else
+      echo "note: could not fetch release checksums for bundled deps; skipping bundled tools."
+    fi
+    rm -f "$TMP_DEPS" "$TMP_DEPS_SUMS"
+  fi
+fi
+
 # ------------------------------------------------------------------ config
 
 if [ -f "$CONFIG_FILE" ]; then
   # Existing config.json is authoritative: never seed over it. (Legacy
   # .env/settings.json files are ignored by the Go binary and do not
-  # block seeding the wizard library choice.)
+  # block seeding the wizard library choice.) Upgrades are marked
+  # onboarded so the first-run wizard never appears for them.
   echo "keeping existing config in: $CONFIG_DIR"
+  if [ "$DRY_RUN" = "1" ]; then
+    echo "+ $ENTRY_POINT configure --onboarded"
+  elif "$ENTRY_POINT" configure --onboarded >/dev/null 2>&1; then
+    echo "marked existing install as onboarded (no wizard on upgrade)"
+  else
+    echo "note: could not mark the existing install onboarded; the wizard may appear once — skip it and it will not return."
+  fi
 else
   # The installer never writes config files: the app's own CLI persists
   # the library choice through the same config layer the server uses.
@@ -263,12 +379,68 @@ systemd_escape_path() {
   esac
 }
 
+# Embedded templates: a standalone (piped) install has no repo files
+# beside it, so the published script carries the unit/desktop bodies
+# itself. Repo checkouts still render from the sibling template files
+# when present (single source when developing).
+embedded_service_template() {
+  cat <<'EOF'
+[Unit]
+Description=CircleFlix media library
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+__PORT_ENV__
+__TOOL_ENV__
+ExecStart=__EXEC_START__ --console
+WorkingDirectory=__WORKING_DIR__
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
+EOF
+}
+
+embedded_desktop_template() {
+  cat <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=CircleFlix
+GenericName=Media Library Downloader
+Comment=CircleFlix media library
+Exec=__EXEC_START__
+Icon=circleflix
+Terminal=false
+StartupNotify=true
+Categories=AudioVideo;
+EOF
+}
+
+template_content() {
+  local src="$1"
+  if [ -f "$src" ]; then
+    cat "$src"
+  else
+    case "$src" in
+      *".service") embedded_service_template ;;
+      *".desktop") embedded_desktop_template ;;
+      *) echo "error: template not found: $src" >&2; exit 1 ;;
+    esac
+  fi
+}
+
 render_template() {
   # $1 = template, $2 = dest. Path tokens are systemd-escaped; the port
   # env line is either empty (default port, so in-app changes win) or an
-  # Environment= line.
+  # Environment= line. Bundled-tool env lines follow the same rule.
   local src="$1" dest="$2" content
-  local esc_entry esc_home port_env
+  local esc_entry esc_home port_env tool_env line
   esc_entry="$(systemd_escape_path "$ENTRY_POINT")"
   esc_home="$(systemd_escape_path "$HOME")"
   if [ "$PORT" = "18765" ]; then
@@ -276,10 +448,19 @@ render_template() {
   else
     port_env="Environment=CIRCLEFLIX_PORT=$PORT"
   fi
-  content="$(cat "$src")"
+  tool_env=""
+  for spec in "CIRCLEFLIX_ARIA2C_PATH=$BUNDLED_ARIA2C" "CIRCLEFLIX_FFMPEG=$BUNDLED_FFMPEG" "CIRCLEFLIX_FFPROBE=$BUNDLED_FFPROBE"; do
+    if [ "${spec#*=}" != "" ]; then
+      printf -v line 'Environment=%s=%s' "${spec%%=*}" "$(systemd_escape_path "${spec#*=}")"
+      tool_env="${tool_env:+$tool_env
+}$line"
+    fi
+  done
+  content="$(template_content "$src")"
   content="${content//__EXEC_START__/$esc_entry}"
   content="${content//__WORKING_DIR__/$esc_home}"
   content="${content//__PORT_ENV__/$port_env}"
+  content="${content//__TOOL_ENV__/$tool_env}"
   printf '%s\n' "$content" > "$dest"
 }
 
@@ -324,7 +505,11 @@ elif command -v loginctl >/dev/null 2>&1; then
     yes) echo "linger enabled: CircleFlix starts at boot" ;;
     no)
       echo "note: linger is off, so the service will not start at boot before login."
-      echo "  enable it with: sudo loginctl enable-linger $CURRENT_USER"
+      if timeout 10 loginctl enable-linger "$CURRENT_USER" >/dev/null 2>&1; then
+        echo "linger enabled: CircleFlix starts at boot"
+      else
+        echo "  enable it with: sudo loginctl enable-linger $CURRENT_USER"
+      fi
       ;;
     *)
       echo "note: could not read linger state ('${LINGER_VALUE:-empty}')."
@@ -391,6 +576,8 @@ CircleFlix installed.
   Unit:       $UNIT_PATH
   Logs:       journalctl --user -u circleflix -f
   Status:     systemctl --user status circleflix
+  Doctor:     $ENTRY_POINT doctor
+  Open UI:    $ENTRY_POINT open
   Uninstall:  $SCRIPT_DIR/uninstall.sh
 EOF
 if [ "$NO_AUTOSTART" = "1" ]; then

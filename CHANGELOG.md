@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cancelling a download now deletes its partial file and download-engine state as the confirmation dialog describes, and folders emptied by deletions, import undo, or library moves are cleaned up instead of lingering.
 - Script-friendly command line: `circleflix doctor`, `status`, `list`, `search`, and `open` talk to the running app with a documented output format (`--format`/`--json`, JSON when piped) and exit codes (2 usage, 4 not-found, 5 conflict, 6 confirmation-required, 7 service-down), bounded with `--fields`/`--limit`/`--offset`.
 - Linux installs can update in place: the update notice gains a Download update button that verifies the release checksum before installing, keeps the previous binary as a rollback copy, and restarts the service. `circleflix update --install --yes` is the command-line twin.
+- The Linux installer is now a standalone verified download (no repository checkout needed): it still checksums the binary, refuses a busy port or missing systemd user session with plain guidance, notes a nearly-full library disk, and installs the bundled ffmpeg/ffprobe beside the app when the release carries them. Windows setup can optionally add CircleFlix to your PATH — the old PATH is backed up next to the app first, the change is verified by reading it back, and uninstall removes only our entry.
 
 ## [0.6.1] - 2026-12-25
 

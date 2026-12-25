@@ -65,6 +65,7 @@ Name: "ffmpeg"; Description: "Bundled FFmpeg tools (~120 MB download): enables t
 [Tasks]
 Name: "autostart"; Description: "Start CircleFlix at sign-in (background tray)"; GroupDescription: "Additional shortcuts:"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"
+Name: "addtopath"; Description: "Add CircleFlix to my PATH so 'circleflix' works in new terminals (the current PATH is backed up next to the app first)"; GroupDescription: "Command line:"
 
 [Files]
 ; Go binary: server, web UI, tray, and CLI in one executable.
@@ -99,6 +100,7 @@ var
   LibFreeLabel: TLabel;
   DescMemo: TNewMemo;
   WipeData: Boolean;
+  WasExistingConfig: Boolean;
 
 function SilentMode(): Boolean;
 var
@@ -184,6 +186,9 @@ end;
 
 procedure InitializeWizard;
 begin
+  { Captured before install: an existing config marks an upgrade, which
+    seeds onboarded=true post-install so upgraders never see the wizard. }
+  WasExistingConfig := FileExists(ConfigDir() + '\config.json');
   { Upgrade path: 0.5.0 shipped the bundled components outside any
     type, so they started unchecked and Inno remembers that choice
     across upgrades. Re-select them so 0.6.0's recommended setup
@@ -365,11 +370,215 @@ begin
     Log('seeded library via configure: ' + Library);
 end;
 
+{ ---- user PATH management (opt-in task) ---------------------------------
+  Append-only and segment-scoped: the existing HKCU PATH value is
+  backed up verbatim next to the install, exactly one new segment is
+  added, and the registry value is read back and compared before the
+  change is kept. Any mismatch restores the backup. setx is never
+  used (it truncates long values). }
+
+function SplitPathValue(const S: String): TArrayOfString;
+var
+  Parts: TArrayOfString;
+  Start: Integer;
+  I: Integer;
+begin
+  SetArrayLength(Parts, 0);
+  Start := 1;
+  for I := 1 to Length(S) do
+    if S[I] = ';' then
+    begin
+      SetArrayLength(Parts, GetArrayLength(Parts) + 1);
+      Parts[GetArrayLength(Parts) - 1] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+  SetArrayLength(Parts, GetArrayLength(Parts) + 1);
+  Parts[GetArrayLength(Parts) - 1] := Copy(S, Start, Length(S) - Start + 1);
+  Result := Parts;
+end;
+
+function JoinPathValue(const Parts: TArrayOfString): String;
+var
+  I: Integer;
+  S: String;
+begin
+  S := '';
+  for I := 0 to GetArrayLength(Parts) - 1 do
+  begin
+    if I > 0 then
+      S := S + ';';
+    S := S + Parts[I];
+  end;
+  Result := S;
+end;
+
+function PathHasSegment(const S, Seg: String): Boolean;
+var
+  Parts: TArrayOfString;
+  I: Integer;
+begin
+  Parts := SplitPathValue(S);
+  Result := False;
+  for I := 0 to GetArrayLength(Parts) - 1 do
+    if Parts[I] = Seg then
+      Result := True;
+end;
+
+function RemovePathSegment(const S, Seg: String): String;
+var
+  Parts: TArrayOfString;
+  Kept: TArrayOfString;
+  I: Integer;
+begin
+  Parts := SplitPathValue(S);
+  SetArrayLength(Kept, 0);
+  for I := 0 to GetArrayLength(Parts) - 1 do
+    if Parts[I] <> Seg then
+    begin
+      SetArrayLength(Kept, GetArrayLength(Kept) + 1);
+      Kept[GetArrayLength(Kept) - 1] := Parts[I];
+    end;
+  Result := JoinPathValue(Kept);
+end;
+
+function ReadUserPathValue(var S: String; var Absent: Boolean): Boolean;
+begin
+  { A missing Path value reads as an empty, absent value (backup
+    records that fact); any other read outcome yields the value. }
+  Absent := not RegQueryStringValue(HKCU, 'Environment', 'Path', S);
+  if Absent then
+    S := '';
+  Result := True;
+end;
+
+procedure BroadcastEnvironmentChange;
+var
+  ScriptPath: String;
+  Script: String;
+  ResultCode: Integer;
+begin
+  { WM_SETTINGCHANGE so newly opened terminals pick up the PATH. }
+  Script :=
+    'Add-Type -TypeDefinition @' + '''' + #13#10 +
+    'using System; using System.Runtime.InteropServices;' + #13#10 +
+    'public static class CFNative {' + #13#10 +
+    '  [DllImport(""user32.dll"", CharSet=CharSet.Auto, SetLastError=true)]' + #13#10 +
+    '  public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, UIntPtr w, string l, uint f, uint t, out UIntPtr r);' + #13#10 +
+    '}' + #13#10 +
+    '@' + '''' + #13#10 +
+    '$r = [UIntPtr]::Zero' + #13#10 +
+    '[void][CFNative]::SendMessageTimeout([IntPtr](-1), 0x001A, [UIntPtr]::Zero, ''Environment'', 2, 5000, [ref]$r)' + #13#10;
+  ScriptPath := ExpandConstant('{tmp}\circleflix-broadcast.ps1');
+  if SaveStringToFile(ScriptPath, Script, False) then
+    Exec('powershell.exe', '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ScriptPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function WriteUserPathVerified(const OldValue, NewValue: String; const WasAbsent: Boolean; const BackupFile: String): Boolean;
+var
+  ReadBack: String;
+  ReadAbsent: Boolean;
+begin
+  Result := False;
+  { Backup before write: verbatim old value, first line of the file. }
+  if not SaveStringToFile(BackupFile, OldValue + #13#10, False) then
+  begin
+    Log('PATH backup write failed: ' + BackupFile);
+    if not SilentMode() then
+      MsgBox('CircleFlix could not back up your PATH (' + BackupFile + '), so it was left unchanged.', mbError, MB_OK);
+    exit;
+  end;
+  if not RegWriteStringValue(HKCU, 'Environment', 'Path', NewValue) then
+  begin
+    Log('PATH registry write failed');
+    if not SilentMode() then
+      MsgBox('CircleFlix could not update your PATH. Your backup is at ' + BackupFile + '.', mbError, MB_OK);
+    exit;
+  end;
+  { Read-back verification: the stored value must equal the intended
+    one exactly, segments and all; otherwise restore the backup. }
+  if not ReadUserPathValue(ReadBack, ReadAbsent) or (ReadBack <> NewValue) then
+  begin
+    Log('PATH read-back mismatch; restoring backup');
+    if WasAbsent then
+      RegDeleteValue(HKCU, 'Environment', 'Path')
+    else
+      RegWriteStringValue(HKCU, 'Environment', 'Path', OldValue);
+    if not SilentMode() then
+      MsgBox('Your PATH did not verify after the change, so the original value was restored. Backup: ' + BackupFile, mbError, MB_OK);
+    exit;
+  end;
+  Result := True;
+end;
+
+procedure AddToUserPath;
+var
+  OldValue: String;
+  NewValue: String;
+  WasAbsent: Boolean;
+  AppDir: String;
+begin
+  if not WizardIsTaskSelected('addtopath') then
+    exit;
+  AppDir := ExpandConstant('{app}');
+  ReadUserPathValue(OldValue, WasAbsent);
+  if PathHasSegment(OldValue, AppDir) then
+  begin
+    Log('PATH already contains ' + AppDir + '; leaving unchanged');
+    exit;
+  end;
+  { Always append with a separator segment: a trailing ';' in the old
+    value is an empty final segment, and keeping it makes add/remove
+    round-trip byte-identical. }
+  if OldValue = '' then
+    NewValue := AppDir
+  else
+    NewValue := OldValue + ';' + AppDir;
+  if Length(NewValue) > 2047 then
+  begin
+    Log('PATH would exceed 2047 chars; refusing to modify it');
+    if not SilentMode() then
+      MsgBox('Your PATH is too long to add CircleFlix safely (2047 character limit). It was left unchanged; add ' + AppDir + ' manually if you wish.', mbError, MB_OK);
+    exit;
+  end;
+  if WriteUserPathVerified(OldValue, NewValue, WasAbsent, AppDir + '\circleflix-path-backup.txt') then
+  begin
+    Log('added ' + AppDir + ' to user PATH');
+    BroadcastEnvironmentChange;
+  end;
+end;
+
+procedure RemoveFromUserPath;
+var
+  OldValue: String;
+  NewValue: String;
+  WasAbsent: Boolean;
+  AppDir: String;
+begin
+  AppDir := ExpandConstant('{app}');
+  ReadUserPathValue(OldValue, WasAbsent);
+  if WasAbsent or not PathHasSegment(OldValue, AppDir) then
+    exit;
+  NewValue := RemovePathSegment(OldValue, AppDir);
+  if WriteUserPathVerified(OldValue, NewValue, False, AppDir + '\circleflix-path-backup.txt') then
+  begin
+    Log('removed ' + AppDir + ' from user PATH');
+    BroadcastEnvironmentChange;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
     SeedLibraryConfig;
+    if WasExistingConfig then
+    begin
+      { Upgrade: mark onboarded through the app CLI (the installer
+        never edits config files itself). }
+      if RunCircleFlixCLI('configure --onboarded') <> '' then
+        Log('seeded onboarded=true for existing install');
+    end;
+    AddToUserPath;
     if WizardIsTaskSelected('autostart') then
       RegisterAutostartTask
     else
@@ -428,6 +637,7 @@ begin
   begin
     CloseRunningCircleFlix;
     DeleteAutostartTask;
+    RemoveFromUserPath;
     { Shortcuts in the user programs and desktop folders are removed by
       the uninstaller itself for entries declared in [Icons]. }
     if WipeData then
