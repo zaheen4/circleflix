@@ -48,9 +48,21 @@ func appVersion() string {
 	return strings.TrimPrefix(version, "v")
 }
 
+var cliVerbs = map[string]bool{
+	"doctor": true, "status": true, "list": true,
+	"search": true, "open": true, "update": true, "help": true,
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "configure" {
 		os.Exit(runConfigure(os.Args[2:], config.Options{}, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "--help" || os.Args[1] == "-h") {
+		printTo(os.Stdout, "%s", cliHelp)
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && cliVerbs[os.Args[1]] {
+		os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr))
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if err := run(context.Background(), logger); err != nil {

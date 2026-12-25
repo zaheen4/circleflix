@@ -1309,6 +1309,20 @@ export function useSetOnboarded() {
   });
 }
 
+/** Prompt-to-install update (Linux script installs): the server
+ * downloads, verifies the checksum, swaps the binary keeping a
+ * backup, and restarts the service. */
+export function useInstallUpdate() {
+  return useMutation<
+    { state: string; from: string; to: string; backup_path: string },
+    Error,
+    void
+  >({
+    mutationFn: () =>
+      api("/api/settings/update-install", { method: "POST", body: "{}" }),
+  });
+}
+
 export function useSetUpdateCheckEnabled() {
   const queryClient = useQueryClient();
   return useMutation<UpdateCheckPatchOut, Error, { enabled: boolean }>({

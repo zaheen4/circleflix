@@ -235,6 +235,7 @@ func (s *Server) Handler(webFS fs.FS) http.Handler {
 		registerSettings(humaAPI, s)
 		registerSettingsExtra(humaAPI, s)
 		registerOnboarding(humaAPI, s)
+		registerUpdateInstall(humaAPI, s)
 		mux.HandleFunc("/api/sources/thumb", s.thumbHandler)
 		registerPosters(mux, s)
 	}

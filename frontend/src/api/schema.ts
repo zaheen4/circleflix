@@ -165,6 +165,10 @@ export interface paths {
     /** Check Update Now */
     post: operations["check_update_now_api_settings_update_check_now_post"];
   };
+  "/api/settings/update-install": {
+    /** Install Available Update (Linux script installs) */
+    post: operations["install_update_api_settings_update_install_post"];
+  };
   "/api/sources/categories": {
     /** CircleFTP Categories */
     get: operations["categories_api_sources_categories_get"];
@@ -1041,6 +1045,12 @@ export interface components {
       enabled: boolean;
       ok: boolean;
       restart_required: boolean;
+    };
+    UpdateInstallOut: {
+      backup_path: string;
+      from: string;
+      state: string;
+      to: string;
     };
     WatchedInputBody: {
       /** @description Mark watched (true) or unwatched (false) */
@@ -1936,6 +1946,23 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["UpdateCheckOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** Install Available Update (Linux script installs) */
+  install_update_api_settings_update_install_post: {
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["UpdateInstallOut"];
         };
       };
       /** @description Error */

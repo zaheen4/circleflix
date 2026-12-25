@@ -3085,6 +3085,30 @@
         ],
         "type": "object"
       },
+      "UpdateInstallOut": {
+        "additionalProperties": false,
+        "properties": {
+          "backup_path": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "from",
+          "to",
+          "backup_path"
+        ],
+        "type": "object"
+      },
       "WatchedInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -4755,6 +4779,37 @@
           }
         },
         "summary": "Check Update Now",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/update-install": {
+      "post": {
+        "operationId": "install_update_api_settings_update_install_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateInstallOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Install Available Update (Linux script installs)",
         "tags": [
           "settings"
         ]

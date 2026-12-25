@@ -37,6 +37,7 @@ import { findFocusTarget, focusSignature } from "./lib/focusRestore";
 import { HomePage } from "./pages/HomePage";
 
 import {
+  useInstallUpdate,
   useLibraryMigration,
   useRestartServer,
   useSettings,
@@ -315,9 +316,13 @@ function MigrationBanner() {
 
 function UpdateBanner() {
   const updateQuery = useUpdateCheck();
+  const settingsQuery = useSettings();
+  const installUpdate = useInstallUpdate();
   const [dismissed, setDismissed] = useState(false);
+  const [installFailed, setInstallFailed] = useState(false);
   const data = updateQuery.data;
   const latest = data?.latest_version ?? null;
+  const isLinux = (settingsQuery.data?.platform ?? "").toLowerCase().includes("linux");
 
   useEffect(() => {
     setDismissed(false);
@@ -350,7 +355,28 @@ function UpdateBanner() {
           CircleFlix {latest} available{" "}
           <span className="text-muted">(you have {data.current_version})</span>
         </p>
-        {safeHttpsUrl(data.release_url) ? (
+        {isLinux ? (
+          installUpdate.isSuccess ? (
+            <span className="shrink-0 text-sm text-muted">
+              Updating to {installUpdate.data?.to} — the app will restart…
+            </span>
+          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              loading={installUpdate.isPending}
+              onClick={() => {
+                setInstallFailed(false);
+                installUpdate.mutate(undefined, {
+                  onError: () => setInstallFailed(true),
+                });
+              }}
+              className="shrink-0"
+            >
+              Download update
+            </Button>
+          )
+        ) : safeHttpsUrl(data.release_url) ? (
           <Button
             variant="ghost"
             size="sm"
@@ -361,6 +387,11 @@ function UpdateBanner() {
           >
             View release
           </Button>
+        ) : null}
+        {installFailed ? (
+          <span className="shrink-0 text-sm text-danger">
+            Update failed — the current version is unchanged.
+          </span>
         ) : null}
         <Button
           variant="ghost"
