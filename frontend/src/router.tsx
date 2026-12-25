@@ -1,6 +1,20 @@
 import { createBrowserRouter } from "react-router-dom";
 
 import { App } from "./App";
+import {
+  categoriesQueryKey,
+  downloadsQueryKey,
+  fetchCategories,
+  fetchDownloads,
+  fetchHome,
+  fetchTitle,
+  fetchTitles,
+  homeQueryKey,
+  titleQueryKey,
+  titlesQueryKey,
+  type TitlesParams,
+} from "./api/hooks";
+import { queryClient } from "./api/queryClient";
 import { AddPage } from "./pages/AddPage";
 import { BrowsePage } from "./pages/BrowsePage";
 import { DownloadsPage } from "./pages/DownloadsPage";
@@ -11,15 +25,116 @@ import { PlayerPage } from "./pages/PlayerPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { TitlePage } from "./pages/TitlePage";
 
+/**
+ * Route loaders prefetch the page's primary query into the shared
+ * cache before render so the document already has its full height
+ * when ScrollRestoration applies a saved POP position (restoring
+ * against a short/loading document clamps silently to the top).
+ * `staleTime: Infinity` makes revisits instant from cache while
+ * the mounted page's own mount-refetch still refreshes in the
+ * background. Loader failures are swallowed: the component query
+ * owns the error state exactly as before loaders existed.
+ */
+async function prefetch(
+  run: () => Promise<unknown>,
+): Promise<null> {
+  try {
+    await run();
+  } catch {
+    // Component query surfaces the error; loader stays out of it.
+  }
+  return null;
+}
+
 export const router = createBrowserRouter([
   {
     element: <App />,
     children: [
-      { index: true, element: <HomePage /> },
-      { path: "title/:id", element: <TitlePage /> },
+      {
+        index: true,
+        element: <HomePage />,
+        loader: ({ request }) => {
+          // Mirror HomePage's param parsing so the grid query keys
+          // match what the component subscribes to.
+          const url = new URL(request.url);
+          const kindRaw = url.searchParams.get("kind");
+          const filterRaw = url.searchParams.get("filter");
+          const sortRaw = url.searchParams.get("sort");
+          const gridParams: TitlesParams = {
+            kind:
+              kindRaw === "tv" || kindRaw === "movie" ? kindRaw : undefined,
+            q: url.searchParams.get("q")?.trim() || undefined,
+            filter:
+              filterRaw === "unwatched" || filterRaw === "downloaded"
+                ? filterRaw
+                : "all",
+            sort:
+              sortRaw === "az" ||
+              sortRaw === "year_desc" ||
+              sortRaw === "year_asc" ||
+              sortRaw === "rating_desc"
+                ? sortRaw
+                : "recent",
+          };
+          return prefetch(async () => {
+            await queryClient.ensureQueryData({
+              queryKey: homeQueryKey,
+              queryFn: fetchHome,
+              staleTime: Infinity,
+            });
+            await queryClient.ensureQueryData({
+              queryKey: titlesQueryKey(gridParams),
+              queryFn: () => fetchTitles(gridParams),
+              staleTime: Infinity,
+            });
+            await queryClient.ensureQueryData({
+              queryKey: titlesQueryKey(undefined),
+              queryFn: () => fetchTitles(undefined),
+              staleTime: Infinity,
+            });
+          });
+        },
+      },
+      {
+        path: "title/:id",
+        element: <TitlePage />,
+        loader: ({ params }) => {
+          const id = Number(params.id);
+          if (!Number.isFinite(id)) return null;
+          return prefetch(() =>
+            queryClient.ensureQueryData({
+              queryKey: titleQueryKey(id),
+              queryFn: () => fetchTitle(id),
+              staleTime: Infinity,
+            }),
+          );
+        },
+      },
       { path: "play/:episodeId", element: <PlayerPage /> },
-      { path: "downloads", element: <DownloadsPage /> },
-      { path: "browse", element: <BrowsePage /> },
+      {
+        path: "downloads",
+        element: <DownloadsPage />,
+        loader: () =>
+          prefetch(() =>
+            queryClient.ensureQueryData({
+              queryKey: downloadsQueryKey,
+              queryFn: fetchDownloads,
+              staleTime: Infinity,
+            }),
+          ),
+      },
+      {
+        path: "browse",
+        element: <BrowsePage />,
+        loader: () =>
+          prefetch(() =>
+            queryClient.ensureQueryData({
+              queryKey: categoriesQueryKey,
+              queryFn: fetchCategories,
+              staleTime: Infinity,
+            }),
+          ),
+      },
       { path: "import", element: <ImportPage /> },
       { path: "add", element: <AddPage /> },
       { path: "settings", element: <SettingsPage /> },

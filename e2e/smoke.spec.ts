@@ -32,6 +32,29 @@ test("sidebar navigation reaches Downloads", async ({ page }) => {
   await expect(page.getByText("Library storage")).toBeVisible();
 });
 
+test("back restores home scroll position and focus", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("Fixture Show").first()).toBeVisible();
+  const link = page.getByRole("link", { name: /Fixture Show/ }).first();
+  await link.scrollIntoViewIfNeeded();
+  await link.focus();
+  await page.waitForTimeout(300);
+  const before = await page.evaluate(() => window.scrollY);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/title\/1-/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/$/);
+  // Restoration applies after the restored view commits (loader
+  // data + render); allow it to land before measuring.
+  await page.waitForTimeout(1500);
+  const after = await page.evaluate(() => window.scrollY);
+  expect(Math.abs(after - before)).toBeLessThan(80);
+  const focusedHref = await page.evaluate(
+    () => document.activeElement?.getAttribute("href") ?? "",
+  );
+  expect(focusedHref).toContain("/title/");
+});
+
 test("title page renders episode rows", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: /Fixture Show/ }).first().click();

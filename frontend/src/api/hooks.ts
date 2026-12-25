@@ -83,14 +83,24 @@ export const downloadsQueryKey = ["downloads"] as const;
 export const downloadLimitsQueryKey = ["download-limits"] as const;
 export const playbackActiveQueryKey = ["playback-active"] as const;
 
+/** Shared fetchers: route loaders (router.tsx) prefetch with these
+ * so ScrollRestoration runs against a full-height document. */
+export const fetchHome = () => api<HomeOut>("/api/home");
+export const fetchTitle = (id: number) =>
+  api<TitleDetailOut>(`/api/titles/${id}`);
+export const fetchDownloads = () => api<DownloadJobOut[]>("/api/downloads");
+export const fetchCategories = async (): Promise<CategoryOut[]> =>
+  (await api<{ categories: CategoryOut[] }>("/api/sources/categories"))
+    .categories;
+
 export function useHome() {
   return useQuery<HomeOut>({
     queryKey: homeQueryKey,
-    queryFn: () => api<HomeOut>("/api/home"),
+    queryFn: fetchHome,
   });
 }
 
-export function useTitles(params?: TitlesParams) {
+export function fetchTitles(params?: TitlesParams) {
   const search = new URLSearchParams();
   if (params?.kind) {
     search.set("kind", params.kind);
@@ -107,16 +117,20 @@ export function useTitles(params?: TitlesParams) {
     search.set("sort", params.sort);
   }
   const suffix = search.toString() ? `?${search.toString()}` : "";
+  return api<TitleOut[]>(`/api/titles${suffix}`);
+}
+
+export function useTitles(params?: TitlesParams) {
   return useQuery<TitleOut[]>({
     queryKey: titlesQueryKey(params),
-    queryFn: () => api<TitleOut[]>(`/api/titles${suffix}`),
+    queryFn: () => fetchTitles(params),
   });
 }
 
 export function useTitle(id: number | null | undefined) {
   return useQuery<TitleDetailOut>({
     queryKey: titleQueryKey(id ?? -1),
-    queryFn: () => api<TitleDetailOut>(`/api/titles/${id}`),
+    queryFn: () => fetchTitle(id as number),
     enabled: id != null && Number.isFinite(id),
   });
 }
@@ -138,7 +152,7 @@ export function useEpisode(id: number | null | undefined) {
 export function useDownloads() {
   return useQuery<DownloadJobOut[]>({
     queryKey: downloadsQueryKey,
-    queryFn: () => api<DownloadJobOut[]>("/api/downloads"),
+    queryFn: fetchDownloads,
   });
 }
 
@@ -731,12 +745,12 @@ export function useHomeFeed() {
   });
 }
 
+export const categoriesQueryKey = ["circleftp-categories"] as const;
+
 export function useCategories() {
   return useQuery<CategoryOut[]>({
-    queryKey: ["circleftp-categories"],
-    queryFn: async () =>
-      (await api<{ categories: CategoryOut[] }>("/api/sources/categories"))
-        .categories,
+    queryKey: categoriesQueryKey,
+    queryFn: fetchCategories,
     staleTime: 30 * 60_000,
   });
 }

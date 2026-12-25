@@ -20,7 +20,13 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useNavigate,
+  useNavigationType,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 
 import {
   ApiError,
@@ -759,6 +765,10 @@ export function TitlePage() {
   const requestedSeason = searchParams.get("season");
   const requestedEpisode = searchParams.get("episode");
   const highlightedEpisodeId = requestedEpisode ? Number(requestedEpisode) : null;
+  // On Back/Forward arrival mount, scroll restoration owns the
+  // position; the deep-link episode scroll below must not fight it.
+  const mountNavType = useRef(useNavigationType());
+  const episodeScrollAttempted = useRef<Set<number>>(new Set());
 
   const [selectedSeason, setSelectedSeason] = useState<number | null>(
     requestedSeason != null && requestedSeason !== ""
@@ -866,6 +876,14 @@ export function TitlePage() {
   useEffect(() => {
     if (highlightedEpisodeId != null && Number.isFinite(highlightedEpisodeId)) {
       const timer = window.setTimeout(() => {
+        if (
+          mountNavType.current === "POP" &&
+          !episodeScrollAttempted.current.has(highlightedEpisodeId)
+        ) {
+          episodeScrollAttempted.current.add(highlightedEpisodeId);
+          return;
+        }
+        episodeScrollAttempted.current.add(highlightedEpisodeId);
         document
           .getElementById(`episode-${highlightedEpisodeId}`)
           ?.scrollIntoView({ behavior: "smooth", block: "center" });

@@ -22,7 +22,10 @@ import {
   Outlet,
   ScrollRestoration,
   useLocation,
+  useNavigationType,
 } from "react-router-dom";
+
+import { findFocusTarget, focusSignature } from "./lib/focusRestore";
 
 import {
   useLibraryMigration,
@@ -815,20 +818,75 @@ function PageShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   // Route change moves keyboard/SR focus to the main landmark and
   // resets scroll, so the next Tab starts at the new page instead of
-  // the (possibly unmounted) trigger. Skipped on first mount when
-  // focus is already in the document (e.g. browser restored it).
+  // the (possibly unmounted) trigger. Back/Forward (POP) is the
+  // exception: ScrollRestoration owns the scroll position, and we
+  // return focus to the element the user left from (signature saved
+  // into this entry's history.state on focusin) instead of main.
   const shellRef = useRef<HTMLDivElement | null>(null);
+  const navTypeAtMount = useRef(useNavigationType());
+  const lastFocusSig = useRef<string | null>(null);
   useEffect(() => {
-    window.scrollTo(0, 0);
     const shell = shellRef.current;
+    // Live-save the focus signature into the CURRENT history entry
+    // while this page is active (writing at unmount would land on
+    // the destination entry, which the router has already moved to).
+    const onFocusIn = (e: FocusEvent) => {
+      const t = e.target;
+      if (!(t instanceof HTMLElement) || !shell?.contains(t)) return;
+      const sig = focusSignature(t);
+      if (!sig || sig === lastFocusSig.current) return;
+      lastFocusSig.current = sig;
+      try {
+        history.replaceState({ ...history.state, cfFocus: sig }, "");
+      } catch {
+        // History state unavailable: restoration is best-effort.
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    const focusMain = () => {
+      const main = shell?.closest("main");
+      if (main instanceof HTMLElement) {
+        main.focus({ preventScroll: true });
+      }
+    };
+    if (navTypeAtMount.current === "POP") {
+      const saved = (history.state as { cfFocus?: unknown } | null)?.cfFocus;
+      const tryRestore = (): boolean => {
+        if (typeof saved !== "string") return false;
+        const target = findFocusTarget(document, saved);
+        if (target && shell?.contains(target)) {
+          target.focus({ preventScroll: true });
+          return true;
+        }
+        return false;
+      };
+      if (!tryRestore()) {
+        focusMain();
+        // Async page data may mount the target a beat later (any
+        // query not covered by a route loader): retry against DOM
+        // mutations, bounded so a never-rendering target cannot
+        // leave an observer behind.
+        const observer = new MutationObserver(() => {
+          if (tryRestore()) observer.disconnect();
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        const timer = window.setTimeout(() => observer.disconnect(), 3000);
+        return () => {
+          document.removeEventListener("focusin", onFocusIn);
+          observer.disconnect();
+          window.clearTimeout(timer);
+        };
+      }
+      return () => document.removeEventListener("focusin", onFocusIn);
+    }
+    window.scrollTo(0, 0);
     const active = document.activeElement;
     // Keep focus the page itself claimed (e.g. autoFocus inputs);
     // only reclaim it when it sits outside the entering page.
-    if (active instanceof HTMLElement && shell?.contains(active)) return;
-    const main = shell?.closest("main");
-    if (main instanceof HTMLElement) {
-      main.focus({ preventScroll: true });
+    if (!(active instanceof HTMLElement && shell?.contains(active))) {
+      focusMain();
     }
+    return () => document.removeEventListener("focusin", onFocusIn);
   }, []);
   // Captured at mount: the exiting shell still knows its own route
   // after the router location already points at the destination.
