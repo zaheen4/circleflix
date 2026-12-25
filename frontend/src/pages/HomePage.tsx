@@ -262,9 +262,10 @@ function ContinueWatchingBillboard({
       : cleanName
     : (code ?? episodeDisplayName(ep));
   const cover = backdropUrl(entry.title);
-  // No backdrop: blurred poster fill as the ground (never the crisp poster
-  // as a cover). backdropUrl is null unless backdrop_relpath is set.
-  const poster = cover ? null : posterUrl(entry.title);
+  // Backdrop presence only changes the card's ground (crisp cover
+  // vs blurred poster fill); the layout below is identical for
+  // every slide so the carousel does not jump between entries.
+  const poster = posterUrl(entry.title);
   // Additive payload fields; absent on older servers.
   const fraction = entry.progress_fraction ?? null;
   const clampedFraction =
@@ -281,9 +282,7 @@ function ContinueWatchingBillboard({
 
   return (
     <div
-      className={`group relative overflow-hidden rounded-lg border border-border bg-surface ${
-        cover ? "min-h-[23.75rem] sm:min-h-[20rem]" : ""
-      } ${className}`}
+      className={`group relative min-h-[21rem] overflow-hidden rounded-lg border border-border bg-surface sm:min-h-[18rem] ${className}`}
     >
       {cover ? (
         <img
@@ -316,12 +315,8 @@ function ContinueWatchingBillboard({
         aria-label={`View ${entry.title.name}`}
         className="absolute inset-0 z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-text"
       />
-      <div
-        className={`pointer-events-none relative z-20 flex gap-5 p-5 sm:p-6 ${
-          cover ? "min-h-[23.75rem] items-end sm:min-h-[20rem]" : "items-center"
-        }`}
-      >
-        {!cover ? (
+      <div className="pointer-events-none relative z-20 flex min-h-[21rem] items-center gap-5 p-5 sm:min-h-[18rem] sm:p-6">
+        {poster || !cover ? (
           <div className="w-20 shrink-0 overflow-hidden rounded-poster sm:w-28 lg:w-32">
             <div className="aspect-[2/3] w-full">
               <PosterArtwork title={entry.title} className="h-full w-full" />
