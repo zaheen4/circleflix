@@ -49,9 +49,6 @@ type enrichOutput struct{ Body EnrichOut }
 type posterFallbackOutput struct{ Body PosterFallbackOut }
 type matchOutput struct{ Body TitleDetailOut }
 
-// enrichRunning tracks in-flight lazy enrichment runs per title.
-var enrichRunning sync.Map
-
 func registerMetadataEndpoints(api huma.API, s *Server) {
 	huma.Register(api, huma.Operation{
 		OperationID: "match_title_api_titles__title_id__match_post",
@@ -106,7 +103,7 @@ func registerMetadataEndpoints(api huma.API, s *Server) {
 			}
 		}
 		if isRematch {
-			if _, busy := enrichRunning.Load(title.ID); busy {
+			if _, busy := s.enrichRunning.Load(title.ID); busy {
 				return nil, httpErr(http.StatusConflict, "Enrichment is running for this title — try matching again in a moment")
 			}
 		}
@@ -141,7 +138,7 @@ func registerMetadataEndpoints(api huma.API, s *Server) {
 		if !title.TvmazeID.Valid {
 			return nil, httpErr(http.StatusConflict, "title has no TVmaze match yet")
 		}
-		if _, busy := enrichRunning.Load(title.ID); busy {
+		if _, busy := s.enrichRunning.Load(title.ID); busy {
 			return &enrichOutput{Body: EnrichOut{Status: "already_running"}}, nil
 		}
 		if s.metadataComplete(ctx, title) {
@@ -153,9 +150,9 @@ func registerMetadataEndpoints(api huma.API, s *Server) {
 		if s.batteryLowNow() {
 			return &enrichOutput{Body: EnrichOut{Status: "skipped_battery"}}, nil
 		}
-		enrichRunning.Store(title.ID, true)
+		s.enrichRunning.Store(title.ID, true)
 		go func(titleID int64) {
-			defer enrichRunning.Delete(titleID)
+			defer s.enrichRunning.Delete(titleID)
 			s.runLazyEnrichment(context.Background(), titleID)
 		}(title.ID)
 		return &enrichOutput{Body: EnrichOut{Status: "scheduled"}}, nil

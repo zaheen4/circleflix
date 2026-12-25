@@ -339,6 +339,9 @@ function ContinueWatchingBillboard({
               {episodeLine}
             </p>
           ) : null}
+          {/* Spacer sits above the resume/progress cluster so those
+              lines group tightly with the actions at the bottom. */}
+          <div aria-hidden="true" className="flex-1" />
           {dlJob ? (
             <p className="truncate text-xs text-text/80">{dlStatus}</p>
           ) : clampedFraction == null || clampedFraction === 0 ? (
@@ -368,7 +371,6 @@ function ContinueWatchingBillboard({
               {playError}
             </p>
           ) : null}
-          <div aria-hidden="true" className="flex-1" />
           <div className="pointer-events-auto flex flex-wrap gap-2 pt-1">
             {dlJob?.status === "paused" ? (
               <>

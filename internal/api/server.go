@@ -96,6 +96,10 @@ type Server struct {
 	// auto-match, since external IDs have no unique index to guard
 	// the check-then-apply sequence.
 	metadataApplyMu sync.Mutex
+	// enrichRunning tracks in-flight lazy enrichment runs per title
+	// ID. Per-instance (not package-global) so parallel test servers
+	// with colliding title IDs cannot block each other.
+	enrichRunning sync.Map
 
 	// detectCache memoizes player detection (it shells out to
 	// xdg-mime/LookPath probes); inputs are the configured mode+path,

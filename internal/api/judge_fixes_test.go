@@ -105,8 +105,8 @@ func TestRematchBlockedWhileEnrichRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrichRunning.Store(title.ID, true)
-	defer enrichRunning.Delete(title.ID)
+	env.server.enrichRunning.Store(title.ID, true)
+	defer env.server.enrichRunning.Delete(title.ID)
 	rec := doPlayback(env.handler, http.MethodPost, fmt.Sprintf("/api/titles/%d/match", title.ID),
 		`{"candidate":{"external_source":"tmdb","external_id":222,"name":"Right Show","year":2020}}`,
 		loopbackAddr)
