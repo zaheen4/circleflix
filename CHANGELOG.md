@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- First-run setup wizard: fresh installs now land on a short welcome flow for choosing the library folder, seeing which tools (download engine, browser-player tools, player) were found, and deciding on weekly update checks. It can be skipped at any step and rerun from Settings → Advanced; existing installs are never shown it.
+
 ## [0.6.1] - 2026-12-25
 
 ### Added

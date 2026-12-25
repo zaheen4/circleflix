@@ -239,6 +239,40 @@ func TestConfigureSaveFailureNoPartialWrite(t *testing.T) {
 	}
 }
 
+func TestConfigureOnboardedSeeding(t *testing.T) {
+	t.Parallel()
+	fixture := newConfigureFixture(t)
+	opts := fixture.options(nil)
+
+	// Fresh installs start not onboarded.
+	code, stdout, stderr := runConfigureCaptured(t, []string{"--print-onboarded"}, opts)
+	if code != 0 || stdout != "false\n" {
+		t.Fatalf("fresh print-onboarded = %d %q (stderr %q), want 0 \"false\\n\"", code, stdout, stderr)
+	}
+	// Upgrade seeding marks complete without touching the library.
+	code, stdout, stderr = runConfigureCaptured(t, []string{"--onboarded"}, opts)
+	if code != 0 || stdout != "onboarded=true\n" {
+		t.Fatalf("seed onboarded = %d %q (stderr %q)", code, stdout, stderr)
+	}
+	loaded, err := config.Load(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.Onboarded {
+		t.Error("loaded onboarded = false after seeding")
+	}
+	// Explicit false reopens setup (Settings → Run setup again path).
+	code, stdout, stderr = runConfigureCaptured(t, []string{"--onboarded=false"}, opts)
+	if code != 0 || stdout != "onboarded=false\n" {
+		t.Fatalf("clear onboarded = %d %q (stderr %q)", code, stdout, stderr)
+	}
+	// Print flags refuse to combine with seeding flags.
+	code, _, stderr = runConfigureCaptured(t, []string{"--onboarded", "--print-onboarded"}, opts)
+	if code != 2 || !strings.Contains(stderr, "mutually exclusive") {
+		t.Fatalf("combined print+seed = %d (stderr %q), want 2", code, stderr)
+	}
+}
+
 // TestAppVersion pins build-time version normalization: release tags
 // arrive as vX.Y.Z (ldflags), the API reports bare X.Y.Z, and the
 // unstamped default keeps the Python package version.

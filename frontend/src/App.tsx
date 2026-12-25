@@ -29,6 +29,7 @@ import {
   Outlet,
   ScrollRestoration,
   useLocation,
+  useNavigate,
   useNavigationType,
 } from "react-router-dom";
 
@@ -38,6 +39,7 @@ import { HomePage } from "./pages/HomePage";
 import {
   useLibraryMigration,
   useRestartServer,
+  useSettings,
   useSystemStatus,
   useUpdateCheck,
 } from "./api/hooks";
@@ -980,6 +982,22 @@ function PageShell({
 
 export function App() {
   const location = useLocation();
+  const navigate = useNavigate();
+  const settingsQuery = useSettings();
+  // First-run guard: only the bare home route redirects to the
+  // wizard, so deep links keep working and POP returns to a
+  // not-yet-onboarded home are never hijacked.
+  const navTypeForGuard = useNavigationType();
+  useEffect(() => {
+    if (
+      settingsQuery.data &&
+      settingsQuery.data.onboarded !== true &&
+      location.pathname === "/" &&
+      navTypeForGuard !== "POP"
+    ) {
+      void navigate("/welcome", { replace: true });
+    }
+  }, [settingsQuery.data, location.pathname, navTypeForGuard, navigate]);
   // Threaded into PageShell: the root re-renders only after the
   // navigation commits, so this is the completed navigation's
   // type — reading it inside the entering shell races the

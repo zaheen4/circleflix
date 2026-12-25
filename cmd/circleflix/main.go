@@ -59,10 +59,14 @@ func main() {
 	}
 }
 
-const configureUsage = `usage: circleflix configure [--library <path> | --print-library]
+const configureUsage = `usage: circleflix configure [--library <path>] [--onboarded[=true|false]] | --print-library | --print-onboarded
 
   --library <path>  persist the library path to config.json
+  --onboarded       mark first-run setup complete (seeding control for
+                    installers: upgrades set it so the wizard never
+                    appears; fresh installs leave it unset)
   --print-library   print the effective library path
+  --print-onboarded print whether first-run setup is complete
 `
 
 // runConfigure implements the configure subcommand. It returns the
@@ -80,7 +84,9 @@ func runConfigure(args []string, loadOpts config.Options, stdout, stderr io.Writ
 	fs.SetOutput(stderr)
 	fs.Usage = func() { printTo(stderr, "%s", configureUsage) }
 	library := fs.String("library", "", "library path to persist")
+	onboarded := fs.Bool("onboarded", false, "mark first-run setup complete")
 	printLibrary := fs.Bool("print-library", false, "print the effective library path")
+	printOnboarded := fs.Bool("print-onboarded", false, "print whether first-run setup is complete")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -90,16 +96,23 @@ func runConfigure(args []string, loadOpts config.Options, stdout, stderr io.Writ
 		return 2
 	}
 	librarySet := false
+	onboardedSet := false
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "library" {
+		switch f.Name {
+		case "library":
 			librarySet = true
+		case "onboarded":
+			onboardedSet = true
 		}
 	})
 	switch {
-	case librarySet && *printLibrary:
-		printTo(stderr, "configure: --library and --print-library are mutually exclusive\n")
+	case *printLibrary && *printOnboarded:
+		printTo(stderr, "configure: --print-library and --print-onboarded are mutually exclusive\n")
 		return 2
-	case !librarySet && !*printLibrary:
+	case (*printLibrary || *printOnboarded) && (librarySet || onboardedSet):
+		printTo(stderr, "configure: print flags are mutually exclusive with --library/--onboarded\n")
+		return 2
+	case !librarySet && !onboardedSet && !*printLibrary && !*printOnboarded:
 		fs.Usage()
 		return 2
 	case librarySet && strings.TrimSpace(*library) == "":
@@ -116,12 +129,26 @@ func runConfigure(args []string, loadOpts config.Options, stdout, stderr io.Writ
 		printTo(stdout, "%s\n", cfg.LibraryPath)
 		return 0
 	}
-	cfg.LibraryPath = loadOpts.ExpandUserPath(*library)
+	if *printOnboarded {
+		printTo(stdout, "%t\n", cfg.Onboarded)
+		return 0
+	}
+	if librarySet {
+		cfg.LibraryPath = loadOpts.ExpandUserPath(*library)
+	}
+	if onboardedSet {
+		cfg.Onboarded = *onboarded
+	}
 	if err := cfg.Save(); err != nil {
 		printTo(stderr, "configure: save config: %v\n", err)
 		return 1
 	}
-	printTo(stdout, "library_path=%s\n", cfg.LibraryPath)
+	if librarySet {
+		printTo(stdout, "library_path=%s\n", cfg.LibraryPath)
+	}
+	if onboardedSet {
+		printTo(stdout, "onboarded=%t\n", cfg.Onboarded)
+	}
 	return 0
 }
 

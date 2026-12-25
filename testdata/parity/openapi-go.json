@@ -1506,6 +1506,35 @@
         ],
         "type": "object"
       },
+      "OnboardingPatchInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "onboarded": {
+            "description": "Mark first-run setup complete (true) or rerun it (false)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "onboarded"
+        ],
+        "type": "object"
+      },
+      "OnboardingPatchOut": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "onboarded": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "onboarded"
+        ],
+        "type": "object"
+      },
       "OpenOut": {
         "additionalProperties": false,
         "properties": {
@@ -2314,6 +2343,9 @@
           "log_file": {
             "type": "string"
           },
+          "onboarded": {
+            "type": "boolean"
+          },
           "platform": {
             "type": "string"
           },
@@ -2343,6 +2375,7 @@
           "library_path",
           "library_info",
           "tmdb_configured",
+          "onboarded",
           "queue_paused",
           "app_version",
           "platform",
@@ -2740,6 +2773,56 @@
         },
         "required": [
           "api_key"
+        ],
+        "type": "object"
+      },
+      "ToolStatusOut": {
+        "additionalProperties": false,
+        "properties": {
+          "found": {
+            "type": "boolean"
+          },
+          "hint": {
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "found",
+          "path",
+          "source"
+        ],
+        "type": "object"
+      },
+      "ToolsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "aria2": {
+            "$ref": "#/components/schemas/ToolStatusOut"
+          },
+          "ffmpeg": {
+            "$ref": "#/components/schemas/ToolStatusOut"
+          },
+          "ffprobe": {
+            "$ref": "#/components/schemas/ToolStatusOut"
+          },
+          "player": {
+            "$ref": "#/components/schemas/DetectedOut"
+          }
+        },
+        "required": [
+          "aria2",
+          "ffmpeg",
+          "ffprobe",
+          "player"
         ],
         "type": "object"
       },
@@ -4381,6 +4464,47 @@
         ]
       }
     },
+    "/api/settings/onboarding": {
+      "patch": {
+        "operationId": "patch_onboarding_api_settings_onboarding_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingPatchInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingPatchOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Patch Onboarding",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
     "/api/settings/player": {
       "patch": {
         "operationId": "patch_player_settings_api_settings_player_patch",
@@ -4499,6 +4623,37 @@
           }
         },
         "summary": "Patch TMDB Settings",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/tools": {
+      "get": {
+        "operationId": "get_tools_api_settings_tools_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolsOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get Tool Status",
         "tags": [
           "settings"
         ]

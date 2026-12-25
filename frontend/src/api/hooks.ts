@@ -57,6 +57,8 @@ import {
   type TitleWatchedOut,
   type TitleOut,
   type TmdbSettingsPatchOut,
+  type OnboardingPatchOut,
+  type ToolsOut,
   type UpdateCheckOut,
   type UpdateCheckPatchOut,
   type WatchedRequest,
@@ -1278,6 +1280,31 @@ export function useUpdateCheckNow() {
     mutationFn: () => api<UpdateCheckOut>("/api/settings/update-check/now", { method: "POST" }),
     onSuccess: (result) => {
       queryClient.setQueryData(updateCheckQueryKey, result);
+    },
+  });
+}
+
+/** Read-only tool probes for the welcome wizard's tools step. */
+export function useToolsStatus() {
+  return useQuery<ToolsOut>({
+    queryKey: ["settings-tools"],
+    queryFn: () => api<ToolsOut>("/api/settings/tools"),
+  });
+}
+
+/** Persist the first-run completion flag (applies live, no restart). */
+export function useSetOnboarded() {
+  const queryClient = useQueryClient();
+  return useMutation<OnboardingPatchOut, Error, boolean>({
+    mutationFn: (onboarded) =>
+      api<OnboardingPatchOut>("/api/settings/onboarding", {
+        method: "PATCH",
+        body: JSON.stringify({ onboarded }),
+      }),
+    onSuccess: (result) => {
+      queryClient.setQueryData<SettingsOut>(settingsQueryKey, (old) =>
+        old ? { ...old, onboarded: result.onboarded } : old,
+      );
     },
   });
 }

@@ -344,7 +344,9 @@ export type SettingsOut = Omit<
   | "state_dir"
   | "db_path"
   | "log_file"
+  | "onboarded"
 > & {
+  onboarded?: boolean;
   library_info?: LibraryInfoOut;
   app_version?: string;
   platform?: string;
@@ -365,6 +367,26 @@ export type TmdbSettingsPatchOut = Schemas["TMDBPatchOut"];
 export type UpdateCheckOut = Schemas["UpdateCheckOut"];
 
 export type UpdateCheckPatchOut = Schemas["UpdateCheckPatchOut"];
+
+/** Read-only tool probe row (wizard tools step). */
+export interface ToolStatusOut {
+  found: boolean;
+  path?: string | null;
+  source: string;
+  hint?: string;
+}
+
+export interface ToolsOut {
+  aria2: ToolStatusOut;
+  ffmpeg: ToolStatusOut;
+  ffprobe: ToolStatusOut;
+  player: DetectedPlayerOut;
+}
+
+export interface OnboardingPatchOut {
+  ok: boolean;
+  onboarded: boolean;
+}
 
 export type PosterFallbackResult = Schemas["PosterFallbackOut"];
 

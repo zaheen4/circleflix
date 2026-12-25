@@ -38,6 +38,10 @@ type Config struct {
 	PauseOnLowBattery  bool `json:"pause_on_low_battery"`
 	UpdateCheckEnabled bool `json:"update_check_enabled"`
 
+	// Onboarded records that first-run setup finished or was skipped,
+	// so the welcome wizard only redirects fresh installs.
+	Onboarded bool `json:"onboarded"`
+
 	Aria2cPath string `json:"aria2c_path,omitempty"`
 
 	// Initial download limits (Python Settings defaults). The runtime
@@ -483,6 +487,7 @@ func keyDefs(cfg *Config, home string) []keyDef {
 		{name: "lan", envVars: []string{"CIRCLEFLIX_LAN"}, apply: boolean(&cfg.LAN), value: func() any { return cfg.LAN }},
 		{name: "pause_on_low_battery", envVars: []string{"CIRCLEFLIX_PAUSE_ON_LOW_BATTERY"}, apply: boolean(&cfg.PauseOnLowBattery), value: func() any { return cfg.PauseOnLowBattery }},
 		{name: "update_check_enabled", envVars: []string{"CIRCLEFLIX_UPDATE_CHECK_ENABLED"}, apply: boolean(&cfg.UpdateCheckEnabled), value: func() any { return cfg.UpdateCheckEnabled }},
+		{name: "onboarded", envVars: []string{"CIRCLEFLIX_ONBOARDED"}, apply: boolean(&cfg.Onboarded), value: func() any { return cfg.Onboarded }},
 		{name: "aria2c_path", envVars: []string{"CIRCLEFLIX_ARIA2C_PATH"}, apply: trimExpand(&cfg.Aria2cPath), value: func() any { return cfg.Aria2cPath }},
 		{name: "max_download_kbps", envVars: []string{"CIRCLEFLIX_MAX_DOWNLOAD_KBPS"}, apply: integer(&cfg.MaxDownloadKBPS, 0, 1<<31-1), value: func() any { return cfg.MaxDownloadKBPS }},
 		{name: "max_concurrent_downloads", envVars: []string{"CIRCLEFLIX_MAX_CONCURRENT_DOWNLOADS"}, apply: integer(&cfg.MaxConcurrentDownloads, 1, 4), value: func() any { return cfg.MaxConcurrentDownloads }},

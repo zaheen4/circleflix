@@ -135,6 +135,10 @@ export interface paths {
     /** Pick Library Folder */
     post: operations["pick_library_folder_api_settings_library_pick_post"];
   };
+  "/api/settings/onboarding": {
+    /** Patch Onboarding */
+    patch: operations["patch_onboarding_api_settings_onboarding_patch"];
+  };
   "/api/settings/player": {
     /** Patch Player Settings */
     patch: operations["patch_player_settings_api_settings_player_patch"];
@@ -146,6 +150,10 @@ export interface paths {
   "/api/settings/tmdb": {
     /** Patch TMDB Settings */
     patch: operations["patch_tmdb_settings_api_settings_tmdb_patch"];
+  };
+  "/api/settings/tools": {
+    /** Get Tool Status */
+    get: operations["get_tools_api_settings_tools_get"];
   };
   "/api/settings/update-check": {
     /** Get Update Check */
@@ -636,6 +644,14 @@ export interface components {
       /** Format: int64 */
       year?: number | null;
     };
+    OnboardingPatchInputBody: {
+      /** @description Mark first-run setup complete (true) or rerun it (false) */
+      onboarded: boolean;
+    };
+    OnboardingPatchOut: {
+      ok: boolean;
+      onboarded: boolean;
+    };
     OpenOut: {
       opened: boolean;
       path: string;
@@ -853,6 +869,7 @@ export interface components {
       library_info: components["schemas"]["LibraryInfoOut"];
       library_path: string;
       log_file: string;
+      onboarded: boolean;
       platform: string;
       player_mode: string;
       player_path: string | null;
@@ -954,6 +971,18 @@ export interface components {
     TmdbPatchInputBody: {
       /** @description Write-only TMDB API key (empty clears) */
       api_key: string;
+    };
+    ToolStatusOut: {
+      found: boolean;
+      hint?: string;
+      path: string | null;
+      source: string;
+    };
+    ToolsOut: {
+      aria2: components["schemas"]["ToolStatusOut"];
+      ffmpeg: components["schemas"]["ToolStatusOut"];
+      ffprobe: components["schemas"]["ToolStatusOut"];
+      player: components["schemas"]["DetectedOut"];
     };
     Track: {
       codec: string;
@@ -1756,6 +1785,28 @@ export interface operations {
       };
     };
   };
+  /** Patch Onboarding */
+  patch_onboarding_api_settings_onboarding_patch: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["OnboardingPatchInputBody"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OnboardingPatchOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
   /** Patch Player Settings */
   patch_player_settings_api_settings_player_patch: {
     requestBody: {
@@ -1812,6 +1863,23 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["TMDBPatchOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** Get Tool Status */
+  get_tools_api_settings_tools_get: {
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ToolsOut"];
         };
       };
       /** @description Error */

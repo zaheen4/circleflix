@@ -18,6 +18,7 @@ import {
 import { queryClient } from "./api/queryClient";
 import { AddPage } from "./pages/AddPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { WelcomePage } from "./pages/WelcomePage";
 import { TitlePage } from "./pages/TitlePage";
 
 // Secondary pages load as separate chunks (route loaders still
@@ -214,6 +215,7 @@ export const router = createBrowserRouter([
       { path: "import", element: lazyElement(<ImportPage />) },
       { path: "add", element: <AddPage /> },
       { path: "settings", element: lazyElement(<SettingsPage />) },
+      { path: "welcome", element: <WelcomePage /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

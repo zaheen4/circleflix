@@ -27,6 +27,7 @@ type SettingsOut struct {
 	LibraryPath    string         `json:"library_path"`
 	LibraryInfo    LibraryInfoOut `json:"library_info"`
 	TMDBConfigured bool           `json:"tmdb_configured"`
+	Onboarded      bool           `json:"onboarded"`
 	QueuePaused    bool           `json:"queue_paused"`
 	AppVersion     string         `json:"app_version"`
 	Platform       string         `json:"platform"`
@@ -101,6 +102,7 @@ func (s *Server) settingsSnapshot() SettingsOut {
 		LibraryPath:    cfg.LibraryPath,
 		LibraryInfo:    libraryInfo(cfg.LibraryPath),
 		TMDBConfigured: cfg.TMDBConfigured(),
+		Onboarded:      cfg.Onboarded,
 		QueuePaused:    queuePaused,
 		AppVersion:     s.deps.AppVersion,
 		Platform:       s.deps.Platform,
@@ -267,6 +269,7 @@ func (s *Server) configForSave() config.Config {
 		{"lan", func() { clone.LAN = persisted.LAN }},
 		{"pause_on_low_battery", func() { clone.PauseOnLowBattery = persisted.PauseOnLowBattery }},
 		{"update_check_enabled", func() { clone.UpdateCheckEnabled = persisted.UpdateCheckEnabled }},
+		{"onboarded", func() { clone.Onboarded = persisted.Onboarded }},
 		{"aria2c_path", func() { clone.Aria2cPath = persisted.Aria2cPath }},
 		{"max_download_kbps", func() { clone.MaxDownloadKBPS = persisted.MaxDownloadKBPS }},
 		{"max_concurrent_downloads", func() { clone.MaxConcurrentDownloads = persisted.MaxConcurrentDownloads }},

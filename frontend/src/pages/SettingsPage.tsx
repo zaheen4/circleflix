@@ -19,7 +19,7 @@ import { DialogShell } from "../components/dialog";
 import { ErrorState } from "../components/ErrorState";
 import { Skeleton } from "../components/Skeleton";
 import { api, apiErrorDetail } from "../api/client";
-import { useSettings, useUpdateCheck } from "../api/hooks";
+import { useSetOnboarded, useSettings, useUpdateCheck } from "../api/hooks";
 import { basenameOfPath, formatBytes, safeHttpsUrl } from "../lib/format";
 import { useDialogHistoryGuard } from "../lib/useDialogHistoryGuard";
 
@@ -352,6 +352,7 @@ function OrphanFilesPanel() {
 export function SettingsPage() {
   const navigate = useNavigate();
   const settingsQuery = useSettings();
+  const setOnboarded = useSetOnboarded();
   const chipsNavRef = useRef<HTMLElement | null>(null);
   const [chipsOverflow, setChipsOverflow] = useState(false);
   const [chipsCanScrollRight, setChipsCanScrollRight] = useState(false);
@@ -700,6 +701,21 @@ export function SettingsPage() {
                 Opens GitHub in your browser. Nothing is sent
                 automatically, and no paths or settings are attached.
               </p>
+              <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+                <p className="text-sm text-text">First-run setup</p>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={setOnboarded.isPending}
+                  onClick={() =>
+                    setOnboarded.mutate(false, {
+                      onSuccess: () => void navigate("/welcome"),
+                    })
+                  }
+                >
+                  Run setup again
+                </Button>
+              </div>
               <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
                 <p className="text-sm text-text">Keyboard shortcuts</p>
                 <Button
