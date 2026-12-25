@@ -146,11 +146,13 @@ func bringToFront(hwnd windows.HWND) bool {
 	if hwnd == 0 {
 		return false
 	}
-	iconic, _, _ := procIsIconic.Call(uintptr(hwnd))
-	if iconic != 0 {
+	// Only a minimized window needs ShowWindow at all, and
+	// SW_RESTORE returns it to its pre-minimize placement
+	// (maximized stays maximized). Calling ShowWindow on a
+	// visible window is avoided: SW_SHOW from this background
+	// process restores a maximized window to normal size.
+	if iconic, _, _ := procIsIconic.Call(uintptr(hwnd)); iconic != 0 {
 		procShowWindow.Call(uintptr(hwnd), uintptr(windows.SW_RESTORE))
-	} else {
-		procShowWindow.Call(uintptr(hwnd), uintptr(windows.SW_SHOW))
 	}
 	procBringWindowToTop.Call(uintptr(hwnd))
 	if ok, _, _ := procSetForegroundWindow.Call(uintptr(hwnd)); ok != 0 {
