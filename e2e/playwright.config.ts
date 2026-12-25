@@ -9,7 +9,7 @@ import { defineConfig, devices } from "@playwright/test";
 // aria2 is pointed at a nonexistent path so the no-aria2 surface is
 // deterministic on every machine (CI included).
 const stateRoot = fs.mkdtempSync(path.join(os.tmpdir(), "circleflix-e2e-"));
-const port = 18799;
+const port = Number(process.env.CIRCLEFLIX_E2E_PORT ?? 18799);
 const env = {
   CIRCLEFLIX_PORT: String(port),
   CIRCLEFLIX_CONFIG_DIR: path.join(stateRoot, "config"),
@@ -18,6 +18,10 @@ const env = {
   CIRCLEFLIX_DB_PATH: path.join(stateRoot, "state", "circleflix.db"),
   CIRCLEFLIX_UPDATE_CHECK_ENABLED: "0",
   CIRCLEFLIX_ARIA2C_PATH: "/nonexistent/aria2c",
+  // The seeded DB simulates an upgraded install: installers seed
+  // onboarded=true on upgrade, so the home route must not redirect
+  // to the first-run wizard here.
+  CIRCLEFLIX_ONBOARDED: "1",
 };
 
 export default defineConfig({
