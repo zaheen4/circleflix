@@ -34,6 +34,7 @@ import {
 } from "react-router-dom";
 
 import { findFocusTarget, focusSignature } from "./lib/focusRestore";
+import { historyEntryVisited, shouldRedirectToWelcome } from "./lib/welcomeGuard";
 import { HomePage } from "./pages/HomePage";
 
 import {
@@ -1015,20 +1016,6 @@ export function App() {
   const location = useLocation();
   const navigate = useNavigate();
   const settingsQuery = useSettings();
-  // First-run guard: only the bare home route redirects to the
-  // wizard, so deep links keep working and POP returns to a
-  // not-yet-onboarded home are never hijacked.
-  const navTypeForGuard = useNavigationType();
-  useEffect(() => {
-    if (
-      settingsQuery.data &&
-      settingsQuery.data.onboarded !== true &&
-      location.pathname === "/" &&
-      navTypeForGuard !== "POP"
-    ) {
-      void navigate("/welcome", { replace: true });
-    }
-  }, [settingsQuery.data, location.pathname, navTypeForGuard, navigate]);
   // Threaded into PageShell: the root re-renders only after the
   // navigation commits, so this is the completed navigation's
   // type — reading it inside the entering shell races the
@@ -1045,6 +1032,23 @@ export function App() {
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
+  // First-run guard: redirect the bare home route to the wizard for
+  // not-yet-onboarded installs. The initial document load reports as
+  // POP in React Router, so the visited-entry marker (cfFocus saved
+  // by the focusin handler below) is what distinguishes a fresh load
+  // from a Back/Forward return that must not be hijacked.
+  useEffect(() => {
+    if (
+      shouldRedirectToWelcome({
+        onboarded: settingsQuery.data?.onboarded,
+        pathname: location.pathname,
+        entryVisited:
+          popPendingRef.current || historyEntryVisited(history.state),
+      })
+    ) {
+      void navigate("/welcome", { replace: true });
+    }
+  }, [settingsQuery.data, location.pathname, location.key, navigate]);
   // Live-save the focus signature into the CURRENT history entry
   // (writing at unmount would land on the destination entry,
   // which the router has already moved to). App-scoped to <main>
