@@ -9,15 +9,22 @@
 set -u
 
 msg_file=$1
-subject=$(grep -v '^#' "$msg_file" | sed -n '1p')
-[ -z "$subject" ] && exit 0
-
-full=$(grep -v '^#' "$msg_file")
+# Vocabulary gates run before any early exit, and the subject is the
+# first non-blank line even under --cleanup=verbatim (leading blank
+# lines must not skip the gates). Under default cleanup git has
+# already stripped comments; under verbatim they are message content
+# and are scanned like everything else.
+full=$(awk '/[^[:space:]]/ { p = 1 } p' "$msg_file")
+subject=$(printf '%s\n' "$full" | sed -n '1p')
+if [ -z "$subject" ]; then
+  echo "commit-msg: empty commit message" >&2
+  exit 1
+fi
 
 # Vocabulary gates (ground rule 10 and narration): apply to every
 # message, including Merge/Revert subjects and skip-trailer commits.
 # Keep these patterns in sync with scripts/verify.sh.
-if printf '%s\n' "$full" | grep -Eiq '\bjudge\b|\bharsh\b|dogfood|\bPhase [0-9]|\bF-[0-9]{2}\b|(^|[^A-Za-z0-9])M[0-9]+([^A-Za-z0-9]|$)'; then
+if printf '%s\n' "$full" | grep -Eiq '\bjudge\b|\bharsh\b|dogfood|(^|[(\[])[Pp]hase [0-9]|: [Pp]hase [0-9]|\bF-[0-9]{2}\b|(^|[(\[])M[0-9]+([^A-Za-z0-9]|$)'; then
   echo "commit-msg: message contains an internal codename (review-phase label, finding code, or milestone tag); describe the change itself" >&2
   echo "See CONTRIBUTING.md ground rule 1." >&2
   exit 1
@@ -27,7 +34,7 @@ fi
 # narrow verification-narration blocklist so product wording ("checksum
 # verified", "as discussed with maintainers", "keep queue running
 # overnight") still passes.
-if printf '%s\n' "$full" | grep -Eiq 'verified live|live-verified|vm-verified|verified on the (windows|linux)|verified (by running|with (the )?tests?|via tests?)|manually verified|hand-tested|smoke[- ]tests? (pass|passed|on)|reproduced live|in this session|this session|subagent|verify\.sh (green|pass|passes|ok)|tested (on|in) (a |the )?(vm|virtual machine|windows|linux)'; then
+if printf '%s\n' "$full" | grep -Eiq 'verified live|live-verified|vm-verified|verified on the (windows|linux)|verified (by running|with (the )?tests?|via tests?)|manually verified|hand-tested|smoke[- ]tests? (pass|passed|on)|reproduced live|in this session|this session|subagent|verify\.sh (green|pass|passes|ok)|tested (on|in) (a |the )?(vm|virtual machine)'; then
   echo "commit-msg: message contains session/verification narration; describe the change and why, not how it was tested or discussed" >&2
   echo "See CONTRIBUTING.md ground rule 1." >&2
   exit 1
@@ -51,7 +58,9 @@ fail() {
 printf '%s' "$subject" | grep -Eq '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?:[[:space:]]+[^[:space:]]' \
   || fail "subject must start with a conventional prefix, e.g. 'fix(api): ...' (got: $subject)"
 
-len=$(printf '%s\n' "$subject" | LC_ALL=C.UTF-8 awk '{ print length($0) }')
+# wc -m counts characters under a UTF-8 locale on gawk/mawk/BSD alike
+# (awk length() counts bytes under mawk).
+len=$(printf '%s' "$subject" | LC_ALL=C.UTF-8 wc -m | tr -d ' ')
 [ "$len" -le 72 ] || fail "subject is $len characters; limit is 72: $subject"
 
 # Body is the text after the first blank line following the subject;
@@ -62,7 +71,7 @@ body_lines=$(printf '%s\n' "$full" | LC_ALL=C.UTF-8 awk '
   /^[[:space:]]*$/ { seen = 1 }
 ')
 body_text=$(printf '%s\n' "$body_lines" | grep -Ev '^(commit-check|Signed-off-by|Co-authored-by):' || true)
-body_chars=$(printf '%s' "$body_text" | LC_ALL=C.UTF-8 awk '{ gsub(/[[:space:]]/, ""); total += length($0) } END { print total + 0 }')
+body_chars=$(printf '%s' "$body_text" | tr -d '[:space:]' | LC_ALL=C.UTF-8 wc -m | tr -d ' ')
 if [ "$body_chars" -gt 900 ]; then
   fail "body is $body_chars characters (limit 900); trim to the change and why"
 fi

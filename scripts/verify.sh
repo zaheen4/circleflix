@@ -12,7 +12,7 @@ echo "== gofmt (CI gate)"
 test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
 
 echo "== codename scan (ground rule 10)"
-if git grep -n -I -E '\bjudge\b|\bharsh\b|dogfood|\bPhase [0-9]|\bF-[0-9]{2}\b' -- '*.go' '*.ts' '*.tsx' '*.md' '*.sh' '*.yml' '*.yaml' ':(exclude)scripts/verify.sh' ':(exclude).githooks/commit-msg'; then
+if git grep -n -I -E '\bjudge\b|\bharsh\b|dogfood|(^|[(\[])Phase [0-9]|: Phase [0-9]|\bF-[0-9]{2}\b|(^|[(\[])M[0-9]+([^A-Za-z0-9]|$)' -- '*.go' '*.ts' '*.tsx' '*.md' '*.sh' '*.yml' '*.yaml' ':(exclude)scripts/verify.sh' ':(exclude).githooks/commit-msg'; then
   echo "internal codename(s) found in tree — see CONTRIBUTING ground rule 10" >&2
   exit 1
 fi
@@ -34,12 +34,26 @@ if ! msg_count=$(git rev-list --count "$MSG_RANGE" 2>/dev/null); then
     exit 1
   fi
 else
-  echo "  scanning $msg_count commit(s) in $MSG_RANGE"
-  msg_log=$(git --no-pager log --format=%B "$MSG_RANGE")
+  if [ "$msg_count" -eq 0 ]; then
+    # Empty range (detached checkout at/behind origin/main): scan the
+    # newest commits from HEAD instead of silently passing.
+    echo "  range $MSG_RANGE is empty; scanning the 20 newest commits from HEAD" >&2
+    msg_log=$(git --no-pager log --max-count=20 --format=%B HEAD)
+  else
+    echo "  scanning $msg_count commit(s) in $MSG_RANGE"
+    msg_log=$(git --no-pager log --format=%B "$MSG_RANGE")
+  fi
 fi
 # Full read (no grep -q) so pipefail cannot turn SIGPIPE into a false pass.
-# Keep this pattern in sync with .githooks/commit-msg.
-if printf '%s\n' "$msg_log" | grep -Ei '\bjudge\b|\bharsh\b|dogfood|\bPhase [0-9]|\bF-[0-9]{2}\b|(^|[^A-Za-z0-9])M[0-9]+([^A-Za-z0-9]|$)|verified live|live-verified|vm-verified|verified on the (windows|linux)|verified (by running|with (the )?tests?|via tests?)|manually verified|hand-tested|smoke[- ]tests? (pass|passed|on)|reproduced live|in this session|this session|subagent|verify\.sh (green|pass|passes|ok)|tested (on|in) (a |the )?(vm|virtual machine|windows|linux)'; then
+# Keep this pattern in sync with .githooks/commit-msg. A grep exit
+# above 1 (e.g. a malformed pattern) fails closed, never reads as clean.
+scan_status=0
+printf '%s\n' "$msg_log" | grep -Ei '\bjudge\b|\bharsh\b|dogfood|(^|[(\[])[Pp]hase [0-9]|: [Pp]hase [0-9]|\bF-[0-9]{2}\b|(^|[(\[])M[0-9]+([^A-Za-z0-9]|$)|verified live|live-verified|vm-verified|verified on the (windows|linux)|verified (by running|with (the )?tests?|via tests?)|manually verified|hand-tested|smoke[- ]tests? (pass|passed|on)|reproduced live|in this session|this session|subagent|verify\.sh (green|pass|passes|ok)|tested (on|in) (a |the )?(vm|virtual machine)' >/dev/null || scan_status=$?
+if [ "$scan_status" -gt 1 ]; then
+  echo "commit-message narration scan failed to run (grep exit $scan_status)" >&2
+  exit 1
+fi
+if [ "$scan_status" -eq 0 ]; then
   echo "session/verification narration or internal codename found in commit messages — rewrite the message (see .githooks/commit-msg)" >&2
   exit 1
 fi

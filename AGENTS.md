@@ -63,7 +63,7 @@ always green. Commits are one reviewable unit (CONTRIBUTING
 ground rule 1): subject ≤72 chars with conventional prefix, body
 required for multi-file commits, task-branch iteration squashed
 before landing; the `.githooks/commit-msg` gate and the
-verify.sh codename scan enforce this
+verify.sh codename and narration scans enforce this
 (`git config core.hooksPath .githooks` once per clone). The
 `commit-check: skip` trailer relaxes length/shape checks only (never
 codenames or narration); long body lines warn rather than fail. UI changes are
