@@ -898,9 +898,17 @@ function PageShell({ children }: { children: ReactNode }) {
   // while instant swap + enter fade reads as a normal page change.
   const crossfade =
     /^\/title\//.test(ownPathRef.current) || /^\/title\//.test(pathname);
+  // Back/Forward skips the enter fade and poster morph (the
+  // choreography is for fresh forward navigation; playing it over
+  // a restored scroll position reads as lag). The exit fade stays:
+  // it masks the destination loader gap instead of flashing the
+  // empty outlet.
+  const liveNavType = useNavigationType();
+  const isPopNavigation =
+    navTypeAtMount.current === "POP" || liveNavType === "POP";
   return (
     <motion.div
-      initial={{ opacity: 0 }}
+      initial={isPopNavigation ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{
         opacity: 0,
@@ -910,7 +918,10 @@ function PageShell({ children }: { children: ReactNode }) {
         },
       }}
       ref={shellRef}
-      transition={{ duration: DUR.pageEnter, ease: EASE.expoOut }}
+      transition={{
+        duration: isPopNavigation ? 0 : DUR.pageEnter,
+        ease: EASE.expoOut,
+      }}
       onAnimationComplete={() => {
         // Consuming usePresence makes this component responsible for
         // signaling exit completion; without safeToRemove the shell

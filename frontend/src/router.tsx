@@ -99,23 +99,25 @@ export const router = createBrowserRouter([
                 ? sortRaw
                 : "recent",
           };
-          return prefetch(async () => {
-            await queryClient.ensureQueryData({
-              queryKey: homeQueryKey,
-              queryFn: fetchHome,
-              staleTime: Infinity,
-            });
-            await queryClient.ensureQueryData({
-              queryKey: titlesQueryKey(gridParams),
-              queryFn: () => fetchTitles(gridParams),
-              staleTime: Infinity,
-            });
-            await queryClient.ensureQueryData({
-              queryKey: titlesQueryKey(undefined),
-              queryFn: () => fetchTitles(undefined),
-              staleTime: Infinity,
-            });
-          });
+          return prefetch(() =>
+            Promise.all([
+              queryClient.ensureQueryData({
+                queryKey: homeQueryKey,
+                queryFn: fetchHome,
+                staleTime: Infinity,
+              }),
+              queryClient.ensureQueryData({
+                queryKey: titlesQueryKey(gridParams),
+                queryFn: () => fetchTitles(gridParams),
+                staleTime: Infinity,
+              }),
+              queryClient.ensureQueryData({
+                queryKey: titlesQueryKey(undefined),
+                queryFn: () => fetchTitles(undefined),
+                staleTime: Infinity,
+              }),
+            ]),
+          );
         },
       },
       {

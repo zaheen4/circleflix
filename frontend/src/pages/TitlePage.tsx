@@ -1501,7 +1501,9 @@ export function TitlePage() {
         <div className="relative z-10 flex items-start gap-4 p-5 sm:gap-6 sm:p-8">
           <PosterArtwork
             title={data}
-            layoutId={`poster-${data.id}`}
+            layoutId={
+              mountNavType.current === "POP" ? undefined : `poster-${data.id}`
+            }
             className="w-[clamp(5rem,14vw,9rem)] shrink-0 self-start rounded-md border border-border object-cover shadow-menu [aspect-ratio:2/3]"
           />
           <div className="flex min-w-0 flex-1 flex-col gap-2">
