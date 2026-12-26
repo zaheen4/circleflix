@@ -1,4 +1,4 @@
-import { FolderSearch } from "lucide-react";
+import { Check, FolderSearch, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -16,13 +16,45 @@ import { Button } from "../components/Button";
 import { Checkbox } from "../components/Checkbox";
 import { formatBytes } from "../lib/format";
 
-const STEPS = ["Welcome", "Library", "Tools", "Updates", "Done"] as const;
+const STEPS = ["Welcome", "Library", "Tools", "Updates", "Review"] as const;
+const STEP_STORAGE_KEY = "circleflix-welcome-progress";
+
+interface SavedProgress {
+  step: number;
+  libraryPath?: string;
+}
+
+function loadSavedProgress(): SavedProgress {
+  try {
+    const raw = window.localStorage.getItem(STEP_STORAGE_KEY);
+    if (!raw) return { step: 0 };
+    const parsed = JSON.parse(raw) as SavedProgress;
+    const step =
+      Number.isInteger(parsed.step) && parsed.step >= 0 && parsed.step < STEPS.length
+        ? parsed.step
+        : 0;
+    return {
+      step,
+      libraryPath: typeof parsed.libraryPath === "string" ? parsed.libraryPath : undefined,
+    };
+  } catch {
+    return { step: 0 };
+  }
+}
 
 function detailOf(error: unknown, fallback: string): string {
   return apiErrorDetail(error) ?? fallback;
 }
 
-function ToolRow({ label, tool }: { label: string; tool: ToolStatusOut }) {
+function ToolRow({
+  label,
+  tool,
+  consequence,
+}: {
+  label: string;
+  tool: ToolStatusOut;
+  consequence: string;
+}) {
   return (
     <li className="flex items-start justify-between gap-3 border-b border-border py-3 last:border-b-0">
       <div className="min-w-0">
@@ -31,7 +63,9 @@ function ToolRow({ label, tool }: { label: string; tool: ToolStatusOut }) {
           <p className="mt-0.5 truncate font-mono text-xs text-muted" title={tool.path}>
             {tool.path}
           </p>
-        ) : null}
+        ) : (
+          <p className="mt-0.5 text-xs text-muted">{consequence}</p>
+        )}
         {!tool.found && tool.hint ? (
           <p className="mt-0.5 text-xs text-muted">{tool.hint}</p>
         ) : null}
@@ -45,10 +79,12 @@ function ToolRow({ label, tool }: { label: string; tool: ToolStatusOut }) {
 
 /**
  * First-run wizard (/welcome): shown only when setup never finished
- * or was skipped. Steps are keyboard-first; every step can be
- * skipped, and Finish/Skip both persist `onboarded` so the root
- * guard stops redirecting here. Re-runnable from Settings →
- * Advanced ("Run setup again" clears the flag).
+ * or was skipped. Brief and skippable by design — one decision per
+ * screen, sensible defaults prefilled, a truthful stepper whose
+ * completed steps can be revisited, and progress saved locally so a
+ * reload resumes where the user left off. Finish/Skip persist
+ * `onboarded` so the root guard stops redirecting here; the final
+ * step reviews the choices and routes to the first useful action.
  */
 export function WelcomePage() {
   const navigate = useNavigate();
@@ -60,8 +96,10 @@ export function WelcomePage() {
   const setUpdateCheckEnabled = useSetUpdateCheckEnabled();
   const setOnboarded = useSetOnboarded();
 
-  const [step, setStep] = useState(0);
-  const [libraryPath, setLibraryPath] = useState("");
+  const [step, setStep] = useState(() => loadSavedProgress().step);
+  const [libraryPath, setLibraryPath] = useState(
+    () => loadSavedProgress().libraryPath ?? "",
+  );
   const [librarySynced, setLibrarySynced] = useState(false);
   const [libraryError, setLibraryError] = useState<string | null>(null);
   const [updatesEnabled, setUpdatesEnabled] = useState<boolean | null>(null);
@@ -69,7 +107,7 @@ export function WelcomePage() {
 
   useEffect(() => {
     if (settingsQuery.data && !librarySynced) {
-      setLibraryPath(settingsQuery.data.library_path);
+      setLibraryPath((current) => current || settingsQuery.data.library_path);
       setLibrarySynced(true);
     }
   }, [settingsQuery.data, librarySynced]);
@@ -80,24 +118,50 @@ export function WelcomePage() {
     }
   }, [updateCheckQuery.data, updatesEnabled]);
 
+  // Remember progress (step + library draft) so a reload resumes
+  // instead of restarting. Cleared when setup finishes or is skipped.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STEP_STORAGE_KEY,
+        JSON.stringify({ step, libraryPath: libraryPath.trim() || undefined }),
+      );
+    } catch {
+      // Storage unavailable: progress simply is not saved.
+    }
+  }, [step, libraryPath]);
+
   // Focus moves to the new step's heading on every step change.
   useEffect(() => {
     headingRef.current?.focus();
   }, [step]);
 
-  const finish = () => {
+  const finish = (destination: string) => {
     setOnboarded.mutate(true, {
-      onSuccess: () => void navigate("/", { replace: true }),
+      onSuccess: () => {
+        try {
+          window.localStorage.removeItem(STEP_STORAGE_KEY);
+        } catch {
+          // Ignore: stale progress is harmless once onboarded.
+        }
+        void navigate(destination, { replace: true });
+      },
     });
-  };
-
-  const skipToEnd = () => {
-    finish();
   };
 
   const libraryInfo = settingsQuery.data?.library_info;
   const freeBytes = libraryInfo?.free_bytes ?? libraryInfo?.free_space_bytes ?? null;
   const writableValue = libraryInfo?.writable ?? libraryInfo?.is_writable;
+  const libraryChanged =
+    librarySynced &&
+    settingsQuery.data != null &&
+    libraryPath.trim() !== "" &&
+    libraryPath.trim() !== settingsQuery.data.library_path;
+  const effectiveLibraryPath =
+    settingsQuery.data?.library_path ?? libraryPath.trim();
+  const trimmedLibraryPath = libraryPath.trim();
+  const libraryPreviewBase =
+    trimmedLibraryPath.split(/[\\/]/).filter(Boolean).pop() ?? trimmedLibraryPath;
 
   const handlePickFolder = () => {
     setLibraryError(null);
@@ -116,14 +180,12 @@ export function WelcomePage() {
 
   const handleLibraryNext = () => {
     setLibraryError(null);
-    const path = libraryPath.trim();
-    const current = settingsQuery.data?.library_path ?? "";
-    if (!path || path === current) {
+    if (!trimmedLibraryPath || !libraryChanged) {
       setStep(2);
       return;
     }
     updateLibrary.mutate(
-      { path },
+      { path: trimmedLibraryPath },
       {
         onSuccess: () => setStep(2),
         onError: (error) => setLibraryError(detailOf(error, "Could not save the library path.")),
@@ -143,26 +205,63 @@ export function WelcomePage() {
   };
 
   const tools = toolsQuery.data;
+  const toolRows = tools
+    ? [
+        { label: "Download engine (aria2)", tool: tools.aria2, consequence: "Downloads stay unavailable until aria2c is installed." },
+        { label: "FFmpeg (browser player)", tool: tools.ffmpeg, consequence: "Only the built-in browser player needs this; external players still work." },
+        { label: "FFprobe (browser player)", tool: tools.ffprobe, consequence: "Only the built-in browser player needs this; external players still work." },
+      ]
+    : [];
+  const foundCount = tools
+    ? toolRows.filter((r) => r.tool.found).length +
+      (tools.player.binary ? 1 : 0)
+    : 0;
+  const missingNames = tools
+    ? [
+        ...toolRows.filter((r) => !r.tool.found).map((r) => r.label),
+        ...(tools.player.binary ? [] : ["External player (your default app will be used)"]),
+      ]
+    : [];
 
   return (
     <section className="mx-auto max-w-2xl space-y-6">
-      <ol className="flex flex-wrap gap-x-4 gap-y-1" aria-label="Setup progress">
-        {STEPS.map((label, index) => (
-          <li
-            key={label}
-            aria-current={index === step ? "step" : undefined}
-            className={
-              index === step
-                ? "text-sm font-semibold text-text"
-                : index < step
-                  ? "text-sm text-muted"
-                  : "text-sm text-muted/70"
-            }
-          >
-            {index + 1}. {label}
-          </li>
-        ))}
-      </ol>
+      <nav aria-label="Setup progress">
+        <ol className="flex flex-wrap items-center gap-x-1 gap-y-1">
+          {STEPS.map((label, index) => {
+            const state =
+              index < step ? "complete" : index === step ? "current" : "upcoming";
+            return (
+              <li key={label} className="flex items-center">
+                {state === "complete" ? (
+                  <button
+                    type="button"
+                    onClick={() => setStep(index)}
+                    aria-label={`Go back to ${label}`}
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm text-muted outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+                  >
+                    <Check aria-hidden="true" className="size-4 shrink-0 text-accent-text" />
+                    {label}
+                  </button>
+                ) : (
+                  <span
+                    aria-current={state === "current" ? "step" : undefined}
+                    className={
+                      state === "current"
+                        ? "inline-flex min-h-11 items-center px-2 text-sm font-semibold text-text"
+                        : "inline-flex min-h-11 items-center px-2 text-sm text-muted/70"
+                    }
+                  >
+                    {index + 1}. {label}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+        <p className="px-2 text-xs text-muted" aria-live="polite">
+          Step {step + 1} of {STEPS.length}
+        </p>
+      </nav>
 
       {step === 0 ? (
         <div className="space-y-4">
@@ -170,15 +269,18 @@ export function WelcomePage() {
             Welcome to CircleFlix
           </h1>
           <p className="text-sm text-muted">
-            CircleFlix organizes series and movies you download, with artwork, watched
-            history, and playback in your own player or right in the browser. Setup takes a
-            minute: choose where files live, check the tools, and decide on update checks.
+            CircleFlix keeps the series and movies you download organized, with artwork,
+            watched history, and playback. Setup chooses where your files live and checks
+            the tools this computer needs — nothing gets installed for you.
+          </p>
+          <p className="text-xs text-muted">
+            About a minute · Skip any step · Change anything later in Settings
           </p>
           <div className="flex flex-wrap gap-2">
             <Button variant="primary" onClick={() => setStep(1)}>
               Get started
             </Button>
-            <Button variant="ghost" onClick={skipToEnd} loading={setOnboarded.isPending}>
+            <Button variant="ghost" onClick={() => finish("/")} loading={setOnboarded.isPending}>
               Skip setup
             </Button>
           </div>
@@ -191,60 +293,75 @@ export function WelcomePage() {
             Where should your library live?
           </h1>
           <p className="text-sm text-muted">
-            Downloads are saved under this folder, one subfolder per title. You can change it
-            later in Settings → Library.
+            Downloads are saved under this folder — one subfolder per series or movie, in a
+            layout other media servers can read as-is. The folder shown is the recommended
+            default; change it only if you keep media somewhere else.
           </p>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <label className="sr-only" htmlFor="welcome-library-path">
-              Library folder
-            </label>
-            <input
-              id="welcome-library-path"
-              type="text"
-              value={libraryPath}
-              onChange={(event) => setLibraryPath(event.target.value)}
-              className="min-h-11 flex-1 rounded-md border border-border bg-surface px-3 text-sm text-text outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
-            />
-            <Button
-              variant="secondary"
-              onClick={handlePickFolder}
-              loading={pickFolder.isPending}
-              icon={<FolderSearch aria-hidden="true" className="size-4 shrink-0" />}
-            >
-              Browse
-            </Button>
-          </div>
-          {libraryInfo ? (
-            <p className="text-xs text-muted">
-              {libraryInfo.exists
-                ? libraryInfo.is_dir
-                  ? writableValue
-                    ? `Folder found${freeBytes != null ? ` · ${formatBytes(freeBytes)} free` : ""} · CircleFlix can save here.`
-                    : "CircleFlix can't save here — choose another folder."
-                  : "That path is a file, not a folder."
-                : "This folder doesn't exist yet — CircleFlix will create it when you save."}
+          <form
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              handleLibraryNext();
+            }}
+          >
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <label className="sr-only" htmlFor="welcome-library-path">
+                Library folder
+              </label>
+              <input
+                id="welcome-library-path"
+                type="text"
+                value={libraryPath}
+                onChange={(event) => setLibraryPath(event.target.value)}
+                aria-invalid={libraryError ? true : undefined}
+                aria-describedby={
+                  libraryError ? "welcome-library-error welcome-library-status" : "welcome-library-status"
+                }
+                className="min-h-11 flex-1 rounded-md border border-border bg-surface px-3 text-sm text-text outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
+              />
+              <Button
+                variant="secondary"
+                onClick={handlePickFolder}
+                loading={pickFolder.isPending}
+                icon={<FolderSearch aria-hidden="true" className="size-4 shrink-0" />}
+              >
+                Browse
+              </Button>
+            </div>
+            <p id="welcome-library-status" className="text-xs text-muted">
+              {libraryInfo && trimmedLibraryPath ? (
+                <>
+                  {libraryInfo.exists
+                    ? libraryInfo.is_dir
+                      ? writableValue
+                        ? `Folder found${freeBytes != null ? ` · ${formatBytes(freeBytes)} free` : ""} · CircleFlix can save here as “${libraryPreviewBase}”.`
+                        : "CircleFlix can't save here — choose another folder."
+                      : "That path is a file, not a folder."
+                    : "This folder doesn't exist yet — CircleFlix will create it when you save."}
+                  {!libraryChanged ? " This is the recommended default." : ""}
+                  {libraryChanged ? " Saving a new folder takes effect after a restart, which the app will offer." : ""}
+                </>
+              ) : (
+                "Loading folder status…"
+              )}
             </p>
-          ) : null}
-          {libraryError ? (
-            <p role="alert" className="text-sm text-danger">
-              {libraryError}
-            </p>
-          ) : null}
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={() => setStep(0)}>
-              Back
-            </Button>
-            <Button
-              variant="primary"
-              onClick={handleLibraryNext}
-              loading={updateLibrary.isPending}
-            >
-              Save and continue
-            </Button>
-            <Button variant="ghost" onClick={() => setStep(2)}>
-              Skip this step
-            </Button>
-          </div>
+            {libraryError ? (
+              <p id="welcome-library-error" role="alert" className="text-sm text-danger">
+                {libraryError}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" onClick={() => setStep(0)}>
+                Back
+              </Button>
+              <Button variant="primary" type="submit" loading={updateLibrary.isPending}>
+                {libraryChanged ? "Save and continue" : "Continue"}
+              </Button>
+              <Button variant="ghost" onClick={() => setStep(2)}>
+                Skip this step
+              </Button>
+            </div>
+          </form>
         </div>
       ) : null}
 
@@ -258,34 +375,44 @@ export function WelcomePage() {
             tools are explained, and external players work without the browser-player tools.
           </p>
           {toolsQuery.isPending ? (
-            <p className="text-sm text-muted">Checking…</p>
+            <p className="text-sm text-muted" aria-busy="true">
+              Checking…
+            </p>
           ) : toolsQuery.isError ? (
             <p role="alert" className="text-sm text-danger">
               {detailOf(toolsQuery.error, "Could not check tool status.")}
             </p>
           ) : tools ? (
-            <ul>
-              <ToolRow label="Download engine (aria2)" tool={tools.aria2} />
-              <ToolRow label="FFmpeg (browser player)" tool={tools.ffmpeg} />
-              <ToolRow label="FFprobe (browser player)" tool={tools.ffprobe} />
-              <li className="flex items-start justify-between gap-3 border-b border-border py-3 last:border-b-0">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-text">External player</p>
-                  {tools.player.binary ? (
-                    <p className="mt-0.5 truncate font-mono text-xs text-muted" title={tools.player.binary}>
-                      {tools.player.binary}
-                    </p>
-                  ) : (
-                    <p className="mt-0.5 text-xs text-muted">
-                      No tracked player detected — playback opens your default app instead.
-                    </p>
-                  )}
-                </div>
-                <span className="shrink-0 text-sm text-text">
-                  {tools.player.binary ? "Found" : "Default app"}
-                </span>
-              </li>
-            </ul>
+            <>
+              <p className="text-sm text-muted">
+                {foundCount} of 4 found
+                {missingNames.length > 0
+                  ? ` — missing: ${missingNames.join(", ")}. You can fix these later; setup continues either way.`
+                  : " — everything CircleFlix can use is here."}
+              </p>
+              <ul>
+                {toolRows.map((row) => (
+                  <ToolRow key={row.label} label={row.label} tool={row.tool} consequence={row.consequence} />
+                ))}
+                <li className="flex items-start justify-between gap-3 border-b border-border py-3 last:border-b-0">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-text">External player</p>
+                    {tools.player.binary ? (
+                      <p className="mt-0.5 truncate font-mono text-xs text-muted" title={tools.player.binary}>
+                        {tools.player.binary}
+                      </p>
+                    ) : (
+                      <p className="mt-0.5 text-xs text-muted">
+                        No tracked player detected — playback opens your default app instead, without resume tracking.
+                      </p>
+                    )}
+                  </div>
+                  <span className="shrink-0 text-sm text-text">
+                    {tools.player.binary ? "Found" : "Default app"}
+                  </span>
+                </li>
+              </ul>
+            </>
           ) : null}
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={() => setStep(1)}>
@@ -296,6 +423,14 @@ export function WelcomePage() {
             </Button>
             <Button variant="ghost" onClick={() => setStep(3)}>
               Skip this step
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => void toolsQuery.refetch()}
+              loading={toolsQuery.isFetching}
+              icon={<RefreshCw aria-hidden="true" className="size-4 shrink-0" />}
+            >
+              Re-check tools
             </Button>
           </div>
         </div>
@@ -308,8 +443,8 @@ export function WelcomePage() {
           </h1>
           <p className="text-sm text-muted">
             Once a week, CircleFlix checks GitHub for a newer release and shows a notice in
-            the app. Nothing is downloaded or installed without your say-so, and you can turn
-            this off any time in Settings → Updates.
+            the app. Nothing is downloaded or installed without your say-so, no library data
+            is ever sent, and you can turn this off any time in Settings → Updates.
           </p>
           <div className="flex items-center gap-3">
             <Checkbox
@@ -343,17 +478,42 @@ export function WelcomePage() {
       {step === 4 ? (
         <div className="space-y-4">
           <h1 ref={headingRef} tabIndex={-1} className="text-xl font-semibold text-text outline-none">
-            You&apos;re all set
+            Review your setup
           </h1>
+          <dl className="space-y-3">
+            <div className="flex items-start justify-between gap-3 border-b border-border py-2">
+              <dt className="text-sm font-medium text-text">Library folder</dt>
+              <dd className="min-w-0 text-right font-mono text-xs break-all text-muted">
+                {effectiveLibraryPath || "—"}
+                {libraryChanged ? " (applies after restart)" : ""}
+              </dd>
+            </div>
+            <div className="flex items-start justify-between gap-3 border-b border-border py-2">
+              <dt className="text-sm font-medium text-text">Tools found</dt>
+              <dd className="text-right text-xs text-muted">
+                {tools ? `${foundCount} of 4` : "—"}
+                {missingNames.length > 0 ? ` · missing: ${missingNames.join(", ")}` : ""}
+              </dd>
+            </div>
+            <div className="flex items-start justify-between gap-3 border-b border-border py-2">
+              <dt className="text-sm font-medium text-text">Weekly update checks</dt>
+              <dd className="text-sm text-muted">
+                {updatesEnabled === null ? "—" : updatesEnabled ? "On" : "Off"}
+              </dd>
+            </div>
+          </dl>
           <p className="text-sm text-muted">
-            Add a title from the Add page, or browse the archive to build your library. You
-            can rerun this setup anytime from Settings → Advanced.
+            Everything here can be changed later in Settings. Add a title to get started —
+            search the archive or paste a folder link, and CircleFlix takes it from there.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={() => setStep(3)}>
               Back
             </Button>
-            <Button variant="primary" onClick={finish} loading={setOnboarded.isPending}>
+            <Button variant="primary" onClick={() => finish("/add")} loading={setOnboarded.isPending}>
+              Finish and add a title
+            </Button>
+            <Button variant="ghost" onClick={() => finish("/")} loading={setOnboarded.isPending}>
               Finish
             </Button>
           </div>

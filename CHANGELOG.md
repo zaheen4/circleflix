@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The first-run wizard is shorter to read and easier to resume: completed steps can be revisited from the stepper, progress is saved if the page reloads, the tools step explains what each missing tool affects and can re-check, and the final step reviews your choices before finishing.
+
 ### Added
 
 - First-run setup wizard: fresh installs now land on a short welcome flow for choosing the library folder, seeing which tools (download engine, browser-player tools, player) were found, and deciding on weekly update checks. It can be skipped at any step and rerun from Settings → Advanced; existing installs are never shown it.
