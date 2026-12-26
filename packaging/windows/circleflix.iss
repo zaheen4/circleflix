@@ -100,7 +100,6 @@ var
   LibFreeLabel: TLabel;
   DescMemo: TNewMemo;
   WipeData: Boolean;
-  WasExistingConfig: Boolean;
 
 function SilentMode(): Boolean;
 var
@@ -186,9 +185,6 @@ end;
 
 procedure InitializeWizard;
 begin
-  { Captured before install: an existing config marks an upgrade, which
-    seeds onboarded=true post-install so upgraders never see the wizard. }
-  WasExistingConfig := FileExists(ConfigDir() + '\config.json');
   { Upgrade path: 0.5.0 shipped the bundled components outside any
     type, so they started unchecked and Inno remembers that choice
     across upgrades. Re-select them so 0.6.0's recommended setup
@@ -571,13 +567,14 @@ begin
   if CurStep = ssPostInstall then
   begin
     SeedLibraryConfig;
-    if WasExistingConfig then
-    begin
-      { Upgrade: mark onboarded through the app CLI (the installer
-        never edits config files itself). }
-      if RunCircleFlixCLI('configure --onboarded') <> '' then
-        Log('seeded onboarded=true for existing install');
-    end;
+    { Every Setup install (fresh or upgrade) marks setup complete:
+      this wizard already collected the library folder and the
+      installer bundles the tools, so the first-run wizard would
+      only repeat those choices. Portable/dev builds still show it.
+      The installer never edits config files itself; the app CLI
+      persists the flag. }
+    if RunCircleFlixCLI('configure --onboarded') <> '' then
+      Log('seeded onboarded=true after Setup');
     AddToUserPath;
     if WizardIsTaskSelected('autostart') then
       RegisterAutostartTask

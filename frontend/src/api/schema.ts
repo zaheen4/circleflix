@@ -977,6 +977,7 @@ export interface components {
       api_key: string;
     };
     ToolStatusOut: {
+      command?: string;
       found: boolean;
       hint?: string;
       path: string | null;

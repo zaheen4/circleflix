@@ -45,6 +45,36 @@ func TestOnboardingPatchRoundTrip(t *testing.T) {
 	}
 }
 
+func TestDistroCommand(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		osRelease string
+		pkg       string
+		want      string
+	}{
+		{name: "debian", osRelease: "ID=debian\nID_LIKE=posix\n", pkg: "aria2", want: "sudo apt install aria2"},
+		{name: "ubuntu derivative via ID", osRelease: "ID=ubuntu\nID_LIKE=debian\n", pkg: "ffmpeg", want: "sudo apt install ffmpeg"},
+		{name: "derivative via ID_LIKE", osRelease: "ID=endeavouros\nID_LIKE=arch\n", pkg: "aria2", want: "sudo pacman -S aria2"},
+		{name: "fedora", osRelease: "ID=fedora\n", pkg: "ffmpeg", want: "sudo dnf install ffmpeg"},
+		{name: "rhel derivative", osRelease: "ID=rocky\nID_LIKE=\"rhel centos fedora\"\n", pkg: "aria2", want: "sudo dnf install aria2"},
+		{name: "opensuse", osRelease: "ID=opensuse-tumbleweed\n", pkg: "ffmpeg", want: "sudo zypper install ffmpeg"},
+		{name: "alpine", osRelease: "ID=alpine\n", pkg: "aria2", want: "sudo apk add aria2"},
+		{name: "void", osRelease: "ID=void\n", pkg: "ffmpeg", want: "sudo xbps-install ffmpeg"},
+		{name: "nixos declarative", osRelease: "ID=nixos\n", pkg: "aria2", want: ""},
+		{name: "unknown", osRelease: "ID=someos\n", pkg: "aria2", want: ""},
+		{name: "empty", osRelease: "", pkg: "ffmpeg", want: ""},
+	}
+	for _, tc := range cases {
+		if got := distroCommand(tc.pkg, tc.osRelease); got != tc.want {
+			t.Errorf("%s: distroCommand(%q) = %q, want %q", tc.name, tc.pkg, got, tc.want)
+		}
+	}
+	if !isNixOS("ID=nixos\n") || isNixOS("ID=debian\n") {
+		t.Error("isNixOS detection wrong")
+	}
+}
+
 func TestToolsStatusShape(t *testing.T) {
 	t.Parallel()
 	_, handler, _, _ := settingsTestServer(t)

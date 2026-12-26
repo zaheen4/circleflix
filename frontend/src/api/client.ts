@@ -374,6 +374,7 @@ export interface ToolStatusOut {
   path?: string | null;
   source: string;
   hint?: string;
+  command?: string;
 }
 
 export interface ToolsOut {

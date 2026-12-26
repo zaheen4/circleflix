@@ -28,7 +28,7 @@ function stubWizardFetch(): FetchCall[] {
       if (url.startsWith("/api/settings/tools")) {
         return jsonResponse({
           aria2: { found: true, path: "/usr/bin/aria2c", source: "path" },
-          ffmpeg: { found: false, path: null, source: "missing", hint: "Install ffmpeg." },
+          ffmpeg: { found: false, path: null, source: "missing", hint: "Install it with your distribution's package manager:", command: "sudo apt install ffmpeg" },
           ffprobe: { found: false, path: null, source: "missing", hint: "Install ffmpeg." },
           player: { default_player: null, tracked: false, binary: null, source: null },
         });
@@ -102,6 +102,11 @@ describe("WelcomePage wizard", () => {
     expect(await screen.findByText("Tools on this computer")).toBeTruthy();
     expect(await screen.findByText("/usr/bin/aria2c")).toBeTruthy();
     expect(screen.getAllByText("Missing").length).toBeGreaterThan(0);
+    // Distro-exact install command with a copy affordance.
+    expect(screen.getByText("sudo apt install ffmpeg")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /Copy install command for FFmpeg/ }),
+    ).toBeTruthy();
 
     // Completed steps in the stepper navigate back.
     fireEvent.click(screen.getByRole("button", { name: "Go back to Library" }));

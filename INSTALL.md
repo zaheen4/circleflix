@@ -82,7 +82,10 @@ before overwriting files (the same path is used for upgrades). On
 upgrade, Setup selects the bundled mpv and FFmpeg components again
 even if a previous install left them out, so tracked playback and
 the browser player work after upgrading; uncheck them on the
-components page to decline.
+components page to decline. Setup also marks first-run setup
+complete (it already collected the library folder and bundles the
+tools), so installer installs — fresh or upgrade — never show the
+welcome wizard; portable and dev builds still do.
 
 #### SmartScreen
 

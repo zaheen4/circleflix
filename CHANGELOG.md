@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The first-run wizard is shorter to read and easier to resume: completed steps can be revisited from the stepper, progress is saved if the page reloads, the tools step explains what each missing tool affects and can re-check, and the final step reviews your choices before finishing.
+- Missing-tool guidance in setup and `doctor` is now specific: Linux shows the exact install command for your distribution (apt/pacman/dnf/zypper/apk/xbps) with a copy button in the wizard, a broken configured path names the setting to fix, and Windows Setup no longer routes fresh installs through the wizard since it already collects the library choice and bundles the tools.
 
 ### Added
 

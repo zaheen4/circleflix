@@ -2779,6 +2779,9 @@
       "ToolStatusOut": {
         "additionalProperties": false,
         "properties": {
+          "command": {
+            "type": "string"
+          },
           "found": {
             "type": "boolean"
           },
