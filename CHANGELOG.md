@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-26
+
 ### Added
 
 - On touch screens, swipe right on an episode row to mark it watched or unwatched; the row reveals the action and ignores swipes while a change is saving.
@@ -163,7 +165,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Library filtering now follows in-app navigation and Back/Forward correctly.
 - Page load failures and loading placeholders present clear, stable layouts instead of shifting or stale content.
 
-[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/zaheen4/circleflix/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/zaheen4/circleflix/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/zaheen4/circleflix/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/zaheen4/circleflix/compare/v0.5.0...v0.6.0
