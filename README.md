@@ -94,6 +94,7 @@ Details: [INSTALL.md](INSTALL.md#requirements).
 | [INSTALL.md](INSTALL.md) | Installing, updating, backing up, and troubleshooting on Windows and Linux |
 | [User Guide](docs/user-guide.md) | Day-to-day tasks: browsing, adding, downloading, watching, importing, cleanup, settings |
 | [Configuration](docs/configuration.md) | Every setting and environment variable, file locations, web addresses |
+| [Command line](docs/cli.md) | `circleflix doctor/status/list/search/open/update` reference: formats, exit codes, examples |
 | [Architecture](docs/architecture.md) | How it works underneath: components, security model, fetching policy, upgrades, idle cost |
 | [Design System](docs/design-system.md) | UI tokens, shared controls, and interface rules (contributors) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, test tiers, ground rules |

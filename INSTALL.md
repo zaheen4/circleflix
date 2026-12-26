@@ -299,7 +299,8 @@ journalctl --user -u circleflix -f      # live logs
 
 The `circleflix` verbs (`doctor`, `status`, `list`, `search`, `open`,
 `update`) are thin clients over the local API with `--json` output and
-documented exit codes (`circleflix --help`); they work from cron and
+documented exit codes (`circleflix --help`, or see the full
+[command line reference](docs/cli.md)); they work from cron and
 scripts. If `~/.local/bin` is not on your `PATH`, use the full path
 above.
 
