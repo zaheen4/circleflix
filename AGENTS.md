@@ -44,14 +44,17 @@ CONTRIBUTING.md wins.
   with its own timeout, then act in the next call.
 - **Verify:** use `cfv` (≈ `verify.sh` with
   `CIRCLEFLIX_E2E_PORT=18801` + system Chromium) to dodge the
-  occupied 18799 test port and the missing Playwright download.
+  occupied 18799 test port and the missing Playwright download;
+  `cfq` is the quick gate (gofmt + vet + Go/frontend tests, no
+  race/e2e) for iteration. One-shot probes: `cfvm` (VM container +
+  guest + app status in a single call).
 - **Windows VM:** one staged `.ps1` per task via `cfssh run`
-  (never many single-line round trips). Copy the Setup exe to a
-  local guest path first (UNC execution hangs), log progress to a
-  share-side `cf-<name>-progress.txt`, and bound every waited
-  process with `WaitForExit` + kill. Template:
-  `~/Windows/cf-guest-template.ps1`. Archived campaign scripts live
-  in `~/Windows/archive/2026-12-campaigns/`.
+  (never many single-line round trips), dot-sourcing
+  `~/Windows/cf-lib.ps1` (progress-to-share-log, bounded waits,
+  hash-cached local Setup copy — UNC execution hangs). Template:
+  `~/Windows/cf-guest-template.ps1`. Run `cfclean` periodically to
+  archive stale share scripts; archived campaigns live in
+  `~/Windows/archive/2026-12-campaigns/`.
 - **Screenshots:** drive system Chromium through Playwright
   (`e2e/node_modules/playwright`, `executablePath:
   /usr/bin/chromium`); the chromium CLI screenshot hangs on pages
