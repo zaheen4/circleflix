@@ -4,7 +4,7 @@
 # The committed placeholder index.html and assets/.gitkeep are replaced
 # in the working tree (never committed; CI runs this right before
 # `go build`). The staged tree is what `//go:embed all:index.html
-# all:assets` picks up.
+# all:assets all:favicon.ico` picks up.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

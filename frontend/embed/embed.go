@@ -14,5 +14,5 @@ import "embed"
 // plain checkout builds; packaging/stage-frontend.sh replaces index.html
 // and assets/ with the real Vite build before a release build.
 //
-//go:embed all:index.html all:assets
+//go:embed all:index.html all:assets all:favicon.ico
 var FS embed.FS
