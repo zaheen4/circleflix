@@ -273,7 +273,7 @@ directory). Movies also
 The **Settings** page is grouped by task, with technical options
 collapsed under **Advanced & support** at the bottom:
 
-- **Videos and playback** — which app plays your videos and whether CircleFlix remembers your place; player choices show what's found on this computer, and **Check player** verifies the selection.
+- **Playback** — which app plays your videos and whether CircleFlix remembers your place; player choices show what's found on this computer, and **Check player** verifies the selection.
 - **Where downloads are saved** — your library folder, chosen with the folder picker; changing it reviews whether to move existing files too, and takes effect at the next restart.
 - **Languages** — audio and subtitle preferences, in priority order (also used by the browser player).
 - **Download speed** — the same speed presets as the Downloads page panel; numeric limits sit under Advanced.

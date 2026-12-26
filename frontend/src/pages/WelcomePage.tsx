@@ -381,7 +381,12 @@ export function WelcomePage() {
               )}
             </p>
             {libraryError ? (
-              <p id="welcome-library-error" role="alert" className="text-sm text-danger">
+              <p
+                key={libraryError}
+                id="welcome-library-error"
+                role="alert"
+                className="cf-shake text-sm text-danger"
+              >
                 {libraryError}
               </p>
             ) : null}

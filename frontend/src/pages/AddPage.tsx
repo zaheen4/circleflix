@@ -1,11 +1,9 @@
 import {
   AlertCircle,
   AlertTriangle,
-  Check,
   ChevronDown,
   ChevronUp,
   Copy,
-  Folder,
   FolderOpen,
   History,
   Image as ImageIcon,
@@ -226,6 +224,199 @@ function UnmatchedFilesNote({ filenames }: { filenames: string[] }) {
   );
 }
 
+function formatKindGuess(kind: string): string {
+  return kind === "tv" ? "TV series" : kind === "movie" ? "Movie" : "Unknown kind";
+}
+
+/** Preview meta line shared by the URL tab and the Add modal. */
+function PreviewMeta({
+  preview,
+  episodeCount,
+  totalBytes,
+  id,
+}: {
+  preview: ResolveOut;
+  episodeCount: number;
+  totalBytes: number | null;
+  id?: string;
+}) {
+  return (
+    <p
+      id={id}
+      className="flex flex-wrap items-center gap-x-2 text-sm text-muted"
+    >
+      <span>{formatKindGuess(preview.kind_guess)}</span>
+      {preview.kind_guess !== "movie" ? (
+        <span className="cf-numeric">
+          {episodeCount} {episodeCount === 1 ? "episode" : "episodes"}
+        </span>
+      ) : null}
+      <span className="cf-numeric">
+        {totalBytes != null
+          ? formatBytes(totalBytes)
+          : "size unknown for some files"}
+      </span>
+    </p>
+  );
+}
+
+/** Folder list shared by the URL tab and the Add modal. */
+function FolderPreviewList({
+  folders,
+  counts,
+  stagger = false,
+}: {
+  folders: PreviewFolderOut[];
+  counts: (folder: PreviewFolderOut) => {
+    count: number;
+    totalBytes: number | null;
+  };
+  stagger?: boolean;
+}) {
+  return (
+    <div className="space-y-3">
+      <h3 className="text-sm font-medium text-text">Folders</h3>
+      <ul className={`space-y-2 ${stagger ? "cf-stagger-list" : ""}`}>
+        {folders.map((folder) => {
+          const display = counts(folder);
+          return (
+            <li
+              key={folder.base_url}
+              className="rounded-md border border-border bg-surface2 px-3 py-2"
+            >
+              <p className="flex items-center gap-2 text-sm text-text">
+                <FolderOpen
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-muted"
+                />
+                <span className="truncate" title={folder.base_url}>
+                  {[
+                    folder.host,
+                    folder.season_number != null
+                      ? `Season ${folder.season_number}`
+                      : null,
+                    folder.season_number != null
+                      ? null
+                      : folder.kind_guess
+                        ? formatKindGuess(folder.kind_guess)
+                        : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </p>
+              <p className="mt-1 text-xs text-muted">
+                <span className="cf-numeric">{display.count}</span>{" "}
+                {display.count === 1 ? "file" : "files"}
+                {" · "}
+                {display.totalBytes != null
+                  ? formatBytes(display.totalBytes)
+                  : "size unknown"}
+              </p>
+              {folder.subfolders.length > 0 ? (
+                <p className="mt-1 text-xs text-muted">
+                  Subfolders: {folder.subfolders.join(", ")}
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function CollectionOnlyNote() {
+  return (
+    <div
+      role="alert"
+      className="flex items-start gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-muted"
+    >
+      <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+      <span>
+        This looks like a collection folder containing subfolders, not a
+        title folder. Paste a direct season or movie folder URL instead.
+      </span>
+    </div>
+  );
+}
+
+/** Add-to-library failure; remount key replays the shake per new error. */
+function PreviewAddError({ message }: { message: string }) {
+  return (
+    <div
+      role="alert"
+      className="cf-shake flex items-start gap-2 rounded-md border border-danger bg-surface2 px-3 py-2 text-sm text-danger"
+    >
+      <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+      <span>{message}</span>
+    </div>
+  );
+}
+
+/** Preview action bar shared by the URL tab and the Add modal. */
+function PreviewActions({
+  duplicate = false,
+  addPending = false,
+  addDisabled = false,
+  primaryLabel = "Add to library",
+  showPrimary = true,
+  cancelLabel = "Cancel",
+  cancelDisabled = false,
+  onAdd,
+  onAddSeparate,
+  onCancel,
+}: {
+  duplicate?: boolean;
+  addPending?: boolean;
+  addDisabled?: boolean;
+  primaryLabel?: string;
+  showPrimary?: boolean;
+  cancelLabel?: string;
+  cancelDisabled?: boolean;
+  onAdd: () => void;
+  onAddSeparate?: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-surface px-4 py-3 sm:px-5">
+      {duplicate && onAddSeparate ? (
+        <Button
+          type="button"
+          variant="secondary"
+          loading={addPending}
+          disabled={addDisabled}
+          onClick={onAddSeparate}
+        >
+          Add as separate title
+        </Button>
+      ) : null}
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={cancelDisabled}
+          onClick={onCancel}
+        >
+          {cancelLabel}
+        </Button>
+        {showPrimary ? (
+          <Button
+            type="button"
+            variant="primary"
+            loading={addPending}
+            disabled={addDisabled}
+            onClick={onAdd}
+            icon={<Plus aria-hidden="true" className="size-4" />}
+          >
+            {primaryLabel}
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /** Quality chooser shared by the URL tab and the Add modal. */
 function QualityChooser({
   preview,
@@ -247,7 +438,7 @@ function QualityChooser({
         <label
           className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm text-text ${
             qualityIndex === -1
-              ? "border-border-strong bg-surface2 shadow-[inset_2px_0_0_var(--color-accent)]"
+              ? "border-border-strong bg-surface2"
               : "border-border bg-transparent"
           }`}
         >
@@ -270,7 +461,7 @@ function QualityChooser({
             key={`${quality.quality ?? "unknown"}-${index}`}
             className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm text-text ${
               qualityIndex === index
-                ? "border-border-strong bg-surface2 shadow-[inset_2px_0_0_var(--color-accent)]"
+                ? "border-border-strong bg-surface2"
                 : "border-border bg-transparent"
             }`}
           >
@@ -1040,10 +1231,6 @@ export function AddPage() {
     <section className="space-y-6">
       <div className="space-y-1">
         <h1 className="text-xl font-semibold text-text">Add a title</h1>
-        <p className="text-sm text-muted">
-          Search CircleFTP or paste a folder URL, then add it to your
-          library.
-        </p>
       </div>
 
       <SegmentedControl
@@ -1105,7 +1292,7 @@ export function AddPage() {
             >
               {librarySuggestions.length > 0 ? (
                 <>
-                  <p className="px-3 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">
+                  <p className="px-3 pt-2 pb-1 text-[11px] font-semibold text-muted">
                     In your library
                   </p>
                   {librarySuggestions.map((t) => (
@@ -1147,7 +1334,7 @@ export function AddPage() {
               {recentSuggestions.length > 0 ? (
                 <>
                   <div className="flex items-center justify-between px-3 pt-2 pb-1">
-                    <p className="text-[11px] font-semibold tracking-wide text-muted uppercase">
+                    <p className="text-[11px] font-semibold text-muted">
                       Recent searches
                     </p>
                     <button
@@ -1188,14 +1375,12 @@ export function AddPage() {
           ) : null}
           {/* A disabled query reports isPending:true, so gate on the
               query length alone (not isPending) for the idle state. */}
-          {debouncedQuery.trim().length < 2 && !postSearch.data ? (
-            <div className="mx-auto max-w-xl rounded-lg border border-border bg-surface px-4 py-5 text-center">
-              <p className="text-sm font-medium text-text">Nothing searched yet</p>
-              <p className="mt-1 text-sm text-muted">
-                Try a few words from the name.
-              </p>
+          {debouncedQuery.trim().length < 2 &&
+          !postSearch.data &&
+          (recentSearches.length > 0 || homeFeedQuery.failureCount > 0) ? (
+            <div className="mx-auto max-w-xl rounded-lg border border-border bg-surface px-4 py-4 text-center">
               {recentSearches.length > 0 ? (
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <div className="flex flex-wrap items-center justify-center gap-2">
                   <span className="text-xs font-medium text-muted">
                     Recent searches
                   </span>
@@ -1225,18 +1410,8 @@ export function AddPage() {
                   </Button>
                 </div>
               ) : null}
-              <div className="mt-4 flex flex-wrap justify-center gap-2">
-                <Button variant="secondary" size="sm" to="/browse">
-                  Browse archive
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => handleTabChange("url")}
-                >
-                  Paste a folder URL
-                </Button>
-                {homeFeedQuery.failureCount > 0 ? (
+              {homeFeedQuery.failureCount > 0 ? (
+                <div className="mt-3 flex flex-wrap justify-center gap-2">
                   <Button
                     variant="ghost"
                     size="sm"
@@ -1246,8 +1421,8 @@ export function AddPage() {
                   >
                     Retry latest uploads
                   </Button>
-                ) : null}
-              </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
           {searchQuery.trim().length === 0 && tab === "search" ? (
@@ -1419,158 +1594,70 @@ export function AddPage() {
         ) : null}
 
       {tab === "url" && preview && !resolveSource.isPending ? (
-        <div className="cf-page-enter space-y-5 rounded-lg border border-border bg-surface p-4 sm:p-5">
-          <div className="space-y-2">
-            <h2 className="text-base font-semibold text-text">Preview</h2>
-            <p className="text-sm text-muted">
-              {preview.kind_guess === "tv"
-                ? "TV series"
-                : preview.kind_guess === "movie"
-                  ? "Movie"
-                  : "Unknown kind"}{" "}
-              {preview.kind_guess !== "movie" ? (
-                <>
-                  · {displayEpisodeCount}{" "}
-                  {displayEpisodeCount === 1 ? "episode" : "episodes"}
-                </>
-              ) : null}
-              {" · "}
-              {displayTotalBytes != null
-                ? formatBytes(displayTotalBytes)
-                : "size unknown for some files"}
-            </p>
-            <DerivedNameNote />
-          </div>
-
-          <SpacePreflightWarning
-            neededBytes={selectedQualityTotalBytes}
-            freeBytes={statsQuery.data?.free_bytes ?? null}
-          />
-
-          {preview.possible_duplicate ? (
-            <DuplicateWarning duplicate={preview.possible_duplicate} />
-          ) : null}
-
-          {collectionOnly ? (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-muted"
-            >
-              <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-              <span>
-                This looks like a collection folder containing subfolders, not
-                a title folder. Paste a direct season or movie folder URL
-                instead.
-              </span>
-            </div>
-          ) : null}
-
-          <div className="space-y-3">
-            <h3 className="text-sm font-medium text-text">Folders</h3>
-            <ul className="space-y-2">
-              {preview.folders.map((folder, idx) => (
-                <li
-                  key={folder.base_url}
-                  className="rounded-md border border-border bg-surface2 px-3 py-2"
-                >
-                  <p className="flex items-center gap-2 text-sm text-text">
-                    <FolderOpen
-                      aria-hidden="true"
-                      className="size-4 shrink-0 text-muted"
-                    />
-                    <span className="truncate" title={folder.base_url}>
-                      {[
-                        folder.host,
-                        folder.season_number != null
-                          ? `Season ${folder.season_number}`
-                          : null,
-                        folder.season_number != null
-                          ? null
-                          : folder.kind_guess,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                  </p>
-                  <p className="mt-1 text-xs text-muted">
-                    {folderDisplayCounts(folder).count}{" "}
-                    {folderDisplayCounts(folder).count === 1 ? "file" : "files"}
-                    {" · "}
-                    {folderDisplayCounts(folder).totalBytes != null
-                      ? formatBytes(folderDisplayCounts(folder).totalBytes)
-                      : "size unknown"}
-                  </p>
-                  {folder.subfolders.length > 0 ? (
-                    <p className="mt-1 text-xs text-muted">
-                      Subfolders: {folder.subfolders.join(", ")}
-                    </p>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {preview.unmatched_filenames.length > 0 ? (
-            <UnmatchedFilesNote filenames={preview.unmatched_filenames} />
-          ) : null}
-
-          <div className="sticky bottom-0 z-10 -mx-1 space-y-3 bg-bg/95 px-1 py-2 backdrop-blur-sm">
-            <QualityChooser
+        <div className="cf-page-enter overflow-clip rounded-lg border border-border bg-surface">
+          <h2 className="sr-only">Preview</h2>
+          <div className="space-y-5 p-4 sm:p-5">
+            <div className="space-y-2">
+              <PreviewMeta
                 preview={preview}
-                qualityIndex={qualityIndex}
-                onChange={setQualityIndex}
-                radioName="quality"
-                defaultTotalBytes={displayTotalBytes}
+                episodeCount={displayEpisodeCount}
+                totalBytes={displayTotalBytes}
               />
+              <DerivedNameNote />
+            </div>
 
-            {addError ? (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-md border border-danger bg-surface2 px-3 py-2 text-sm text-danger"
-              >
-                <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-                <span>{addError}</span>
-              </div>
+            {preview.possible_duplicate ? (
+              <DuplicateWarning duplicate={preview.possible_duplicate} />
             ) : null}
 
-            <div className="flex flex-wrap items-center gap-3">
-              <Button
-                type="button"
-                variant="primary"
-                loading={addTitle.isPending}
-                disabled={preview.episode_count === 0 || qualityIndex < -1}
-                onClick={() => handleAdd(false)}
-                icon={<Plus aria-hidden="true" className="size-4" />}
-              >
-                {addTitle.isPending ? "Adding…" : "Add to library"}
-              </Button>
-              {preview.possible_duplicate ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  loading={addTitle.isPending}
-                  disabled={preview.episode_count === 0 || qualityIndex < -1}
-                  onClick={() => handleAdd(true)}
-                >
-                  Add as separate title
-                </Button>
-              ) : null}
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => {
-                  setPreview(null);
-                  setSelectedPost(null);
-                  setAddError(null);
-                  setQualityIndex(-1);
-                }}
-              >
-                ← Edit URL
-              </Button>
+            <SpacePreflightWarning
+              neededBytes={selectedQualityTotalBytes}
+              freeBytes={statsQuery.data?.free_bytes ?? null}
+            />
+
+            {collectionOnly ? <CollectionOnlyNote /> : null}
+
+            <FolderPreviewList
+              folders={preview.folders}
+              counts={folderDisplayCounts}
+            />
+
+            {preview.unmatched_filenames.length > 0 ? (
+              <UnmatchedFilesNote filenames={preview.unmatched_filenames} />
+            ) : null}
+
+            <QualityChooser
+              preview={preview}
+              qualityIndex={qualityIndex}
+              onChange={setQualityIndex}
+              radioName="quality"
+              defaultTotalBytes={displayTotalBytes}
+            />
+
+            {addError ? (
+              <PreviewAddError key={addError} message={addError} />
+            ) : null}
           </div>
+
+          <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 md:bottom-0">
+            <PreviewActions
+              duplicate={Boolean(preview.possible_duplicate)}
+              addPending={addTitle.isPending}
+              addDisabled={preview.episode_count === 0 || qualityIndex < -1}
+              primaryLabel={addTitle.isPending ? "Adding…" : "Add to library"}
+              cancelLabel="← Edit URL"
+              onAdd={() => handleAdd(false)}
+              onAddSeparate={() => handleAdd(true)}
+              onCancel={() => {
+                setPreview(null);
+                setSelectedPost(null);
+                setAddError(null);
+                setQualityIndex(-1);
+              }}
+            />
           </div>
         </div>
-        ) : null}
+      ) : null}
       </div>
 
       <dialog
@@ -1655,117 +1742,47 @@ export function AddPage() {
                 </div>
               ) : preview ? (
                 <div className="space-y-4">
-                  {preview.possible_duplicate ? (
-            <DuplicateWarning duplicate={preview.possible_duplicate} />
-          ) : null}
-
                   <div className="space-y-2">
-                    <p id="search-preview-summary" className="text-sm text-muted">
-                      {preview.kind_guess === "tv"
-                        ? "TV series"
-                        : preview.kind_guess === "movie"
-                          ? "Movie"
-                          : "Unknown kind"}{" "}
-                      {preview.kind_guess !== "movie" ? (
-                        <>
-                          · {displayEpisodeCount}{" "}
-                          {displayEpisodeCount === 1 ? "episode" : "episodes"}
-                        </>
-                      ) : null}
-                      {" · "}
-                      {displayTotalBytes != null
-                        ? formatBytes(displayTotalBytes)
-                        : "size unknown for some files"}
-                    </p>
+                    <PreviewMeta
+                      id="search-preview-summary"
+                      preview={preview}
+                      episodeCount={displayEpisodeCount}
+                      totalBytes={displayTotalBytes}
+                    />
                     <DerivedNameNote />
                   </div>
+
+                  {preview.possible_duplicate ? (
+                    <DuplicateWarning duplicate={preview.possible_duplicate} />
+                  ) : null}
 
                   <SpacePreflightWarning
                     neededBytes={selectedQualityTotalBytes}
                     freeBytes={statsQuery.data?.free_bytes ?? null}
                   />
 
-                  {collectionOnly ? (
-                    <div
-                      role="alert"
-                      className="flex items-start gap-2 rounded-md border border-border bg-surface2 px-3 py-2 text-sm text-muted"
-                    >
-                      <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-                      <span>
-                        This looks like a collection folder containing subfolders, not
-                        a title folder. Paste a direct season or movie folder URL
-                        instead.
-                      </span>
-                    </div>
+                  {collectionOnly ? <CollectionOnlyNote /> : null}
+
+                  <FolderPreviewList
+                    folders={preview.folders}
+                    counts={folderDisplayCounts}
+                    stagger
+                  />
+
+                  {preview.unmatched_filenames.length > 0 ? (
+                    <UnmatchedFilesNote filenames={preview.unmatched_filenames} />
                   ) : null}
 
                   <QualityChooser
-              preview={preview}
-              qualityIndex={qualityIndex}
-              onChange={setQualityIndex}
-              radioName="quality"
-              defaultTotalBytes={displayTotalBytes}
-            />
-
-                  <div className="space-y-3">
-                    <h3 className="text-sm font-medium text-text">Folders</h3>
-                    <ul className="space-y-2">
-                      {preview.folders.map((folder, idx) => (
-                        <li
-                          key={folder.base_url}
-                          className="rounded-md border border-border bg-surface2 px-3 py-2"
-                        >
-                          <p className="flex items-center gap-2 text-sm text-text">
-                            <Folder
-                              aria-hidden="true"
-                              className="size-4 shrink-0 text-muted"
-                            />
-                            <span className="truncate" title={folder.base_url}>
-                              {[
-                                folder.host,
-                                folder.season_number != null
-                                  ? `Season ${folder.season_number}`
-                                  : null,
-                                folder.season_number != null
-                                  ? null
-                                  : folder.kind_guess,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            </span>
-                          </p>
-                          <p className="mt-1 text-xs text-muted">
-                            {folderDisplayCounts(folder).count}{" "}
-                            {folderDisplayCounts(folder).count === 1 ? "file" : "files"}
-                            {" · "}
-                            {folderDisplayCounts(folder).totalBytes != null
-                              ? formatBytes(folderDisplayCounts(folder).totalBytes)
-                              : "size unknown"}
-                          </p>
-                          {folder.subfolders.length > 0 ? (
-                            <p className="mt-1 text-xs text-muted">
-                              Subfolders: {folder.subfolders.join(", ")}
-                            </p>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  {preview.unmatched_filenames.length > 0 ? (
-            <UnmatchedFilesNote filenames={preview.unmatched_filenames} />
-          ) : null}
-
-                  
+                    preview={preview}
+                    qualityIndex={qualityIndex}
+                    onChange={setQualityIndex}
+                    radioName="quality"
+                    defaultTotalBytes={displayTotalBytes}
+                  />
 
                   {addError ? (
-                    <div
-                      role="alert"
-                      className="flex items-start gap-2 rounded-md border border-danger bg-surface2 px-3 py-2 text-sm text-danger"
-                    >
-                      <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-                      <span>{addError}</span>
-                    </div>
+                    <PreviewAddError key={addError} message={addError} />
                   ) : null}
                 </div>
               ) : (
@@ -1775,44 +1792,24 @@ export function AddPage() {
               )}
             </div>
 
-            <div className="flex shrink-0 items-center justify-end gap-3 border-t border-border bg-surface px-5 py-3">
-              {!resolveError && preview?.possible_duplicate ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  loading={addTitle.isPending}
-                  disabled={modalResolving || preview.episode_count === 0}
-                  onClick={() => handleAdd(true)}
-                >
-                  Add as separate title
-                </Button>
-              ) : null}
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={handleCloseModal}
-              >
-                Cancel
-              </Button>
-              {!resolveError ? (
-                <Button
-                  type="button"
-                  variant="primary"
-                  loading={addTitle.isPending}
-                  onClick={() => handleAdd(false)}
-                  disabled={
-                    !preview || modalResolving || preview.episode_count === 0
-                  }
-                  icon={<Check aria-hidden="true" className="size-4" />}
-                >
-                  {modalResolving
-                    ? "Resolving…"
-                    : addTitle.isPending
-                      ? "Adding…"
-                      : "Add to library"}
-                </Button>
-              ) : null}
-            </div>
+            <PreviewActions
+              duplicate={!resolveError && Boolean(preview?.possible_duplicate)}
+              addPending={addTitle.isPending}
+              addDisabled={
+                !preview || modalResolving || preview.episode_count === 0
+              }
+              showPrimary={!resolveError}
+              primaryLabel={
+                modalResolving
+                  ? "Resolving…"
+                  : addTitle.isPending
+                    ? "Adding…"
+                    : "Add to library"
+              }
+              onAdd={() => handleAdd(false)}
+              onAddSeparate={() => handleAdd(true)}
+              onCancel={handleCloseModal}
+            />
           </div>
         ) : null}
       </dialog>

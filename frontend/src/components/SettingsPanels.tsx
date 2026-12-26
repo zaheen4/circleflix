@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { api, ApiError, type PlayerTestOut } from "../api/client";
+import { DrawCheck } from "./DrawCheck";
 import { formatBytes } from "../lib/format";
 import {
   settingsQueryKey,
@@ -221,20 +222,16 @@ export function PlayerPanel() {
   const heroName =
     detectedLabel === "No player detected" ? "No player found yet" : detectedLabel;
   const heroConsequence = detected?.tracked
-    ? "CircleFlix remembers where you stopped."
+    ? detected.source === "bundled"
+      ? "Bundled with CircleFlix. It remembers where you stopped."
+      : detected.source === "player_path"
+        ? "Custom path. It remembers where you stopped."
+        : detected.source === "association"
+          ? "Your default app. It remembers where you stopped."
+          : "Found on this computer. It remembers where you stopped."
     : detected?.default_player
-      ? "Plays your videos, but CircleFlix can't remember your place there."
+      ? "Your default app. It plays your videos, but CircleFlix can't remember your place there."
       : "Videos will open in your default app if one is set.";
-  const heroChip =
-    !detected?.binary && !detected?.default_player
-      ? "Not found yet"
-      : detected?.source === "bundled"
-        ? "Bundled with CircleFlix"
-        : detected?.source === "association"
-          ? "Your default app"
-          : detected?.source === "player_path"
-            ? "Custom path"
-            : "Found on this computer";
 
   const playerOptions: {
     value: string;
@@ -254,15 +251,6 @@ export function PlayerPanel() {
               <div className="min-w-0 space-y-1">
                 <p className="text-base font-semibold text-text">{heroName}</p>
                 <p className="text-sm text-muted">{heroConsequence}</p>
-                <span
-                  className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-                    detected?.tracked
-                      ? "border-success text-success"
-                      : "border-border text-muted"
-                  }`}
-                >
-                  {heroChip}
-                </span>
               </div>
               <Button
                 type="button"
@@ -318,7 +306,7 @@ export function PlayerPanel() {
             </fieldset>
             ) : null}
             <details>
-              <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent-text hover:underline focus-visible:outline-2 focus-visible:outline-accent-text">
+              <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-text hover:underline focus-visible:outline-2 focus-visible:outline-accent-text">
                 Player details
               </summary>
               <div className="mt-3 space-y-4">
@@ -398,9 +386,10 @@ export function SavedNote({ message }: { message: string }) {
   return (
     <p
       role="status"
-      className="rounded-md border border-success/60 bg-surface2 px-3 py-2 text-sm text-success"
+      className="flex items-start gap-2 rounded-md border border-success/60 bg-surface2 px-3 py-2 text-sm text-success"
     >
-      {message}
+      <DrawCheck className="mt-0.5 size-4 shrink-0" />
+      <span>{message}</span>
     </p>
   );
 }
@@ -586,25 +575,7 @@ export function LibraryPanel() {
   const libraryInfo = settingsQuery.data?.library_info;
   const freeBytes = libraryInfo?.free_bytes ?? libraryInfo?.free_space_bytes ?? null;
   const writableValue = libraryInfo?.writable ?? libraryInfo?.is_writable;
-  const libraryStatusText = libraryInfo
-    ? [
-        libraryInfo.exists === undefined
-          ? "—"
-          : libraryInfo.exists
-            ? "Exists"
-            : "Not created",
-        freeBytes != null ? `${formatBytes(freeBytes)} free` : "—",
-        writableValue === undefined
-          ? "—"
-          : writableValue
-            ? "Writable"
-            : "Not writable",
-      ].join(" · ")
-    : "—";
-
   const currentPath = settingsQuery.data?.library_path ?? "";
-  const currentFolderName =
-    currentPath.split(/[\\/]/).filter(Boolean).pop() ?? currentPath;
   const pendingFolderName =
     libraryPath.trim().split(/[\\/]/).filter(Boolean).pop() ?? libraryPath.trim();
   const statusSentence = !libraryInfo
@@ -612,7 +583,7 @@ export function LibraryPanel() {
     : libraryInfo.exists
       ? libraryInfo.is_dir
         ? writableValue
-          ? `Folder found${freeBytes != null ? ` · ${formatBytes(freeBytes)} free` : ""} · CircleFlix can save here.`
+          ? `Folder found.${freeBytes != null ? ` ${formatBytes(freeBytes)} free.` : ""} CircleFlix can save here.`
           : "CircleFlix can't save here — choose another folder."
         : "That path is a file, not a folder."
       : "This folder doesn't exist yet — CircleFlix will create it when you save.";
@@ -623,9 +594,6 @@ export function LibraryPanel() {
             className="space-y-4"
           >
             <div className="space-y-1.5 rounded-md border border-border bg-surface2 px-3 py-2.5">
-              <p className="text-sm font-medium break-all text-text">
-                {currentFolderName}
-              </p>
               <p className="font-mono text-xs break-all text-muted">
                 {currentPath || "—"}
               </p>
@@ -729,8 +697,8 @@ export function LibraryPanel() {
               </div>
             ) : null}
             <details>
-              <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-accent-text hover:underline focus-visible:outline-2 focus-visible:outline-accent-text">
-                Advanced: type path manually
+              <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-text hover:underline focus-visible:outline-2 focus-visible:outline-accent-text">
+                Type path manually
               </summary>
               <label className={`${labelClass} mt-2`}>
                 Library path

@@ -75,17 +75,18 @@ export function DeleteFilesDialog({
       description={description}
     >
       {error ? (
-        <p role="alert" className="text-sm text-danger">
+        <p key={error} role="alert" className="cf-shake text-sm text-danger">
           {error}
         </p>
       ) : null}
-      <div className="flex flex-wrap justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Button variant="secondary" disabled={pending} onClick={onClose}>
           Cancel
         </Button>
         <Button
           variant="danger"
           loading={pending}
+          disabled={pending}
           onClick={onConfirm}
           icon={<FileX aria-hidden="true" className="size-4" />}
         >

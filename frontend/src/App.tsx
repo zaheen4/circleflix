@@ -488,7 +488,7 @@ function SidebarWideContent({
       <nav aria-label="Primary" className="flex-1 overflow-y-auto px-3 pb-3">
         <ul className="space-y-1">
           <li>
-            <p className="px-3 pt-1 pb-1 text-xs font-medium tracking-wide text-muted uppercase">
+            <p className="px-3 pt-1 pb-1 text-xs font-medium text-muted">
               Watch
             </p>
           </li>
@@ -496,7 +496,7 @@ function SidebarWideContent({
             <SidebarLink to="/" label="Home" icon={Home} active={view.home} />
           </li>
           <li>
-            <p className="px-3 pt-4 pb-1 text-xs font-medium tracking-wide text-muted uppercase">
+            <p className="px-3 pt-4 pb-1 text-xs font-medium text-muted">
               Library
             </p>
           </li>
@@ -519,7 +519,7 @@ function SidebarWideContent({
             />
           </li>
           <li>
-            <p className="px-3 pt-4 pb-1 text-xs font-medium tracking-wide text-muted uppercase">
+            <p className="px-3 pt-4 pb-1 text-xs font-medium text-muted">
               Manage
             </p>
           </li>
@@ -1212,7 +1212,7 @@ export function App() {
           dialog guards, Add preview) opt out with preventScrollReset. */}
       <ScrollRestoration />
       <ShortcutsDialog />
-      <TooltipPrimitive.Provider delayDuration={150}>
+      <TooltipPrimitive.Provider delayDuration={0} skipDelayDuration={100}>
       <LiveJobsProvider>
       <PlaybackLiveProvider>
       <ThemeProvider>

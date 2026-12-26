@@ -146,7 +146,7 @@ export function DialogShell({
             }
           }}
           className={twMerge(
-            "cf-dialog-content fixed top-1/2 left-1/2 z-[var(--z-dialog)] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-surface p-0 text-text shadow-dialog outline-none",
+            "cf-dialog-content fixed top-1/2 left-1/2 z-[var(--z-dialog)] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-surface p-0 text-text shadow-dialog outline-none",
             className,
           )}
         >

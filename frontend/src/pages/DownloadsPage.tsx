@@ -627,6 +627,11 @@ function JobCard({
     exit: {
       opacity: 0,
       scale: 0.98,
+      height: 0,
+      paddingTop: 0,
+      paddingBottom: 0,
+      marginTop: 0,
+      marginBottom: 0,
       transition: { duration: DUR.exit, ease: EASE.exit },
     },
     transition: {
@@ -635,6 +640,7 @@ function JobCard({
       ease: EASE.expoOut,
     },
     className: "rounded-lg border border-border bg-surface p-3 sm:p-4",
+    style: { overflow: "hidden" },
   } as const;
   if (inReorderGroup) {
     return (
@@ -643,7 +649,11 @@ function JobCard({
         value={job}
         dragListener={false}
         dragControls={dragControls}
-        whileDrag={{ scale: 1.01 }}
+        whileDrag={{
+          scale: 1.02,
+          boxShadow: "var(--shadow-menu)",
+          zIndex: 10,
+        }}
         onDragStart={() => onDragStart?.()}
         onDragEnd={() => onDragEnd?.()}
       >
@@ -651,7 +661,11 @@ function JobCard({
       </Reorder.Item>
     );
   }
-  return <motion.li {...itemProps}>{body}</motion.li>;
+  return (
+    <motion.li {...itemProps}>
+      {body}
+    </motion.li>
+  );
 }
 
 /**
@@ -1045,11 +1059,6 @@ function LibraryStorageCard({
       <div className="flex items-center gap-2">
         <HardDrive aria-hidden="true" className="size-5 text-accent-text" />
         <h2 className="text-base font-semibold text-text">Library storage</h2>
-        {stats && totalBytes > 0 ? (
-          <span className="ml-auto text-meta text-muted tabular-nums">
-            {formatBytes(totalBytes)} disk
-          </span>
-        ) : null}
       </div>
       {stats ? (
         <>
@@ -1111,8 +1120,8 @@ function LibraryStorageCard({
               ? categoryRow(
                   "free",
                   "bg-transparent ring-1 ring-muted/60",
-                  "Free",
-                  `${formatBytes(stats.free_bytes)} free`,
+                  "Free space",
+                  `${formatBytes(stats.free_bytes)}`,
                 )
               : null}
             {cacheBytes > 0
@@ -1804,10 +1813,7 @@ export function DownloadsPage() {
               }
             />
           ) : isEmpty ? (
-            <EmptyState
-              title="No downloads yet"
-              message="Downloads you start will appear here."
-            />
+            <EmptyState title="No downloads yet" />
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-2">

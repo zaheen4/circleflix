@@ -228,9 +228,9 @@ export const PosterCard = memo(function PosterCard({
         <p className="text-body-strong line-clamp-2 text-text">
           {title.name}
         </p>
-        <p className="text-meta truncate text-muted">
-          {kindLabel}
-          {title.year ? ` · ${title.year}` : ""}
+        <p className="text-meta flex min-w-0 items-center gap-2 text-muted">
+          <span className="truncate">{kindLabel}</span>
+          {title.year ? <span className="shrink-0">{title.year}</span> : null}
         </p>
         {children}
       </div>

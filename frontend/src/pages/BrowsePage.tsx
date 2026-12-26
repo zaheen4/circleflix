@@ -223,11 +223,6 @@ function CategoriesBrowser() {
                   }`}
                 >
                   <span className="min-w-0 flex-1 truncate">{cat.name}</span>
-                  {cat.children.length > 0 ? (
-                    <span className="shrink-0 text-xs text-muted">
-                      {cat.children.length} subcategories
-                    </span>
-                  ) : null}
                 </button>
                 {cat.children.length > 0 ? (
                   <button
@@ -620,11 +615,11 @@ export function BrowsePage() {
     <section className="space-y-6">
       <div className="space-y-1">
         <h1 className="text-title font-semibold text-text">Browse archive</h1>
-        <p className="text-sm text-muted">
-          {browseMode === "categories"
-            ? "Pick a category, then add from its posts."
-            : "Choose any mirror — all hold the same folders."}
-        </p>
+        {browseMode === "folders" ? (
+          <p className="text-sm text-muted">
+            Choose any mirror — all hold the same folders.
+          </p>
+        ) : null}
       </div>
       <SegmentedControl
         ariaLabel="Browse mode"

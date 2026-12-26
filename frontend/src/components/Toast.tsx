@@ -1,7 +1,6 @@
 import {
   AlertCircle,
   AlertTriangle,
-  CheckCircle2,
   Info,
   X,
 } from "lucide-react";
@@ -22,6 +21,7 @@ import {
 } from "react";
 
 import { Button } from "./Button";
+import { DrawCheck } from "./DrawCheck";
 import { SPRING } from "../lib/motion";
 
 export type ToastType = "success" | "error" | "info" | "warning";
@@ -55,7 +55,7 @@ const AUTO_DISMISS_MS: Record<Exclude<ToastType, "error">, number> = {
 };
 
 const TYPE_ICON = {
-  success: <CheckCircle2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />,
+  success: <DrawCheck className="mt-0.5 size-4 shrink-0 text-success" />,
   error: <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-danger" />,
   info: <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted" />,
   warning: <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent-text" />,
@@ -71,9 +71,13 @@ const TYPE_HAIRLINE = {
 function ToastCard({
   toast,
   onDismiss,
+  dimmed = false,
 }: {
   toast: ToastItem;
   onDismiss: (id: number) => void;
+  /** Stacked behind the newest toast: slightly shrunk/dimmed until
+   * the stack is hovered or focused, when it fans out to full size. */
+  dimmed?: boolean;
 }) {
   const sticky = toast.type === "error";
   const controls = useAnimationControls();
@@ -146,7 +150,11 @@ function ToastCard({
         }
       }}
       initial={{ opacity: 0, x: 24, scale: 0.97 }}
-      animate={{ opacity: 1, x: 0, scale: 1 }}
+      animate={{
+        opacity: dimmed ? 0.8 : 1,
+        x: 0,
+        scale: dimmed ? 0.97 : 1,
+      }}
       exit={{ opacity: 0, x: 24, scale: 0.97, transition: { duration: 0.14, ease: [0.55, 0, 1, 0.45] } }}
       transition={{ ...SPRING.toast, layout: SPRING.layout }}
       className="pointer-events-auto relative flex items-start gap-2 overflow-hidden rounded-md border border-border bg-surface px-3 py-2.5 text-sm shadow-toast"
@@ -188,6 +196,7 @@ function ToastCard({
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [stackExpanded, setStackExpanded] = useState(false);
   const nextId = useRef(1);
 
   const dismiss = useCallback((id: number) => {
@@ -236,14 +245,27 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div
         role="region"
         aria-label="Notifications"
+        onMouseEnter={() => setStackExpanded(true)}
+        onMouseLeave={() => setStackExpanded(false)}
+        onFocusCapture={() => setStackExpanded(true)}
+        onBlurCapture={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setStackExpanded(false);
+          }
+        }}
         className="pointer-events-none fixed right-4 bottom-20 z-[var(--z-toast)] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 md:top-4 md:bottom-auto md:flex-col-reverse"
       >
         <div role="status" aria-live="polite" className="flex flex-col gap-2">
           <AnimatePresence mode="popLayout">
             {toasts
               .filter((toast) => toast.type !== "error")
-              .map((toast) => (
-                <ToastCard key={toast.id} toast={toast} onDismiss={dismiss} />
+              .map((toast, i, arr) => (
+                <ToastCard
+                  key={toast.id}
+                  toast={toast}
+                  onDismiss={dismiss}
+                  dimmed={!stackExpanded && i < arr.length - 1}
+                />
               ))}
           </AnimatePresence>
         </div>
@@ -251,8 +273,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <AnimatePresence mode="popLayout">
             {toasts
               .filter((toast) => toast.type === "error")
-              .map((toast) => (
-                <ToastCard key={toast.id} toast={toast} onDismiss={dismiss} />
+              .map((toast, i, arr) => (
+                <ToastCard
+                  key={toast.id}
+                  toast={toast}
+                  onDismiss={dismiss}
+                  dimmed={!stackExpanded && i < arr.length - 1}
+                />
               ))}
           </AnimatePresence>
         </div>

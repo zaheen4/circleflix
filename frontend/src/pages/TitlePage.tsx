@@ -1095,27 +1095,17 @@ export function TitlePage() {
             ?.runtime_seconds,
         )
       : null;
-  const movieSizeSummary = summarizeSizes(
-    matchedEpisodes.map((e) => e.size_bytes),
-  );
-  const movieFactsLine = [
-    movieRuntimeLabel,
-    data.kind === "movie" && movieSizeSummary.knownCount > 0
-      ? formatBytes(movieSizeSummary.knownBytes)
-      : null,
-  ]
-    .filter((part): part is string => Boolean(part))
-    .join(" · ");
-  const heroMetaLine = [
+  // Size stays on the episode rows only (it was duplicated here).
+  const movieFactsLine = movieRuntimeLabel ?? null;
+  const heroMetaParts = [
     data.kind === "tv"
-      ? `${matchedEpisodes.length} ${matchedEpisodes.length === 1 ? "episode" : "episodes"} · ${seasonCount} ${seasonCount === 1 ? "season" : "seasons"}`
+      ? `${matchedEpisodes.length} ${matchedEpisodes.length === 1 ? "episode" : "episodes"}, ${seasonCount} ${seasonCount === 1 ? "season" : "seasons"}`
       : movieFactsLine || null,
     unmatchedEpisodes.length > 0
       ? `${unmatchedEpisodes.length} unmatched`
       : null,
-  ]
-    .filter((part): part is string => Boolean(part))
-    .join(" · ");
+  ].filter((part): part is string => Boolean(part));
+  const heroMetaLine = heroMetaParts.join(", ");
 
   // Hero fact chips: deduped (case-insensitive) genres, original casing.
   const heroGenres: string[] = [];
@@ -1499,9 +1489,9 @@ export function TitlePage() {
             className="w-[clamp(5rem,14vw,9rem)] shrink-0 self-start rounded-md border border-border object-cover shadow-menu [aspect-ratio:2/3]"
           />
           <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <p className="order-1 text-xs font-medium truncate text-accent-text">
+            <p className="order-1 text-xs font-medium truncate text-muted">
               {data.kind === "tv" ? "TV series" : "Movie"}
-              {data.year ? ` · ${data.year}` : ""}
+              {data.year ? ` (${data.year})` : ""}
             </p>
             <h1 className="order-2 cf-display line-clamp-2 text-[1.75rem] leading-[var(--text-display--line-height)] font-semibold tracking-[var(--text-display--letter-spacing)] text-text sm:text-4xl lg:text-[3rem]">
               {data.name}
@@ -1757,14 +1747,9 @@ export function TitlePage() {
                 ) : null}
                 {heroGenres.length > 0 ? (
                   <span className="min-w-0 max-sm:basis-full">
-                    {heroMetaLine || data.rating != null ? (
-                      <span aria-hidden="true" className="max-sm:hidden">
-                        ·{" "}
-                      </span>
-                    ) : null}
-                    {heroGenres.slice(0, 3).join(" · ")}
+                    {heroGenres.slice(0, 3).join(", ")}
                     {heroGenres.length > 3
-                      ? ` · +${heroGenres.length - 3} more`
+                      ? `, +${heroGenres.length - 3} more`
                       : ""}
                   </span>
                 ) : null}

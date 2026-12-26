@@ -793,9 +793,7 @@ export function ImportPage() {
       <div className="space-y-1">
         <h1 className="text-title font-semibold text-text">Import existing files</h1>
         <p className="text-sm text-muted">
-          Match files you already have to your library, review exactly where
-          each one will land, then move them in one go. Nothing changes until
-          you confirm.
+          Files move only after you review and confirm.
         </p>
       </div>
 
@@ -867,20 +865,15 @@ export function ImportPage() {
             </span>
           ) : (
             <>
-              Leave empty to scan <span className="font-mono">{homeVideosPathLabel()}</span>
-              {" "}— <span className="font-mono">~</span> is your home folder;
-              any other folder works too, except your library folder itself.
+              Leave empty to scan <span className="font-mono">{homeVideosPathLabel()}</span>.
+              Your library folder itself can&rsquo;t be scanned.
             </>
           )}
         </p>
       </form>
 
       {!scan.isPending && items == null && !scanError ? (
-        <EmptyState
-          icon={FolderSearch}
-          title="No folder scanned yet"
-          message={`Scan ${homeVideosPathLabel()} to match files you already have to your library.`}
-        />
+        <EmptyState icon={FolderSearch} title="No folder scanned yet" />
       ) : null}
 
       {scan.isPending ? (

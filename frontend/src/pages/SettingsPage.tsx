@@ -554,10 +554,10 @@ export function SettingsPage() {
                           });
                         navigate(`#${section.id}`, { replace: true });
                       }}
-                      className={`relative flex min-h-11 items-center justify-center @min-[52rem]:justify-start rounded-full px-2.5 text-sm whitespace-nowrap transition-[color,transform] duration-[var(--dur-hover)] ease-[var(--ease-standard)] active:scale-[0.96] motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text sm:px-3 @min-[52rem]:rounded-none @min-[52rem]:border-l-2 @min-[52rem]:pl-3 ${
+                      className={`relative flex min-h-11 items-center justify-center @min-[52rem]:justify-start rounded-md px-2.5 text-sm whitespace-nowrap transition-[color,transform] duration-[var(--dur-hover)] ease-[var(--ease-standard)] active:scale-[0.96] motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text sm:px-3 ${
                         active
-                          ? "font-medium text-accent-text @min-[52rem]:border-accent-text @min-[52rem]:bg-transparent"
-                          : "text-muted hover:text-text @min-[52rem]:border-transparent"
+                          ? "text-accent-text @min-[52rem]:bg-surface2"
+                          : "text-muted hover:text-text"
                       }`}
                     >
                       {active ? (
@@ -566,7 +566,7 @@ export function SettingsPage() {
                           layoutId="settings-chip-thumb"
                           transition={SPRING.thumb}
                           initial={false}
-                          className="absolute inset-0 hidden rounded-full bg-surface2 @max-[52rem]:block"
+                          className="absolute inset-0 hidden rounded-md bg-surface2 @max-[52rem]:block"
                         />
                       ) : null}
                       <span className="relative z-10">{section.label}</span>
@@ -585,7 +585,7 @@ export function SettingsPage() {
           </div>
           <div className="min-w-0 max-w-[45rem] flex-1 space-y-10">
           <section id="playback" aria-label="Playback settings" className="scroll-mt-32 space-y-3 @min-[52rem]:border-t @min-[52rem]:border-border @min-[52rem]:pt-8 @min-[52rem]:first:border-t-0 @min-[52rem]:first:pt-0 @min-[52rem]:scroll-mt-24">
-            <h2 className="text-section font-semibold text-text">Videos and playback</h2>
+            <h2 className="text-section font-semibold text-text">Playback</h2>
             <PlayerPanel />
           </section>
 

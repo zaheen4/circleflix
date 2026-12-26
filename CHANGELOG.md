@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- On touch screens, swipe right on an episode row to mark it watched or unwatched; the row reveals the action and ignores swipes while a change is saving.
+- Switching themes now wipes in a circle from the button you pressed and swaps the icon with a short blur; reduced-motion mode applies the new theme immediately.
+- Home library totals roll to their new values as the library changes, and preview folder rows stagger in when a search preview opens.
+
+### Changed
+
+- Add page: pasted-URL and search previews now share the same summary, warnings, folder list, unmatched files, quality chooser, and action bar; the action bar stays above the mobile navigation.
+- Quality choices in the Add preview are marked by border, fill, radio, and weight; preview errors shake into view, and success checks draw in.
+- Stacked toasts sit slightly dimmed behind the newest and fan out on hover or focus; menus, selects, and popovers open from their trigger with staggered items, and tooltips appear without delay.
+- Settings: the playback card states where the player came from in plain text, saved notes show a check, the section is labelled Playback, and the library panel shows the folder path and status without repeating the folder name.
+- Several screens are quieter: duplicate subtitles, uppercase labels, repeated sizes and counts, and extra empty-state buttons are removed across Add, Browse, Import, Downloads, the title page, and the sidebar.
+
+### Fixed
+
+- Poster cards keep the year visible when a long kind label truncates, and Add previews label folder kinds as Movie or TV series instead of raw values.
+- Deletion and setup error messages shake into view, and deletion actions lock while a delete is pending.
+
 ## [0.6.2] - 2026-12-26
 
 ### Changed

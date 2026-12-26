@@ -190,6 +190,9 @@
 
   html {
     scrollbar-gutter: stable;
+    /* No pull-to-refresh/route chaining surprise from the app
+       shell; inner scroll regions contain their own overscroll. */
+    overscroll-behavior-y: none;
   }
 
   body {
@@ -362,6 +365,7 @@
       transition-duration: 0.01ms !important;
       transition-delay: 0ms !important;
       animation-duration: 0.01ms !important;
+      animation-delay: 0ms !important;
       animation-iteration-count: 1 !important;
       scroll-behavior: auto !important;
     }
@@ -412,15 +416,123 @@
   }
   .cf-menu-content[data-state="open"] {
     animation: cf-dialog-in var(--dur-enter) var(--ease-expo-out);
+    /* Grow from the trigger, not the centre: Radix publishes the
+       origin as a CSS variable on the content element. */
+    transform-origin: var(
+      --radix-dropdown-menu-content-transform-origin,
+      var(
+        --radix-select-content-transform-origin,
+        var(--radix-popover-content-transform-origin, center)
+      )
+    );
   }
   .cf-menu-content[data-state="closed"] {
     animation: cf-dialog-out var(--dur-exit) var(--ease-exit);
+  }
+  /* Menu items stagger in on open (capped by the duration tokens);
+     containers mount once per open, so this never re-fires on
+     hover traversal. */
+  @keyframes cf-menu-item-in {
+    from {
+      opacity: 0;
+      transform: translateY(2px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  .cf-menu-content[data-state="open"] [role="menuitem"],
+  .cf-menu-content[data-state="open"] [role="menuitemradio"],
+  .cf-menu-content[data-state="open"] [role="menuitemcheckbox"] {
+    animation: cf-menu-item-in var(--dur-enter) var(--ease-expo-out) backwards;
+  }
+  .cf-menu-content[data-state="open"] [role="menuitem"]:nth-child(2),
+  .cf-menu-content[data-state="open"] [role="menuitemradio"]:nth-child(2) {
+    animation-delay: 18ms;
+  }
+  .cf-menu-content[data-state="open"] [role="menuitem"]:nth-child(3),
+  .cf-menu-content[data-state="open"] [role="menuitemradio"]:nth-child(3) {
+    animation-delay: 36ms;
+  }
+  .cf-menu-content[data-state="open"] [role="menuitem"]:nth-child(4),
+  .cf-menu-content[data-state="open"] [role="menuitemradio"]:nth-child(4) {
+    animation-delay: 54ms;
+  }
+  .cf-menu-content[data-state="open"] [role="menuitem"]:nth-child(5),
+  .cf-menu-content[data-state="open"] [role="menuitemradio"]:nth-child(5) {
+    animation-delay: 72ms;
+  }
+  .cf-menu-content[data-state="open"] [role="menuitem"]:nth-child(n + 6),
+  .cf-menu-content[data-state="open"] [role="menuitemradio"]:nth-child(n + 6) {
+    animation-delay: 90ms;
+  }
+
+  @keyframes cf-shake {
+    0%,
+    100% {
+      transform: translateX(0);
+    }
+    20% {
+      transform: translateX(-6px);
+    }
+    40% {
+      transform: translateX(5px);
+    }
+    60% {
+      transform: translateX(-3px);
+    }
+    80% {
+      transform: translateX(2px);
+    }
+  }
+  /* Apply with a changing key so each new error replays the shake;
+     the global reduced-motion block collapses it to a no-op. */
+  .cf-shake {
+    animation: cf-shake 320ms var(--ease-standard);
+  }
+  /* Staggered list entrance for cards/rows (preview folders). */
+  .cf-stagger-list > li {
+    animation: cf-menu-item-in var(--dur-enter) var(--ease-expo-out) backwards;
+  }
+  .cf-stagger-list > li:nth-child(2) {
+    animation-delay: 18ms;
+  }
+  .cf-stagger-list > li:nth-child(3) {
+    animation-delay: 36ms;
+  }
+  .cf-stagger-list > li:nth-child(4) {
+    animation-delay: 54ms;
+  }
+  .cf-stagger-list > li:nth-child(5) {
+    animation-delay: 72ms;
+  }
+  .cf-stagger-list > li:nth-child(n + 6) {
+    animation-delay: 90ms;
   }
 }
 
 .player-stage:fullscreen {
   border: 0;
   border-radius: 0;
+}
+
+/* Unlayered so it wins over the utility rounded-* classes on menu
+   items: they sit 0.25rem inside the rounded-lg content box, so
+   their radius is the outer radius minus that inset. */
+.cf-menu-content [role="menuitem"],
+.cf-menu-content [role="menuitemradio"],
+.cf-menu-content [role="menuitemcheckbox"],
+.cf-menu-content [role="option"] {
+  border-radius: calc(var(--radius-lg) - 0.25rem);
+}
+
+/* The theme wipe animates clip-path on the new root snapshot; skip
+   the UA root cross-fade so the two don't blend. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }
 
 /* Custom range inputs (seek/volume): kill native track rendering

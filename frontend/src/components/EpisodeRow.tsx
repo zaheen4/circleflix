@@ -12,7 +12,7 @@ import {
   Play,
   RotateCcw,
 } from "lucide-react";
-import { motion } from "motion/react";
+import { motion, useMotionValue, useTransform } from "motion/react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
@@ -101,6 +101,11 @@ function parseResumePosition(input: string): number | null {
   return values.reduce((total, value) => total * 60 + value, 0);
 }
 
+/** Visual travel (px) past which a swipe toggles watched. The row's
+ * drag elasticity caps visual travel at 40% of pointer travel, so this
+ * matches the full reveal at 60px of pointer movement. */
+const SWIPE_TRIGGER_PX = 24;
+
 const episodeMenuItemClass =
   "flex min-h-11 w-full cursor-default items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-text outline-none data-[highlighted]:bg-surface2 data-[disabled]:opacity-50 data-[disabled]:pointer-events-none";
 
@@ -114,6 +119,24 @@ export function EpisodeRow({
   staggerIndex = 0,
   onActionError,
 }: EpisodeRowProps) {
+  // Swipe-to-toggle-watched on touch pointers only: mouse drag
+  // would fight text selection and row buttons. The desktop
+  // switch button remains the primary path there.
+  const [coarsePointer, setCoarsePointer] = useState(false);
+  const swipeX = useMotionValue(0);
+  const swipeRevealOpacity = useTransform(
+    swipeX,
+    [0, SWIPE_TRIGGER_PX],
+    [0, 1],
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return undefined;
+    const query = window.matchMedia("(pointer: coarse)");
+    const update = () => setCoarsePointer(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
   const setWatched = useSetWatched();
   const makePrimary = useMakePrimaryEpisode();
   const { byEpisodeId } = useLiveJobs();
@@ -403,10 +426,44 @@ export function EpisodeRow({
       initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: DUR.enter, ease: EASE.expoOut, delay: staggerDelay(staggerIndex) }}
-      className={`grid min-h-[72px] grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3 px-1 py-3 sm:grid-cols-[auto_auto_minmax(0,1fr)_auto] sm:gap-3 ${
+      style={{ x: swipeX }}
+      drag={coarsePointer && !setWatched.isPending ? "x" : false}
+      dragDirectionLock
+      dragConstraints={{ left: 0, right: 0 }}
+      dragElastic={{ left: 0, right: 0.4 }}
+      onDragEnd={() => {
+        if (setWatched.isPending || swipeX.get() < SWIPE_TRIGGER_PX) return;
+        handleWatched(!watched);
+      }}
+      className={`relative grid min-h-[72px] grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3 overflow-hidden px-1 py-3 sm:grid-cols-[auto_auto_minmax(0,1fr)_auto] sm:gap-3 ${
         highlighted ? "bg-surface2" : ""
       }`}
     >
+      {coarsePointer ? (
+        <motion.div
+          aria-hidden="true"
+          style={{ opacity: swipeRevealOpacity }}
+          className={`pointer-events-none absolute inset-0 z-10 flex items-center rounded-md pl-3 ${
+            watched
+              ? "bg-surface2/80 text-text"
+              : "bg-success/20 text-success"
+          }`}
+        >
+          <span
+            className={`inline-flex size-8 shrink-0 items-center justify-center rounded-full ${
+              watched
+                ? "border border-border bg-surface text-text"
+                : "bg-success text-bg"
+            }`}
+          >
+            {watched ? (
+              <RotateCcw className="size-4" strokeWidth={2.5} />
+            ) : (
+              <Check className="size-5" strokeWidth={3} />
+            )}
+          </span>
+        </motion.div>
+      ) : null}
       <div className="relative col-1 row-1 aspect-video w-20 shrink-0 self-center sm:w-24">
         <div
           aria-hidden="true"

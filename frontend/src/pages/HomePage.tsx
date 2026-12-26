@@ -30,6 +30,7 @@ import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { PosterArtwork, PosterCard } from "../components/PosterCard";
 import { ProgressBar } from "../components/ProgressBar";
+import { RollingNumber } from "../components/RollingNumber";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { RadixSelect } from "../components/select";
 import { DialogShell } from "../components/dialog";
@@ -903,20 +904,41 @@ const isFiltered =
 
         {stats.data ? (
           <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1">
-            <p className="cf-numeric text-xs text-muted">
-              {isFiltered ? (
-                <>
-                  {titles.data?.length ?? 0} of {stats.data.title_count}{" "}
-                  {stats.data.title_count === 1 ? "title" : "titles"} ·{" "}
-                </>
-              ) : (
-                <>
-                  {stats.data.title_count}{" "}
-                  {stats.data.title_count === 1 ? "title" : "titles"} ·{" "}
-                </>
-              )}
-              {formatBytes(stats.data.library_bytes)} in library ·{" "}
-              {formatBytes(stats.data.free_bytes)} free
+            <p className="cf-numeric flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+              <span>
+                {isFiltered ? (
+                  <>
+                    <RollingNumber
+                      value={titles.data?.length ?? 0}
+                      format={(n) => String(Math.round(n))}
+                    />{" "}
+                    of {stats.data.title_count}{" "}
+                    {stats.data.title_count === 1 ? "title" : "titles"}
+                  </>
+                ) : (
+                  <>
+                    <RollingNumber
+                      value={stats.data.title_count}
+                      format={(n) => String(Math.round(n))}
+                    />{" "}
+                    {stats.data.title_count === 1 ? "title" : "titles"}
+                  </>
+                )}
+              </span>
+              <span>
+                <RollingNumber
+                  value={stats.data.library_bytes}
+                  format={(n) => formatBytes(Math.round(n))}
+                />{" "}
+                in library
+              </span>
+              <span>
+                <RollingNumber
+                  value={stats.data.free_bytes}
+                  format={(n) => formatBytes(Math.round(n))}
+                />{" "}
+                free
+              </span>
             </p>
             {isFiltered ? (
               <button

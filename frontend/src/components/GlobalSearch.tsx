@@ -571,7 +571,7 @@ export function GlobalSearch({ className = "" }: { className?: string }) {
           </button>
         </div>
         <Command.List
-          className={`max-h-[50vh] overflow-y-auto p-2 transition-opacity duration-[var(--dur-hover)] [&_[cmdk-group-heading]]:sticky [&_[cmdk-group-heading]]:top-0 [&_[cmdk-group-heading]]:z-10 [&_[cmdk-group-heading]]:bg-surface [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-wide [&_[cmdk-group-heading]]:text-muted [&_[cmdk-group-heading]]:uppercase [&_[cmdk-separator]]:my-2 [&_[cmdk-separator]]:h-px [&_[cmdk-separator]]:bg-border ${search.isPending && shown ? "opacity-60" : ""}`}
+          className={`max-h-[50vh] overflow-y-auto p-2 [overscroll-behavior:contain] transition-opacity duration-[var(--dur-hover)] [&_[cmdk-group-heading]]:sticky [&_[cmdk-group-heading]]:top-0 [&_[cmdk-group-heading]]:z-10 [&_[cmdk-group-heading]]:bg-surface [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-muted [&_[cmdk-separator]]:my-2 [&_[cmdk-separator]]:h-px [&_[cmdk-separator]]:bg-border ${search.isPending && shown ? "opacity-60" : ""}`}
         >
           {shortQuery ? (
             <>

@@ -1,7 +1,9 @@
 import { Monitor, Moon, Sun } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { flushSync } from "react-dom";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 
-import type { ThemePref } from "../lib/theme";
+import { applyTheme, type ThemePref } from "../lib/theme";
 import { useThemeContext } from "../lib/useTheme";
 
 const THEME_OPTIONS: {
@@ -32,6 +34,83 @@ export function ThemeToggle({
   variant: "wide" | "rail" | "mobile";
 }) {
   const { pref, resolved, setPref } = useThemeContext();
+  const reduceMotion = useReducedMotion();
+
+  // Circular wipe from the pressed button (View Transitions when
+  // available); falls back to an instant switch, and is skipped
+  // entirely under reduced motion.
+  const applyWithWipe = (
+    event: React.MouseEvent<HTMLElement>,
+    next: ThemePref,
+  ) => {
+    if (next === pref) return;
+    const doc = document as Document & {
+      startViewTransition?: (update: () => void) => {
+        ready: Promise<void>;
+      };
+    };
+    if (
+      reduceMotion ||
+      typeof doc.startViewTransition !== "function" ||
+      typeof window.matchMedia !== "function" ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      setPref(next);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const radius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y),
+    );
+    // Apply the DOM attribute and React state synchronously so the
+    // view transition's new snapshot captures the new theme.
+    const transition = doc.startViewTransition(() => {
+      applyTheme(next);
+      flushSync(() => setPref(next));
+    });
+    transition.ready
+      .then(() => {
+        document.documentElement.animate(
+          {
+            clipPath: [
+              `circle(0px at ${x}px ${y}px)`,
+              `circle(${radius}px at ${x}px ${y}px)`,
+            ],
+          },
+          {
+            duration: 450,
+            easing: "ease-out",
+            pseudoElement: "::view-transition-new(root)",
+          } as KeyframeAnimationOptions,
+        );
+      })
+      .catch(() => {
+        // The new theme is already applied; a failed wipe is cosmetic.
+      });
+  };
+
+  // Blurred icon swap for the flip variants: the incoming icon
+  // resolves from blur+scale instead of popping.
+  const flipIcon = (Icon: typeof Moon, iconKey: string) =>
+    reduceMotion ? (
+      <Icon aria-hidden="true" className="size-5" />
+    ) : (
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.span
+          key={iconKey}
+          initial={{ opacity: 0, scale: 0.7, filter: "blur(3px)" }}
+          animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
+          exit={{ opacity: 0, scale: 0.7, filter: "blur(3px)" }}
+          transition={{ duration: 0.16 }}
+          className="inline-flex"
+        >
+          <Icon aria-hidden="true" className="size-5" />
+        </motion.span>
+      </AnimatePresence>
+    );
 
   if (variant === "wide") {
     return (
@@ -48,7 +127,7 @@ export function ThemeToggle({
               <TooltipPrimitive.Trigger asChild>
                 <button
                   type="button"
-                  onClick={() => setPref(option.value)}
+                  onClick={(event) => applyWithWipe(event, option.value)}
                   aria-pressed={active}
                   aria-label={`${option.label} theme`}
                   className={`flex h-11 flex-1 items-center justify-center rounded-md transition duration-[var(--dur-hover)] ease-[var(--ease-standard)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text ${
@@ -87,11 +166,11 @@ export function ThemeToggle({
     return (
       <button
         type="button"
-        onClick={() => setPref(target)}
+        onClick={(event) => applyWithWipe(event, target)}
         aria-label={`Switch to ${label.toLowerCase()} theme`}
         className={flipClassName}
       >
-        <Icon aria-hidden="true" className="size-5" />
+        {flipIcon(Icon, label)}
       </button>
     );
   }
@@ -100,11 +179,11 @@ export function ThemeToggle({
       <TooltipPrimitive.Trigger asChild>
         <button
           type="button"
-          onClick={() => setPref(target)}
+          onClick={(event) => applyWithWipe(event, target)}
           aria-label={`Switch to ${label.toLowerCase()} theme`}
           className={flipClassName}
         >
-          <Icon aria-hidden="true" className="size-5" />
+          {flipIcon(Icon, label)}
         </button>
       </TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
