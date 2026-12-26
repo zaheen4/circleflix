@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-26
+
 ### Changed
 
 - The first-run wizard is shorter to read and easier to resume: completed steps can be revisited from the stepper, progress is saved if the page reloads, the tools step explains what each missing tool affects and can re-check, and the final step reviews your choices before finishing.
@@ -142,7 +144,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Library filtering now follows in-app navigation and Back/Forward correctly.
 - Page load failures and loading placeholders present clear, stable layouts instead of shifting or stale content.
 
-[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/zaheen4/circleflix/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/zaheen4/circleflix/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/zaheen4/circleflix/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/zaheen4/circleflix/compare/v0.2.0...v0.5.0
