@@ -45,11 +45,11 @@ Downloads page: queue and library storage in a two-column layout, with download 
 Linux (verified download, then install):
 
 ```sh
-cd /tmp
-curl -fsSLO https://github.com/zaheen4/circleflix/releases/latest/download/install.sh
-curl -fsSLO https://github.com/zaheen4/circleflix/releases/latest/download/SHA256SUMS.txt
-grep ' install.sh$' SHA256SUMS.txt | sha256sum -c -
-bash install.sh
+tmpdir=$(mktemp -d)
+curl -fsSLo "$tmpdir/install.sh" https://github.com/zaheen4/circleflix/releases/latest/download/install.sh
+curl -fsSLo "$tmpdir/SHA256SUMS.txt" https://github.com/zaheen4/circleflix/releases/latest/download/SHA256SUMS.txt
+(cd "$tmpdir" && grep ' install.sh$' SHA256SUMS.txt | sha256sum -c - && bash install.sh)
+rm -rf "$tmpdir"
 ```
 
 The checksum must pass before the script runs; the installer then
