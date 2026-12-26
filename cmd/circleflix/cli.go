@@ -39,7 +39,12 @@ Verbs:
   search    Search CircleFTP posts by title words
   open      Open the CircleFlix UI in the default browser
   update    Check for a newer release; --install --yes installs it (Linux)
+  version   Print the CircleFlix version
   configure Persist/print config values for installers (legacy format)
+
+Discovery: circleflix --help --json prints a machine-readable schema
+of verbs, flags, exit codes, and env vars; <verb> --help shows only
+that verb's usage.
 
 Common flags:
   --format auto|text|json   Output format (auto: JSON when piped, text on a terminal)
@@ -360,6 +365,167 @@ func parseListFlags(fs *flag.FlagSet, opts *cliOptions) (fieldsRaw *string, limi
 	return fieldsRaw, limitPtr, offsetPtr
 }
 
+// ---- machine-readable help + per-verb help --------------------------------
+// The schema is data, pinned by tests against the registered verbs and
+// common flags; human help stays prose in cliHelp/verbHelp.
+
+type helpFlag struct {
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
+	Description string   `json:"description"`
+	Values      []string `json:"values,omitempty"`
+	Default     string   `json:"default,omitempty"`
+}
+
+var commonHelpFlags = []helpFlag{
+	{Name: "--format", Type: "enum", Values: []string{"auto", "text", "json"}, Default: "auto", Description: "Output format; auto is JSON when piped"},
+	{Name: "--json", Type: "boolean", Description: "Alias for --format json"},
+	{Name: "--port", Type: "int", Description: "Service port (default: $CIRCLEFLIX_PORT, then config, then 18765)"},
+	{Name: "--timeout", Type: "int", Default: "10", Description: "Per-request timeout in seconds"},
+	{Name: "--yes", Type: "boolean", Description: "Confirm a mutating action without a prompt"},
+	{Name: "--dry-run", Type: "boolean", Description: "Print the planned change without making it"},
+}
+
+var verbDescriptions = map[string]string{
+	"doctor":    "Print a diagnostic report (service, paths, tools, port)",
+	"status":    "Service + download queue summary",
+	"list":      "List library titles",
+	"search":    "Search CircleFTP posts by title words",
+	"open":      "Open the CircleFlix UI in the default browser",
+	"update":    "Check for a newer release; --install --yes installs it (Linux)",
+	"version":   "Print the CircleFlix version",
+	"configure": "Persist/print config values for installers (legacy format)",
+}
+
+var verbOwnFlags = map[string][]helpFlag{
+	"list": {
+		{Name: "--kind", Type: "enum", Values: []string{"tv", "movie"}, Description: "Filter by kind"},
+		{Name: "--filter", Type: "enum", Values: []string{"all", "unwatched", "downloaded"}, Default: "all", Description: "Library filter"},
+		{Name: "--q", Type: "string", Description: "Case-insensitive name substring"},
+		{Name: "--sort", Type: "enum", Values: []string{"recent", "az", "year_desc", "year_asc", "rating_desc"}, Default: "recent", Description: "Sort order"},
+		{Name: "--fields", Type: "string", Description: "Comma-separated API field names to include"},
+		{Name: "--limit", Type: "int", Default: "50", Description: "Maximum items to print (0 = all)"},
+		{Name: "--offset", Type: "int", Default: "0", Description: "Items to skip"},
+	},
+	"search": {
+		{Name: "--fields", Type: "string", Description: "Comma-separated API field names to include"},
+		{Name: "--limit", Type: "int", Default: "50", Description: "Maximum items to print (0 = all)"},
+		{Name: "--offset", Type: "int", Default: "0", Description: "Items to skip"},
+	},
+	"update": {
+		{Name: "--install", Type: "boolean", Description: "Install the newest release (Linux script installs)"},
+	},
+	"configure": {
+		{Name: "--library", Type: "string", Description: "Persist the library path to config.json"},
+		{Name: "--onboarded", Type: "boolean", Description: "Mark first-run setup complete (seeding control)"},
+		{Name: "--print-library", Type: "boolean", Description: "Print the effective library path"},
+		{Name: "--print-onboarded", Type: "boolean", Description: "Print whether first-run setup is complete"},
+	},
+}
+
+var verbHelpText = map[string]string{
+	"doctor":    "Usage: circleflix doctor [flags]\n\nPrint a diagnostic report: version, service state, config/library paths + writability, aria2/ffmpeg/player probes, port listener, last update check, log location. Exits 7 when the service is down (report still printed).\n\nExample: circleflix doctor --format json\n",
+	"status":    "Usage: circleflix status [flags]\n\nService + download queue summary (counts by state, active jobs). Exits 7 when the service is down.\n\nExample: circleflix status\n",
+	"list":      "Usage: circleflix list [flags]\n\nList library titles. Flags: --kind tv|movie, --filter all|unwatched|downloaded, --q <text>, --sort recent|az|year_desc|year_asc|rating_desc, --fields id,name,..., --limit <n>, --offset <n>.\n\nExample: circleflix list --kind tv --fields id,name,year --limit 20\n",
+	"search":    "Usage: circleflix search <query> [flags]\n\nSearch CircleFTP posts. Flags: --fields post_id,name,year,quality,type,..., --limit <n>, --offset <n>. Empty results are success with total 0.\n\nExample: circleflix search \"dark crystal\" --json\n",
+	"open":      "Usage: circleflix open [flags]\n\nOpen the CircleFlix UI in the default browser.\n\nExample: circleflix open\n",
+	"update":    "Usage: circleflix update [flags]\n\nCheck for a newer release. Add --install --yes to download, verify, swap, and restart (Linux script installs); --dry-run previews the install. Without --yes on a non-TTY it exits 6.\n\nExample: circleflix update --install --yes\n",
+	"version":   "Usage: circleflix version [--format auto|text|json]\n\nPrint the CircleFlix version. `circleflix --version` prints one text line.\n\nExample: circleflix version --json\n",
+	"configure": "Usage: circleflix configure [--library <path>] [--onboarded[=true|false]] | --print-library | --print-onboarded\n\nInstaller-facing persistence with legacy key=value stdout (do not change its format). See `circleflix configure` usage text.\n",
+}
+
+func helpSchemaFor(command string) map[string]any {
+	exitCodes := map[string]any{
+		"0": "success", "1": "general", "2": "usage/validation",
+		"4": "not-found", "5": "conflict", "6": "confirmation-required",
+		"7": "service-down/upstream",
+	}
+	if command == "" {
+		verbs := make([]any, 0, len(verbDescriptions))
+		names := make([]string, 0, len(verbDescriptions))
+		for name := range verbDescriptions {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			flags := append([]helpFlag{}, commonHelpFlags...)
+			flags = append(flags, verbOwnFlags[name]...)
+			verbs = append(verbs, map[string]any{
+				"name": name, "description": verbDescriptions[name], "flags": flags,
+			})
+		}
+		return map[string]any{
+			"command": "circleflix", "usage": "circleflix <verb> [flags]",
+			"verbs": verbs, "common_flags": commonHelpFlags, "exit_codes": exitCodes,
+			"env": []string{"CIRCLEFLIX_PORT", "CIRCLEFLIX_CONFIG_DIR", "CIRCLEFLIX_STATE_DIR", "CIRCLEFLIX_LIBRARY", "CIRCLEFLIX_GITHUB_BASE_URL", "NO_COLOR"},
+		}
+	}
+	flags := append([]helpFlag{}, commonHelpFlags...)
+	flags = append(flags, verbOwnFlags[command]...)
+	return map[string]any{
+		"command":     "circleflix " + command,
+		"usage":       "circleflix " + command + " [flags]",
+		"description": verbDescriptions[command],
+		"flags":       flags,
+		"exit_codes":  exitCodes,
+	}
+}
+
+func printVerbHelp(stdout io.Writer, verb string) {
+	if text, ok := verbHelpText[verb]; ok {
+		printTo(stdout, "%s", text)
+		return
+	}
+	printTo(stdout, "%s", cliHelp)
+}
+
+// validateFields rejects --fields names the payload does not carry,
+// listing the valid ones instead of silently printing empty columns.
+func validateFields(rows []map[string]any, fields []string) *cliError {
+	if len(fields) == 0 || len(rows) == 0 {
+		return nil
+	}
+	valid := map[string]bool{}
+	for _, row := range rows {
+		for k := range row {
+			valid[k] = true
+		}
+	}
+	var unknown []string
+	for _, f := range fields {
+		if !valid[f] {
+			unknown = append(unknown, f)
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(valid))
+	for k := range valid {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return usageError(
+		fmt.Sprintf("unknown field(s): %s", strings.Join(unknown, ", ")),
+		"Valid fields: "+strings.Join(names, ", ")+".")
+}
+
+func runVersion(args []string, stdout, stderr io.Writer) int {
+	var opts cliOptions
+	fs := newVerbFlagSet("version", stderr, &opts)
+	format, ferr := parseVerbFlags(fs, &opts, args, stderr, stdout)
+	if ferr != nil {
+		printCLIError(stderr, format, ferr)
+		return ferr.code
+	}
+	if format == "json" {
+		printJSON(stdout, map[string]any{"name": "circleflix", "version": appVersion()})
+	} else {
+		printTo(stdout, "circleflix %s\n", appVersion())
+	}
+	return exitOK
+}
+
 // ---- verb dispatch --------------------------------------------------------
 
 func runCLI(args []string, stdout, stderr io.Writer) int {
@@ -369,18 +535,31 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 	}
 	verb := args[0]
 	rest := args[1:]
-	// help <verb> and <verb> --help print help and exit 0.
+	wantJSONHelp := scanWantsJSON(args)
+	// help <verb> and <verb> --help print help and exit 0. With
+	// --json they print the machine-readable schema instead.
 	if verb == "help" || verb == "--help" || verb == "-h" {
-		if len(rest) > 0 && rest[0] != "" {
-			printTo(stdout, "Usage: circleflix %s [flags] (see circleflix %s --help)\n\n%s", rest[0], rest[0], cliHelp)
+		target := ""
+		for _, a := range rest {
+			if !strings.HasPrefix(a, "-") {
+				target = a
+				break
+			}
+		}
+		if wantJSONHelp {
+			printJSON(stdout, helpSchemaFor(target))
 			return exitOK
 		}
-		printTo(stdout, "%s", cliHelp)
+		printVerbHelp(stdout, target)
 		return exitOK
 	}
 	for _, a := range rest {
 		if a == "--help" || a == "-h" {
-			printTo(stdout, "%s", cliHelp)
+			if wantJSONHelp {
+				printJSON(stdout, helpSchemaFor(verb))
+			} else {
+				printVerbHelp(stdout, verb)
+			}
 			return exitOK
 		}
 	}
@@ -398,12 +577,14 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		return runOpen(ctx, rest, stdout, stderr)
 	case "update":
 		return runUpdateCLI(ctx, rest, stdout, stderr)
+	case "version":
+		return runVersion(rest, stdout, stderr)
 	default:
 		format := "text"
 		if scanWantsJSON(rest) {
 			format = "json"
 		}
-		printCLIError(stderr, format, usageError(fmt.Sprintf("unknown verb %q", verb), "Valid verbs: doctor, status, list, search, open, update, configure."))
+		printCLIError(stderr, format, usageError(fmt.Sprintf("unknown verb %q", verb), "Valid verbs: doctor, status, list, search, open, update, version, configure."))
 		return exitUsage
 	}
 }

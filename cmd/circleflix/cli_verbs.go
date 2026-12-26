@@ -137,12 +137,29 @@ func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			report["health"] = v
 		}
 		var settings struct {
-			AppVersion string `json:"app_version"`
-			Platform   string `json:"platform"`
+			AppVersion  string `json:"app_version"`
+			Platform    string `json:"platform"`
+			ConfigDir   string `json:"config_dir"`
+			StateDir    string `json:"state_dir"`
+			DBPath      string `json:"db_path"`
+			LogFile     string `json:"log_file"`
+			LibraryPath string `json:"library_path"`
 		}
 		if err := client.getJSON(ctx, "/api/settings", &settings); err == nil {
 			report["server_version"] = settings.AppVersion
 			report["platform"] = settings.Platform
+			// The service's own paths win over this process's local
+			// config resolution (matters when --port targets another
+			// instance than the one our config points at).
+			for key, val := range map[string]string{
+				"config_dir": settings.ConfigDir, "state_dir": settings.StateDir,
+				"db_path": settings.DBPath, "log_file": settings.LogFile,
+				"library_path": settings.LibraryPath,
+			} {
+				if val != "" {
+					report[key] = val
+				}
+			}
 		}
 	}
 
@@ -342,6 +359,10 @@ func runList(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		printCLIError(stderr, format, cerr)
 		return cerr.code
 	}
+	if ferr := validateFields(raw, fields); ferr != nil {
+		printCLIError(stderr, format, ferr)
+		return ferr.code
+	}
 	if len(fields) == 0 {
 		fields = []string{"id", "name", "kind", "year"}
 	}
@@ -388,6 +409,10 @@ func runSearch(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	if cerr := client.getJSON(ctx, "/api/sources/search?"+params.Encode(), &out); cerr != nil {
 		printCLIError(stderr, format, cerr)
 		return cerr.code
+	}
+	if ferr := validateFields(out.Results, fields); ferr != nil {
+		printCLIError(stderr, format, ferr)
+		return ferr.code
 	}
 	if len(fields) == 0 {
 		fields = []string{"post_id", "name", "year", "quality", "type"}

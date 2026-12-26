@@ -51,6 +51,7 @@ func appVersion() string {
 var cliVerbs = map[string]bool{
 	"doctor": true, "status": true, "list": true,
 	"search": true, "open": true, "update": true, "help": true,
+	"version": true,
 }
 
 func main() {
@@ -58,7 +59,17 @@ func main() {
 		os.Exit(runConfigure(os.Args[2:], config.Options{}, os.Stdout, os.Stderr))
 	}
 	if len(os.Args) > 1 && (os.Args[1] == "--help" || os.Args[1] == "-h") {
+		if scanWantsJSON(os.Args[1:]) {
+			os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr))
+		}
 		printTo(os.Stdout, "%s", cliHelp)
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
+		if scanWantsJSON(os.Args[1:]) {
+			os.Exit(runCLI(append([]string{"version"}, os.Args[2:]...), os.Stdout, os.Stderr))
+		}
+		printTo(os.Stdout, "circleflix %s\n", appVersion())
 		os.Exit(0)
 	}
 	if len(os.Args) > 1 && cliVerbs[os.Args[1]] {

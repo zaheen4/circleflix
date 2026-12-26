@@ -21,7 +21,7 @@ func cliFakeAPI(t *testing.T) *httptest.Server {
 		_, _ = w.Write([]byte(`{"restart_required":false,"restart_available":true}`))
 	})
 	mux.HandleFunc("/api/settings", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"queue_paused":false,"app_version":"0.6.1","platform":"linux"}`))
+		_, _ = w.Write([]byte(`{"queue_paused":false,"app_version":"0.6.1","platform":"linux","config_dir":"/server/config","state_dir":"/server/state","db_path":"/server/state/circleflix.db","log_file":"/server/state/logs/circleflix.log","library_path":"/server/library"}`))
 	})
 	mux.HandleFunc("/api/downloads", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`[{"id":1,"status":"active"},{"id":2,"status":"queued"},{"id":3,"status":"complete"}]`))
@@ -209,6 +209,131 @@ func TestCLIUpdateInstallRequiresYesWhenPiped(t *testing.T) {
 	}
 }
 
+func TestCLIVersion(t *testing.T) {
+	t.Parallel()
+	code, out, errOut := runCLICaptured("version")
+	if code != 0 {
+		t.Fatalf("version exit = %d (%q)", code, errOut)
+	}
+	// Piped stdout auto-selects JSON.
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(out), &payload); err != nil {
+		t.Fatalf("version stdout not JSON: %v (%q)", err, out)
+	}
+	if payload["name"] != "circleflix" || payload["version"] == nil || payload["version"] == "" {
+		t.Errorf("version payload = %v", payload)
+	}
+	code, out, _ = runCLICaptured("version", "--format", "text")
+	if code != 0 || !strings.HasPrefix(out, "circleflix ") {
+		t.Errorf("version text = %d %q", code, out)
+	}
+}
+
+func TestCLIHelpJSONSchema(t *testing.T) {
+	t.Parallel()
+	code, out, errOut := runCLICaptured("--help", "--json")
+	if code != 0 {
+		t.Fatalf("help --json exit = %d (%q)", code, errOut)
+	}
+	var schema struct {
+		Command string `json:"command"`
+		Verbs   []struct {
+			Name string `json:"name"`
+		} `json:"verbs"`
+		ExitCodes map[string]string `json:"exit_codes"`
+	}
+	if err := json.Unmarshal([]byte(out), &schema); err != nil {
+		t.Fatalf("help schema not JSON: %v (%q)", err, out)
+	}
+	found := map[string]bool{}
+	for _, v := range schema.Verbs {
+		found[v.Name] = true
+	}
+	for _, want := range []string{"doctor", "status", "list", "search", "open", "update", "version"} {
+		if !found[want] {
+			t.Errorf("help schema missing verb %q (have %v)", want, found)
+		}
+	}
+	if schema.ExitCodes["7"] != "service-down/upstream" {
+		t.Errorf("exit_codes = %v", schema.ExitCodes)
+	}
+
+	code, out, _ = runCLICaptured("list", "--help", "--json")
+	if code != 0 {
+		t.Fatalf("list --help --json exit = %d", code)
+	}
+	var one struct {
+		Command string `json:"command"`
+		Flags   []struct {
+			Name string `json:"name"`
+		} `json:"flags"`
+	}
+	if err := json.Unmarshal([]byte(out), &one); err != nil {
+		t.Fatalf("per-verb schema not JSON: %v", err)
+	}
+	if !strings.Contains(one.Command, "list") {
+		t.Errorf("command = %q", one.Command)
+	}
+	names := map[string]bool{}
+	for _, f := range one.Flags {
+		names[f.Name] = true
+	}
+	for _, want := range []string{"--kind", "--fields", "--format", "--port"} {
+		if !names[want] {
+			t.Errorf("list schema missing flag %q (have %v)", want, names)
+		}
+	}
+}
+
+func TestCLIVerbHelpText(t *testing.T) {
+	t.Parallel()
+	code, out, _ := runCLICaptured("list", "--help")
+	if code != 0 || !strings.Contains(out, "circleflix list") || !strings.Contains(out, "--kind") {
+		t.Errorf("list --help = %d %q", code, out)
+	}
+	code, out, _ = runCLICaptured("help", "doctor")
+	if code != 0 || !strings.Contains(out, "circleflix doctor") {
+		t.Errorf("help doctor = %d %q", code, out)
+	}
+}
+
+func TestCLIUnknownFieldsRejected(t *testing.T) {
+	t.Parallel()
+	srv := cliFakeAPI(t)
+	code, _, errOut := runCLICaptured("list", "--port", cliPort(t, srv), "--fields", "id,bogus", "--json")
+	if code != exitUsage {
+		t.Fatalf("exit = %d, want 2 (stderr %q)", code, errOut)
+	}
+	lines := strings.Split(strings.TrimSpace(errOut), "\n")
+	var payload struct {
+		Error struct {
+			Hint string `json:"hint"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &payload); err != nil {
+		t.Fatalf("error envelope: %v (%q)", err, errOut)
+	}
+	if !strings.Contains(payload.Error.Hint, "name") {
+		t.Errorf("hint should list valid fields, got %q", payload.Error.Hint)
+	}
+}
+
+func TestCLIDoctorUsesServerPaths(t *testing.T) {
+	t.Parallel()
+	srv := cliFakeAPI(t)
+	code, out, errOut := runCLICaptured("doctor", "--port", cliPort(t, srv))
+	if code != 0 {
+		t.Fatalf("doctor exit = %d (%q)", code, errOut)
+	}
+	var report map[string]any
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("doctor stdout: %v", err)
+	}
+	if report["config_dir"] != "/server/config" || report["library_path"] != "/server/library" {
+		t.Errorf("doctor did not prefer server paths: config=%v library=%v", report["config_dir"], report["library_path"])
+	}
+}
+
 func TestCLIHelpExitsZero(t *testing.T) {
 	t.Parallel()
 	for _, args := range [][]string{{"--help"}, {"help"}, {"doctor", "--help"}} {
@@ -222,8 +347,8 @@ func TestCLIHelpExitsZero(t *testing.T) {
 		if code != 0 {
 			t.Errorf("%v: exit = %d, want 0", args, code)
 		}
-		if !strings.Contains(out.String(), "Exit codes") {
-			t.Errorf("%v: help missing exit codes: %q", args, out.String())
+		if !strings.Contains(out.String(), "circleflix") {
+			t.Errorf("%v: help missing usage: %q", args, out.String())
 		}
 	}
 	_ = fmt.Sprint()

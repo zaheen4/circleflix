@@ -131,9 +131,15 @@ or bypass them.
 ## CLI contract (agent surface)
 
 Verbs (thin loopback-API clients unless noted): `doctor`, `status`,
-`list`, `search`, `open`, `update`, plus installer-facing `configure`.
-`circleflix --help` exits 0 and documents this table; per-verb
-`--help`/`help <verb>` work too.
+`list`, `search`, `open`, `update`, `version`, plus installer-facing
+`configure`. `circleflix --help` and `--version` exit 0; per-verb
+`--help`/`help <verb>` print that verb's usage, and `--help --json`
+(anywhere) prints the machine-readable schema (verbs, flags with
+types/enums, exit codes, env vars) for agent discovery instead of
+parsing prose. `--fields` names are validated against the payload:
+unknown names exit 2 listing the valid fields. `doctor` prefers
+paths reported by the service (`/api/settings`) over its own local
+config resolution when the service is up.
 
 - **Format:** `--format auto|text|json` with `--json` alias; `auto`
   is JSON when stdout is piped, text on a terminal. Explicit wins.
