@@ -35,6 +35,34 @@ CONTRIBUTING.md wins.
   `.github/workflows/ci.yml`) — missing checks on a docs commit
   are expected.
 
+## Command efficiency (local + VM)
+
+- **Batch independent calls** in one block; one shell invocation per
+  question, not per probe. Prefer `timeout <n> <cmd>` inside the
+  command over tool-level waits, and never start a server in the
+  same invocation that screenshots/tests it — start it detached
+  with its own timeout, then act in the next call.
+- **Verify:** use `cfv` (≈ `verify.sh` with
+  `CIRCLEFLIX_E2E_PORT=18801` + system Chromium) to dodge the
+  occupied 18799 test port and the missing Playwright download.
+- **Windows VM:** one staged `.ps1` per task via `cfssh run`
+  (never many single-line round trips). Copy the Setup exe to a
+  local guest path first (UNC execution hangs), log progress to a
+  share-side `cf-<name>-progress.txt`, and bound every waited
+  process with `WaitForExit` + kill. Template:
+  `~/Windows/cf-guest-template.ps1`. Archived campaign scripts live
+  in `~/Windows/archive/2026-12-campaigns/`.
+- **Screenshots:** drive system Chromium through Playwright
+  (`e2e/node_modules/playwright`, `executablePath:
+  /usr/bin/chromium`); the chromium CLI screenshot hangs on pages
+  holding SSE connections.
+- **Linux container tests:** rootful Docker, `--privileged
+  --cgroupns=host --network host --entrypoint /sbin/init` on
+  `archlinux` (rootless Podman cannot create user-manager cgroups
+  and its proxy breaks egress); install `python` in-container for
+  the staged release server, start the test user's manager via
+  `runuser … systemd --user` + `XDG_RUNTIME_DIR` socket.
+
 ## Gotchas
 
 - Two gitignored generated frontend trees: `frontend/dist/`
