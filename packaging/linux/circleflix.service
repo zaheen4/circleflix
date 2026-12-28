@@ -5,11 +5,10 @@
 # replaced by absolute paths (no repo path is assumed):
 #   __EXEC_START__    installed `circleflix` binary
 #   __WORKING_DIR__   the installing user's home directory
-#   __PORT_ENV__      optional Environment=CIRCLEFLIX_PORT=<n> line
-#                     (empty when the default port is used, so an
-#                     in-app port change is not overridden)
-#   __TOOL_ENV__      optional Environment= lines for bundled tools
-#                     (aria2c/ffmpeg/ffprobe beside the binary)
+#   optional Environment=CIRCLEFLIX_PORT=<n> line (empty when the
+#   default port is used, so an in-app port change is not overridden)
+#   optional Environment= lines for bundled tools
+#   (aria2c/ffmpeg/ffprobe beside the binary)
 #
 # --console runs the server foreground with no tray and no browser:
 # exactly what a service needs. Config lives in config.json under

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Play in VLC and mpv opens a visible window again when CircleFlix starts at boot before the desktop session, and the player window is brought to the front on current Hyprland.
+
 ## [0.6.3] - 2026-12-26
 
 ### Added

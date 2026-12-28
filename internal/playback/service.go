@@ -225,6 +225,7 @@ func (p *execProcess) Exited() bool {
 
 func defaultSpawn(argv []string) (Process, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = launchEnv(os.Environ())
 	// Hold the child's stdin open on a pipe instead of inheriting
 	// Go's nil (/dev/null): mpv stalls at startup reading /dev/null
 	// stdin (IPC never answers), while an inherited terminal/pipe
@@ -293,7 +294,8 @@ func (s *Service) activateSpawnedWindow(pid int) {
 	if runtime.GOOS != "linux" {
 		return
 	}
-	if os.Getenv("HYPRLAND_INSTANCE_SIGNATURE") == "" {
+	env := launchEnv(os.Environ())
+	if envValue(env, "HYPRLAND_INSTANCE_SIGNATURE") == "" {
 		return
 	}
 	hyprctl, err := exec.LookPath("hyprctl")
@@ -302,11 +304,22 @@ func (s *Service) activateSpawnedWindow(pid int) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	run := func(args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, hyprctl, args...)
+		cmd.Env = env
+		return cmd.Output()
+	}
 	for {
-		out, cerr := exec.CommandContext(ctx, hyprctl, "clients", "-j").Output()
+		out, cerr := run("clients", "-j")
 		if cerr == nil {
 			if addr, ok := parseHyprClients(out, pid); ok {
-				if ferr := exec.CommandContext(ctx, hyprctl, "dispatch", "focuswindow", "address:"+addr).Run(); ferr != nil {
+				// Hyprland 0.57+ uses Lua dispatchers; older releases
+				// take the legacy focuswindow command.
+				_, ferr := run("dispatch", fmt.Sprintf(`hl.dsp.focus({ window = %q })`, "address:"+addr))
+				if ferr != nil {
+					_, ferr = run("dispatch", "focuswindow", "address:"+addr)
+				}
+				if ferr != nil {
 					s.logger().Warn("player window focus failed", "pid", pid, "error", ferr)
 				} else {
 					s.logger().Info("player window focused", "pid", pid, "address", addr)
@@ -693,7 +706,8 @@ func (s *Service) buildSession(mode, binary string, resume int64, episodeIDs []i
 		common.Password = password
 		common.Port = port
 		s.logger().Info("spawned vlc", "pid", proc.Pid(), "port", port)
-		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		spawnEnv := launchEnv(os.Environ())
+		if envValue(spawnEnv, "DISPLAY") == "" && envValue(spawnEnv, "WAYLAND_DISPLAY") == "" {
 			s.logger().Warn("spawned vlc without DISPLAY/WAYLAND_DISPLAY; window may not appear", "pid", proc.Pid())
 		}
 		go s.activateSpawnedWindow(proc.Pid())
