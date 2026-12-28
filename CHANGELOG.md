@@ -7,9 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-28
+
 ### Fixed
 
 - Play in VLC and mpv opens a visible window again when CircleFlix starts at boot before the desktop session, and the player window is brought to the front on current Hyprland.
+- Repeated Play clicks no longer open several player windows: Play buttons share one launch state, pressing Play for the episode already playing brings its window forward, and stale queued launches are dropped.
 
 ## [0.6.3] - 2026-12-26
 
@@ -169,7 +172,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Library filtering now follows in-app navigation and Back/Forward correctly.
 - Page load failures and loading placeholders present clear, stable layouts instead of shifting or stale content.
 
-[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.6.4...HEAD
+[0.6.4]: https://github.com/zaheen4/circleflix/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/zaheen4/circleflix/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/zaheen4/circleflix/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/zaheen4/circleflix/compare/v0.6.0...v0.6.1
