@@ -1657,6 +1657,7 @@ export function DownloadsPage() {
         hasLabels={hasLabels}
         busy={
           pendingAction !== null ||
+          openEpisode.isPending ||
           priorityDirection !== null ||
           (moveToPosition.isPending &&
             moveToPosition.variables?.jobId === job.id)

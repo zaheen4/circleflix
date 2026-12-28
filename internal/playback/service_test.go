@@ -3,6 +3,7 @@ package playback
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -419,6 +420,159 @@ func TestServicePlaylistAdvanceAndSustained(t *testing.T) {
 	}
 }
 
+func TestServicePlaySameEpisodeRefocusesInsteadOfRespawning(t *testing.T) {
+	t.Parallel()
+	env := newSessionEnv(t, "vlc")
+	ctx := context.Background()
+	ep := env.seedEpisode(t, "Show", 1, 100, 1000)
+	focus := make(chan int, 4)
+	svc := env.service(Options{
+		FocusWindow: func(pid int) { focus <- pid },
+		VLCStatus: func(ctx context.Context, s *Session) (Position, error) {
+			return Position{Position: f64p(10), Duration: i64p(1000)}, nil
+		},
+	})
+	defer func() { _ = svc.Shutdown(context.Background()) }()
+
+	first, err := svc.Play(ctx, ep.ID, "/media/ep1.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.AlreadyPlaying || first.Mode != "vlc" || first.ResumedFrom != 100 {
+		t.Fatalf("first play = %+v, want fresh vlc resumed 100", first)
+	}
+	select {
+	case <-focus:
+	case <-time.After(2 * time.Second):
+		t.Fatal("initial window activation not called")
+	}
+	second, err := svc.Play(ctx, ep.ID, "/media/ep1.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !second.AlreadyPlaying || second.Mode != "vlc" || second.ResumedFrom != 100 {
+		t.Fatalf("repeat play = %+v, want already playing vlc resumed 100", second)
+	}
+	select {
+	case <-focus:
+	case <-time.After(2 * time.Second):
+		t.Fatal("repeat play did not refocus existing window")
+	}
+	if n := env.spawn.count(); n != 1 {
+		t.Fatalf("spawned processes = %d, want 1 (no relaunch)", n)
+	}
+	if active := svc.Active(); active == nil || active.EpisodeID != ep.ID {
+		t.Fatalf("active = %+v, want episode %d", active, ep.ID)
+	}
+}
+
+func TestServiceSupersededPlaySkipsStopAndSpawn(t *testing.T) {
+	t.Parallel()
+	env := newSessionEnv(t, "vlc")
+	ctx := context.Background()
+	ep1 := env.seedEpisode(t, "Show", 1, 0, 1000)
+	ep2 := env.seedEpisode(t, "Show", 2, 0, 1000)
+	ep3 := env.seedEpisode(t, "Show", 3, 0, 1000)
+
+	spawnEntered := make(chan struct{})
+	releaseSpawn := make(chan struct{})
+	var mu sync.Mutex
+	var procs []*fakeProc
+	spawn := func(argv []string) (Process, error) {
+		p := newFakeProc(argv)
+		mu.Lock()
+		procs = append(procs, p)
+		first := len(procs) == 1
+		mu.Unlock()
+		if first {
+			close(spawnEntered)
+			<-releaseSpawn
+		}
+		return p, nil
+	}
+	svc := env.service(Options{
+		Spawn:       spawn,
+		FocusWindow: func(int) {},
+		VLCStatus: func(ctx context.Context, s *Session) (Position, error) {
+			return Position{Position: f64p(10), Duration: i64p(1000)}, nil
+		},
+	})
+	defer func() { _ = svc.Shutdown(context.Background()) }()
+
+	resultA := make(chan error, 1)
+	go func() {
+		_, err := svc.Play(ctx, ep1.ID, "/media/ep1.mkv")
+		resultA <- err
+	}()
+	select {
+	case <-spawnEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first play never entered spawn")
+	}
+	resultB := make(chan error, 1)
+	resultC := make(chan error, 1)
+	go func() {
+		_, err := svc.Play(ctx, ep2.ID, "/media/ep2.mkv")
+		resultB <- err
+	}()
+	go func() {
+		_, err := svc.Play(ctx, ep3.ID, "/media/ep3.mkv")
+		resultC <- err
+	}()
+	waitSession(t, "both later plays queued", func() bool {
+		return svc.playSeq.Load() >= 3
+	})
+	close(releaseSpawn)
+
+	collect := func(name string, ch <-chan error) error {
+		t.Helper()
+		select {
+		case err := <-ch:
+			return err
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s did not return", name)
+			return nil
+		}
+	}
+	if err := collect("first", resultA); err != nil {
+		t.Fatalf("first play: %v", err)
+	}
+	errs := []error{collect("second", resultB), collect("third", resultC)}
+	superseded := 0
+	succeeded := 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			succeeded++
+		case errors.Is(err, ErrPlaySuperseded):
+			superseded++
+		default:
+			t.Fatalf("queued play unexpected error: %v", err)
+		}
+	}
+	if superseded != 1 || succeeded != 1 {
+		t.Fatalf("queued results superseded=%d succeeded=%d, want 1 and 1 (errs=%v)", superseded, succeeded, errs)
+	}
+	mu.Lock()
+	gotProcs := append([]*fakeProc(nil), procs...)
+	mu.Unlock()
+	if len(gotProcs) != 2 {
+		t.Fatalf("spawned processes = %d, want 2 (first + newest)", len(gotProcs))
+	}
+	running := 0
+	for _, p := range gotProcs {
+		if !p.Exited() {
+			running++
+		}
+	}
+	if running != 1 {
+		t.Fatalf("running procs = %d, want exactly 1", running)
+	}
+	if active := svc.Active(); active == nil {
+		t.Fatal("no active session after superseded plays")
+	}
+}
+
 func TestServiceConcurrentPlaySingleSession(t *testing.T) {
 	t.Parallel()
 	env := newSessionEnv(t, "vlc")
@@ -436,6 +590,7 @@ func TestServiceConcurrentPlaySingleSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := env.service(Options{
+		FocusWindow: func(int) {},
 		VLCStatus: func(ctx context.Context, s *Session) (Position, error) {
 			return Position{Position: f64p(10), Duration: i64p(1000)}, nil
 		},
@@ -455,12 +610,12 @@ func TestServiceConcurrentPlaySingleSession(t *testing.T) {
 	}
 	wg.Wait()
 	for i, err := range errs {
-		if err != nil {
+		if err != nil && !errors.Is(err, ErrPlaySuperseded) {
 			t.Fatalf("concurrent play %d: %v", i, err)
 		}
 	}
-	if n := env.spawn.count(); n != 2 {
-		t.Fatalf("spawned processes = %d, want 2 (one per play, loser terminated)", n)
+	if n := env.spawn.count(); n < 1 || n > 2 {
+		t.Fatalf("spawned processes = %d, want 1 or 2 (at most one per request)", n)
 	}
 	procs := env.spawn.procs
 	// Exactly one proc still running: the registered session's proc.
@@ -485,6 +640,36 @@ func TestServiceConcurrentPlaySingleSession(t *testing.T) {
 	}
 	if runningPath != wantPath {
 		t.Errorf("running proc path = %q, want active episode path %q", runningPath, wantPath)
+	}
+}
+
+func TestServiceStopFinalizesWithCanceledRequestContext(t *testing.T) {
+	t.Parallel()
+	env := newSessionEnv(t, "vlc")
+	ep := env.seedEpisode(t, "Show", 1, 100, 1000)
+	svc := env.service(Options{
+		FocusWindow: func(int) {},
+		VLCStatus: func(ctx context.Context, s *Session) (Position, error) {
+			return Position{Position: f64p(10), Duration: i64p(1000)}, nil
+		},
+	})
+	if _, err := svc.Play(context.Background(), ep.ID, "/media/ep1.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	proc := env.spawn.last()
+	if proc == nil {
+		t.Fatal("no process spawned")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	svc.mu.Lock()
+	svc.stopSessionLocked(ctx, svc.session.Load())
+	svc.mu.Unlock()
+	if !proc.Exited() {
+		t.Error("player process still running after stop with canceled context")
+	}
+	if svc.Active() != nil {
+		t.Error("active session still registered after stop with canceled context")
 	}
 }
 

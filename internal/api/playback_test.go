@@ -241,11 +241,24 @@ func TestPlaybackPlayTrackedAndFallback(t *testing.T) {
 		t.Fatalf("play = %d (%s)", rec.Code, rec.Body.String())
 	}
 	out := decodeBody[PlayOut](t, rec)
-	if out.Mode != "vlc" || out.ResumedFrom != 100 {
-		t.Errorf("play out = %+v, want vlc resumed 100", out)
+	if out.Mode != "vlc" || out.ResumedFrom != 100 || out.AlreadyPlaying {
+		t.Errorf("play out = %+v, want vlc resumed 100 not already playing", out)
 	}
 	if len(env.spawnArgv) != 1 {
 		t.Fatalf("spawn calls = %d, want 1", len(env.spawnArgv))
+	}
+	// Repeating Play for the active episode returns already_playing and
+	// does not spawn another player.
+	rec = doPlayback(env.handler, http.MethodPost, fmt.Sprintf("/api/episodes/%d/play", ep.ID), "", loopbackAddr)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("repeat play = %d (%s)", rec.Code, rec.Body.String())
+	}
+	repeat := decodeBody[PlayOut](t, rec)
+	if !repeat.AlreadyPlaying || repeat.Mode != "vlc" || repeat.ResumedFrom != 100 {
+		t.Errorf("repeat play out = %+v, want already_playing vlc resumed 100", repeat)
+	}
+	if len(env.spawnArgv) != 1 {
+		t.Fatalf("spawn calls after repeat = %d, want 1", len(env.spawnArgv))
 	}
 	joined := strings.Join(env.spawnArgv[0], " ")
 	if !strings.Contains(joined, "--start-time 100") {

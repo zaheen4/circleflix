@@ -3,6 +3,8 @@
 package playback
 
 import (
+	"bytes"
+	"context"
 	"io"
 	"log/slog"
 	"net"
@@ -188,7 +190,7 @@ exit 1
 			t.Fatal(err)
 		}
 		s := &Service{opts: Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}}
-		s.activateSpawnedWindow(4242)
+		s.activateSpawnedWindow(context.Background(), 4242)
 		data, err := os.ReadFile(logPath)
 		if err != nil {
 			t.Fatal(err)
@@ -209,5 +211,44 @@ exit 1
 	}
 	if !strings.Contains(fallback, "dispatch focuswindow address:0xabc") {
 		t.Errorf("hyprctl log missing legacy fallback:\n%s", fallback)
+	}
+}
+
+func TestActivateSpawnedWindowCancelsSilently(t *testing.T) {
+	binDir := shortTempDir(t)
+	logPath := filepath.Join(binDir, "hyprctl.log")
+	script := `#!/bin/sh
+echo "$*" >> "$CF_HYPR_LOG"
+if [ "$1" = "clients" ]; then
+  printf '[]'
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(binDir, "hyprctl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
+	t.Setenv("HYPRLAND_INSTANCE_SIGNATURE", "test-sig")
+	t.Setenv("CF_HYPR_LOG", logPath)
+
+	var logs bytes.Buffer
+	s := &Service{opts: Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		s.activateSpawnedWindow(ctx, 4242)
+		close(done)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("activation did not stop after context cancellation")
+	}
+	if strings.Contains(logs.String(), "not found") {
+		t.Errorf("canceled activation warned about missing window: %s", logs.String())
 	}
 }

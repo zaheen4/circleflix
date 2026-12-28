@@ -1620,6 +1620,9 @@
       "PlayOut": {
         "additionalProperties": false,
         "properties": {
+          "already_playing": {
+            "type": "boolean"
+          },
           "episode_id": {
             "format": "int64",
             "type": "integer"
@@ -1635,7 +1638,8 @@
         "required": [
           "mode",
           "episode_id",
-          "resumed_from"
+          "resumed_from",
+          "already_playing"
         ],
         "type": "object"
       },

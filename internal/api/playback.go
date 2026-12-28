@@ -115,9 +115,10 @@ func (s *Server) getEpisodeOr404(ctx context.Context, episodeID int64) (sqlc.Epi
 
 // PlayOut mirrors POST /api/episodes/{id}/play's response dict.
 type PlayOut struct {
-	Mode        string `json:"mode"`
-	EpisodeID   int64  `json:"episode_id"`
-	ResumedFrom int64  `json:"resumed_from"`
+	Mode           string `json:"mode"`
+	EpisodeID      int64  `json:"episode_id"`
+	ResumedFrom    int64  `json:"resumed_from"`
+	AlreadyPlaying bool   `json:"already_playing"`
 }
 
 // OpenOut mirrors POST /api/episodes/{id}/open's response dict.
@@ -288,9 +289,15 @@ func registerPlayback(api huma.API, s *Server) {
 			if errors.Is(err, playback.ErrEpisodeNotFound) {
 				return nil, errNotFound(fmt.Sprintf("Episode %d not found", ep.ID))
 			}
+			if errors.Is(err, playback.ErrPlaySuperseded) {
+				return nil, httpErr(http.StatusConflict, "Playback was superseded by a newer request")
+			}
 			return nil, internalErr(s, "open episode in player", err)
 		}
-		return &playOutput{Body: PlayOut{Mode: result.Mode, EpisodeID: result.EpisodeID, ResumedFrom: result.ResumedFrom}}, nil
+		return &playOutput{Body: PlayOut{
+			Mode: result.Mode, EpisodeID: result.EpisodeID,
+			ResumedFrom: result.ResumedFrom, AlreadyPlaying: result.AlreadyPlaying,
+		}}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -392,6 +399,9 @@ func registerPlayback(api huma.API, s *Server) {
 		if err != nil {
 			if errors.Is(err, playback.ErrEpisodeNotFound) {
 				return nil, errNotFound(fmt.Sprintf("Episode %d not found", items[0].EpisodeID))
+			}
+			if errors.Is(err, playback.ErrPlaySuperseded) {
+				return nil, httpErr(http.StatusConflict, "Playback was superseded by a newer request")
 			}
 			return nil, internalErr(s, "open playlist in player", err)
 		}

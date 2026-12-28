@@ -679,6 +679,7 @@ export interface components {
       path: string | null;
     };
     PlayOut: {
+      already_playing: boolean;
       /** Format: int64 */
       episode_id: number;
       mode: string;

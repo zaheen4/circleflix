@@ -1,4 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type UseMutationOptions,
+  type UseMutationResult,
+} from "@tanstack/react-query";
+import { useCallback, useRef } from "react";
 
 import { basenameOfPath } from "../lib/format";
 
@@ -84,6 +92,12 @@ export const titleQueryKey = (id: number) => ["title", id] as const;
 export const downloadsQueryKey = ["downloads"] as const;
 export const downloadLimitsQueryKey = ["download-limits"] as const;
 export const playbackActiveQueryKey = ["playback-active"] as const;
+/** Shared key for every external-player launch mutation so all Play
+ * buttons observe one in-flight state and a second launch is ignored. */
+export const externalPlaybackMutationKey = [
+  "playback",
+  "external-launch",
+] as const;
 
 /** Shared fetchers: route loaders (router.tsx) prefetch with these
  * so ScrollRestoration runs against a full-height document. */
@@ -488,10 +502,67 @@ export function useResumeAll() {
   });
 }
 
+type ExternalPlayMutationResult<TData, TVariables> = Omit<
+  UseMutationResult<TData, Error, TVariables>,
+  "isPending" | "variables"
+> & {
+  isPending: boolean;
+  variables: TVariables | undefined;
+};
+
+function useExternalPlayMutation<TData, TVariables>(
+  options: UseMutationOptions<TData, Error, TVariables>,
+): ExternalPlayMutationResult<TData, TVariables> {
+  const queryClient = useQueryClient();
+  const mutation = useMutation<TData, Error, TVariables>({
+    ...options,
+    mutationKey: externalPlaybackMutationKey,
+  });
+  const sharedPending =
+    useIsMutating({ mutationKey: externalPlaybackMutationKey }) > 0;
+  const mutationRef = useRef(mutation);
+  mutationRef.current = mutation;
+  const mutate = useCallback<typeof mutation.mutate>(
+    (...args) => {
+      if (queryClient.isMutating({ mutationKey: externalPlaybackMutationKey }) > 0) {
+        return;
+      }
+      mutationRef.current.mutate(...args);
+    },
+    [queryClient],
+  );
+  const mutateAsync = useCallback<typeof mutation.mutateAsync>(
+    async (...args) => {
+      if (queryClient.isMutating({ mutationKey: externalPlaybackMutationKey }) > 0) {
+        throw new Error("An external player launch is already in progress");
+      }
+      return mutationRef.current.mutateAsync(...args);
+    },
+    [queryClient],
+  );
+  return {
+    ...mutation,
+    mutate,
+    mutateAsync,
+    isPending: mutation.isPending || sharedPending,
+    // Only expose variables while this hook owns the pending launch;
+    // callers use them to match a surface-specific pending row.
+    variables: mutation.isPending ? mutation.variables : undefined,
+  };
+}
+
 /** Success toast for a tracked-playback launch, by handed-off mode. */
 export function playSuccessMessage(result: PlayResult): string {
-  if (result.mode === "vlc") return "Playing in VLC · progress tracked";
-  if (result.mode === "mpv") return "Playing in mpv · progress tracked";
+  if (result.mode === "vlc") {
+    return result.already_playing
+      ? "Already playing in VLC"
+      : "Playing in VLC · progress tracked";
+  }
+  if (result.mode === "mpv") {
+    return result.already_playing
+      ? "Already playing in mpv"
+      : "Playing in mpv · progress tracked";
+  }
   return "Opening in your default player";
 }
 
@@ -529,7 +600,7 @@ export interface PlayPlaylistVariables {
  */
 export function usePlayPlaylist() {
   const queryClient = useQueryClient();
-  return useMutation<PlaylistPlayOut, Error, PlayPlaylistVariables>({
+  return useExternalPlayMutation<PlaylistPlayOut, PlayPlaylistVariables>({
     mutationFn: ({ titleId, fromEpisodeId }) =>
       api<PlaylistPlayOut>("/api/playlists/play", {
         method: "POST",
@@ -583,7 +654,7 @@ export function useSetAutoDownloadNext() {
  */
 export function usePlayEpisode() {
   const queryClient = useQueryClient();
-  return useMutation<PlayResult, Error, number>({
+  return useExternalPlayMutation<PlayResult, number>({
     mutationFn: (episodeId) =>
       api<PlayResult>(`/api/episodes/${episodeId}/play`, {
         method: "POST",
@@ -681,7 +752,7 @@ export function useSetProgress() {
 export function useOpenEpisodeJob() {
   const queryClient = useQueryClient();
   const toast = useToast();
-  return useMutation<PlayResult, Error, number>({
+  return useExternalPlayMutation<PlayResult, number>({
     mutationFn: (episodeId) =>
       api<PlayResult>(`/api/episodes/${episodeId}/play`, {
         method: "POST",

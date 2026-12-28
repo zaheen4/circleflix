@@ -50,11 +50,17 @@ func ComputeResumeSeconds(progressSeconds int64, runtimeSeconds *int64) int64 {
 // episode row (API maps it to its 404 detail shape).
 var ErrEpisodeNotFound = errors.New("episode not found")
 
+// ErrPlaySuperseded is returned by an older Play/PlayPlaylist request
+// that was waiting behind a newer request for the same service; the
+// newer request owns the transition (API maps it to 409).
+var ErrPlaySuperseded = errors.New("playback superseded by a newer request")
+
 // PlayResult mirrors playback.PlayResult.
 type PlayResult struct {
-	Mode        string
-	EpisodeID   int64
-	ResumedFrom int64
+	Mode           string
+	EpisodeID      int64
+	ResumedFrom    int64
+	AlreadyPlaying bool
 }
 
 // PlaylistPlayResult mirrors playback.PlaylistPlayResult.
@@ -94,7 +100,10 @@ type Options struct {
 	TerminateTimeout time.Duration
 	OnEpisodeWatched func(episodeID int64)
 	LaunchFallback   func(ctx context.Context, path string) error
-	Logger           *slog.Logger
+	// FocusWindow overrides window activation for tests; nil uses the
+	// platform best-effort activation.
+	FocusWindow func(pid int)
+	Logger      *slog.Logger
 }
 
 // Session is one tracked playback session.
@@ -117,14 +126,26 @@ type Session struct {
 	PlaylistEpisodeIDs []int64
 	PlaylistPaths      []string
 	PlaylistIndex      int
+	ResumeSeconds      int64
 
 	pendingAdvanceIndex *int
 	pendingAdvanceCount int
 
+	ctx        context.Context
 	pollCancel context.CancelFunc
 	pollDone   chan struct{}
 	waitDone   chan struct{}
 	procExited atomic.Bool
+}
+
+func (sess *Session) currentPath() string {
+	if sess.PlaylistIndex >= 0 && sess.PlaylistIndex < len(sess.PlaylistPaths) {
+		return sess.PlaylistPaths[sess.PlaylistIndex]
+	}
+	if len(sess.PlaylistPaths) > 0 {
+		return sess.PlaylistPaths[0]
+	}
+	return ""
 }
 
 type execProcess struct {
@@ -274,19 +295,31 @@ func parseHyprClients(data []byte, pid int) (string, bool) {
 	return "", false
 }
 
+func (s *Service) focusWindow(ctx context.Context, pid int) {
+	if ctx.Err() != nil {
+		return
+	}
+	if s.opts.FocusWindow != nil {
+		s.opts.FocusWindow(pid)
+		return
+	}
+	s.activateSpawnedWindow(ctx, pid)
+}
+
 // activateSpawnedWindow best-effort focuses a freshly spawned player
 // window on Hyprland. Spawns carry no xdg-activation token (the
 // backend owns no focused surface), so without this the window can
 // land unfocused/behind the browser while audio plays. Silent no-op
-// on other compositors or when hyprctl is unavailable.
-func (s *Service) activateSpawnedWindow(pid int) {
-	if pid <= 0 {
+// on other compositors or when hyprctl is unavailable. The caller
+// context cancels retries when the session is stopped/replaced.
+func (s *Service) activateSpawnedWindow(parent context.Context, pid int) {
+	if pid <= 0 || parent.Err() != nil {
 		return
 	}
 	if runtime.GOOS == "windows" {
 		if winutil.FocusWindowByPID(pid, 3*time.Second) {
 			s.logger().Info("player window focused", "pid", pid)
-		} else {
+		} else if parent.Err() == nil {
 			s.logger().Warn("player window not found for activation", "pid", pid)
 		}
 		return
@@ -302,7 +335,7 @@ func (s *Service) activateSpawnedWindow(pid int) {
 	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
 	run := func(args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, hyprctl, args...)
@@ -329,7 +362,9 @@ func (s *Service) activateSpawnedWindow(pid int) {
 		}
 		select {
 		case <-ctx.Done():
-			s.logger().Warn("player window not found for activation", "pid", pid)
+			if parent.Err() == nil {
+				s.logger().Warn("player window not found for activation", "pid", pid)
+			}
 			return
 		case <-time.After(150 * time.Millisecond):
 		}
@@ -362,6 +397,7 @@ type Service struct {
 
 	mu      sync.Mutex
 	session atomic.Pointer[Session]
+	playSeq atomic.Uint64
 
 	// SSE subscribers for /api/playback/stream (mirrors the downloads
 	// worker fan-out): snapshots broadcast on session start, persisted
@@ -548,11 +584,12 @@ func (s *Service) detect() (*string, *string) {
 }
 
 func (s *Service) startSession(sess *Session) {
-	s.session.Store(sess)
 	ctx, cancel := context.WithCancel(context.Background())
+	sess.ctx = ctx
 	sess.pollCancel = cancel
 	sess.pollDone = make(chan struct{})
 	sess.waitDone = make(chan struct{})
+	s.session.Store(sess)
 	waitDone := sess.waitDone
 	proc := sess.Proc
 	go func() {
@@ -561,10 +598,19 @@ func (s *Service) startSession(sess *Session) {
 		close(waitDone)
 	}()
 	go s.pollLoop(ctx, sess)
+	if sess.Player == "vlc" {
+		go s.focusWindow(ctx, proc.Pid())
+	}
 	s.broadcastActive()
 }
 
 func (s *Service) stopSessionLocked(ctx context.Context, session *Session) {
+	timeout := 3*s.opts.TerminateTimeout + time.Second
+	if timeout <= time.Second {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
 	if session.pollCancel != nil {
 		session.pollCancel()
 	}
@@ -610,13 +656,48 @@ func (s *Service) Shutdown(ctx context.Context) error {
 	return nil
 }
 
+func (s *Service) samePlaySession(sess *Session, episodeID int64, path, mode string) bool {
+	if sess == nil || sess.EpisodeID != episodeID || sess.currentPath() != path || sess.Player != mode {
+		return false
+	}
+	if sess.Proc == nil || sess.procExited.Load() || sess.Proc.Exited() {
+		return false
+	}
+	return true
+}
+
 // Play mirrors PlaybackService.play. The service lock is held across
 // stop-previous, spawn, and registration so concurrent plays cannot
 // interleave or orphan a spawned process (poll loops never take s.mu).
+// Requesting the episode that is already playing refocuses its window
+// instead of replacing the session; a request that waited behind a
+// newer one is superseded without stopping or spawning.
 func (s *Service) Play(ctx context.Context, episodeID int64, path string) (PlayResult, error) {
+	seq := s.playSeq.Add(1)
+	if err := ctx.Err(); err != nil {
+		return PlayResult{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if seq < s.playSeq.Load() {
+		return PlayResult{}, ErrPlaySuperseded
+	}
+	if err := ctx.Err(); err != nil {
+		return PlayResult{}, err
+	}
+	mode, binary := s.detect()
 	if sess := s.session.Load(); sess != nil {
+		if mode != nil && s.samePlaySession(sess, episodeID, path, *mode) {
+			if sess.ctx != nil {
+				go s.focusWindow(sess.ctx, sess.Proc.Pid())
+			}
+			return PlayResult{
+				Mode:           sess.Player,
+				EpisodeID:      episodeID,
+				ResumedFrom:    sess.ResumeSeconds,
+				AlreadyPlaying: true,
+			}, nil
+		}
 		s.stopSessionLocked(ctx, sess)
 	}
 	progress, runtimeSecs, err := s.readEpisodeProgress(ctx, episodeID)
@@ -624,7 +705,6 @@ func (s *Service) Play(ctx context.Context, episodeID int64, path string) (PlayR
 		return PlayResult{}, fmt.Errorf("%w: %d", ErrEpisodeNotFound, episodeID)
 	}
 	resume := ComputeResumeSeconds(progress, runtimeSecs)
-	mode, binary := s.detect()
 	if mode == nil {
 		if err := s.opts.LaunchFallback(ctx, path); err != nil {
 			return PlayResult{}, err
@@ -644,6 +724,10 @@ func (s *Service) PlayPlaylist(ctx context.Context, items []PlaylistItem) (Playl
 	if len(items) == 0 {
 		return PlaylistPlayResult{}, fmt.Errorf("playlist playback needs at least one episode")
 	}
+	seq := s.playSeq.Add(1)
+	if err := ctx.Err(); err != nil {
+		return PlaylistPlayResult{}, err
+	}
 	episodeIDs := make([]int64, len(items))
 	paths := make([]string, len(items))
 	for i, it := range items {
@@ -652,6 +736,12 @@ func (s *Service) PlayPlaylist(ctx context.Context, items []PlaylistItem) (Playl
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if seq < s.playSeq.Load() {
+		return PlaylistPlayResult{}, ErrPlaySuperseded
+	}
+	if err := ctx.Err(); err != nil {
+		return PlaylistPlayResult{}, err
+	}
 	if sess := s.session.Load(); sess != nil {
 		s.stopSessionLocked(ctx, sess)
 	}
@@ -683,6 +773,7 @@ func (s *Service) buildSession(mode, binary string, resume int64, episodeIDs []i
 		PlaylistEpisodeIDs: episodeIDs,
 		PlaylistPaths:      paths,
 		PlaylistIndex:      0,
+		ResumeSeconds:      resume,
 	}
 	common.lastDBPosition = float64Ptr(float64(progress))
 	common.lastDBRuntime = runtimeSecs
@@ -710,7 +801,6 @@ func (s *Service) buildSession(mode, binary string, resume int64, episodeIDs []i
 		if envValue(spawnEnv, "DISPLAY") == "" && envValue(spawnEnv, "WAYLAND_DISPLAY") == "" {
 			s.logger().Warn("spawned vlc without DISPLAY/WAYLAND_DISPLAY; window may not appear", "pid", proc.Pid())
 		}
-		go s.activateSpawnedWindow(proc.Pid())
 	default: // mpv
 		socketPath, err := MPVSocketPath()
 		if err != nil {
