@@ -380,8 +380,9 @@ func (a *App) notifyTray(message string) {
 // the outcome visible via a tray notification. Silence on "up to
 // date" reads as failure to the user who just clicked the menu item,
 // so every outcome produces feedback — but the browser is only opened
-// when there is somewhere useful to go (the release page), never just
-// to prove the check ran.
+// when there is somewhere useful to go: the app itself when an update
+// is available (its banner carries the install button and release
+// notes link), the release page only as a failure fallback.
 func (a *App) checkUpdates(ctx context.Context, port int) {
 	logger := a.opts.Logger
 	client := &http.Client{
@@ -430,7 +431,10 @@ func (a *App) checkUpdates(ctx context.Context, port int) {
 		if payload.LatestVersion != nil {
 			a.notifyTray("Update available: " + *payload.LatestVersion)
 		}
-		a.opts.OpenURL(*payload.ReleaseURL)
+		// Open the app, not the release page: the banner there has
+		// the in-app install button (and the release link beside
+		// it) for every install kind that supports it.
+		a.opts.OpenURL(fmt.Sprintf("http://127.0.0.1:%d/", port))
 	default:
 		logger.Info("CircleFlix is up to date")
 		current := payload.CurrentVersion

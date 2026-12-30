@@ -39,10 +39,10 @@ func TestCheckUpdatesGivesVisibleFeedback(t *testing.T) {
 			wantOpen:   "",
 		},
 		{
-			name:       "update available notifies and opens release",
+			name:       "update available notifies and opens the app",
 			body:       `{"current_version":"0.5.0","latest_version":"0.6.0","update_available":true,"release_url":"https://example.com/releases/v0.6.0"}`,
 			wantNotice: "Update available: 0.6.0",
-			wantOpen:   "example.com/releases/v0.6.0",
+			wantOpen:   "127.0.0.1:",
 		},
 		{
 			name:       "failed check notifies without opening the browser",
