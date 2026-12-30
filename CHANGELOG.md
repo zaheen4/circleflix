@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-31
+
+### Added
+
+- Windows Setup installs can update in-app: the update banner's Download update button downloads the checksum-verified Setup installer and opens it (portable installs keep the release-page link).
+- Update downloads stream with live progress in the banner and on the CLI (`circleflix update --install --yes`) instead of an indeterminate spinner.
+
+### Changed
+
+- The Linux update banner gains a View release link beside Download update, and dismissing it now snoozes the notice for seven days instead of hiding that version permanently.
+- The tray's "Check for updates" opens CircleFlix to the update banner when a release is available, instead of the GitHub release page.
+
 ## [0.6.4] - 2026-12-28
 
 ### Fixed
@@ -172,7 +184,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Library filtering now follows in-app navigation and Back/Forward correctly.
 - Page load failures and loading placeholders present clear, stable layouts instead of shifting or stale content.
 
-[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.6.4...HEAD
+[Unreleased]: https://github.com/zaheen4/circleflix/compare/v0.6.5...HEAD
+[0.6.5]: https://github.com/zaheen4/circleflix/compare/v0.6.4...v0.6.5
 [0.6.4]: https://github.com/zaheen4/circleflix/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/zaheen4/circleflix/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/zaheen4/circleflix/compare/v0.6.1...v0.6.2

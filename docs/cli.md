@@ -109,7 +109,7 @@ circleflix search "dark crystal" --json
 
 ```sh
 circleflix update                 # check only
-circleflix update --install --yes # download, verify checksum, swap, restart
+circleflix update --install --yes # download, verify checksum, install in-app
 circleflix update --install --dry-run
 ```
 
@@ -117,10 +117,11 @@ Install is prompt-to-install only — nothing updates silently. On
 a non-terminal, `--install` without `--yes` exits 6.
 `--dry-run` prints the planned change (from/to versions, asset,
 backup path) as JSON/text without downloading. A checksum mismatch
-aborts before anything is replaced; the previous binary is kept
-beside the install as `circleflix.bak-<version>` for manual
-rollback (`doctor` lists backups). Windows keeps
-installer-mediated updates.
+aborts before anything is replaced. On Linux the previous binary is
+kept beside the install as `circleflix.bak-<version>` for manual
+rollback (`doctor` lists backups) and the service restarts; on
+Windows Setup installs the verified installer is launched and
+closes/relaunches the app itself.
 
 ## `doctor` and `status`
 
