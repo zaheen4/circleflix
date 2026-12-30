@@ -38,7 +38,7 @@ Verbs:
   list      List library titles (--kind, --filter, --q, --fields, --limit, --offset)
   search    Search CircleFTP posts by title words
   open      Open the CircleFlix UI in the default browser
-  update    Check for a newer release; --install --yes installs it (Linux)
+  update    Check for a newer release; --install --yes installs it in-app
   version   Print the CircleFlix version
   configure Persist/print config values for installers (legacy format)
 
@@ -392,7 +392,7 @@ var verbDescriptions = map[string]string{
 	"list":      "List library titles",
 	"search":    "Search CircleFTP posts by title words",
 	"open":      "Open the CircleFlix UI in the default browser",
-	"update":    "Check for a newer release; --install --yes installs it (Linux)",
+	"update":    "Check for a newer release; --install --yes installs it in-app",
 	"version":   "Print the CircleFlix version",
 	"configure": "Persist/print config values for installers (legacy format)",
 }
@@ -413,7 +413,7 @@ var verbOwnFlags = map[string][]helpFlag{
 		{Name: "--offset", Type: "int", Default: "0", Description: "Items to skip"},
 	},
 	"update": {
-		{Name: "--install", Type: "boolean", Description: "Install the newest release (Linux script installs)"},
+		{Name: "--install", Type: "boolean", Description: "Install the newest release in-app (Linux binary swap; Windows Setup installer)"},
 	},
 	"configure": {
 		{Name: "--library", Type: "string", Description: "Persist the library path to config.json"},
@@ -429,7 +429,7 @@ var verbHelpText = map[string]string{
 	"list":      "Usage: circleflix list [flags]\n\nList library titles. Flags: --kind tv|movie, --filter all|unwatched|downloaded, --q <text>, --sort recent|az|year_desc|year_asc|rating_desc, --fields id,name,..., --limit <n>, --offset <n>.\n\nExample: circleflix list --kind tv --fields id,name,year --limit 20\n",
 	"search":    "Usage: circleflix search <query> [flags]\n\nSearch CircleFTP posts. Flags: --fields post_id,name,year,quality,type,..., --limit <n>, --offset <n>. Empty results are success with total 0.\n\nExample: circleflix search \"dark crystal\" --json\n",
 	"open":      "Usage: circleflix open [flags]\n\nOpen the CircleFlix UI in the default browser.\n\nExample: circleflix open\n",
-	"update":    "Usage: circleflix update [flags]\n\nCheck for a newer release. Add --install --yes to download, verify, swap, and restart (Linux script installs); --dry-run previews the install. Without --yes on a non-TTY it exits 6.\n\nExample: circleflix update --install --yes\n",
+	"update":    "Usage: circleflix update [flags]\n\nCheck for a newer release. Add --install --yes to download, verify, and install in-app (Linux: swap and restart; Windows: launch the Setup installer); --dry-run previews the install. Without --yes on a non-TTY it exits 6.\n\nExample: circleflix update --install --yes\n",
 	"version":   "Usage: circleflix version [--format auto|text|json]\n\nPrint the CircleFlix version. `circleflix --version` prints one text line.\n\nExample: circleflix version --json\n",
 	"configure": "Usage: circleflix configure [--library <path>] [--onboarded[=true|false]] | --print-library | --print-onboarded\n\nInstaller-facing persistence with legacy key=value stdout (do not change its format). See `circleflix configure` usage text.\n",
 }

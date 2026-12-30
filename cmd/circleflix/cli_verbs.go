@@ -463,7 +463,7 @@ func runOpen(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 func runUpdateCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var opts cliOptions
 	fs := newVerbFlagSet("update", stderr, &opts)
-	install := fs.Bool("install", false, "install the newest release (Linux script installs)")
+	install := fs.Bool("install", false, "install the newest release (Linux binary swap; Windows Setup installer)")
 	format, ferr := parseVerbFlags(fs, &opts, args, stderr, stdout)
 	if ferr != nil {
 		printCLIError(stderr, format, ferr)
@@ -532,19 +532,20 @@ func runUpdateCLI(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 	exe, _ := os.Executable()
 	backupPath := ""
-	if exe != "" {
+	if exe != "" && runtime.GOOS == "linux" {
 		backupPath = filepath.Join(filepath.Dir(exe), "circleflix.bak-"+latest)
 	}
+	asset := updateinstall.AssetNameFor(runtime.GOOS, latest)
 	plan := map[string]any{
 		"action": "install_update", "from": appVersion(), "to": latest,
-		"asset": updateinstall.LinuxAssetName, "backup_path": backupPath,
+		"asset": asset, "backup_path": backupPath,
 		"update_available": isNewerCLI(latest, appVersion()),
 	}
 	if opts.dryRun {
 		if format == "json" {
 			printJSON(stdout, map[string]any{"dry_run": true, "plan": plan})
 		} else {
-			printTo(stdout, "dry-run: would install %s -> %s (asset %s, backup %s)\n", appVersion(), latest, updateinstall.LinuxAssetName, backupPath)
+			printTo(stdout, "dry-run: would install %s -> %s (asset %s, backup %s)\n", appVersion(), latest, asset, backupPath)
 		}
 		return exitOK
 	}
@@ -563,7 +564,26 @@ func runUpdateCLI(ctx context.Context, args []string, stdout, stderr io.Writer) 
 			_ = cfg.Save()
 		}
 	}
+	lastPct := -2
+	uopts.OnProgress = func(downloaded, total int64) {
+		pct := -1
+		if total > 0 {
+			pct = int(downloaded * 100 / total)
+		}
+		if pct == lastPct {
+			return
+		}
+		lastPct = pct
+		if pct >= 0 {
+			printTo(stderr, "\rDownloading update… %d%%", pct)
+		} else {
+			printTo(stderr, "\rDownloading update… %d MiB", downloaded>>20)
+		}
+	}
 	res, err := updateinstall.Install(ctx, uopts, latest)
+	if format != "json" && lastPct != -2 {
+		printTo(stderr, "\n")
+	}
 	if err != nil {
 		e := generalError(err.Error(), "The current binary is unchanged if verification failed; see doctor for rollback backups.")
 		printCLIError(stderr, format, e)
@@ -572,6 +592,8 @@ func runUpdateCLI(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	out := map[string]any{"changed": true, "from": res.From, "to": res.To, "asset": res.Asset, "backup_path": res.BackupPath}
 	if format == "json" {
 		printJSON(stdout, out)
+	} else if runtime.GOOS == "windows" {
+		printTo(stdout, "Installer launched: %s -> %s. Finish the installer to complete the update.\n", res.From, res.To)
 	} else {
 		printTo(stdout, "Updated %s -> %s (backup: %s). Service restarting…\n", res.From, res.To, res.BackupPath)
 	}
