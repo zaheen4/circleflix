@@ -101,6 +101,10 @@ type Server struct {
 	// with colliding title IDs cannot block each other.
 	enrichRunning sync.Map
 
+	// installer tracks the single in-flight in-app update install
+	// (download progress and outcome) behind the status endpoint.
+	installer updateInstallTracker
+
 	// detectCache memoizes player detection (it shells out to
 	// xdg-mime/LookPath probes); inputs are the configured mode+path,
 	// so a key change re-detects.

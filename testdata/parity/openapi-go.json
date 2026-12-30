@@ -3018,6 +3018,9 @@
       "UpdateCheckOut": {
         "additionalProperties": false,
         "properties": {
+          "can_install": {
+            "type": "boolean"
+          },
           "checked_at": {
             "type": [
               "string",
@@ -3054,6 +3057,7 @@
           "current_version",
           "latest_version",
           "update_available",
+          "can_install",
           "checked_at",
           "release_url"
         ],
@@ -3113,6 +3117,44 @@
           "from",
           "to",
           "backup_path"
+        ],
+        "type": "object"
+      },
+      "UpdateInstallStatusOut": {
+        "additionalProperties": false,
+        "properties": {
+          "downloaded_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "from_version": {
+            "type": "string"
+          },
+          "percent": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "to_version": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "percent",
+          "downloaded_bytes",
+          "total_bytes",
+          "from_version",
+          "to_version"
         ],
         "type": "object"
       },
@@ -4816,7 +4858,38 @@
             "description": "Error"
           }
         },
-        "summary": "Install Available Update (Linux script installs)",
+        "summary": "Install Available Update (Linux script installs and Windows Setup installs)",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/update-install/status": {
+      "get": {
+        "operationId": "get_update_install_status_api_settings_update_install_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateInstallStatusOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get Update Install Status",
         "tags": [
           "settings"
         ]

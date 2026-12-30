@@ -495,6 +495,7 @@ type UpdateCheckOut struct {
 	CurrentVersion  string  `json:"current_version"`
 	LatestVersion   *string `json:"latest_version"`
 	UpdateAvailable bool    `json:"update_available"`
+	CanInstall      bool    `json:"can_install"`
 	CheckedAt       *string `json:"checked_at"`
 	ReleaseURL      *string `json:"release_url"`
 	Error           *string `json:"error,omitempty"`
@@ -599,6 +600,7 @@ func (s *Server) updateCheckPayload() UpdateCheckOut {
 		CurrentVersion:  s.deps.AppVersion,
 		LatestVersion:   latest,
 		UpdateAvailable: isNewerVersion(latest, s.deps.AppVersion),
+		CanInstall:      s.canInstallUpdate(),
 		CheckedAt:       checkedAt,
 		ReleaseURL:      releaseURL,
 	}
