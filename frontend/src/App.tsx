@@ -44,6 +44,7 @@ import {
   useSettings,
   useSystemStatus,
   useUpdateCheck,
+  useUpdateInstallStatus,
 } from "./api/hooks";
 import { scheduleUserPrefsSync } from "./api/prefsSync";
 import { safeHttpsUrl } from "./lib/format";
@@ -315,38 +316,96 @@ function MigrationBanner() {
   );
 }
 
+const UPDATE_SNOOZE_MS = 7 * 24 * 60 * 60 * 1000;
+
 function UpdateBanner() {
   const updateQuery = useUpdateCheck();
   const settingsQuery = useSettings();
   const installUpdate = useInstallUpdate();
-  const [dismissed, setDismissed] = useState(false);
-  const [installFailed, setInstallFailed] = useState(false);
+  const [snoozed, setSnoozed] = useState(false);
+  const [installStarted, setInstallStarted] = useState(false);
+  const installStatus = useUpdateInstallStatus(installStarted);
   const data = updateQuery.data;
   const latest = data?.latest_version ?? null;
   const isLinux = (settingsQuery.data?.platform ?? "").toLowerCase().includes("linux");
+  // Server-computed eligibility (Linux script install or Windows
+  // Setup install); the platform check only papers over payloads
+  // cached from a pre-can_install server during a rolling restart.
+  const canInstall = data?.can_install ?? isLinux;
+  const status = installStatus.data;
+  const statusState = status?.state ?? null;
 
   useEffect(() => {
-    setDismissed(false);
+    setSnoozed(false);
+    setInstallStarted(false);
   }, [latest]);
 
-  if (!data?.update_available || !latest) return null;
-  let storedDismissed = false;
-  try {
-    storedDismissed =
-      window.localStorage.getItem(`circleflix-dismissed-update=${latest}`) === "1";
-  } catch {
-    storedDismissed = false;
-  }
-  if (dismissed || storedDismissed) return null;
+  useEffect(() => {
+    if (installStarted) {
+      void installStatus.refetch();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [installStarted]);
 
-  const handleDismiss = () => {
+  useEffect(() => {
+    if (statusState === "failed") {
+      setInstallStarted(false);
+    }
+  }, [statusState]);
+
+  if (!data?.update_available || !latest) return null;
+  let hidden = false;
+  try {
+    // Legacy permanent dismiss (pre-snooze builds) still hides.
+    if (window.localStorage.getItem(`circleflix-dismissed-update=${latest}`) === "1") {
+      hidden = true;
+    }
+    const snoozedAt = Number(
+      window.localStorage.getItem(`circleflix-snoozed-update=${latest}`),
+    );
+    if (
+      Number.isFinite(snoozedAt) &&
+      snoozedAt > 0 &&
+      Date.now() - snoozedAt < UPDATE_SNOOZE_MS
+    ) {
+      hidden = true;
+    }
+  } catch {
+    hidden = false;
+  }
+  if (snoozed || hidden) return null;
+
+  const handleSnooze = () => {
     try {
-      window.localStorage.setItem(`circleflix-dismissed-update=${latest}`, "1");
+      window.localStorage.setItem(
+        `circleflix-snoozed-update=${latest}`,
+        String(Date.now()),
+      );
       scheduleUserPrefsSync();
     } catch {
-      // Storage unavailable: in-memory dismissal still applies this session.
+      // Storage unavailable: in-memory snooze still applies this session.
     }
-    setDismissed(true);
+    setSnoozed(true);
+  };
+
+  const busy = installUpdate.isPending || installStarted;
+  const terminal = statusState === "restarting" || statusState === "launched";
+  const failed =
+    statusState === "failed" || (installUpdate.isError && !installStarted);
+
+  const installLabel = (): string => {
+    if (statusState === "downloading") {
+      if (status && status.percent >= 0) {
+        return `Downloading update… ${status.percent}%`;
+      }
+      if (status) {
+        return `Downloading update… ${Math.round(status.downloaded_bytes / 1048576)} MiB`;
+      }
+      return "Downloading update…";
+    }
+    if (statusState === "installing") return "Installing…";
+    if (busy) return "Downloading update…";
+    return "Download update";
   };
 
   return (
@@ -356,28 +415,30 @@ function UpdateBanner() {
           CircleFlix {latest} available{" "}
           <span className="text-muted">(you have {data.current_version})</span>
         </p>
-        {isLinux ? (
-          installUpdate.isSuccess ? (
-            <span className="shrink-0 text-sm text-muted">
-              Updating to {installUpdate.data?.to} — the app will restart…
-            </span>
-          ) : (
-            <Button
-              variant="primary"
-              size="sm"
-              loading={installUpdate.isPending}
-              onClick={() => {
-                setInstallFailed(false);
-                installUpdate.mutate(undefined, {
-                  onError: () => setInstallFailed(true),
-                });
-              }}
-              className="shrink-0"
-            >
-              Download update
-            </Button>
-          )
-        ) : safeHttpsUrl(data.release_url) ? (
+        {canInstall && terminal ? (
+          <span className="shrink-0 text-sm text-muted">
+            {statusState === "launched"
+              ? `Updating to ${latest} — the installer will finish the update…`
+              : `Updating to ${latest} — the app will restart…`}
+          </span>
+        ) : canInstall ? (
+          <Button
+            variant="primary"
+            size="sm"
+            loading={installUpdate.isPending}
+            disabled={busy}
+            onClick={() => {
+              installUpdate.mutate(undefined, {
+                onSuccess: () => setInstallStarted(true),
+                onError: () => setInstallStarted(false),
+              });
+            }}
+            className="shrink-0"
+          >
+            {installLabel()}
+          </Button>
+        ) : null}
+        {!terminal && safeHttpsUrl(data.release_url) ? (
           <Button
             variant="ghost"
             size="sm"
@@ -389,7 +450,7 @@ function UpdateBanner() {
             View release
           </Button>
         ) : null}
-        {installFailed ? (
+        {failed && !busy ? (
           <span className="shrink-0 text-sm text-danger">
             Update failed — the current version is unchanged.
           </span>
@@ -397,8 +458,9 @@ function UpdateBanner() {
         <Button
           variant="ghost"
           size="sm"
-          onClick={handleDismiss}
-          aria-label="Dismiss update notification"
+          onClick={handleSnooze}
+          aria-label="Remind me later"
+          title="Remind me later"
           className="min-w-11 shrink-0 px-2"
           icon={<X aria-hidden="true" className="size-5" />}
         />

@@ -69,6 +69,7 @@ import {
   type ToolsOut,
   type UpdateCheckOut,
   type UpdateCheckPatchOut,
+  type UpdateInstallStatusOut,
   type WatchedRequest,
 } from "./client";
 import { useToast } from "../components/Toast";
@@ -1380,9 +1381,28 @@ export function useSetOnboarded() {
   });
 }
 
-/** Prompt-to-install update (Linux script installs): the server
- * downloads, verifies the checksum, swaps the binary keeping a
- * backup, and restarts the service. */
+export const updateInstallStatusQueryKey = ["update-install-status"] as const;
+
+/** Progress of the in-app update install the server accepted.
+ * Polled only while an install is active (enabled by the caller);
+ * refetching stops itself once a terminal state lands. */
+export function useUpdateInstallStatus(enabled: boolean) {
+  return useQuery<UpdateInstallStatusOut>({
+    queryKey: updateInstallStatusQueryKey,
+    queryFn: () => api<UpdateInstallStatusOut>("/api/settings/update-install/status"),
+    enabled,
+    refetchInterval: (query) => {
+      const state = query.state.data?.state;
+      return state === "downloading" || state === "installing" ? 1000 : false;
+    },
+  });
+}
+
+/** Prompt-to-install update: the server accepts the install and
+ * runs it in the background (checksum-verified download, then the
+ * Linux binary swap with backup + service restart, or the Windows
+ * Setup installer launch). Track progress via
+ * useUpdateInstallStatus. */
 export function useInstallUpdate() {
   return useMutation<
     { state: string; from: string; to: string; backup_path: string },

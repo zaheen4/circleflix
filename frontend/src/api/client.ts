@@ -368,6 +368,8 @@ export type UpdateCheckOut = Schemas["UpdateCheckOut"];
 
 export type UpdateCheckPatchOut = Schemas["UpdateCheckPatchOut"];
 
+export type UpdateInstallStatusOut = Schemas["UpdateInstallStatusOut"];
+
 /** Read-only tool probe row (wizard tools step). */
 export interface ToolStatusOut {
   found: boolean;

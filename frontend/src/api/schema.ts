@@ -166,8 +166,12 @@ export interface paths {
     post: operations["check_update_now_api_settings_update_check_now_post"];
   };
   "/api/settings/update-install": {
-    /** Install Available Update (Linux script installs) */
+    /** Install Available Update (Linux script installs and Windows Setup installs) */
     post: operations["install_update_api_settings_update_install_post"];
+  };
+  "/api/settings/update-install/status": {
+    /** Get Update Install Status */
+    get: operations["get_update_install_status_api_settings_update_install_status_get"];
   };
   "/api/sources/categories": {
     /** CircleFTP Categories */
@@ -1031,6 +1035,7 @@ export interface components {
       remote_error: string | null;
     };
     UpdateCheckOut: {
+      can_install: boolean;
       checked_at: string | null;
       current_version: string;
       enabled: boolean;
@@ -1053,6 +1058,18 @@ export interface components {
       from: string;
       state: string;
       to: string;
+    };
+    UpdateInstallStatusOut: {
+      /** Format: int64 */
+      downloaded_bytes: number;
+      error?: string;
+      from_version: string;
+      /** Format: int64 */
+      percent: number;
+      state: string;
+      to_version: string;
+      /** Format: int64 */
+      total_bytes: number;
     };
     WatchedInputBody: {
       /** @description Mark watched (true) or unwatched (false) */
@@ -1958,13 +1975,30 @@ export interface operations {
       };
     };
   };
-  /** Install Available Update (Linux script installs) */
+  /** Install Available Update (Linux script installs and Windows Setup installs) */
   install_update_api_settings_update_install_post: {
     responses: {
       /** @description OK */
       200: {
         content: {
           "application/json": components["schemas"]["UpdateInstallOut"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["DetailError"];
+        };
+      };
+    };
+  };
+  /** Get Update Install Status */
+  get_update_install_status_api_settings_update_install_status_get: {
+    responses: {
+      /** @description OK */
+      200: {
+        content: {
+          "application/json": components["schemas"]["UpdateInstallStatusOut"];
         };
       };
       /** @description Error */
