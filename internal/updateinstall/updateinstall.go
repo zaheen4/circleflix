@@ -1,7 +1,10 @@
-// Package updateinstall performs opt-in Linux self-updates: fetch the
-// latest release binary and its SHA256SUMS entry, verify the checksum
-// before touching the installed executable, keep the previous binary
-// as a versioned backup, and restart the user service detached.
+// Package updateinstall performs opt-in self-updates: fetch the
+// latest release asset and its SHA256SUMS entry, verify the checksum
+// before touching the installed executable, then either swap the
+// binary (Linux: keep the previous binary as a versioned backup and
+// restart the user service detached) or launch the downloaded Setup
+// installer (Windows Setup installs only; it closes the running app
+// and relaunches the new version itself).
 // Callers own consent (button click, --yes) and version comparison.
 package updateinstall
 
@@ -38,14 +41,22 @@ type Options struct {
 	// RestartCmd overrides the detached service-restart command
 	// (tests observe it); nil uses systemd-run/systemctl on Linux.
 	RestartCmd []string
+	// OnProgress reports download progress (bytes so far, total:
+	// -1 when the server sent no content length), called as chunks
+	// stream in. Nil disables reporting.
+	OnProgress func(downloaded, total int64)
+	// SetupInstallLocation reports the registered Setup install
+	// directory on Windows (tests inject it); nil uses the real
+	// uninstall registry key.
+	SetupInstallLocation func() (string, bool)
+	// LaunchSetup starts the downloaded Windows Setup installer
+	// detached (tests observe it); nil uses the platform launcher.
+	LaunchSetup func(path string) error
 }
 
 func (o Options) withDefaults() Options {
 	if o.RepoSlug == "" {
 		o.RepoSlug = "zaheen4/circleflix"
-	}
-	if o.AssetName == "" {
-		o.AssetName = LinuxAssetName
 	}
 	if o.BaseURL == "" {
 		o.BaseURL = "https://github.com"
@@ -77,18 +88,81 @@ func stripLeadingV(v string) string {
 	return v
 }
 
-// Supported reports whether this build can self-install: Linux only,
-// stamped version (dev builds never prompt).
+// AssetNameFor is the published release asset an in-app install
+// downloads for this platform: the Linux binary, or the Windows
+// Setup installer for version (without the leading v).
+func AssetNameFor(goos, version string) string {
+	if goos == "windows" {
+		return "CircleFlix-Setup-" + version + ".exe"
+	}
+	return LinuxAssetName
+}
+
+var portableTruthy = map[string]bool{"1": true, "true": true, "yes": true, "on": true}
+
+// PortableInstall mirrors the config layer's portable detection: a
+// portable.txt marker beside the executable, or the
+// CIRCLEFLIX_PORTABLE env switch. Portable builds own their
+// directories, so they never take the Setup-installer path.
+func PortableInstall(exeDir string) bool {
+	if v, ok := os.LookupEnv("CIRCLEFLIX_PORTABLE"); ok && portableTruthy[strings.ToLower(strings.TrimSpace(v))] {
+		return true
+	}
+	if exeDir == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(exeDir, "portable.txt"))
+	return err == nil
+}
+
+// sameDir compares two directory paths cleaned and case-insensitively
+// (Windows paths are case-insensitive; registry values may carry a
+// trailing separator).
+func sameDir(a, b string) bool {
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+}
+
+// setupInstalled reports whether the running executable sits in the
+// directory the Windows Setup installer registered for this app.
+func (o Options) setupInstalled() bool {
+	loc := ""
+	found := false
+	if o.SetupInstallLocation != nil {
+		loc, found = o.SetupInstallLocation()
+	} else {
+		loc, found = registrySetupInstallLocation()
+	}
+	if !found || loc == "" || o.ExePath == "" {
+		return false
+	}
+	return sameDir(loc, filepath.Dir(o.ExePath))
+}
+
+// Supported reports whether this build can self-install: Linux
+// script installs and Windows Setup installs, stamped version only
+// (dev builds never prompt).
 func Supported(o Options) error {
 	o = o.withDefaults()
-	if o.GOOS != "linux" {
-		return fmt.Errorf("in-app updates are available for Linux script installs only; download the installer for this platform from the release page")
-	}
 	if o.CurrentVersion == "" || o.CurrentVersion == "dev" {
 		return fmt.Errorf("dev builds do not check for updates")
 	}
-	if o.ExePath == "" {
-		return fmt.Errorf("cannot locate the running executable to replace")
+	switch o.GOOS {
+	case "linux":
+		if o.ExePath == "" {
+			return fmt.Errorf("cannot locate the running executable to replace")
+		}
+	case "windows":
+		if o.ExePath == "" {
+			return fmt.Errorf("cannot locate the running executable")
+		}
+		if PortableInstall(filepath.Dir(o.ExePath)) {
+			return fmt.Errorf("portable installs update by downloading the new portable zip from the release page")
+		}
+		if !o.setupInstalled() {
+			return fmt.Errorf("in-app updates on Windows require a Setup install; download the installer from the release page")
+		}
+	default:
+		return fmt.Errorf("in-app updates are available for Linux script installs and Windows Setup installs only; download the installer for this platform from the release page")
 	}
 	return nil
 }
@@ -169,6 +243,60 @@ func fetchBytes(ctx context.Context, o Options, url string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, 512<<20))
 }
 
+// maxAssetBytes caps one downloaded update asset (the Setup
+// installer with bundled ffmpeg/mpv is the largest published asset).
+const maxAssetBytes = 512 << 20
+
+type progressWriter struct {
+	w     io.Writer
+	total int64
+	cb    func(downloaded, total int64)
+	n     int64
+}
+
+func (p *progressWriter) Write(b []byte) (int, error) {
+	n, err := p.w.Write(b)
+	p.n += int64(n)
+	if p.cb != nil {
+		p.cb(p.n, p.total)
+	}
+	return n, err
+}
+
+// downloadStream GETs url, streaming the body into w while hashing
+// it and reporting progress. It returns the hex SHA256 of what was
+// downloaded. The response size is capped at maxAssetBytes.
+func downloadStream(ctx context.Context, o Options, url string, w io.Writer) (string, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "CircleFlix/"+o.CurrentVersion)
+	resp, err := o.client().Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("download failed with HTTP %d: %s", resp.StatusCode, url)
+	}
+	total := resp.ContentLength // -1 when unknown
+	hash := sha256.New()
+	pw := &progressWriter{w: io.MultiWriter(w, hash), total: total, cb: o.OnProgress}
+	if _, err := io.Copy(pw, io.LimitReader(resp.Body, maxAssetBytes+1)); err != nil {
+		return "", err
+	}
+	if pw.n > maxAssetBytes {
+		return "", fmt.Errorf("download exceeds the %d MiB update size limit; refusing to install", maxAssetBytes>>20)
+	}
+	if o.OnProgress != nil {
+		o.OnProgress(pw.n, pw.n)
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
 // ChecksumFor extracts the SHA256SUMS entry for asset.
 func ChecksumFor(sums []byte, asset string) (string, bool) {
 	for _, line := range strings.Split(string(sums), "\n") {
@@ -191,48 +319,70 @@ type Result struct {
 	BackupPath string `json:"backup_path"`
 }
 
-// Install downloads, verifies, swaps, and restarts. On any failure
-// before the swap the installed executable is untouched; a failed
-// swap restores the backup.
+// fetchExpectedChecksum downloads SHA256SUMS.txt for the release
+// and returns the recorded hash for the asset.
+func fetchExpectedChecksum(ctx context.Context, o Options, latest, asset string) (string, error) {
+	sums, err := fetchBytes(ctx, o, downloadURL(o, latest, "SHA256SUMS.txt"))
+	if err != nil {
+		return "", fmt.Errorf("fetch checksums: %w", err)
+	}
+	expected, ok := ChecksumFor(sums, asset)
+	if !ok {
+		return "", fmt.Errorf("SHA256SUMS.txt has no entry for %s; refusing to install an unverified binary", asset)
+	}
+	return expected, nil
+}
+
+// Install downloads and verifies the update asset, then dispatches
+// per platform: Linux swaps the binary (keeping a versioned backup)
+// and restarts the service; Windows launches the downloaded Setup
+// installer, which closes the running app and relaunches the new
+// version. On any failure before the swap/launch the installed
+// executable is untouched; a failed Linux swap restores the backup.
 func Install(ctx context.Context, o Options, latest string) (Result, error) {
 	o = o.withDefaults()
 	if err := Supported(o); err != nil {
 		return Result{}, err
 	}
 	latest = stripLeadingV(latest)
-	res := Result{From: o.CurrentVersion, To: latest, Asset: o.AssetName}
+	asset := o.AssetName
+	if asset == "" {
+		asset = AssetNameFor(o.GOOS, latest)
+	}
+	res := Result{From: o.CurrentVersion, To: latest, Asset: asset}
+	if o.GOOS == "windows" {
+		return installWindows(ctx, o, latest, asset, res)
+	}
+	return installLinux(ctx, o, latest, asset, res)
+}
+
+func installLinux(ctx context.Context, o Options, latest, asset string, res Result) (Result, error) {
 	exeDir := filepath.Dir(o.ExePath)
 	backupPath := filepath.Join(exeDir, "circleflix.bak-"+latest)
 	res.BackupPath = backupPath
 
-	sums, err := fetchBytes(ctx, o, downloadURL(o, latest, "SHA256SUMS.txt"))
+	expected, err := fetchExpectedChecksum(ctx, o, latest, asset)
 	if err != nil {
-		return res, fmt.Errorf("fetch checksums: %w", err)
-	}
-	expected, ok := ChecksumFor(sums, o.AssetName)
-	if !ok {
-		return res, fmt.Errorf("SHA256SUMS.txt has no entry for %s; refusing to install an unverified binary", o.AssetName)
-	}
-	assetBytes, err := fetchBytes(ctx, o, downloadURL(o, latest, o.AssetName))
-	if err != nil {
-		return res, fmt.Errorf("download update: %w", err)
-	}
-	sum := sha256.Sum256(assetBytes)
-	actual := hex.EncodeToString(sum[:])
-	if actual != expected {
-		return res, fmt.Errorf("checksum mismatch for %s (expected %s, got %s); refusing to install", o.AssetName, expected, actual)
+		return res, err
 	}
 
-	// Stage beside the executable so the final rename is atomic.
+	// Stage beside the executable so the final rename is atomic;
+	// stream straight into the staged file (no in-memory copy).
 	tmp, err := os.CreateTemp(exeDir, ".circleflix-update-*")
 	if err != nil {
 		return res, fmt.Errorf("stage update: %w", err)
 	}
 	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }()
-	if _, err := tmp.Write(assetBytes); err != nil {
+
+	actual, err := downloadStream(ctx, o, downloadURL(o, latest, asset), tmp)
+	if err != nil {
 		_ = tmp.Close()
-		return res, fmt.Errorf("stage update: %w", err)
+		return res, fmt.Errorf("download update: %w", err)
+	}
+	if actual != expected {
+		_ = tmp.Close()
+		return res, fmt.Errorf("checksum mismatch for %s (expected %s, got %s); refusing to install", asset, expected, actual)
 	}
 	if err := tmp.Chmod(0o755); err != nil {
 		_ = tmp.Close()
@@ -253,6 +403,57 @@ func Install(ctx context.Context, o Options, latest string) (Result, error) {
 	if err := RestartService(ctx, o); err != nil {
 		return res, fmt.Errorf("update installed to %s (backup at %s) but restart failed: %w", latest, backupPath, err)
 	}
+	return res, nil
+}
+
+func installWindows(ctx context.Context, o Options, latest, asset string, res Result) (Result, error) {
+	expected, err := fetchExpectedChecksum(ctx, o, latest, asset)
+	if err != nil {
+		return res, err
+	}
+
+	// Stage in the temp directory under a per-version name so
+	// repeat updates overwrite rather than accumulate installers.
+	tmp, err := os.CreateTemp("", "CircleFlix-Setup-"+latest+"-*.exe")
+	if err != nil {
+		return res, fmt.Errorf("stage update: %w", err)
+	}
+	tmpName := tmp.Name()
+
+	actual, err := downloadStream(ctx, o, downloadURL(o, latest, asset), tmp)
+	if err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return res, fmt.Errorf("download update: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return res, fmt.Errorf("stage update: %w", err)
+	}
+	if actual != expected {
+		_ = os.Remove(tmpName)
+		return res, fmt.Errorf("checksum mismatch for %s (expected %s, got %s); refusing to install", asset, expected, actual)
+	}
+
+	launch := o.LaunchSetup
+	if launch == nil {
+		launch = launchSetupDetached
+	}
+	if err := launch(tmpName); err != nil {
+		_ = os.Remove(tmpName)
+		return res, fmt.Errorf("launch installer: %w", err)
+	}
+	// Best-effort cleanup: the running installer locks the file, so
+	// retry briefly; if this process is closed by the installer
+	// first, the OS temp sweep reclaims it later.
+	go func() {
+		for range 60 {
+			if err := os.Remove(tmpName); err == nil {
+				return
+			}
+			time.Sleep(time.Second)
+		}
+	}()
 	return res, nil
 }
 
