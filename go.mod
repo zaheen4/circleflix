@@ -8,7 +8,7 @@ require (
 	github.com/energye/systray v1.0.3
 	github.com/ncruces/zenity v0.10.15
 	github.com/ulikunitz/xz v0.5.18
-	golang.org/x/image v0.44.0
+	golang.org/x/image v0.49.0
 	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0
 )
