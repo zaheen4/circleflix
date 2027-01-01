@@ -51,7 +51,7 @@ jobs:
           GOOS=windows CGO_ENABLED=0 go build ./...
           GOOS=windows CGO_ENABLED=0 go vet ./...
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.16.0
 
